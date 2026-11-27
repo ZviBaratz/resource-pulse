@@ -10,9 +10,16 @@ import {test, assertEqual} from './harness.js';
 import {
     APPS_CARD_ROW_LIMIT, COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import {
+    DROPDOWN_SESSIONS_MOST_HEIGHT_PX, dropdownSessionsLeastHeightPx,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/dropdownSessionsLayout.js';
+import {DEFAULT_SESSIONS_TILE_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsFlow.js';
 import {replayApps} from './nested/replayGenerator.js';
 
 const NESTED_DIR_URI = GLib.uri_resolve_relative(import.meta.url, './nested/', GLib.UriFlags.NONE);
+/** The extension's directory, as the shell's extension object names it (its path): the check imports from it. */
+const [EXTENSION_DIR_PATH] = GLib.filename_from_uri(GLib.uri_resolve_relative(import.meta.url,
+    '../extensions/resource-pulse@zvibaratz.github.io', GLib.UriFlags.NONE));
 const CHECK_FUNCTION_NAME = 'resourcePulseCockpitCheck';
 const POINTER_FUNCTION_NAME = 'resourcePulseNestedPointer';
 const EXTENSION_UUID = 'resource-pulse@zvibaratz.github.io';
@@ -67,6 +74,33 @@ const PROBE_PID = 4242;
 const DECOY_PID = 4343;
 const WINDOW_SIZE = Object.freeze({width: 320, height: 200});
 const DROPDOWN_CARD_WIDTH_PX = 400;
+/**
+ * What the fake dropdown's Sessions tile shows, from the top: each group's heading with its count, the rows it lists
+ * and its "+N more" line; idle lists none of its one, so it shows its heading alone.
+ */
+const DROPDOWN_GROUPS = Object.freeze([
+    {state: 'blocked', names: ['alpha-sync']},
+    {state: 'working', names: ['beta-docs', 'gamma-ci', 'delta-ui']},
+    {state: 'idle', names: ['eta-cli']},
+]);
+/** Each shown item's top in the tile's columns, in the order DROPDOWN_GROUPS gives them. */
+const DROPDOWN_ITEM_TOPS_PX = Object.freeze({
+    blockedHeading: 10, alphaSyncRow: 40, workingHeading: 70, betaDocsRow: 100, workingMore: 130, idleHeading: 160,
+});
+/** A state the fake tile shows no heading of: its heading slot is hidden, as the tile hides a slot it does not use. */
+const DROPDOWN_HIDDEN_HEADING_STATES = ['done', 'unknown'];
+/**
+ * The fake open menu's figures: its max-height, the rest of it (its other items and its frame), so the room it leaves
+ * the tile is past the cap, which the tile takes; its content's least and natural heights, and the height it is
+ * given, which holds the natural.
+ */
+const DROPDOWN_MENU_MOST_HEIGHT_PX = 1200;
+const DROPDOWN_REST_OF_MENU_HEIGHT_PX = 300;
+const DROPDOWN_MENU_CONTENT_HEIGHTS_PX = Object.freeze({least: 800, natural: 840, given: 840});
+/** A measurer's lengths whose floor (500 + 5 headings of 24) stands above the cap. */
+const TALL_FLOOR_SESSIONS_LENGTHS = Object.freeze({...DEFAULT_SESSIONS_TILE_LENGTHS, aboveColumnsHeightPx: 500});
+const OPAQUE = 255;
+const TRANSPARENT = 0;
 /** A wait short enough for the rows, long enough for the fake's timeouts to look a few times. */
 const SHORT_TIMEOUT_MS = 200;
 /** Where the fake shell's monotonic clock starts, in µs; a row moves it. */
@@ -109,6 +143,7 @@ class FakeActor {
         this.visible = true;
         this.mapped = true;
         this.reactive = reactive;
+        this.opacity = OPAQUE;
         this.redirect = 0;
         this._parent = null;
         this._children = [];
@@ -313,7 +348,6 @@ class FakeCockpitClient {
 function makeSessionsCard(origin) {
     const card = new FakeActor({rect: {...origin, width: DROPDOWN_CARD_WIDTH_PX, height: 300}});
     card.redirect = OFFSCREEN_REDIRECT.ALWAYS;
-    card._isFrozen = false;
     card._sessionRows = SESSION_NAMES.map((name, rowIndex) => {
         const rowRect = {x: origin.x + 10, y: origin.y + 40 + rowIndex * 30, width: 300, height: 24};
         const row = {
@@ -328,6 +362,114 @@ function makeSessionsCard(origin) {
         return row;
     });
     return card;
+}
+
+/**
+ * A label whose Pango layout is ellipsized or not, as the check reads a ClutterText's.
+ *
+ * @param {FakeActor} label - The label.
+ * @param {boolean} isCut - Whether its text is cut short.
+ * @returns {FakeActor} The label.
+ */
+function setLabelCut(label, isCut) {
+    label.clutter_text = {get_layout: () => ({is_ellipsized: () => isCut})};
+    return label;
+}
+
+/**
+ * A slot of the tile's columns, as sessionsTileColumns.js keeps it: its actor, its parts, and the place it was last
+ * given; one never shown is hidden, its place unknown.
+ *
+ * @param {FakeActor} columns - The columns' area.
+ * @param {number|null} topPx - Its top in the area, or null for a slot hidden.
+ * @param {Object<string, FakeActor>} parts - Its labels, by name, each a child of its actor.
+ * @returns {{actor: FakeActor, place: {yPx: number|null}}} The slot.
+ */
+function makeTileSlot(columns, topPx, parts) {
+    const actor = columns.add_child(new FakeActor());
+    actor.visible = topPx !== null;
+    Object.values(parts).forEach(part => actor.add_child(part));
+    return {actor, ...parts, place: {xPx: topPx === null ? null : 0, yPx: topPx}};
+}
+
+/**
+ * A row of the tile (sessionsTileRow.js): its session id, its actor, its name label, its hover row's tooltip lines,
+ * its place and its strip, shown by opacity.
+ *
+ * @param {FakeActor} columns - The columns' area.
+ * @param {{x: number, y: number}} origin - The columns' area's top left, in stage pixels.
+ * @param {{name: string, paneId: string, topPx: number, isShown?: boolean}} session - What it shows (its session id
+ *     is the pane's in window w1), and where.
+ * @returns {object} The row.
+ */
+function makeTileRow(columns, origin, {name, paneId, topPx, isShown = true}) {
+    const rowRect = {x: origin.x + 10, y: origin.y + topPx, width: 300, height: 24};
+    const row = {
+        sessionId: `w1:${paneId}`, actor: columns.add_child(new FakeActor({rect: rowRect, reactive: true})),
+        _name: setLabelCut(new FakeActor({text: name}), false), hoverRow: {tooltipLines: [name, `pane ${paneId}`]},
+        _place: {xPx: 0, yPx: topPx}, _strip: new FakeActor(),
+    };
+    row.actor.visible = isShown;
+    row._strip.opacity = TRANSPARENT;
+    row.actor.add_child(row._name);
+    row.actor.add_child(row._strip);
+    return row;
+}
+
+/**
+ * The dropdown's Sessions tile as the checks read it: its render gate, drawn through its own texture, and its
+ * columns showing DROPDOWN_GROUPS, one column wide (its labels row's strip axis hidden, no run-on heading shown). Its
+ * rows stand in the columns' list out of their shown order (a row stays with its session): beta-docs before
+ * alpha-sync, and first a hidden row whose last place is above both.
+ *
+ * @param {{x: number, y: number}} origin - Its top left, in stage pixels.
+ * @returns {FakeActor} The tile, frozen.
+ */
+function makeSessionsTile(origin) {
+    const tile = new FakeActor({rect: {...origin, width: DROPDOWN_CARD_WIDTH_PX,
+        height: DROPDOWN_SESSIONS_MOST_HEIGHT_PX}});
+    tile.redirect = OFFSCREEN_REDIRECT.ALWAYS;
+    tile._renderGate = {isFrozen: true};
+    const columns = tile.add_child(new FakeActor());
+    const tops = DROPDOWN_ITEM_TOPS_PX;
+    const headingSlot = (state, topPx, countText) => makeTileSlot(columns, topPx, {
+        title: setLabelCut(new FakeActor({text: state}), false), count: new FakeActor({text: countText}),
+    });
+    const moreSlot = (topPx, moreText) => makeTileSlot(columns, topPx, {
+        label: setLabelCut(new FakeActor({text: moreText}), false),
+    });
+    const labelsRow = makeTileSlot(columns, 0, {stripAxis: new FakeActor(), ageLabel: new FakeActor({text: 'idle'}),
+        memoryLabel: new FakeActor({text: 'mem'})});
+    labelsRow.stripAxis.opacity = TRANSPARENT;
+    Object.assign(columns, {
+        _headingSlotByState: {
+            blocked: headingSlot('blocked', tops.blockedHeading, '1'),
+            working: headingSlot('working', tops.workingHeading, '3'),
+            idle: headingSlot('idle', tops.idleHeading, '1'),
+            ...Object.fromEntries(DROPDOWN_HIDDEN_HEADING_STATES.map(state => [state, headingSlot(state, null, '')])),
+        },
+        _moreSlotByState: {working: moreSlot(tops.workingMore, '+2 more'), blocked: moreSlot(null, '')},
+        _continuedSlots: [makeTileSlot(columns, null, {label: new FakeActor({text: 'working, continued'})})],
+        _labelsRows: [labelsRow],
+        _rows: [
+            makeTileRow(columns, origin, {name: 'stale-row', paneId: 'p9', topPx: 0, isShown: false}),
+            makeTileRow(columns, origin, {name: 'beta-docs', paneId: 'p2', topPx: tops.betaDocsRow}),
+            makeTileRow(columns, origin, {name: 'alpha-sync', paneId: 'p1', topPx: tops.alphaSyncRow}),
+        ],
+    });
+    tile._columns = columns;
+    return tile;
+}
+
+/**
+ * The fake dropdown tile's row that shows a name.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {string} name - The name.
+ * @returns {object} The row.
+ */
+function dropdownTileRow(shell, name) {
+    return shell.stateObj._indicator._sessionsTile._columns._rows.find(row => row._name.text === name);
 }
 
 /**
@@ -418,14 +560,26 @@ function buildExtensionParts(shell) {
         cardRects: () => KNOWN_CARD_IDS.map(cardId => ({cardId, rect: {...CELLS_BY_CARD_ID[cardId]}})),
     });
     Object.defineProperty(layer, 'drawnCardIds', {get: () => [...cardsById.keys()]});
-    const menuActor = shell.uiGroup.add_child(new FakeActor());
+    const menuActor = shell.uiGroup.add_child(new FakeActor({rect: {x: 2590, y: 32, width: 420,
+        height: DROPDOWN_REST_OF_MENU_HEIGHT_PX + DROPDOWN_SESSIONS_MOST_HEIGHT_PX}}));
+    const menuContentHeightsPx = {...DROPDOWN_MENU_CONTENT_HEIGHTS_PX};
+    Object.assign(menuActor, {
+        menuMostHeightPx: DROPDOWN_MENU_MOST_HEIGHT_PX,
+        contentHeightsPx: menuContentHeightsPx,
+        get_theme_node: () => ({get_max_height: () => menuActor.menuMostHeightPx}),
+        bin: {
+            get height() {
+                return menuContentHeightsPx.given;
+            },
+            get_preferred_height: _forWidth => [menuContentHeightsPx.least, menuContentHeightsPx.natural],
+        },
+    });
     const cardItem = menuActor.add_child(new FakeActor());
     const sessionsItem = menuActor.add_child(new FakeActor());
     const openResourcesItem = menuActor.add_child(new FakeActor());
     const dropdownCard = cardItem.add_child(new FakeActor({rect: {x: 2600, y: 40, width: DROPDOWN_CARD_WIDTH_PX,
         height: 200}}));
-    const dropdownSessionsCard = sessionsItem.add_child(makeSessionsCard({x: 2600, y: 260}));
-    dropdownSessionsCard._isFrozen = true;
+    const dropdownSessionsTile = sessionsItem.add_child(makeSessionsTile({x: 2600, y: 260}));
     const menu = {
         isOpen: false,
         actor: menuActor,
@@ -434,16 +588,16 @@ function buildExtensionParts(shell) {
         open() {
             this.isOpen = true;
             this.actor.get_parent().set_child_above_sibling(this.actor, null);
-            dropdownSessionsCard._isFrozen = false;
+            dropdownSessionsTile._renderGate.isFrozen = false;
         },
         close() {
             this.isOpen = false;
-            dropdownSessionsCard._isFrozen = true;
+            dropdownSessionsTile._renderGate.isFrozen = true;
         },
         _getMenuItems: () => [cardItem, sessionsItem, openResourcesItem],
     };
     const indicator = {
-        menu, _sessionsItem: sessionsItem, _sessionsCard: dropdownSessionsCard, _dropdownCard: dropdownCard,
+        menu, _sessionsItem: sessionsItem, _sessionsTile: dropdownSessionsTile, _dropdownCard: dropdownCard,
         _sessionsPacing: {_fallbackSourceId: null},
         _openResourcesItem: openResourcesItem, _sessionsTooltip: makeTooltip(shell.uiGroup),
         // The top bar's own hover label, in the top chrome as indicator.js adds it.
@@ -460,7 +614,7 @@ function buildExtensionParts(shell) {
     };
     return {
         _layer: layer, _card: v2Card, _client: pulseClient, _cockpitClient: new FakeCockpitClient(),
-        _indicator: indicator, _isCardVisible: true, _visibleCardIds: [...KNOWN_CARD_IDS],
+        _indicator: indicator, _isCardVisible: true, _visibleCardIds: [...KNOWN_CARD_IDS], _lengthsMeasurer: null,
         _isCockpitSeen: true,
         _displayConfigState: [1, [[['Virtual-1', 'MetaVendor', 'MetaVirtualMonitor', '0x1'], [], {}]],
             [[0, 0, 1, 0, true, [['Virtual-1', 'MetaVendor', 'MetaVirtualMonitor', '0x1']], {}]], {}],
@@ -525,6 +679,8 @@ function makeFakeGLib(clock) {
         SOURCE_REMOVE,
         SOURCE_CONTINUE,
         get_monotonic_time: () => clock.usec,
+        build_filenamev: pathParts => GLib.build_filenamev(pathParts),
+        filename_to_uri: (filePath, hostName) => GLib.filename_to_uri(filePath, hostName),
         timeout_add(_priority, _intervalMs, callback) {
             const runOnce = () => {
                 if (callback() === SOURCE_CONTINUE)
@@ -549,7 +705,8 @@ function makeHealthyShell() {
     const backgroundGroup = windowGroup.add_child(new FakeActor());
     const shell = {stage, uiGroup, windowGroup, backgroundGroup};
     const stateObj = buildExtensionParts(shell);
-    const extension = {uuid: EXTENSION_UUID, state: EXTENSION_STATE.ACTIVE, error: '', stateObj};
+    const extension = {uuid: EXTENSION_UUID, path: EXTENSION_DIR_PATH, state: EXTENSION_STATE.ACTIVE, error: '',
+        stateObj};
     const managerListeners = new FakeListeners();
     const display = {focus_window: null, windows: [], stackOrder: []};
     display.list_all_windows = () => [...display.windows];
@@ -841,9 +998,9 @@ test('cockpit check: layer-interactive is ok while the layer takes the pointer w
     });
 });
 
-test('cockpit check: session-row-point gives the middle of the first session row of the layer\'s or the dropdown\'s ' +
-    'card with its id, name and tooltip; bad with no row shown or off screen; could-not-judge for an unknown surface ' +
-    'or rows it cannot read', async () => {
+test('cockpit check: session-row-point gives the middle of the first session row of the layer\'s card or the ' +
+    'dropdown\'s tile (the first shown by its place, whatever its index) with its id, name and tooltip; bad with no ' +
+    'row shown or off screen, or no tile; could-not-judge for an unknown surface or rows it cannot read', async () => {
     const shell = makeHealthyShell();
     const layerPoint = check(shell, 'session-row-point', {surface: 'layer'});
     const dropdownPoint = check(shell, 'session-row-point', {surface: 'dropdown'});
@@ -860,18 +1017,21 @@ test('cockpit check: session-row-point gives the middle of the first session row
             });
         }, options: {surface: 'layer'}, needle: 'shows no session row'},
         'off-screen': {breakShell: shell_ => {
-            shell_.stateObj._indicator._sessionsCard._sessionRows[0].actor.mapped = false;
+            dropdownTileRow(shell_, 'alpha-sync').actor.mapped = false;
         }, options: {surface: 'dropdown'}, needle: 'is not on screen'},
-        'no-dropdown-card': {breakShell: shell_ => {
-            shell_.stateObj._indicator._sessionsCard = null;
-        }, options: {surface: 'dropdown'}, needle: 'the dropdown has no sessions card'},
+        'no-dropdown-tile': {breakShell: shell_ => {
+            shell_.stateObj._indicator._sessionsTile = null;
+        }, options: {surface: 'dropdown'}, needle: 'the dropdown has no Sessions tile'},
+        'tile-rows-unreadable': {breakShell: shell_ => {
+            delete shell_.stateObj._indicator._sessionsTile._columns._rows;
+        }, options: {surface: 'dropdown'}},
         'unknown-surface': {options: {surface: 'panel'}},
         'rows-unreadable': {breakShell: shell_ => {
             delete shell_.stateObj._layer._cardsById.get('sessions')._sessionRows;
         }, options: {surface: 'layer'}},
     }), {
-        'no-row': `${BAD}+needle`, 'off-screen': `${BAD}+needle`, 'no-dropdown-card': `${BAD}+needle`,
-        'unknown-surface': COULD_NOT_JUDGE, 'rows-unreadable': COULD_NOT_JUDGE,
+        'no-row': `${BAD}+needle`, 'off-screen': `${BAD}+needle`, 'no-dropdown-tile': `${BAD}+needle`,
+        'tile-rows-unreadable': COULD_NOT_JUDGE, 'unknown-surface': COULD_NOT_JUDGE, 'rows-unreadable': COULD_NOT_JUDGE,
     });
 });
 
@@ -1301,8 +1461,8 @@ test('cockpit check: draw-watch takes a name drawn with no Sample since the chan
         if (surface === 'dropdown')
             openDropdown(shell);
         prepare(shell);
-        const card = surface === 'dropdown' ? shell.stateObj._indicator._sessionsCard
-            : shell.stateObj._layer._cardsById.get('sessions');
+        const firstNameLabel = surface === 'dropdown' ? dropdownTileRow(shell, 'alpha-sync')._name
+            : shell.stateObj._layer._cardsById.get('sessions')._sessionRows[0].nameLabel;
         const events = clientEvents(shell);
         check(shell, 'draw-watch-arm', {surface, name: newName});
         events.sample();
@@ -1312,7 +1472,7 @@ test('cockpit check: draw-watch takes a name drawn with no Sample since the chan
         shell.clock.usec = startUsec + changeAtMs * USEC_PER_MS;
         events.change();
         shell.clock.usec = startUsec + drawnAtMs * USEC_PER_MS;
-        card._sessionRows[0].nameLabel.text = newName;
+        firstNameLabel.text = newName;
         const answer = check(shell, 'draw-watch-read');
         return answer.verdict === OK ? OK : `${answer.verdict}: ${answer.detail}`;
     };
@@ -1594,59 +1754,136 @@ test('cockpit check: dropdown-order is ok for the sessions item second, under th
     });
 });
 
-test('cockpit check: dropdown-open given names judges the rows at once, in the request that opens the menu; ' +
-    'dropdown-card is ok open (unfrozen, the names, the system card\'s width, bars wider than zero, its own texture, ' +
-    'in its item), bad for each fault, could-not-judge closed; dropdown-closed is ok closed with the card frozen and ' +
-    'its tooltip hidden', async () => {
-    const open = shell => check(shell, 'dropdown-open');
-    const cardOptions = {names: SESSION_NAMES};
-    const dropdownCard = shell => shell.stateObj._indicator._sessionsCard;
-    assertEqual(await verdictsOfCases('dropdown-card', {
-        healthy: {breakShell: open, options: cardOptions},
-        frozen: {breakShell: shell => {
-            open(shell);
-            dropdownCard(shell)._isFrozen = true;
-        }, options: cardOptions, needle: 'frozen while the menu is open'},
-        'other-names': {breakShell: open, options: {names: ['alpha-sync']}, needle: 'the rows show alpha-sync, beta-docs'},
-        narrower: {breakShell: shell => {
-            open(shell);
-            dropdownCard(shell).rect.width = 300;
-        }, options: cardOptions, needle: 'the sessions card is 300 px wide, the system card 400 px'},
-        'zero-bar': {breakShell: shell => {
-            open(shell);
-            dropdownCard(shell)._sessionRows[1].bar.rect.width = 0;
-        }, options: cardOptions, needle: 'the bars of beta-docs are zero wide'},
-        'no-texture': {breakShell: shell => {
-            open(shell);
-            dropdownCard(shell).redirect = 0;
-        }, options: cardOptions, needle: 'does not draw through its own texture'},
-        'out-of-item': {breakShell: shell => {
-            open(shell);
-            shell.uiGroup.add_child(dropdownCard(shell));
-        }, options: cardOptions, needle: 'not inside its menu item'},
-        closed: {options: cardOptions},
+test('cockpit check: dropdown-open given the groups judges the Sessions tile at once, in the request that opens the ' +
+    'menu: each group\'s heading with its count, its first sessions in order and "+N more" where it lists some and ' +
+    'not all, by the items\' places, a group with no sessions skipped and nothing after the last; bad for another ' +
+    'order, count or name, a missing "+N more" or an item the groups do not hold; could-not-judge for groups not a ' +
+    'list',
+async () => {
+    const shell = makeHealthyShell();
+    assertEqual([check(shell, 'dropdown-open').verdict, shell.stateObj._indicator.menu.isOpen,
+        check(shell, 'dropdown-close').verdict, shell.stateObj._indicator.menu.isOpen], [OK, true, OK, false]);
+    const [blocked, working, idle] = DROPDOWN_GROUPS;
+    const groupsOptions = groups => ({groups});
+    assertEqual(await verdictsOfCases('dropdown-open', {
+        'groups-at-once': {options: groupsOptions(DROPDOWN_GROUPS)},
+        'empty-group-skipped': {options: groupsOptions([blocked, {state: 'done', names: []}, working, idle])},
+        'other-order': {options: groupsOptions([working, blocked, idle]),
+            needle: "at the open, expected working's heading with 3, found heading blocked"},
+        'other-count': {options: groupsOptions([{state: 'blocked', names: ['alpha-sync', 'omega']}, working, idle]),
+            needle: "expected blocked's heading with 2, found heading blocked"},
+        'other-names': {options: groupsOptions([blocked, {...working, names: ['gamma-ci', 'beta-docs', 'delta-ui']},
+            idle]), needle: 'working lists beta-docs, not gamma-ci'},
+        'no-more-line': {breakShell: shell_ => {
+            shell_.stateObj._indicator._sessionsTile._columns._moreSlotByState.working.actor.visible = false;
+        }, options: groupsOptions(DROPDOWN_GROUPS), needle: 'working lists 1 of 3 with no "+2 more" after them'},
+        'an-item-more': {options: groupsOptions([blocked, working]),
+            needle: "the tile shows more than the fixture's groups: heading idle"},
+        'a-run-on-heading': {breakShell: shell_ => {
+            const runOnSlot = shell_.stateObj._indicator._sessionsTile._columns._continuedSlots[0];
+            runOnSlot.actor.visible = true;
+            runOnSlot.place.yPx = 200;
+        }, options: groupsOptions(DROPDOWN_GROUPS), needle: 'more than the fixture\'s groups: continued heading'},
+        'groups-not-a-list': {options: {groups: 'blocked'}},
     }), {
-        healthy: OK, frozen: `${BAD}+needle`, 'other-names': `${BAD}+needle`, narrower: `${BAD}+needle`,
-        'zero-bar': `${BAD}+needle`, 'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`,
-        closed: COULD_NOT_JUDGE,
+        'groups-at-once': OK, 'empty-group-skipped': OK, 'other-order': `${BAD}+needle`, 'other-count': `${BAD}+needle`,
+        'other-names': `${BAD}+needle`, 'no-more-line': `${BAD}+needle`, 'an-item-more': `${BAD}+needle`,
+        'a-run-on-heading': `${BAD}+needle`, 'groups-not-a-list': COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s width, the height lib/' +
+    'dropdownSessionsLayout.js gives for the menu\'s max-height less the rest of the menu at the measurer\'s ' +
+    'lengths, the menu\'s content not squeezed but at the floor, no strip, its own texture, in its item, nothing cut ' +
+    'but a session\'s name), bad for each fault, could-not-judge closed or with no measurer field; dropdown-closed is ' +
+    'ok closed with the tile frozen and its tooltip hidden', async () => {
+    const open = shell => check(shell, 'dropdown-open');
+    const sessionsTile = shell => shell.stateObj._indicator._sessionsTile;
+    const menuActor = shell => shell.stateObj._indicator.menu.actor;
+    const openAnd = breakOpenShell => shell => {
+        open(shell);
+        breakOpenShell(shell);
+    };
+    const defaultFloorPx = dropdownSessionsLeastHeightPx(DEFAULT_SESSIONS_TILE_LENGTHS);
+    const tallFloorPx = dropdownSessionsLeastHeightPx(TALL_FLOOR_SESSIONS_LENGTHS);
+    const squeezedNaturalPx = DROPDOWN_MENU_CONTENT_HEIGHTS_PX.given + 60;
+    assertEqual(await verdictsOfCases('dropdown-tile', {
+        healthy: {breakShell: open},
+        frozen: {breakShell: openAnd(shell => {
+            sessionsTile(shell)._renderGate.isFrozen = true;
+        }), needle: 'frozen while the menu is open'},
+        narrower: {breakShell: openAnd(shell => {
+            sessionsTile(shell).rect.width = 300;
+        }), needle: 'the Sessions tile is 300 px wide, the system card 400 px'},
+        shorter: {breakShell: openAnd(shell => {
+            sessionsTile(shell).rect.height = 500;
+        }), needle: `the Sessions tile is 500 px high, not ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX}`},
+        'measured-floor': {breakShell: openAnd(shell => {
+            shell.stateObj._lengthsMeasurer = {sessionsLengths: TALL_FLOOR_SESSIONS_LENGTHS};
+        }), needle: `is ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px high, not ${tallFloorPx}`},
+        'little-room': {breakShell: openAnd(shell => {
+            menuActor(shell).menuMostHeightPx = DROPDOWN_REST_OF_MENU_HEIGHT_PX + 400;
+        }), needle: `is ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px high, not 400 (the menu's max-height 700 px, the rest ` +
+            `of it ${DROPDOWN_REST_OF_MENU_HEIGHT_PX} px)`},
+        squeezed: {breakShell: openAnd(shell => {
+            menuActor(shell).contentHeightsPx.natural = squeezedNaturalPx;
+        }), needle: `the menu's content needs ${squeezedNaturalPx} px and is given 840`},
+        'squeezed-at-floor': {breakShell: openAnd(shell => {
+            menuActor(shell).contentHeightsPx.natural = squeezedNaturalPx;
+            menuActor(shell).menuMostHeightPx = 0;
+            sessionsTile(shell).rect.height = defaultFloorPx;
+            menuActor(shell).rect.height = DROPDOWN_REST_OF_MENU_HEIGHT_PX + defaultFloorPx;
+        })},
+        'row-strip': {breakShell: openAnd(shell => {
+            dropdownTileRow(shell, 'beta-docs')._strip.opacity = OPAQUE;
+        }), needle: '1 strip(s) shown'},
+        'strip-axis': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._columns._labelsRows[0].stripAxis.opacity = OPAQUE;
+        }), needle: '1 strip(s) shown'},
+        'hidden-row-strip': {breakShell: openAnd(shell => {
+            dropdownTileRow(shell, 'stale-row')._strip.opacity = OPAQUE;
+        })},
+        'no-texture': {breakShell: openAnd(shell => {
+            sessionsTile(shell).redirect = 0;
+        }), needle: 'does not draw through its own texture'},
+        'out-of-item': {breakShell: openAnd(shell => {
+            shell.uiGroup.add_child(sessionsTile(shell));
+        }), needle: 'not inside its menu item'},
+        'cut-heading': {breakShell: openAnd(shell => {
+            setLabelCut(sessionsTile(shell)._columns._headingSlotByState.working.title, true);
+        }), needle: "cut short, and not a session's name: working"},
+        'cut-more-line': {breakShell: openAnd(shell => {
+            setLabelCut(sessionsTile(shell)._columns._moreSlotByState.working.label, true);
+        }), needle: "cut short, and not a session's name: +2 more"},
+        'cut-name': {breakShell: openAnd(shell => {
+            setLabelCut(dropdownTileRow(shell, 'alpha-sync')._name, true);
+        })},
+        'cut-hidden': {breakShell: openAnd(shell => {
+            setLabelCut(sessionsTile(shell)._columns._moreSlotByState.blocked.label, true);
+            const workingHeading = sessionsTile(shell)._columns._headingSlotByState.working;
+            setLabelCut(workingHeading.title, true);
+            workingHeading.actor.opacity = TRANSPARENT;
+        })},
+        closed: {},
+        'no-measurer-field': {breakShell: openAnd(shell => {
+            delete shell.stateObj._lengthsMeasurer;
+        })},
+    }), {
+        healthy: OK, frozen: `${BAD}+needle`, narrower: `${BAD}+needle`, shorter: `${BAD}+needle`,
+        'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
+        'squeezed-at-floor': OK, 'row-strip': `${BAD}+needle`, 'strip-axis': `${BAD}+needle`, 'hidden-row-strip': OK,
+        'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`, 'cut-heading': `${BAD}+needle`,
+        'cut-more-line': `${BAD}+needle`, 'cut-name': OK, 'cut-hidden': OK, closed: COULD_NOT_JUDGE,
+        'no-measurer-field': COULD_NOT_JUDGE,
     });
     assertEqual(await verdictsOfCases('dropdown-closed', {
         healthy: {},
         'still-open': {breakShell: open, needle: 'the dropdown is still open'},
         'tooltip-up': {breakShell: shell => showTooltip(shell, 'dropdown', 'x'), needle: 'tooltip is still shown'},
         'not-frozen': {breakShell: shell => {
-            dropdownCard(shell)._isFrozen = false;
+            sessionsTile(shell)._renderGate.isFrozen = false;
         }, needle: 'not frozen while the menu is closed'},
     }), {healthy: OK, 'still-open': `${BAD}+needle`, 'tooltip-up': `${BAD}+needle`, 'not-frozen': `${BAD}+needle`});
-    const shell = makeHealthyShell();
-    assertEqual([check(shell, 'dropdown-open').verdict, shell.stateObj._indicator.menu.isOpen,
-        check(shell, 'dropdown-close').verdict, shell.stateObj._indicator.menu.isOpen], [OK, true, OK, false]);
-    assertEqual(await verdictsOfCases('dropdown-open', {
-        'rows-at-once': {options: cardOptions},
-        'other-rows-at-once': {options: {names: ['alpha-sync']},
-            needle: 'at the open, the rows show alpha-sync, beta-docs, not alpha-sync'},
-        'names-not-a-list': {options: {names: 'alpha-sync'}},
-    }), {'rows-at-once': OK, 'other-rows-at-once': `${BAD}+needle`, 'names-not-a-list': COULD_NOT_JUDGE});
 });
 
 test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the grid back at ' +

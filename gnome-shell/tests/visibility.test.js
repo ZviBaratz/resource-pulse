@@ -1655,8 +1655,8 @@ test('extension.js: when the overview has closed, the cover is checked again', (
 
 // The top-bar dropdown: indicator.js is a PanelMenu.Button whose menu holds a second card and "Open Resources".
 const INDICATOR_SOURCE_FILE = 'indicator.js';
-/** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's sessions card). */
-const INDICATOR_INIT_DECLARATION = '_init(client, {cockpitClient, errorLog, onSessionActivated}) {';
+/** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's Sessions tile). */
+const INDICATOR_INIT_DECLARATION = '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {';
 
 test('indicator.js is a PanelMenu.Button with a menu of its own, and the click that launched Resources directly is ' +
     'gone', () => {

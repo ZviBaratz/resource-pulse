@@ -34,6 +34,11 @@
 // cockpit monitor: the cockpit's cards take the pointer only while none does. The shell's budgets are per state:
 // docs/guide.md, "What it costs".
 //
+// The cockpit's text is measured by one CockpitLengthsMeasurer (cockpitLengthsMeasurer.js), made in enable() before
+// the indicator, which draws the dropdown's Sessions tile at its lengths. It reads again on the theme's `changed` and
+// when the monitors change, and the indicator is told when what it gives has changed. A measurer that cannot be made
+// is one journal line, and the tile draws at the defaults.
+//
 // A click on a session row (the layer's sessions card or the dropdown's) does one safe thing or nothing, one click at
 // a time: it asks the cockpit service to focus the session's herdr pane (FocusSession), and when it answers,
 // activates the window that shows herdr, as a dock click does (Main.activateWindow, the shell's one action). No
@@ -71,6 +76,7 @@
 //   for a card nobody can see.
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -78,6 +84,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {PulseCard} from './card.js';
 import {CockpitClient} from './cockpitClient.js';
 import {CockpitLayer} from './cockpitLayer.js';
+import {CockpitLengthsMeasurer} from './cockpitLengthsMeasurer.js';
 import {DisplayConfigReader} from './displayConfig.js';
 import {PulseIndicator} from './indicator.js';
 import {PulseClient} from './pulseClient.js';
@@ -88,6 +95,7 @@ import {
 import {
     DESKTOP_WINDOW_TYPE, focusSessionOutcome, isCockpitWatchWanted, isDesktopInteractive, pickWindowToActivate,
 } from './lib/cockpitInteraction.js';
+import {DEFAULT_COCKPIT_SIZES} from './lib/cockpitCompositionSizes.js';
 import {cockpitGridTooSmallLine} from './lib/cockpitGrid.js';
 import {cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled} from './lib/cockpitMonitor.js';
 import {
@@ -95,6 +103,7 @@ import {
     frozenCardsDueRepaint, isCockpitGridDrawableNow, isCockpitGridHeldBack, isPulseCardHeldHidden,
 } from './lib/cockpitWiring.js';
 import {RateLimitedLogger, describeErrorWithStack} from './lib/errorLog.js';
+import {DEFAULT_SESSIONS_TILE_LENGTHS} from './lib/sessionsFlow.js';
 import {runEveryStep} from './lib/teardown.js';
 import {
     CoverFallbackTimerChange, canWindowCoverCard, cardsCover, coverFallbackTimerChange, coveringWindowChanges,
@@ -133,6 +142,10 @@ const NO_LAYOUT_GRID_FIT = Object.freeze({workArea: null, isGridDrawable: true})
 const ACTIVATABLE_WINDOW_TYPES = new Set([Meta.WindowType.NORMAL, Meta.WindowType.DIALOG]);
 /** The template key of the journal line for an activation that failed (lib/errorLog.js). */
 const SESSION_ACTIVATION_FAILURE_LOG_KEY = 'could not activate a session';
+/** The template key of the journal line for a cockpit text measurer that could not be made (lib/errorLog.js). */
+const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\'s text';
+/** What a measurer that could not be made leaves: the journal line's consequence. */
+const LENGTHS_MEASURER_FAILURE_CONSEQUENCE = 'so the dropdown draws at the default lengths';
 
 /**
  * The index in its panel box of the system menu (quick settings), so an indicator inserted there sits just left
@@ -205,6 +218,7 @@ export default class ResourcePulseExtension extends Extension {
         this._client = null;
         this._cockpitClient = null;
         this._indicator = null;
+        this._lengthsMeasurer = null;
         this._card = null;
         this._layer = null;
         this._displayConfigReader = null;
@@ -274,10 +288,10 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * Creates the clients, holding the detail watch and the cockpit's watch only while a card that needs them can be
-     * seen; puts the indicator just left of the system menu; puts the v2 card on the desktop, keeps it placed and
-     * freezes it while a window covers it; follows the cockpit, drawing its layer at once from the layout the last
-     * enable kept; then starts the clients, which ask systemd for their services and follow them on the bus, all after
-     * enable() returns.
+     * seen; measures the cockpit's text (_newLengthsMeasurer); puts the indicator just left of the system menu; puts
+     * the v2 card on the desktop, keeps it placed and freezes it while a window covers it; follows the cockpit, drawing
+     * its layer at once from the layout the last enable kept; then starts the clients, which ask systemd for their
+     * services and follow them on the bus, all after enable() returns.
      *
      * @returns {void}
      * @throws {Error} Whatever a synchronous step threw, after tearing down everything built so far; never what the
@@ -294,9 +308,11 @@ export default class ResourcePulseExtension extends Extension {
             this._cockpitClient.setSubscriptionWanted(true);
             this._followOverviewWithDetailWatch();
             this._followHistoriesForAgentsTrack();
+            this._lengthsMeasurer = this._newLengthsMeasurer();
             this._indicator = new PulseIndicator(this._client, {
                 cockpitClient: this._cockpitClient, errorLog: this._errorLog,
                 onSessionActivated: sessionId => this._activateSession(sessionId),
+                lengthsMeasurer: this._lengthsMeasurer,
             });
             Main.panel.addToStatusArea(this.uuid, this._indicator, systemMenuPanelIndex(), PANEL_BOX);
             this._followDropdown();
@@ -312,13 +328,47 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Disconnects every signal, then destroys the layer, the card, the indicator and the clients, each step guarded.
-     * Safe at any point, and twice.
+     * Disconnects every signal, then destroys the layer, the card, the indicator, the measurer and the clients, each
+     * step guarded. Safe at any point, and twice.
      *
      * @returns {void}
      */
     disable() {
         this._tearDown();
+    }
+
+    /**
+     * Makes the one measurer of the cockpit's text (cockpitLengthsMeasurer.js), which reads once now: under the Shell's
+     * uiGroup, which lies on every monitor, against the composition's default sizes and the Sessions tile's default
+     * lengths. It reads again on the theme's `changed` and at measureAgain, and calls _onCockpitLengthsChanged when
+     * what it gives has changed. Its construction is the one statement guarded: one that throws is one journal line
+     * and null, the dropdown's Sessions tile then draws at the defaults, and enable() goes on.
+     *
+     * @returns {CockpitLengthsMeasurer|null} The measurer, or null where it could not be made.
+     */
+    _newLengthsMeasurer() {
+        try {
+            return new CockpitLengthsMeasurer({
+                parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),
+                defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
+                onLengthsChanged: () => this._onCockpitLengthsChanged(),
+            });
+        } catch (error) {
+            const errorText = describeErrorWithStack(error);
+            const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_MEASURER_FAILURE_CONSEQUENCE}: ${errorText}`;
+            this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);
+            return null;
+        }
+    }
+
+    /**
+     * The measurer's lengths changed: the indicator lays its Sessions tile out again if its menu is open (it never
+     * throws into the theme's signal handler). Nothing once the indicator is gone.
+     *
+     * @returns {void}
+     */
+    _onCockpitLengthsChanged() {
+        this._indicator?.onLengthsChanged();
     }
 
     /**
@@ -477,15 +527,17 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * The monitors changed: DisplayConfig's answer describes the old ones, so it is forgotten, with the mark that it
-     * was asked for, and the cards are placed before the next frame. That placement decides the layer again, which
-     * asks DisplayConfig about the new monitors whenever the client holds a layout, a layer shown or not (until it
-     * answers, the monitor rule falls back).
+     * was asked for; the cockpit's text is measured again, since a monitor of another scale changes no theme yet can
+     * change a length (the measurer tells the indicator only when something changed); and the cards are placed before
+     * the next frame. That placement decides the layer again, which asks DisplayConfig about the new monitors whenever
+     * the client holds a layout, a layer shown or not (until it answers, the monitor rule falls back).
      *
      * @returns {void}
      */
     _onMonitorsChanged() {
         this._displayConfigState = null;
         this._isDisplayConfigAsked = false;
+        this._lengthsMeasurer?.measureAgain();
         this._queueCardPlacement();
     }
 
@@ -1414,9 +1466,9 @@ export default class ResourcePulseExtension extends Extension {
      * and the agents track's on the pulse client, the extension's own on the cockpit client), holds the agents track's
      * recorder across the disable (it is kept, not cleared), removes the pending cover check, the fallback timeout and
      * a pending placement, and cancels the DisplayConfig read; then destroys the layer (which
-     * gives the v2 card back), the card (which also takes it out of the background group), the indicator and the
-     * clients. Each step runs under its own guard (lib/teardown.js runEveryStep): one that throws is logged,
-     * rate-limited, and the rest still run.
+     * gives the v2 card back), the card (which also takes it out of the background group), the indicator, the
+     * measurer (after the indicator, which reads it) and the clients. Each step runs under its own guard
+     * (lib/teardown.js runEveryStep): one that throws is logged, rate-limited, and the rest still run.
      *
      * @returns {void}
      */
@@ -1424,6 +1476,7 @@ export default class ResourcePulseExtension extends Extension {
         const card = this._card;
         const layer = this._layer;
         const indicator = this._indicator;
+        const lengthsMeasurer = this._lengthsMeasurer;
         const client = this._client;
         const cockpitClient = this._cockpitClient;
         const displayConfigReader = this._displayConfigReader;
@@ -1453,6 +1506,7 @@ export default class ResourcePulseExtension extends Extension {
         this._card = null;
         this._layer = null;
         this._indicator = null;
+        this._lengthsMeasurer = null;
         this._client = null;
         this._cockpitClient = null;
         this._displayConfigReader = null;
@@ -1503,6 +1557,7 @@ export default class ResourcePulseExtension extends Extension {
             {name: 'destroy the cockpit layer', run: () => layer?.destroy()},
             {name: 'destroy the card', run: () => card?.destroy()},
             {name: 'destroy the indicator', run: () => indicator?.destroy()},
+            {name: 'destroy the lengths measurer', run: () => lengthsMeasurer?.destroy()},
             {name: 'destroy the cockpit client', run: () => cockpitClient?.destroy()},
             {name: 'destroy the client', run: () => client?.destroy()},
         ], (stepName, error) => this._logTearDownFailure(stepName, error));

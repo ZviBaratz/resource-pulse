@@ -41,8 +41,8 @@
 //                                       the cockpit is live; judged again by layer-placement and
 //                                       grid-geometry once the layout is back
 //   layer-interactive                   the layer takes the pointer, no DESKTOP window, the session rows reactive
-//   session-row-point {surface}         the middle of the first session row of the layer's or the dropdown's card, in
-//                                       stage pixels, with its session id, name and tooltip text
+//   session-row-point {surface}         the middle of the first session row of the layer's card or the dropdown's
+//                                       Sessions tile, in stage pixels, with its session id, name and tooltip text
 //   tooltip-shown {surface,             that surface's tooltip shown with that text, on screen, drawn above the card
 //     tooltipText}                      (the layer) or the open menu (the dropdown)
 //   tooltip-hidden {surface}            that surface's tooltip not shown
@@ -73,11 +73,15 @@
 //   stale-card {cardId, expect}         'stale': the card shows "no data since ..."; 'fresh': its rows, no such line
 //   dropdown-order                      the sessions item is the menu's second item, under the card's and above
 //                                       "Open Resources", shown, with the cockpit LIVE
-//   dropdown-open {names?},             opens or closes the top bar dropdown, with no animation; given names, the
-//     dropdown-close                    open also judges that the sessions card shows them at once, in this request
-//   dropdown-card {names}               open: the sessions card unfrozen, showing those names, as wide as the system
-//                                       card, its bars wider than zero, drawn through its own texture in its item
-//   dropdown-closed                     closed: the menu closed, the sessions card frozen, its tooltip not shown
+//   dropdown-open {groups?},            opens or closes the top bar dropdown, with no animation; given the fixture's
+//     dropdown-close                    groups, the open also judges that the Sessions tile shows at once, in this
+//                                       request, from the top: each group's heading with its count, its first sessions
+//                                       in urgency order, and "+N more" where it is cut short, group after group
+//   dropdown-tile                       open: the Sessions tile unfrozen, as wide as the system card, as high as
+//                                       lib/dropdownSessionsLayout.js gives for the menu's max-height less the rest of
+//                                       the menu, the menu's content given its natural height, no strip shown, drawn
+//                                       through its own texture in its item, and no label cut but a session's name
+//   dropdown-closed                     closed: the menu closed, the Sessions tile frozen, its tooltip not shown
 //   lock-path {timeoutMs}               disables the extension: nothing of it left in the shell; enables it: new
 //                                       parts, and the grid back at once, from the kept layout (an enable() that
 //                                       throws: bad at once, naming the extension's error)
@@ -123,6 +127,16 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const ONLY_MONITOR_INDEX = 0;
     const POSITION_TOLERANCE_PX = 1;
     const TOOLTIP_LINE_SEPARATOR = '\n';
+    /** The dropdown's Sessions placement, under the extension's directory: the height dropdown-tile expects. */
+    const DROPDOWN_LAYOUT_MODULE_PATH_PARTS = ['lib', 'dropdownSessionsLayout.js'];
+    /** What the open Sessions tile shows from the top, as dropdown-open reads it. */
+    const HEADING_ITEM_KIND = 'heading';
+    const ROW_ITEM_KIND = 'row';
+    const MORE_ITEM_KIND = 'more';
+    /** A group's heading again atop the next column, which a tile of one column never shows. */
+    const CONTINUED_ITEM_KIND = 'continued heading';
+    /** Clutter's for_width of -1: an actor's height for its own width. */
+    const UNCONSTRAINED_WIDTH = -1;
     /** The sessions item's place in the dropdown, under the card's item (0) and above "Open Resources" (2). */
     const CARD_ITEM_INDEX = 0;
     const SESSIONS_ITEM_INDEX = 1;
@@ -243,41 +257,72 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * The sessions card of a surface: the layer's, or the dropdown's.
+     * What draws a surface's sessions: the layer's sessions card, or the dropdown's Sessions tile.
      *
      * @param {object} stateObj - The extension's object.
      * @param {string} surface - LAYER_SURFACE or DROPDOWN_SURFACE.
-     * @returns {object} The card.
-     * @throws {CouldNotJudgeError|MissingPartError} For an unknown surface, or a card that is not there.
+     * @returns {object} The card or the tile.
+     * @throws {CouldNotJudgeError|MissingPartError} For an unknown surface, or one that is not there.
      */
-    function sessionsCard(stateObj, surface) {
+    function sessionsActorOf(stateObj, surface) {
         if (surface === LAYER_SURFACE)
             return layerCard(cockpitLayer(stateObj), SESSIONS_CARD_ID);
         if (surface !== DROPDOWN_SURFACE)
             throw new CouldNotJudgeError(`unknown surface '${surface}': ${LAYER_SURFACE} or ${DROPDOWN_SURFACE}`);
-        const card = readField(topBarIndicator(stateObj), '_sessionsCard', "the dropdown's sessions card");
-        if (card === null)
-            throw new MissingPartError('the dropdown has no sessions card');
-        return card;
+        const tile = readField(topBarIndicator(stateObj), '_sessionsTile', "the dropdown's Sessions tile");
+        if (tile === null)
+            throw new MissingPartError('the dropdown has no Sessions tile');
+        return tile;
     }
 
     /**
-     * @param {object} card - A sessions card.
-     * @returns {Array<object>} Its session rows (CardRow: actor, nameLabel, bar, barTrack, tooltipLines, sessionId).
+     * A field that must hold a list.
+     *
+     * @param {object|null} holder - The object.
+     * @param {string} fieldName - The field.
+     * @param {string} description - What the field is, for the could-not-judge.
+     * @returns {Array<*>} The list.
+     * @throws {CouldNotJudgeError} When the field is undefined or not a list.
      */
-    function sessionRowsOf(card) {
-        const rows = readField(card, '_sessionRows', "the sessions card's rows");
-        if (!Array.isArray(rows))
-            throw new CouldNotJudgeError("the sessions card's rows are not a list");
-        return rows;
+    function listField(holder, fieldName, description) {
+        const list = readField(holder, fieldName, description);
+        if (!Array.isArray(list))
+            throw new CouldNotJudgeError(`${description} are not a list`);
+        return list;
     }
 
     /**
-     * @param {object} card - A sessions card.
-     * @returns {object|null} Its first row shown with a session, or null.
+     * A surface's session rows, each as {actor, nameLabel, tooltipLines, sessionId}, in the order they stand: the
+     * layer's card's (CardRow) in its own order; the dropdown's tile's shown rows from the top, then its hidden ones,
+     * each with its strip and its top in the tile's columns. A tile row stays with its session, so its place, not its
+     * index, is its order; the place is the one the tile gave it, known before the open menu is allocated.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @param {string} surface - LAYER_SURFACE or DROPDOWN_SURFACE.
+     * @returns {Array<object>} The rows, shown or not.
+     * @throws {CouldNotJudgeError|MissingPartError} When the card, the tile or a part of a row cannot be read.
      */
-    function firstShownSessionRow(card) {
-        return sessionRowsOf(card).find(row => row.actor.visible && row.sessionId !== null) ?? null;
+    function sessionRowsOf(stateObj, surface) {
+        const sessionsActor = sessionsActorOf(stateObj, surface);
+        if (surface === LAYER_SURFACE)
+            return listField(sessionsActor, '_sessionRows', "the sessions card's rows");
+        const columns = readField(sessionsActor, '_columns', "the Sessions tile's columns");
+        const rows = listField(columns, '_rows', "the Sessions tile's rows").map(tileRow => ({
+            actor: tileRow.actor, nameLabel: readField(tileRow, '_name', "a tile row's name"),
+            tooltipLines: readField(tileRow, 'hoverRow', "a tile row's hover row").tooltipLines,
+            sessionId: tileRow.sessionId, strip: readField(tileRow, '_strip', "a tile row's strip"),
+            topPx: readField(tileRow, '_place', "a tile row's place").yPx,
+        }));
+        const shownRows = rows.filter(row => row.actor.visible).sort((first, second) => first.topPx - second.topPx);
+        return [...shownRows, ...rows.filter(row => !row.actor.visible)];
+    }
+
+    /**
+     * @param {Array<object>} rows - A surface's session rows, in the order they stand (sessionRowsOf).
+     * @returns {object|null} The first shown with a session, or null.
+     */
+    function firstShownSessionRow(rows) {
+        return rows.find(row => row.actor.visible && row.sessionId !== null) ?? null;
     }
 
     /**
@@ -531,7 +576,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             .filter(window => window.get_window_type() === Meta.WindowType.DESKTOP);
         if (desktopWindows.length > 0)
             faults.push(`a DESKTOP window shows (${desktopWindows.length}): the cards cannot take the pointer`);
-        const shownRows = sessionRowsOf(sessionsCard(stateObj, LAYER_SURFACE)).filter(row => row.actor.visible);
+        const shownRows = sessionRowsOf(stateObj, LAYER_SURFACE).filter(row => row.actor.visible);
         if (shownRows.length === 0)
             faults.push('the sessions card shows no row');
         else if (!shownRows.every(row => row.actor.reactive))
@@ -540,13 +585,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * @param {{surface: string}} target - Which sessions card.
+     * @param {{surface: string}} target - Which sessions card or tile.
      * @returns {object} session-row-point's answer, with x, y, sessionId, name and tooltipText.
      */
     function sessionRowPoint({surface}) {
-        const row = firstShownSessionRow(sessionsCard(extensionObject(), surface));
+        const row = firstShownSessionRow(sessionRowsOf(extensionObject(), surface));
         if (row === null)
-            return badAnswer([`the ${surface}'s sessions card shows no session row`]);
+            return badAnswer([`the ${surface} shows no session row`]);
         const rowRect = stageRect(row.actor);
         if (!row.actor.mapped || rowRect.width <= 0 || rowRect.height <= 0)
             return badAnswer([`the ${surface}'s first session row is not on screen`]);
@@ -565,7 +610,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
     function surfaceTooltip(stateObj, surface) {
         if (surface === LAYER_SURFACE)
             return readField(cockpitLayer(stateObj), '_tooltip', "the layer's tooltip");
-        sessionsCard(stateObj, surface);
+        sessionsActorOf(stateObj, surface);
         return readField(topBarIndicator(stateObj), '_sessionsTooltip', "the dropdown's tooltip");
     }
 
@@ -585,7 +630,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         if (label.text !== tooltipText)
             faults.push(`the ${surface}'s tooltip reads '${label.text}', not '${tooltipText}'`);
         const coveredActor = surface === LAYER_SURFACE
-            ? sessionsCard(stateObj, LAYER_SURFACE)
+            ? sessionsActorOf(stateObj, LAYER_SURFACE)
             : readField(topBarIndicator(stateObj).menu, 'actor', "the dropdown's menu actor");
         const isAbove = isPaintedAbove(label, coveredActor);
         if (isAbove === null)
@@ -794,11 +839,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * @param {{surface: string, name: string}} expectation - Which card, and the name its first row must show.
+     * @param {{surface: string, name: string}} expectation - Which card or tile, and the name its first row must show.
      * @returns {object} row-name's answer.
      */
     function judgeRowName({surface, name}) {
-        const row = firstShownSessionRow(sessionsCard(extensionObject(), surface));
+        const row = firstShownSessionRow(sessionRowsOf(extensionObject(), surface));
         const shownName = row?.nameLabel.text ?? null;
         return judged(shownName === name ? [] : [`the ${surface}'s first session row shows ${shownName}, not ${name}`],
             `the ${surface}'s first session row shows ${name}`);
@@ -869,17 +914,17 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * Watches for a name drawn on a surface's sessions card: counts the Samples (a history listener added after the
-     * extension's and the indicator's, so for one Sample theirs run first), notes the Sample count when the
+     * Watches for a name drawn on a surface's sessions card or tile: counts the Samples (a history listener added after
+     * the extension's and the indicator's, so for one Sample theirs run first), notes the Sample count when the
      * sessions' change comes (a cockpit listener added after theirs), and notes, when a row's name becomes the name,
      * the Sample count and whether the change had come. It notes the shell's monotonic time of the first cockpit event
      * it sees, of the change, of the draw and of the first Sample it counts after the draw, and whether the surface's
      * pacing had its fallback armed when it was armed.
      *
-     * Arming forgets the previous watch's final answer. The dropdown's card draws only while its menu is open, so a
+     * Arming forgets the previous watch's final answer. The dropdown's tile draws only while its menu is open, so a
      * closed menu could not be judged: the next Sample would draw nothing, and that would read as the pacing's fault.
      *
-     * @param {{surface: string, name: string}} target - Which card, and the name to watch for.
+     * @param {{surface: string, name: string}} target - Which card or tile, and the name to watch for.
      * @returns {object} draw-watch-arm's answer.
      * @throws {CouldNotJudgeError} When the name is shown already, or the dropdown's menu is not open.
      */
@@ -888,10 +933,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
         checkState.drawWatchAnswer = null;
         const stateObj = extensionObject();
         if (surface === DROPDOWN_SURFACE && !topBarIndicator(stateObj).menu.isOpen)
-            throw new CouldNotJudgeError('the dropdown is not open: its card is frozen and draws nothing');
-        const rows = sessionRowsOf(sessionsCard(stateObj, surface));
+            throw new CouldNotJudgeError('the dropdown is not open: its tile is frozen and draws nothing');
+        const rows = sessionRowsOf(stateObj, surface);
         if (rows.some(row => row.actor.visible && row.nameLabel.text === name))
-            throw new CouldNotJudgeError(`the ${surface}'s card already shows ${name}: nothing to watch`);
+            throw new CouldNotJudgeError(`the ${surface} already shows ${name}: nothing to watch`);
         const pulseClient = readField(stateObj, '_client', "the extension's pulse client");
         const cockpitClient = readField(stateObj, '_cockpitClient', "the extension's cockpit client");
         const watch = {
@@ -923,7 +968,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             watch.labelHandlers.push([row.nameLabel, handlerId]);
         }
         checkState.drawWatch = watch;
-        return okAnswer(`watching the ${surface}'s card for ${name}`);
+        return okAnswer(`watching the ${surface} for ${name}`);
     }
 
     /**
@@ -1217,17 +1262,19 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * Opens or closes the dropdown. Opening with names also judges, in this same request, that the sessions card shows
-     * them at once: the open draws the card synchronously, so "the rows at once" is read before anything else runs.
+     * Opens or closes the dropdown. Opening with the fixture's groups also judges, in this same request, what the
+     * Sessions tile shows at once (dropdownGroupFaults): the open lays it out and draws it synchronously, so "at once"
+     * is read before anything else runs.
      *
      * @param {boolean} isOpening - True to open the dropdown, false to close it.
-     * @param {{names?: string[]}} [expectation] - The names the open card's rows must show at once, in order.
+     * @param {{groups?: Array<{state: string, names: string[]}>}} [expectation] - The fixture's groups, in the tile's
+     *     order, each with its sessions' names in urgency order.
      * @returns {object} dropdown-open's or dropdown-close's answer.
-     * @throws {CouldNotJudgeError} When names is given and is not a list.
+     * @throws {CouldNotJudgeError} When groups is given and is not a list.
      */
-    function setDropdownOpen(isOpening, {names} = {}) {
-        if (names !== undefined && !Array.isArray(names))
-            throw new CouldNotJudgeError('dropdown-open takes names as a list');
+    function setDropdownOpen(isOpening, {groups} = {}) {
+        if (groups !== undefined && !Array.isArray(groups))
+            throw new CouldNotJudgeError('dropdown-open takes groups as a list');
         const stateObj = extensionObject();
         const menu = topBarIndicator(stateObj).menu;
         if (isOpening)
@@ -1236,59 +1283,207 @@ function resourcePulseCockpitCheck(request, options = {}) {
             menu.close(false);
         const wantedState = isOpening ? 'open' : 'closed';
         const faults = menu.isOpen === isOpening ? [] : [`the dropdown is not ${wantedState}`];
-        if (isOpening && names !== undefined) {
-            const shownNames = sessionRowsOf(sessionsCard(stateObj, DROPDOWN_SURFACE)).filter(row => row.actor.visible)
-                .map(row => row.nameLabel.text);
-            if (JSON.stringify(shownNames) !== JSON.stringify(names))
-                faults.push(`at the open, the rows show ${shownNames.join(', ')}, not ${names.join(', ')}`);
-        }
+        if (isOpening && groups !== undefined)
+            faults.push(...dropdownGroupFaults(stateObj, groups).map(fault => `at the open, ${fault}`));
         return judged(faults, `the dropdown is ${wantedState}`);
     }
 
     /**
-     * @param {{names: string[]}} expectation - The names the open card's rows must show, in order.
-     * @returns {object} dropdown-card's answer.
+     * What the dropdown's Sessions tile shows, from the top: each shown heading (its state and its count's text), row
+     * (its name), "+N more" line (its state and its text) and run-on heading (its text), by the places the tile gave
+     * them, which are known before the open menu is allocated.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @returns {Array<{kind: string, state: (string|null), text: string, topPx: number}>} The items.
+     * @throws {CouldNotJudgeError|MissingPartError} When the tile or a part of it cannot be read.
      */
-    function judgeDropdownCard({names}) {
+    function shownTileItems(stateObj) {
+        const tile = sessionsActorOf(stateObj, DROPDOWN_SURFACE);
+        const columns = readField(tile, '_columns', "the Sessions tile's columns");
+        const headingsDescription = "the tile's group headings";
+        const moreLinesDescription = 'the tile\'s "+N more" lines';
+        const runOnHeadingsDescription = "the tile's run-on headings";
+        const slotItems = (slotsByState, kind, textField, description) =>
+            slotsByState.map(([state, slot]) => ({
+                kind, state, actor: slot.actor, text: readField(slot, textField, description).text,
+                topPx: slot.place.yPx,
+            }));
+        const headingSlotsByState = Object.entries(readField(columns, '_headingSlotByState', headingsDescription));
+        const moreSlotsByState = Object.entries(readField(columns, '_moreSlotByState', moreLinesDescription));
+        const runOnSlots = listField(columns, '_continuedSlots', runOnHeadingsDescription);
+        const runOnSlotsByState = runOnSlots.map(slot => [null, slot]);
+        const rowItems = sessionRowsOf(stateObj, DROPDOWN_SURFACE).map(row => ({
+            kind: ROW_ITEM_KIND, state: null, actor: row.actor, text: row.nameLabel.text, topPx: row.topPx,
+        }));
+        return [
+            ...slotItems(headingSlotsByState, HEADING_ITEM_KIND, 'count', headingsDescription),
+            ...slotItems(moreSlotsByState, MORE_ITEM_KIND, 'label', moreLinesDescription),
+            ...slotItems(runOnSlotsByState, CONTINUED_ITEM_KIND, 'label', runOnHeadingsDescription),
+            ...rowItems,
+        ].filter(item => item.actor.visible).sort((first, second) => first.topPx - second.topPx);
+    }
+
+    /**
+     * Judges the open Sessions tile against the fixture's groups, from the top: each group with sessions has its
+     * heading with its count, then its first sessions in urgency order, then, where it lists some and not all, "+N
+     * more" with N its count less those listed (a group listing none shows its heading alone, as the flow draws it);
+     * group after group, and nothing after the last. Which sessions are expected comes from the fixture, never from
+     * the tile's own flow; how many of a group the tile lists is the tile's, and only a first part of the group's
+     * names is accepted.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @param {Array<{state: string, names: string[]}>} groups - The fixture's groups, in the tile's order.
+     * @returns {string[]} The faults; none when the tile shows them as it should.
+     */
+    function dropdownGroupFaults(stateObj, groups) {
+        const items = shownTileItems(stateObj);
+        let itemIndex = 0;
+        for (const {state, names} of groups.filter(group => group.names.length > 0)) {
+            const heading = items[itemIndex];
+            const countText = String(names.length);
+            if (heading?.kind !== HEADING_ITEM_KIND || heading.state !== state || heading.text !== countText) {
+                return [`expected ${state}'s heading with ${countText}, found ${describeTileItem(heading)}`];
+            }
+            itemIndex++;
+            const rowNames = [];
+            while (items[itemIndex]?.kind === ROW_ITEM_KIND)
+                rowNames.push(items[itemIndex++].text);
+            const expectedNames = names.slice(0, rowNames.length);
+            if (JSON.stringify(rowNames) !== JSON.stringify(expectedNames))
+                return [`${state} lists ${rowNames.join(', ')}, not ${expectedNames.join(', ')}`];
+            const hiddenCount = names.length - rowNames.length;
+            if (rowNames.length > 0 && hiddenCount > 0) {
+                const moreText = `+${hiddenCount} more`;
+                const moreLine = items[itemIndex];
+                if (moreLine?.kind !== MORE_ITEM_KIND || moreLine.state !== state || moreLine.text !== moreText)
+                    return [`${state} lists ${rowNames.length} of ${names.length} with no "${moreText}" after them`];
+                itemIndex++;
+            }
+        }
+        const extraItemTexts = items.slice(itemIndex).map(describeTileItem);
+        if (extraItemTexts.length === 0)
+            return [];
+        return [`the tile shows more than the fixture's groups: ${extraItemTexts.join(', ')}`];
+    }
+
+    /**
+     * @param {{kind: string, state: (string|null), text: string}|undefined} item - An item shownTileItems gives, or
+     *     none.
+     * @returns {string} It in a few words: its kind, then its state, or a row's name.
+     */
+    function describeTileItem(item) {
+        if (item === undefined)
+            return 'nothing';
+        return `${item.kind} ${item.state ?? item.text}`;
+    }
+
+    /**
+     * The texts of the labels a tile draws cut short (their Pango layout ellipsized), but for the given ones: labels
+     * are found by their ClutterText, and a hidden actor, or one of no opacity, draws nothing under it.
+     *
+     * @param {object} tile - The tile.
+     * @param {Set<object>} allowedLabels - The labels that may be cut: the session rows' names.
+     * @returns {string[]} The texts cut that may not be.
+     */
+    function cutLabelTexts(tile, allowedLabels) {
+        const cutTexts = [];
+        const visit = actor => {
+            if (!actor.visible || actor.opacity === 0)
+                return;
+            const isCut = actor.clutter_text?.get_layout?.().is_ellipsized() === true;
+            if (isCut && !allowedLabels.has(actor))
+                cutTexts.push(actor.text);
+            actor.get_children().forEach(visit);
+        };
+        visit(tile);
+        return cutTexts;
+    }
+
+    /**
+     * Where the extension's lib/dropdownSessionsLayout.js is, as a module URL.
+     *
+     * @returns {string} The URL.
+     * @throws {CouldNotJudgeError} When the shell does not know the extension's directory.
+     */
+    function dropdownLayoutModuleUrl() {
+        const extensionPath = Main.extensionManager.lookup(EXTENSION_UUID)?.path;
+        if (typeof extensionPath !== 'string')
+            throw new CouldNotJudgeError(`the shell knows no directory of ${EXTENSION_UUID}`);
+        return GLib.filename_to_uri(GLib.build_filenamev([extensionPath, ...DROPDOWN_LAYOUT_MODULE_PATH_PARTS]), null);
+    }
+
+    /**
+     * Judges the open dropdown's Sessions tile once it is allocated: unfrozen; as wide as the system card; as high as
+     * the extension's own lib/dropdownSessionsLayout.js gives for the menu's max-height (read from its theme node, the
+     * shell's figure) less the rest of the menu (the menu's allocated height less the tile's), at the measurer's
+     * lengths; the menu's content given its natural height (none of it squeezed under the max-height), except where
+     * the tile stands at its floor, where the menu cannot fit by design; no strip shown, the rows' nor the labels';
+     * drawn through its own texture, in its item; and no label cut but a session's name. Every figure is read after
+     * the module is loaded, in one stretch.
+     *
+     * @returns {Promise<object>} dropdown-tile's answer.
+     */
+    async function judgeDropdownTile() {
+        const {dropdownSessionsHeightPx, dropdownSessionsLeastHeightPx} = await import(dropdownLayoutModuleUrl());
         const stateObj = extensionObject();
         const indicator = topBarIndicator(stateObj);
-        const card = sessionsCard(stateObj, DROPDOWN_SURFACE);
-        const faults = [];
         if (!indicator.menu.isOpen)
             throw new CouldNotJudgeError('the dropdown is not open');
-        if (readField(card, '_isFrozen', "the card's frozen mark"))
-            faults.push('the sessions card is frozen while the menu is open');
-        const shownRows = sessionRowsOf(card).filter(row => row.actor.visible);
-        const shownNames = shownRows.map(row => row.nameLabel.text);
-        if (JSON.stringify(shownNames) !== JSON.stringify(names))
-            faults.push(`the rows show ${shownNames.join(', ')}, not ${names.join(', ')}`);
-        const systemCardWidth = readField(indicator, '_dropdownCard', "the dropdown's system card").width;
-        if (Math.abs(card.width - systemCardWidth) > POSITION_TOLERANCE_PX)
-            faults.push(`the sessions card is ${card.width} px wide, the system card ${systemCardWidth} px`);
-        const zeroBarNames = shownRows.filter(row => !(row.bar.width > 0 && row.barTrack.width > 0))
-            .map(row => row.nameLabel.text);
-        if (zeroBarNames.length > 0)
-            faults.push(`the bars of ${zeroBarNames.join(', ')} are zero wide`);
-        if (card.get_offscreen_redirect() !== Clutter.OffscreenRedirect.ALWAYS)
-            faults.push('the sessions card does not draw through its own texture');
-        if (card.get_parent() !== indicator._sessionsItem)
-            faults.push('the sessions card is not inside its menu item');
-        return judged(faults, `the open card shows ${names.join(', ')}, as wide as the system card`);
+        const tile = sessionsActorOf(stateObj, DROPDOWN_SURFACE);
+        const rows = sessionRowsOf(stateObj, DROPDOWN_SURFACE);
+        const columns = readField(tile, '_columns', "the Sessions tile's columns");
+        const menuActor = readField(indicator.menu, 'actor', "the dropdown's menu actor");
+        const lengthsMeasurer = readField(stateObj, '_lengthsMeasurer', "the extension's lengths measurer");
+        const lengths = lengthsMeasurer?.sessionsLengths ?? null;
+        const menuMostHeightPx = menuActor.get_theme_node().get_max_height();
+        const restOfMenuHeightPx = menuActor.height - tile.height;
+        const expectedHeightPx = dropdownSessionsHeightPx({menuMostHeightPx, restOfMenuHeightPx, lengths});
+        const isAtFloor = tile.height <= dropdownSessionsLeastHeightPx(lengths) + POSITION_TOLERANCE_PX;
+        const [, contentNaturalHeightPx] = menuActor.bin.get_preferred_height(UNCONSTRAINED_WIDTH);
+        const systemCardWidthPx = readField(indicator, '_dropdownCard', "the dropdown's system card").width;
+        const faults = [];
+        if (readField(tile, '_renderGate', "the tile's render gate").isFrozen)
+            faults.push('the Sessions tile is frozen while the menu is open');
+        if (Math.abs(tile.width - systemCardWidthPx) > POSITION_TOLERANCE_PX)
+            faults.push(`the Sessions tile is ${tile.width} px wide, the system card ${systemCardWidthPx} px`);
+        if (Math.abs(tile.height - expectedHeightPx) > POSITION_TOLERANCE_PX) {
+            const figuresText = `the menu's max-height ${menuMostHeightPx} px, the rest of it ${restOfMenuHeightPx} px`;
+            faults.push(`the Sessions tile is ${tile.height} px high, not ${expectedHeightPx} (${figuresText})`);
+        }
+        if (!isAtFloor && contentNaturalHeightPx > menuActor.bin.height + POSITION_TOLERANCE_PX) {
+            faults.push(`the menu's content needs ${contentNaturalHeightPx} px and is given ${menuActor.bin.height}: ` +
+                'the menu is taller than its max-height');
+        }
+        const labelsRows = listField(columns, '_labelsRows', "the tile's column labels");
+        const stripsShown = [...rows.filter(row => row.actor.visible).map(row => row.strip),
+            ...labelsRows.filter(labelsRow => labelsRow.actor.visible).map(labelsRow => labelsRow.stripAxis)]
+            .filter(strip => strip.opacity > 0);
+        if (stripsShown.length > 0)
+            faults.push(`${stripsShown.length} strip(s) shown at one column of the system card's width`);
+        if (tile.get_offscreen_redirect() !== Clutter.OffscreenRedirect.ALWAYS)
+            faults.push('the Sessions tile does not draw through its own texture');
+        if (tile.get_parent() !== indicator._sessionsItem)
+            faults.push('the Sessions tile is not inside its menu item');
+        const cutTexts = cutLabelTexts(tile, new Set(rows.map(row => row.nameLabel)));
+        if (cutTexts.length > 0)
+            faults.push(`cut short, and not a session's name: ${cutTexts.join(', ')}`);
+        return judged(faults, `the open tile is ${tile.width}x${tile.height} px: the system card's width, the room ` +
+            'the menu leaves; no strip; nothing cut but a name');
     }
 
     /** @returns {object} dropdown-closed's answer. */
     function judgeDropdownClosed() {
         const stateObj = extensionObject();
         const indicator = topBarIndicator(stateObj);
-        const card = sessionsCard(stateObj, DROPDOWN_SURFACE);
+        const tile = sessionsActorOf(stateObj, DROPDOWN_SURFACE);
         const faults = [];
         if (indicator.menu.isOpen)
             faults.push('the dropdown is still open');
-        if (!readField(card, '_isFrozen', "the card's frozen mark"))
-            faults.push('the sessions card is not frozen while the menu is closed');
+        if (!readField(tile, '_renderGate', "the tile's render gate").isFrozen)
+            faults.push('the Sessions tile is not frozen while the menu is closed');
         if (readField(surfaceTooltip(stateObj, DROPDOWN_SURFACE), '_isShown', "the tooltip's shown mark"))
             faults.push("the dropdown's tooltip is still shown");
-        return judged(faults, 'closed: the card frozen, its tooltip hidden');
+        return judged(faults, 'closed: the tile frozen, its tooltip hidden');
     }
 
     /**
@@ -1433,7 +1628,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'dropdown-order': judgeDropdownOrder,
         'dropdown-open': expectation => setDropdownOpen(true, expectation),
         'dropdown-close': () => setDropdownOpen(false),
-        'dropdown-card': judgeDropdownCard,
+        'dropdown-tile': judgeDropdownTile,
         'dropdown-closed': judgeDropdownClosed,
         'lock-path': judgeLockPath,
         'monotonic-time': () => okAnswer("the shell's monotonic clock", {monotonicUsec: GLib.get_monotonic_time()}),

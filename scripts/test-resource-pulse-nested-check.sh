@@ -494,35 +494,32 @@ faulted_check_summary+=" perf-unwritable=$CHECK_STUB_EXIT/$(check_step_verdicts 
 check "nested: check cockpit runs every step whatever one answers: a bad step is exit 1 naming it, one that could not be judged exit 2, both exit 1, a step with a bad part bad whatever else in it could not be judged; a log without the provoked focus lines fails the clicks and cannot judge the log, a Mutter warning after a click is bad, and perf's lines that cannot be written are no breach" \
   "$faulted_check_summary" \
   "bad-grid=1/1/1 unjudged-stale=2/1/1 both=1/1 silent-log=1/2/1 mixed-step=1/1 mutter-warning=1/2 perf-unwritable=2/count-budgets:unjudged"
-# check cockpit opens the dropdown asking for the session names its card shows
-# (the fixture's first by urgency, as many as lib/constants.js
-# SESSIONS_CARD_ROW_LIMIT: its five sessions waiting on you, the longest wait
-# first, then its working one of the most memory, the six names the gjs table's
-# fixture row pins too), so that the request that opens the menu judges the
-# rows at once (only the widths, which need an allocation, are polled after it);
-# and it arms the dropdown's draw watch only once that open is ok: a closed
-# menu's card draws nothing, which would read as the pacing's fault. The cover
-# steps ask the card's first row by urgency for its name, and rename that
-# session. Each request's options are read from what the stand-in recorded.
-# Every dropdown-open of a pass is the dropdown's steps' own.
-FIXTURE_SESSION_NAMES_BY_URGENCY_JSON='["consolidate-logging-config","api-v2","triage-nightly-ci-failures",'
-FIXTURE_SESSION_NAMES_BY_URGENCY_JSON+='"fix-flaky-tests","migrate-legacy-auth-to-oidc-flow","fix-flaky-tests"]'
+# check cockpit opens the dropdown asking for the fixture's sessions as the
+# dropdown's Sessions tile groups them: each group in lib/sessionOrder.js's
+# order with its names by urgency (five waiting on you, the longest wait first;
+# eleven working, the most memory first; five done, fifteen idle and six of no
+# known state), so that the request that opens the menu judges the tile's
+# headings, rows and "+N more" lines at once (only its size, which needs an
+# allocation, is polled after it); and it arms the dropdown's draw watch only
+# once that open is ok: a closed menu's tile draws nothing, which would read as
+# the pacing's fault. The cover steps ask the card's first row by urgency for
+# its name, and rename that session. Each request's options are read from what
+# the stand-in recorded. Every dropdown-open of a pass is the dropdown's steps'
+# own.
+FIXTURE_GROUPS_SUMMARY='blocked:5:consolidate-logging-config,api-v2 working:11:fix-flaky-tests,'
+FIXTURE_GROUPS_SUMMARY+='write-integration-tests-for-api done:5:delta-ui,benchmark-cold-start-latency idle:15:beta-docs,'
+FIXTURE_GROUPS_SUMMARY+='eta-cli unknown:6:investigate-memory-leak-sampler,update-dependency-lockfiles-q4'
 FIXTURE_FIRST_SESSION_BY_URGENCY_NAME='consolidate-logging-config'
-# The card's row limit, read from lib/constants.js: the harness's own copy, the names pinned above and the names the
-# recorded open asks for are each held to it.
-LIB_SESSIONS_CARD_ROW_LIMIT="$(sed -n -E 's/^export const SESSIONS_CARD_ROW_LIMIT = ([0-9]+);$/\1/p' \
-  "$EXT_DIR/lib/constants.js")"
-[[ "$LIB_SESSIONS_CARD_ROW_LIMIT" =~ ^[1-9][0-9]*$ ]] \
-  || fatal "cannot read SESSIONS_CARD_ROW_LIMIT from lib/constants.js"
+# Each recorded open that carries groups, as each group's state, its count of names and its first two names; two
+# such opens would be joined by " / ".
+GROUPS_SUMMARY_JQ='map(select(has("groups")) | .groups
+  | map("\(.state):\(.names | length):\(.names[0:2] | join(","))") | join(" ")) | join(" / ")'
 DROPDOWN_OPEN_CALL_PREFIX='resourcePulseCockpitCheck dropdown-open '
 check_cockpit_stubbed "$CHECK_ANSWERS"
-# Every recorded open's options; the names' count of each that carries names.
-dropdown_open_names_counts="$(grep -F "$DROPDOWN_OPEN_CALL_PREFIX{" "$CHECK_CALL_OPTIONS" \
-  | cut -c "$(( ${#DROPDOWN_OPEN_CALL_PREFIX} + 1 ))-" | jq -s -c 'map(select(has("names")) | .names | length)')"
-dropdown_sequencing_summary="limits=$(nested_constant SESSIONS_CARD_ROW_LIMIT)"
-dropdown_sequencing_summary+="/$(jq 'length' <<<"$FIXTURE_SESSION_NAMES_BY_URGENCY_JSON")/$dropdown_open_names_counts"
-dropdown_sequencing_summary+=" open-with-names=$(grep -c -x -F \
-  "$DROPDOWN_OPEN_CALL_PREFIX{\"names\":$FIXTURE_SESSION_NAMES_BY_URGENCY_JSON}" "$CHECK_CALL_OPTIONS")"
+# Every recorded open's options.
+dropdown_open_groups_summary="$(grep -F "$DROPDOWN_OPEN_CALL_PREFIX{" "$CHECK_CALL_OPTIONS" \
+  | cut -c "$(( ${#DROPDOWN_OPEN_CALL_PREFIX} + 1 ))-" | jq -s -r "$GROUPS_SUMMARY_JQ")"
+dropdown_sequencing_summary="groups=[$dropdown_open_groups_summary]"
 dropdown_sequencing_summary+=" first-row-asked=$(grep -c -x -F \
   "resourcePulseCockpitCheck row-name {\"surface\":\"layer\",\"name\":\"$FIXTURE_FIRST_SESSION_BY_URGENCY_NAME\"}" \
   "$CHECK_CALL_OPTIONS")"
@@ -533,10 +530,9 @@ check_cockpit_stubbed "$closed_dropdown_answers"
 dropdown_sequencing_summary+=" closed-arms=$(check_stub_call_count '^resourcePulseCockpitCheck draw-watch-arm$')"
 dropdown_sequencing_summary+=" closed-change=$(grep -c -x -F "could not judge dropdown-change: $CLOSED_DROPDOWN_DETAIL" \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit opens the dropdown with the fixture's first session names by urgency, as many as lib/constants.js SESSIONS_CARD_ROW_LIMIT (the harness's copy and the pinned names that many, and of the recorded opens exactly one carries names, that many), so the open itself judges the rows at once, asks the card's first row by urgency in the cover steps, and arms the dropdown's draw watch only once the open is ok (the visible step's watch is the one other arm)" \
+check "nested: check cockpit opens the dropdown with the fixture's sessions as the Sessions tile groups them (each group in lib/sessionOrder.js's order, its count and its names by urgency; of the recorded opens exactly one carries them), so the open itself judges the tile's headings, rows and \"+N more\" lines at once, asks the card's first row by urgency in the cover steps, and arms the dropdown's draw watch only once the open is ok (the visible step's watch is the one other arm)" \
   "$dropdown_sequencing_summary" \
-  "limits=$LIB_SESSIONS_CARD_ROW_LIMIT/$LIB_SESSIONS_CARD_ROW_LIMIT/[$LIB_SESSIONS_CARD_ROW_LIMIT] open-with-names=1 \
-first-row-asked=1 closed-arms=1 closed-change=1"
+  "groups=[$FIXTURE_GROUPS_SUMMARY] first-row-asked=1 closed-arms=1 closed-change=1"
 
 # The harness's jq twin of lib/sessionOrder.js: its group list is the module's
 # SESSION_GROUP_ORDER, and over the synthetic rows the gjs table holds the

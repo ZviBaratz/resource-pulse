@@ -3,17 +3,23 @@
 // machine's or the cockpit's, is lit. The numbers, and the lit captions after them, appear in a label below it once
 // the pointer has rested on it for HOVER_LABEL_DELAY_MS (never while the menu is open).
 // A click opens a dropdown: the lit captions (machineCaptionsRow.js) above a second card (card.js), in one item, the
-// card unfrozen exactly while the menu is open; under it, once the cockpit has answered,
-// a second copy of the cockpit's sessions card (cockpitCards.js), live exactly while the menu is open,
-// whose row click closes the menu and takes the user to the session, as wide as the card above it; and an
-// "Open Resources" item (cockpitCards.js finds and opens the app, as the cockpit's system card does).
+// card unfrozen exactly while the menu is open; under it, once the cockpit has answered, the cockpit's Sessions tile
+// (sessionsTile.js), live exactly while the menu is open, whose row click closes the menu and takes the user to the
+// session; and an "Open Resources" item (cockpitCards.js finds and opens the app, as the cockpit's system card does).
 //
-// The sessions card is paced as the cockpit layer's own copy is, by the one CockpitSourcePacing and data-card drawing
-// they share (cockpitSourceDrawing.js): opening the menu draws it at once from what the cockpit client
-// holds; while it is open a read is drawn at once and a Changed on the next Sample (this indicator's history listener);
-// closed, it is frozen and nothing waits. The cockpit's part never takes the indicator down: it is built
-// under a guard (a failure leaves v2's dropdown), and its every draw, event and click logs a failure on the shared
-// error log rather than throw it into a menu signal handler, a client's listener loop or a row's click handler.
+// The Sessions tile is one column as wide as the card above it and as tall as the room the panel's monitor leaves the
+// menu, between a floor and a cap (lib/dropdownSessionsLayout.js), drawn at the lengths the extension's measurer reads
+// (cockpitLengthsMeasurer.js), or at the defaults where it has none. It is laid out at every open, and again while the
+// menu is open when those lengths change or the rest of the menu changes height. It is built when the cockpit first
+// answers, not with the indicator: an install with no cockpit service never builds it.
+//
+// The tile is paced as the cockpit layer's own tiles are, by the one CockpitSourcePacing and data-card drawing they
+// share (cockpitSourceDrawing.js): opening the menu draws it at once from what the cockpit client holds; while it is
+// open a read is drawn at once and a Changed on the next Sample (this indicator's history listener); closed, it is
+// frozen and nothing waits. The cockpit's part never takes the indicator down: it is built under a guard (a failure
+// leaves v2's dropdown), and its every lay-out, draw, event and click logs a failure on the shared error log rather
+// than throw it into a menu signal handler, a client's listener loop, the theme's signal handler or a row's click
+// handler.
 //
 // The mark and the captions join the machine's lit captions (lib/machineCaptions.js), which the client judges from
 // every Sample, and the cockpit's (lib/cockpitCaptions.js CockpitCaptionsFollower), judged at each cockpit client
@@ -40,7 +46,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {PulseCard} from './card.js';
-import {SessionsCockpitCard, findResourcesApp, openResourcesApp} from './cockpitCards.js';
+import {findResourcesApp, openResourcesApp} from './cockpitCards.js';
 import {CockpitSourcePacing, drawCockpitDataCard} from './cockpitSourceDrawing.js';
 import {CockpitTooltip} from './cockpitTooltip.js';
 import {drawAreaGraph, padWithLeadingGaps} from './graph.js';
@@ -53,13 +59,18 @@ import {
 } from './lib/drawingConstants.js';
 import {CockpitCaptionsFollower, keptCaptionsLit, litCaptionsOf} from './lib/cockpitCaptions.js';
 import {isDropdownSessionsItemShown} from './lib/cockpitWiring.js';
+import {
+    dropdownSessionsFirstRowCount, dropdownSessionsHeightPx, dropdownSessionsLayout,
+} from './lib/dropdownSessionsLayout.js';
 import {describeErrorWithStack} from './lib/errorLog.js';
 import {hoverLabel} from './lib/format.js';
 import {hoverLabelPosition} from './lib/layout.js';
+import {DEFAULT_SESSIONS_TILE_LENGTHS} from './lib/sessionsFlow.js';
 import {runEveryStep} from './lib/teardown.js';
 import {columnFractions, deviceLevelCount, isGraphRepaintNeeded, quantisedColumns} from './lib/topbarColumns.js';
 import {MachineCaptionsRow} from './machineCaptionsRow.js';
 import {MachineMarkSlot} from './machineMark.js';
+import {SessionsTile} from './sessionsTile.js';
 
 const ACCESSIBLE_NAME = 'Resource Pulse';
 /** PanelMenu.Button's menu alignment: 0.5 puts the dropdown's arrow under the middle of the graphs. */
@@ -73,11 +84,11 @@ const CARD_ITEM_PROPERTIES = {reactive: false, can_focus: false, style_class: CA
 const CARD_ITEM_CAPTIONS_STYLE_CLASS = 'rp-menu-card-item-captions';
 /** The dropdown's sessions item: the stylesheet gives it its padding. */
 const SESSIONS_ITEM_STYLE_CLASS = 'rp-cockpit-menu-sessions-item';
-/** The sessions item takes neither focus nor clicks itself: its card's rows take the pointer. */
+/** The sessions item takes neither focus nor clicks itself: its tile's rows take the pointer. */
 const SESSIONS_ITEM_PROPERTIES = {reactive: false, can_focus: false, style_class: SESSIONS_ITEM_STYLE_CLASS};
 /** The sessions item's place in the menu: right under the card item (the first), above "Open Resources". */
 const SESSIONS_ITEM_MENU_POSITION = 1;
-/** The one cockpit card the dropdown draws: its pacing's drawn card ids. */
+/** The one cockpit tile the dropdown draws, by its card id: its pacing's drawn card ids. */
 const DROPDOWN_COCKPIT_CARD_IDS = Object.freeze([COCKPIT_SESSIONS_CARD_ID]);
 /** The dropdown, as its pacing's journal line names it (cockpitSourceDrawing.js). */
 const PACING_SURFACE_NAME = 'the dropdown';
@@ -99,6 +110,8 @@ const OPAQUE_OPACITY = 255;
  * the dropdown's system card's).
  */
 const UNCONSTRAINED_HEIGHT = -1;
+/** Clutter's for_width of -1: an actor's height for its own width (the dropdown's menu and its Sessions tile's). */
+const UNCONSTRAINED_WIDTH = -1;
 /** The stage's left edge, for the fallback when the indicator is on no monitor. */
 const STAGE_LEFT_EDGE_PX = 0;
 
@@ -128,27 +141,31 @@ class PulseIndicator extends PanelMenu.Button {
     /**
      * Builds the graphs, the dropdown and the hover label, and starts listening to the client and to the display
      * scale. The hover label is added to the chrome, and the outside signals connected, only after everything
-     * that could throw, so a failed construction leaves nothing in the shell. The dropdown's sessions card is built
-     * last, since it adds to the chrome too (its tooltip), under its own guard: it never throws, and its
-     * failure leaves v2's dropdown.
+     * that could throw, so a failed construction leaves nothing in the shell. Last it follows the cockpit's state,
+     * which builds the dropdown's Sessions tile once the cockpit has answered (it adds to the chrome too, its
+     * tooltip), under its own guard: it never throws, and its failure leaves v2's dropdown.
      *
      * @param {import('./pulseClient.js').PulseClient} client - The one client; the indicator draws its histories.
      * @param {object} cockpit - The cockpit's part of the dropdown.
-     * @param {import('./cockpitClient.js').CockpitClient} cockpit.cockpitClient - The cockpit client: the sessions
-     *     card's source, its state and its events.
+     * @param {import('./cockpitClient.js').CockpitClient} cockpit.cockpitClient - The cockpit client: the Sessions
+     *     tile's source, its state and its events.
      * @param {import('./lib/errorLog.js').RateLimitedLogger} cockpit.errorLog - The extension's shared error log, where
      *     the cockpit part's failures go.
      * @param {function(string): void} cockpit.onSessionActivated - Called with a session's id when its row is clicked,
      *     once the menu is closed: the extension's activation path.
+     * @param {import('./cockpitLengthsMeasurer.js').CockpitLengthsMeasurer|null} cockpit.lengthsMeasurer - The
+     *     extension's measurer, whose lengths, line boxes and text widths the Sessions tile is drawn at; null where it
+     *     could not be made, and the tile is drawn at the defaults.
      * @returns {void}
      */
-    _init(client, {cockpitClient, errorLog, onSessionActivated}) {
+    _init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {
         super._init(MENU_ALIGNMENT, ACCESSIBLE_NAME);
         // Every field _onDestroy reads is set before anything below can throw.
         this._client = client;
         this._cockpitClient = cockpitClient;
         this._errorLog = errorLog;
         this._activateSessionInExtension = onSessionActivated;
+        this._lengthsMeasurer = lengthsMeasurer;
         this._hoverLabel = null;
         this._isHoverLabelShown = false;
         this._showHoverLabelTimeoutId = null;
@@ -166,13 +183,15 @@ class PulseIndicator extends PanelMenu.Button {
         this._cockpitCaptionsListenerId = null;
         this._joinedMachineCaptions = null;
         this._joinedCockpitCaptions = null;
-        // The dropdown's sessions card, its item, its own tooltip and its pacing, and its cockpit client listener;
-        // all null while it is not built (or its build failed).
+        // The dropdown's Sessions tile, its item, its own tooltip and its pacing, all null while it is not built (or
+        // its build failed); the cockpit client listener, null once removed; the placement last handed to the tile,
+        // as text, null until it is laid out.
         this._sessionsItem = null;
-        this._sessionsCard = null;
+        this._sessionsTile = null;
         this._sessionsTooltip = null;
         this._sessionsPacing = null;
         this._cockpitListenerId = null;
+        this._sessionsTileLayoutText = null;
         this._openResourcesItem = null;
 
         const graphBox = new St.BoxLayout({style_class: GRAPH_BOX_STYLE_CLASS});
@@ -210,13 +229,13 @@ class PulseIndicator extends PanelMenu.Button {
         this._historyListenerId = client.addHistoryListener(() => this._onHistoriesChanged());
         St.ThemeContext.get_for_stage(global.stage).connectObject(
             'notify::scale-factor', () => this._queuePlaceShownHoverLabel(), this);
-        this._addSessionsItem();
+        this._followCockpitState();
     }
 
     /**
      * Fills the menu: the lit captions above a second card, in one non-reactive item (it is display-only, and takes
-     * neither focus nor clicks), and the "Open Resources" item; the sessions item goes between them, added last
-     * (_addSessionsItem). The card is not placed on a monitor: the menu lays it out.
+     * neither focus nor clicks), and the "Open Resources" item; the sessions item goes between them, once the cockpit
+     * has answered (_addSessionsItem). The card is not placed on a monitor: the menu lays it out.
      *
      * @returns {void}
      */
@@ -237,10 +256,23 @@ class PulseIndicator extends PanelMenu.Button {
     }
 
     /**
+     * Follows the cockpit's state: adds the cockpit client listener, then shows the sessions item if the cockpit has
+     * already answered, which builds it (_syncSessionsItem). It runs last in _init, after every step that can throw,
+     * as everything that adds to the shell does; the build is under its own guard (_addSessionsItem).
+     *
+     * @returns {void}
+     */
+    _followCockpitState() {
+        this._cockpitListenerId = this._cockpitClient.addListener(event => this._onCockpitEvent(event));
+        this._syncSessionsItem();
+    }
+
+    /**
      * Adds the sessions item under the card item, under a guard (the cockpit never takes the indicator
-     * down): on a failure whatever was half-built is destroyed first (so a throw from the log cannot leave the
-     * tooltip's label in the chrome), then the failure is logged, and the item is left out, so the dropdown is v2's.
-     * It runs last in _init, after every step that can throw, as everything that adds to the shell does.
+     * down): on a failure whatever was half-built is destroyed first, with the cockpit client listener (so a throw
+     * from the log cannot leave the tooltip's label in the chrome, and nothing builds again), then the failure is
+     * logged, and the item is left out, so the dropdown is v2's. It runs when the cockpit first answers, from the
+     * cockpit client's listener or from _init, never from a menu signal.
      *
      * @returns {void}
      */
@@ -254,40 +286,51 @@ class PulseIndicator extends PanelMenu.Button {
     }
 
     /**
-     * Builds the sessions item: a SessionsCockpitCard with its own tooltip, whose row click reaches
-     * _onSessionActivated, in a non-reactive, unfocusable item, put in the menu right under the card item. The card
-     * always takes the pointer (the open menu is above every window) and is frozen until the menu opens, as the system
-     * card is; its own CockpitSourcePacing paces it. The item is shown or hidden by the client's state;
-     * the client listener is added last.
+     * Builds the sessions item: a SessionsTile with its own tooltip, whose row click reaches _onSessionActivated,
+     * with the rows one column at the tile's cap lists at the lengths of now (lib/dropdownSessionsLayout.js
+     * dropdownSessionsFirstRowCount: fewer than the cockpit's tile builds), in a non-reactive, unfocusable item, put
+     * in the menu right under the card item. The tile always takes the pointer (the open menu is above every window)
+     * and is frozen until it is shown with the menu open, as the system card is; its own CockpitSourcePacing paces it.
+     * It is placed when it is shown (_showLatestSessions), never here: the menu's room is read only as it opens.
      *
      * @returns {void}
      * @throws {Error} Whatever a step threw; _addSessionsItem destroys what was built.
      */
     _buildSessionsItem() {
         this._sessionsTooltip = new CockpitTooltip();
-        this._sessionsCard = new SessionsCockpitCard({
-            tooltip: this._sessionsTooltip, onRowActivated: sessionId => this._onSessionActivated(sessionId),
+        this._sessionsTile = new SessionsTile({
+            tooltip: this._sessionsTooltip, onSessionActivated: sessionId => this._onSessionActivated(sessionId),
+            firstRowCount: dropdownSessionsFirstRowCount(this._sessionsTileLengths().lengths),
         });
-        this._sessionsCard.setInteractive(true);
-        this._sessionsCard.setFrozen(true);
+        this._sessionsTile.setInteractive(true);
+        this._sessionsTile.setFrozen(true);
         this._sessionsItem = new PopupMenu.PopupBaseMenuItem(SESSIONS_ITEM_PROPERTIES);
-        this._sessionsItem.add_child(this._sessionsCard);
+        this._sessionsItem.add_child(this._sessionsTile);
         this.menu.addMenuItem(this._sessionsItem, SESSIONS_ITEM_MENU_POSITION);
         this._sessionsPacing = new CockpitSourcePacing({
             cockpitClient: this._cockpitClient, drawnCardIds: () => DROPDOWN_COCKPIT_CARD_IDS,
-            drawCard: () => this._drawSessionsCard(), errorLog: this._errorLog, surfaceName: PACING_SURFACE_NAME,
+            drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: PACING_SURFACE_NAME,
         });
-        this._syncSessionsItemVisibility();
-        this._cockpitListenerId = this._cockpitClient.addListener(event => this._onCockpitEvent(event));
     }
 
     /**
-     * Shows the sessions item only once the cockpit has answered (lib/cockpitWiring.js isDropdownSessionsItemShown).
+     * Shows the sessions item only once the cockpit has answered (lib/cockpitWiring.js isDropdownSessionsItemShown),
+     * building it the first time (_addSessionsItem). An item that comes to be shown while the menu is open shows the
+     * latest at once (_showLatestSessions), as an open does: a new tile is frozen and unplaced, and one placed while
+     * hidden was placed against a menu without it. Nothing once its build has failed.
      *
      * @returns {void}
      */
-    _syncSessionsItemVisibility() {
-        this._sessionsItem.visible = isDropdownSessionsItemShown(this._cockpitClient.state);
+    _syncSessionsItem() {
+        const isShown = isDropdownSessionsItemShown(this._cockpitClient.state);
+        const wasShown = this._sessionsItem?.visible === true;
+        if (isShown && this._sessionsItem === null)
+            this._addSessionsItem();
+        if (this._sessionsItem === null)
+            return;
+        this._sessionsItem.visible = isShown;
+        if (isShown && !wasShown && this.menu.isOpen)
+            this._showLatestSessions();
     }
 
     /**
@@ -301,8 +344,8 @@ class PulseIndicator extends PanelMenu.Button {
     _onCockpitEvent(event) {
         this._runCockpitStep('follow a cockpit event', () => {
             if (event.type === CockpitClientEventType.STATE)
-                this._syncSessionsItemVisibility();
-            if (this.menu.isOpen)
+                this._syncSessionsItem();
+            if (this._sessionsPacing !== null && this.menu.isOpen)
                 this._sessionsPacing.onCockpitEvent(event);
         });
     }
@@ -343,91 +386,167 @@ class PulseIndicator extends PanelMenu.Button {
 
     /**
      * Reacts to the menu opening or closing: the dropdown card is unfrozen (and repaints at once) while the menu
-     * is open and frozen while it is closed, and so is the sessions card; "Open Resources" is shown only if an app is
-     * installed (checked at every change, since apps come and go), and the hover label is hidden on open and may come
-     * back on close.
+     * is open and frozen while it is closed, and so is the Sessions tile; "Open Resources" is shown only if an app is
+     * installed (checked at every change, since apps come and go), before the tile is laid out, since the tile takes
+     * the room the rest of the menu leaves; and the hover label is hidden on open and may come back on close.
      *
      * @param {boolean} isOpen - True once the menu is open, false once it is closed.
      * @returns {void}
      */
     _onMenuOpenStateChanged(isOpen) {
         this._dropdownCard.setFrozen(!isOpen);
-        this._followMenuWithSessionsCard(isOpen);
         this._syncOpenResourcesVisibility();
+        this._followMenuWithSessionsTile(isOpen);
         this._syncHoverLabel();
     }
 
     /**
-     * The sessions card follows the menu: opening shows the latest at once (_showLatestSessions), closing freezes it
-     * (_freezeSessionsCard). Nothing when it was not built; never thrown into the menu's signal handler.
+     * The Sessions tile follows the menu: opening shows the latest at once (_showLatestSessions), closing freezes it
+     * (_freezeSessionsTile). Nothing when it was not built; never thrown into the menu's signal handler.
      *
      * @param {boolean} isOpen - True once the menu is open, false once it is closed.
      * @returns {void}
      */
-    _followMenuWithSessionsCard(isOpen) {
-        if (this._sessionsCard === null)
+    _followMenuWithSessionsTile(isOpen) {
+        if (this._sessionsTile === null)
             return;
         if (isOpen)
             this._runCockpitStep('be drawn as the menu opens', () => this._showLatestSessions());
         else
-            this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsCard());
+            this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsTile());
     }
 
     /**
-     * Gives the sessions card the system card's width (_sizeSessionsCardToSystemCard), then draws it from what the
-     * cockpit client holds now, while it is still frozen (so it only records it), then unfreezes it, which draws that
-     * record: the latest at once, drawn once, waiting for no event (the layer's reveal, setCardFrozen, does the same).
-     * What the watch, wanted while the menu is open, brings comes as a Changed, drawn on the next Sample.
+     * Lays the Sessions tile out (_layOutSessionsTile), then draws it from what the cockpit client holds now, while it
+     * is still frozen (so it only records it), then unfreezes it, which draws that record: the latest at once, at the
+     * menu's room, drawn once, waiting for no event (the layer's reveal, setCardFrozen, does the same). What the
+     * watch, wanted while the menu is open, brings comes as a Changed, drawn on the next Sample.
      *
      * @returns {void}
      */
     _showLatestSessions() {
-        this._sizeSessionsCardToSystemCard();
-        this._drawSessionsCard();
-        this._sessionsCard.setFrozen(false);
+        this._layOutSessionsTile();
+        this._drawSessionsTile();
+        this._sessionsTile.setFrozen(false);
     }
 
     /**
-     * Gives the sessions card the system card's width, so the two cards line up, a long session name
-     * ellipsizes at that width rather than widen the menu, and the rows' bars get their track. The system card's width
-     * comes from the stylesheet, so its preferred (natural) width is known as the menu opens; its allocated width is
-     * not, until the open menu is laid out on the next frame. Only the width: the card's height stays its content's.
+     * The measurer's lengths changed (the extension forwards its onLengthsChanged): while the menu is open the tile is
+     * laid out again at once; while it is closed nothing, since every open lays it out from the figures of then.
+     * Never thrown into the theme's signal handler.
      *
      * @returns {void}
      */
-    _sizeSessionsCardToSystemCard() {
-        const [, systemCardNaturalWidthPx] = this._dropdownCard.get_preferred_width(UNCONSTRAINED_HEIGHT);
-        this._sessionsCard.setCardWidth(systemCardNaturalWidthPx);
+    onLengthsChanged() {
+        if (!this.menu.isOpen)
+            return;
+        this._runCockpitStep('be laid out again at new lengths', () => this._layOutSessionsTile());
     }
 
     /**
-     * Forgets what the pacing holds (the pending sources and the fallback timeout), freezes the sessions card and hides
+     * Places the Sessions tile in the open menu (lib/dropdownSessionsLayout.js): one column at the system card's
+     * width, as tall as the room the menu's max-height leaves under the rest of the menu, between the tile's floor and
+     * its cap, at the lengths of now (_sessionsTileLengths). The system card's width comes from the stylesheet, so its
+     * preferred (natural) width is known as the menu opens; its allocated width is not, until the open menu is laid
+     * out on the next frame. The shell sets the menu's max-height as it opens (PanelMenu.Button, whose handler runs
+     * before this indicator's), from the panel's monitor's work area, so it is read back from the menu's theme node:
+     * the shell's own figure. Every figure is a preferred size or a style, read outside any allocation and any paint.
+     * A placement the same as the last one handed is not handed again, so a Sample that changes nothing draws
+     * nothing. Nothing while the tile is not built or its item is hidden: an item shown while the menu is open is laid
+     * out then (_syncSessionsItem).
+     *
+     * @returns {void}
+     */
+    _layOutSessionsTile() {
+        if (this._sessionsTile === null || !this._sessionsItem.visible)
+            return;
+        const {lengths, lineBoxesPx, textWidthsPx} = this._sessionsTileLengths();
+        const [, cardWidthPx] = this._dropdownCard.get_preferred_width(UNCONSTRAINED_HEIGHT);
+        const heightPx = dropdownSessionsHeightPx({
+            menuMostHeightPx: this.menu.actor.get_theme_node().get_max_height(),
+            restOfMenuHeightPx: this._restOfMenuHeightPx(), lengths,
+        });
+        const layout = dropdownSessionsLayout({cardWidthPx, heightPx, lengths, lineBoxesPx, textWidthsPx});
+        const layoutText = JSON.stringify(layout);
+        if (layoutText === this._sessionsTileLayoutText)
+            return;
+        this._sessionsTileLayoutText = layoutText;
+        this._sessionsTile.setLayout(layout);
+        // The tile's new size must reach the menu's sizes, or the next placement reads them with the tile's old
+        // height in them. Clutter passes an actor's size change up only when that actor has no relayout pending,
+        // and the tile, a fixed size, still has one at the first open after a text-size change made while the
+        // menu was closed: its parents would keep its old height until its next change. Its item, not a fixed
+        // size, passes it up.
+        this._sessionsItem.queue_relayout();
+    }
+
+    /**
+     * The Sessions tile's lengths, line boxes and text widths, from the measurer's one stored read, so they are always
+     * a matched set; with no measurer, the tile's default lengths, and no line boxes or text widths, which the tile
+     * reads as its defaults.
+     *
+     * @returns {{lengths: object, lineBoxesPx: object|null, textWidthsPx: object|null}} What the tile is drawn at.
+     */
+    _sessionsTileLengths() {
+        const lengthsMeasurer = this._lengthsMeasurer;
+        if (lengthsMeasurer === null)
+            return {lengths: DEFAULT_SESSIONS_TILE_LENGTHS, lineBoxesPx: null, textWidthsPx: null};
+        return {
+            lengths: lengthsMeasurer.sessionsLengths, lineBoxesPx: lengthsMeasurer.lineBoxesPx,
+            textWidthsPx: lengthsMeasurer.textWidthsPx.sessions,
+        };
+    }
+
+    /**
+     * Everything the open menu draws but the Sessions tile: its other items, the sessions item's own padding, and the
+     * menu's frame (its box pointer's border and arrow). The box pointer's natural height is not read: St holds it to
+     * the menu's max-height, so a tile left too tall by an earlier open would hide what it overflows by. Its frame is
+     * its least height less its margins and its content's least height, which nothing holds. Clutter counts an actor's
+     * margins in its preferred height, and a panel menu's margins lie outside its max-height (PanelMenu.Button takes
+     * them off the work area before it sets it; the theme gives a panel menu a bottom margin of 1.75em), so they are
+     * not the menu's to fill. Were a theme to give the box pointer padding of its own, it would be counted here though
+     * the max-height does not hold it, which only makes the tile that much shorter.
+     *
+     * @returns {number} The height, in px.
+     */
+    _restOfMenuHeightPx() {
+        const boxPointer = this.menu.actor;
+        const [boxPointerLeastPx] = boxPointer.get_preferred_height(UNCONSTRAINED_WIDTH);
+        const boxPointerMarginsPx = boxPointer.margin_top + boxPointer.margin_bottom;
+        const [contentLeastPx, contentNaturalPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);
+        const [, tileNaturalPx] = this._sessionsTile.get_preferred_height(UNCONSTRAINED_WIDTH);
+        const menuFramePx = boxPointerLeastPx - boxPointerMarginsPx - contentLeastPx;
+        return menuFramePx + contentNaturalPx - tileNaturalPx;
+    }
+
+    /**
+     * Forgets what the pacing holds (the pending sources and the fallback timeout), freezes the Sessions tile and hides
      * its tooltip: no leave-event reaches a row whose menu closed under the pointer, and a pending show would bring the
      * tooltip up over a closed menu.
      *
      * @returns {void}
      */
-    _freezeSessionsCard() {
+    _freezeSessionsTile() {
         this._sessionsPacing.reset();
-        this._sessionsCard.setFrozen(true);
+        this._sessionsTile.setFrozen(true);
         this._sessionsTooltip.hide();
     }
 
     /**
-     * Draws the sessions card from the cockpit client (cockpitSourceDrawing.js drawCockpitDataCard: its sessions, or
-     * "no data since HH:MM" while the service is gone or the source is stale). A frozen card only records it.
+     * Draws the Sessions tile from the cockpit client (cockpitSourceDrawing.js drawCockpitDataCard: its sessions, or
+     * "no data since HH:MM" while the service is gone or the source is stale). A frozen tile only records it.
      *
      * @returns {void}
      */
-    _drawSessionsCard() {
+    _drawSessionsTile() {
         drawCockpitDataCard({
-            cardId: COCKPIT_SESSIONS_CARD_ID, card: this._sessionsCard, cockpitClient: this._cockpitClient,
+            cardId: COCKPIT_SESSIONS_CARD_ID, card: this._sessionsTile, cockpitClient: this._cockpitClient,
         });
     }
 
     /**
-     * A session row of the dropdown's card was clicked: the menu closes first, whatever the activation then does,
-     * then the extension's activation path takes the user to the session. It closes as an activated
+     * A session row of the dropdown's Sessions tile was clicked: the menu closes first, whatever the activation then
+     * does, then the extension's activation path takes the user to the session. It closes as an activated
      * menu item closes it (itemActivated): with the stock fade, while the menu's state, its
      * open-state-changed and the release of its grab all happen at once (GNOME Shell 50's popupMenu.js), so the
      * activation runs with the menu closed and the grab gone. Neither step throws into the row's click handler: each
@@ -554,7 +673,8 @@ class PulseIndicator extends PanelMenu.Button {
      * and only while the cockpit client is live, so with none nothing is made or run for it),
      * redraws the graphs whose columns changed once the client's histories have changed (a Sample, a state, or no
      * data), refreshes the hover label while it is up, from the latest snapshot, so it never shows an older sample
-     * than the graphs do, and last gives the dropdown's sessions card its Sample (_onCockpitSample).
+     * than the graphs do, and last gives the dropdown's Sessions tile its Sample (_onCockpitSample), after the
+     * captions, whose line the tile's room is made of.
      *
      * @returns {void}
      */
@@ -572,10 +692,12 @@ class PulseIndicator extends PanelMenu.Button {
 
     /**
      * The dropdown's share of a Sample (this history listener is the dropdown's tick, as the extension's own is the
-     * layer's), while the menu is open: the pacing draws what a Changed or a pull left pending, then pulls the
-     * sessions card's suspect sources (with no layer, or a layout without a sessions card, nothing else pulls them;
+     * layer's), while the menu is open. First the tile follows the rest of the menu (_layOutSessionsTile): a caption
+     * lit or a line of the system card's that comes or goes changes the room the tile has, and a Sample that changes
+     * nothing hands the tile nothing. Then the pacing draws what a Changed or a pull left pending, then pulls the
+     * Sessions tile's suspect sources (with no layer, or a layout without a Sessions tile, nothing else pulls them;
      * the client refuses a second ask about the same source within its interval, so the layer's ask in the same Sample
-     * makes no second GetState). Nothing while the menu is closed or the card was not built; never thrown into the
+     * makes no second GetState). Nothing while the menu is closed or the tile was not built; never thrown into the
      * client's listener loop.
      *
      * @returns {void}
@@ -583,6 +705,7 @@ class PulseIndicator extends PanelMenu.Button {
     _onCockpitSample() {
         if (this._sessionsPacing === null || !this.menu.isOpen)
             return;
+        this._runCockpitStep('follow the rest of the menu', () => this._layOutSessionsTile());
         this._runCockpitStep('take its Sample', () => this._sessionsPacing.onSample());
     }
 
@@ -792,7 +915,7 @@ class PulseIndicator extends PanelMenu.Button {
      * @returns {void}
      */
     _logCockpitFailure(stepName, error) {
-        const context = `the dropdown's sessions card could not ${stepName}`;
+        const context = `the dropdown's Sessions tile could not ${stepName}`;
         const errorText = describeErrorWithStack(error);
         this._errorLog.log(`${context}: ${errorText}`, context);
     }
@@ -800,27 +923,28 @@ class PulseIndicator extends PanelMenu.Button {
     /**
      * Removes the dropdown's cockpit part, each step guarded (lib/teardown.js runEveryStep), in an order that never
      * calls into a destroyed actor: the cockpit client listener first, so no event reaches what follows; the pacing
-     * (its fallback timeout); the card (which hides the tooltip as it goes, and leaves the item); the item (which
-     * leaves the menu); last the tooltip (its label leaves the chrome). The fields are cleared first. What was never
-     * built is skipped, so it also undoes a build that failed half-way.
+     * (its fallback timeout); the tile (which hides the tooltip as it goes, and leaves the item); the item (which
+     * leaves the menu); last the tooltip (its label leaves the chrome). The fields are cleared first, the placement
+     * last handed with them. What was never built is skipped, so it also undoes a build that failed half-way.
      *
      * @returns {void}
      */
     _destroySessionsItem() {
         const cockpitListenerId = this._cockpitListenerId;
         const sessionsPacing = this._sessionsPacing;
-        const sessionsCard = this._sessionsCard;
+        const sessionsTile = this._sessionsTile;
         const sessionsItem = this._sessionsItem;
         const sessionsTooltip = this._sessionsTooltip;
         this._cockpitListenerId = null;
         this._sessionsPacing = null;
-        this._sessionsCard = null;
+        this._sessionsTile = null;
         this._sessionsItem = null;
         this._sessionsTooltip = null;
+        this._sessionsTileLayoutText = null;
         runEveryStep([
             {name: 'remove the cockpit listener', run: () => this._cockpitClient.removeListener(cockpitListenerId)},
             {name: 'destroy the pacing', run: () => sessionsPacing?.destroy()},
-            {name: 'destroy the card', run: () => sessionsCard?.destroy()},
+            {name: 'destroy the tile', run: () => sessionsTile?.destroy()},
             {name: 'destroy the item', run: () => sessionsItem?.destroy()},
             {name: 'destroy the tooltip', run: () => sessionsTooltip?.destroy()},
         ], (stepName, error) => this._logCockpitFailure(stepName, error));
@@ -829,7 +953,7 @@ class PulseIndicator extends PanelMenu.Button {
     /**
      * Removes everything the indicator added outside itself: the display-scale handler, the hover label's pending
      * placement and pending show, its client listener, the captions' cockpit client listener, the dropdown's cockpit
-     * part (_destroySessionsItem: its cockpit client listener, its pacing, its card and its tooltip), the dropdown
+     * part (_destroySessionsItem: its cockpit client listener, its pacing, its tile and its tooltip), the dropdown
      * card (its own listener goes with it) and the hover label itself (destroying it also takes it out of the chrome,
      * with its own handlers). Runs on the 'destroy' signal, which PanelMenu.Button connects, so it runs however the
      * indicator is destroyed.

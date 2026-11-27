@@ -161,10 +161,10 @@ checks them: [What it costs](#what-it-costs).
 amber outline, but **N waiting on you** in dark words on amber (on a light menu each takes a darker amber,
 wherever it contrasts more with the menu, and the filled one white words on it). They wrap onto a second row
 where they pass the card's width. Then comes a second card, live while it is open; under it, once the cockpit
-service has answered, the cockpit's sessions card ([Drawing the cockpit](#drawing-the-cockpit)); and an **Open
-Resources** button (Resources, else System Monitor; hidden when neither is installed). Resting the pointer on the
-graphs shows a one-line summary, and the lit captions after it separated by commas, never while the dropdown is
-open.
+service has answered, the sessions, those waiting on you first ([Drawing the cockpit](#drawing-the-cockpit)); and
+an **Open Resources** button (Resources, else System Monitor; hidden when neither is installed). Resting the
+pointer on the graphs shows a one-line summary, and the lit captions after it separated by commas, never while
+the dropdown is open.
 
 **The mark.** Left of the graphs, in a slot 20 pixels wide that keeps its width lit or not, an amber ring shows
 while any caption is lit, and an amber disc with the count in place of the ring while a session waits on you
@@ -790,10 +790,19 @@ still is, within three unwatched intervals of its last sample. If the cockpit se
 from the sampler, the others say `no data since HH:MM`, and the extension starts the service again at its next
 enable (systemd restarts one that crashed before then).
 
-**The dropdown** shows the sessions card under its system card once the cockpit service has answered, with
-the same rows and tooltips, live while the menu is open: it opens on the sessions the extension holds, and
-those sampled as it opens follow within a few seconds. A row's click closes the menu, then takes you to the
-session.
+**The dropdown** shows the Sessions tile (`sessionsTile.js`) under its system card once the cockpit service has
+answered: the sessions by what each needs from you, those waiting on you first, each with how long it has waited,
+then working, done, idle and unknown, each heading with its count, and a group cut short ends with "+N more". It
+is one column as wide as the system card, so it shows no strips, and as tall as the menu's room leaves it
+(`lib/dropdownSessionsLayout.js`): the menu's max-height, which the shell sets at each open from the panel's
+monitor's work area, less everything else the menu draws, at most 560 px, and never less than the tile's title,
+column labels and five headings. On a work area too short for that floor (at text scaling 1, one under about
+600 px) the menu runs past the screen's foot, as any menu taller than its screen does. It is live while the menu is
+open: it opens on the sessions the extension holds, laid out and drawn before the menu's first frame, and those
+sampled as it opens follow within a few seconds. A new text size with the menu open lays it out again at once; a new
+work area is followed at the next open. A row's click closes the menu, then takes you to the session. Its lengths
+come from the extension's one measurer, made at `enable()`: should it fail, one line in the shell's journal says so
+and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -837,8 +846,8 @@ draws the cards. What they will show:
   its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js` with the line boxes the
   measurer reads, so a tile's heights are the layout's.
 
-**The tiles' widths that hold text.** Heaviest's, Connections' and the Sessions tile's (`sessionsTile.js`, built
-and not yet drawn too) are fixed parts with the widths the measurer reads of each tile's sample texts in their own
+**The tiles' widths that hold text.** Heaviest's, Connections' and the Sessions tile's (`sessionsTile.js`, which
+the dropdown draws) are fixed parts with the widths the measurer reads of each tile's sample texts in their own
 classes: Heaviest's `docker.service` and its widest value; a mount's `nas-media` and the wider of `888G free` and
 `no answer`; the line's words; a Sessions row's widest age and memory and its two names. Each is the tile's own sum
 (`lib/measuredTextWidths.js`) and a width of the composition's default sizes (`DEFAULT_COCKPIT_SIZES`). Heaviest
@@ -1196,7 +1205,13 @@ refuses the run before either service starts.
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
   must count with every card still frozen and no watch held; a source made stale and put back; the layout taken away (an unreadable
   `cockpit.json`, so the card goes back top right) and given back (the grid at its cells again, heard with
-  nothing of the cockpit seen and no dropdown opened); the dropdown; the lock path (disable, then enable); a
+  nothing of the cockpit seen and no dropdown opened); the dropdown (its Sessions tile judged in the request that
+  opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
+  count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
+  tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the menu's
+  max-height less the rest of the menu, the menu's content not squeezed under its max-height, no strip, drawn
+  through its own texture, and no label cut but a session's name; closed, the tile frozen and its tooltip gone);
+  the lock path (disable, then enable); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
   step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may
@@ -1242,6 +1257,9 @@ not. In a 60 s window:
 | the offscreen redirect of each of the cockpit's apps, connections and sessions cards | always |
 | an offscreen redirect of the cockpit's layer, or of the system cell's wrapper around the card | none |
 | a one-shot fallback timeout (the cover check's, the layer's or the dropdown's) found armed at `perf`'s reading, with Samples flowing | none |
+
+The dropdown's Sessions tile adds no state: every state runs with the menu closed, and a closed menu's tile is
+frozen and is handed no update, so it draws nothing until the menu opens.
 
 `scripts/resource-pulse-nested.sh perf` measures both, in the isolated nested shell and never on the live
 desktop:
@@ -1466,7 +1484,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1522 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1526 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (66 checks): what the extension's files say: the Shell glue's parse, the
   measurer's and the tiles', the pure modules, the blocking-call scans, `metadata.json`, the module closure and the
