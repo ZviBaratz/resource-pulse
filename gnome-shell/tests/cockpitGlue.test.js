@@ -2692,7 +2692,7 @@ test('dropdownSessions.js: the sessions item is a non-reactive, unfocusable Popu
             'const SESSIONS_ITEM_PROPERTIES = {reactive: false, can_focus: false, style_class: ' +
                 'SESSIONS_ITEM_STYLE_CLASS};',
             'const DROPDOWN_COCKPIT_CARD_IDS = Object.freeze([COCKPIT_SESSIONS_CARD_ID]);',
-            "const PACING_SURFACE_NAME = 'the dropdown';",
+            "const DROPDOWN_SURFACE_NAME = 'the dropdown';",
         ].map(needle => occurrenceCount(code, needle)),
     }, {
         build: [
@@ -2708,7 +2708,7 @@ test('dropdownSessions.js: the sessions item is a non-reactive, unfocusable Popu
             'this._menu.addMenuItem(this._sessionsItem, SESSIONS_ITEM_MENU_POSITION);',
             'this._sessionsPacing = new CockpitSourcePacing({',
             'cockpitClient: this._cockpitClient, drawnCardIds: () => DROPDOWN_COCKPIT_CARD_IDS,',
-            'drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: PACING_SURFACE_NAME,',
+            'drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: DROPDOWN_SURFACE_NAME,',
             '});',
         ],
         placedWhenShown: [],
@@ -2814,16 +2814,18 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
 });
 
 test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resources" before the Sessions tile (the ' +
-    'tile takes the room the rest of the menu leaves), then lays the tile out, draws it from what the cockpit client ' +
-    'holds and unfreezes it (the latest at once, at the menu\'s room, drawn once, waiting for no event); closing ' +
-    'forgets what its pacing holds (the pending sources, the fallback), freezes it and hides its tooltip; each ' +
-    'guarded, and nothing without the tile', () =>
+    'tile takes the room the rest of the menu leaves), then tells the measurer the dropdown shows its lengths, lays ' +
+    'the tile out, draws it from what the cockpit client holds and unfreezes it (the latest at once, at the menu\'s ' +
+    'room, drawn once, waiting for no event); closing forgets what its pacing holds (the pending sources, the ' +
+    'fallback), freezes it, hides its tooltip and tells the measurer it no longer shows them; each guarded, and ' +
+    'nothing without the tile', () =>
     assertEqual({
         openState: indicatorMethodStatements('_onMenuOpenStateChanged(isOpen) {'),
         follow: dropdownSessionsMethodStatements('followMenu(isOpen) {'),
         open: dropdownSessionsMethodStatements('_showLatestSessions() {'),
         close: dropdownSessionsMethodStatements('_freezeSessionsTile() {'),
         draw: dropdownSessionsMethodStatements('_drawSessionsTile() {'),
+        showing: dropdownSessionsMethodStatements('_setShowingLengths(isShowing) {'),
     }, {
         openState: [
             'this._dropdownCard.setFrozen(!isOpen);', 'this._syncOpenResourcesVisibility();',
@@ -2837,15 +2839,20 @@ test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resourc
             'else',
             "this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsTile());",
         ],
-        open: [LAY_OUT_SESSIONS_TILE_STATEMENT, 'this._drawSessionsTile();', 'this._sessionsTile.setFrozen(false);'],
+        open: [
+            'this._setShowingLengths(true);', LAY_OUT_SESSIONS_TILE_STATEMENT, 'this._drawSessionsTile();',
+            'this._sessionsTile.setFrozen(false);',
+        ],
         close: [
             'this._sessionsPacing.reset();', 'this._sessionsTile.setFrozen(true);', 'this._sessionsTooltip.hide();',
+            'this._setShowingLengths(false);',
         ],
         draw: [
             'drawCockpitDataCard({',
             'cardId: COCKPIT_SESSIONS_CARD_ID, card: this._sessionsTile, cockpitClient: this._cockpitClient,',
             '});',
         ],
+        showing: ['this._lengthsMeasurer?.setReaderShowing(DROPDOWN_SURFACE_NAME, isShowing);'],
     }));
 
 test('dropdownSessions.js: the Sessions tile is placed (lib/dropdownSessionsLayout.js) at the system card\'s ' +
@@ -3366,8 +3373,9 @@ test('dropdownSessions.js: a session row\'s click closes the menu first, as an a
 
 test('indicator.js and dropdownSessions.js: destroying the indicator destroys its cockpit part after the history ' +
     'listener and before the system card, and lets it go; the part\'s fields are cleared first, each step guarded, ' +
-    'in an order that never calls into a destroyed actor: the cockpit listener, the pacing (its fallback), the tile, ' +
-    'the item, last the tooltip; the placement last handed is forgotten with them', () => {
+    'in an order that never calls into a destroyed actor: the cockpit listener, the measurer told the dropdown no ' +
+    'longer shows its lengths, the pacing (its fallback), the tile, the item, last the tooltip; the placement last ' +
+    'handed is forgotten with them', () => {
     const destroyStatements = indicatorMethodStatements('_onDestroy() {');
     const teardownStatements = dropdownSessionsMethodStatements('destroy() {');
     const stepsIndex = teardownStatements.indexOf('runEveryStep([');
@@ -3393,6 +3401,7 @@ test('indicator.js and dropdownSessions.js: destroying the indicator destroys it
         afterTheHistoryListener: true, beforeTheSystemCard: true, clearedFirst: clearedFields.map(() => true),
         steps: [
             "{name: 'remove the cockpit listener', run: () => this._cockpitClient.removeListener(cockpitListenerId)},",
+            "{name: 'stop showing the lengths', run: () => this._setShowingLengths(false)},",
             "{name: 'destroy the pacing', run: () => sessionsPacing?.destroy()},",
             "{name: 'destroy the tile', run: () => sessionsTile?.destroy()},",
             "{name: 'destroy the item', run: () => sessionsItem?.destroy()},",
@@ -3516,17 +3525,18 @@ test('cockpitLengthsMeasurer.js: a read applies the label\'s style first, then a
     ]));
 
 test('cockpitLengthsMeasurer.js: every read builds a hidden parent with the tiles\' text class under the caller\'s ' +
-    'actor, only while that actor is on the stage, adds each label to it in its kind\'s class, and destroys it in a ' +
-    'finally, however the read ends, so no label keeps a scale or a size from an earlier read and none is left behind',
-() => {
+    'actor, only while the measurer listens and that actor is on the stage, adds each label to it in its kind\'s ' +
+    'class, and destroys it in a finally, however the read ends, so no label keeps a scale or a size from an earlier ' +
+    'read and none is left behind', () => {
     const statements = statementsOf(methodBody(codeOf(MEASURER_SOURCE_FILE), '_readLabels() {'));
     assertEqual({
         opening: statements.slice(0, 13),
         closing: statements.slice(-4),
     }, {
         opening: [
-            '_readLabels() {', 'const isParentOnStage = this._parentActor.get_stage() !== null;',
-            'const holder = isParentOnStage ? new this._St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) ' +
+            '_readLabels() {',
+            'const isStageReadable = this._isListening && this._parentActor.get_stage() !== null;',
+            'const holder = isStageReadable ? new this._St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) ' +
                 ': null;',
             TRY_OPENING_LINE, 'if (holder !== null)', 'this._parentActor.add_child(holder);',
             'const measure = (lineKind, text) => {', 'if (holder === null)', 'return null;',
@@ -3537,41 +3547,44 @@ test('cockpitLengthsMeasurer.js: every read builds a hidden parent with the tile
     });
 });
 
-test('cockpitLengthsMeasurer.js: the constructor reads first, then listens to the theme\'s changed, which reads ' +
-    'again, and to the caller\'s actor\'s destroy, which stops it, so a first read that throws leaves nothing ' +
-    'connected; it builds no label of its own', () => {
+test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter asked reads) and listens to the ' +
+    'theme\'s changed, which it follows as a change, and to the caller\'s actor\'s destroy, which stops it; it ' +
+    'builds no label of its own', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const constructorStatements = statementsOf(methodBody(source, 'constructor('));
     assertEqual({
-        lastStatements: constructorStatements.slice(-5, -1),
+        lastStatements: constructorStatements.slice(-7, -1),
+        readsInConstructor: occurrenceCount(constructorStatements.join(' '), 'this._read()'),
         labelsBuiltInConstructor: occurrenceCount(constructorStatements.join(' '), 'new this._St.'),
         labelsBuilt: occurrenceCount(source, 'new this._St.Label('),
     }, {
         lastStatements: [
-            'this._lengths = this._read();', 'this._isListening = true;',
-            "this._themeChangedId = themeContext.connect('changed', () => this._readAndTell());",
+            'this._lengths = null;', 'this._isStale = false;', 'this._showingReaderNames = new Set();',
+            'this._isListening = true;',
+            "this._themeChangedId = themeContext.connect('changed', () => this._followChange());",
             "this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());",
         ],
+        readsInConstructor: 0,
         labelsBuiltInConstructor: 0,
         labelsBuilt: 1,
     });
 });
 
 test('cockpitLengthsMeasurer.js: destroy stops listening to the caller\'s actor and the theme, once; after it, or ' +
-    'after the caller\'s actor is destroyed, a read or a new layout does nothing', () => {
+    'after the caller\'s actor is destroyed, a change or a new layout does nothing', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const guard = ['if (!this._isListening)', 'return;'];
     assertEqual({
         destroy: statementsOf(methodBody(source, 'destroy() {')),
         stopListening: statementsOf(methodBody(source, '_stopListening() {')),
-        readAndTellGuard: statementsOf(methodBody(source, '_readAndTell() {')).slice(1, 3),
+        followChangeGuard: statementsOf(methodBody(source, '_followChange() {')).slice(1, 3),
         setGroupsGuard: statementsOf(methodBody(source, 'setGroups(groups) {')).slice(1, 3),
     }, {
         destroy: ['destroy() {', ...guard, 'this._parentActor.disconnect(this._parentDestroyId);',
             'this._stopListening();', '}'],
         stopListening: ['_stopListening() {', ...guard, 'this._isListening = false;',
             'this._themeContext.disconnect(this._themeChangedId);', '}'],
-        readAndTellGuard: guard,
+        followChangeGuard: guard,
         setGroupsGuard: guard,
     });
 });
@@ -3587,27 +3600,31 @@ test('cockpitLengthsMeasurer.js: the caller is told when anything the getters gi
     }, {comparison: 1, groupsCopied: 1});
 });
 
-test('cockpitLengthsMeasurer.js: a read happens only at construction, on the theme\'s changed, on setGroups and on ' +
-    'measureAgain: the labels are read only by _read, which only the constructor and _readAndTell call', () => {
+test('cockpitLengthsMeasurer.js: a read happens only at a getter\'s asking (_freshLengths: a first read, or a stale ' +
+    'one) and at a change while a reader shows (_followChange, of the theme\'s changed, setGroups and ' +
+    'measureAgain): the labels are read only by _read, which only those two call', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     assertEqual({
         readLabels: occurrenceCount(source, 'this._readLabels()'),
         readLabelsInRead: occurrenceCount(methodBody(source, '_read() {'), 'this._readLabels()'),
         read: occurrenceCount(source, 'this._read()'),
-        readInConstructor: occurrenceCount(methodBody(source, 'constructor('), 'this._lengths = this._read();'),
+        readInFreshLengths: occurrenceCount(methodBody(source, '_freshLengths() {'), 'this._lengths = this._read();'),
         readInReadAndTell: occurrenceCount(methodBody(source, '_readAndTell() {'), 'const lengths = this._read();'),
-        readAndTell: ['constructor(', 'setGroups(groups) {', 'measureAgain() {']
-            .map(declaration => occurrenceCount(methodBody(source, declaration), 'this._readAndTell()')),
         readAndTellCalls: occurrenceCount(source, 'this._readAndTell()'),
+        readAndTellInFollowChange: occurrenceCount(methodBody(source, '_followChange() {'), 'this._readAndTell()'),
+        followChange: ['constructor(', 'setGroups(groups) {', 'measureAgain() {']
+            .map(declaration => occurrenceCount(methodBody(source, declaration), 'this._followChange()')),
+        followChangeCalls: occurrenceCount(source, 'this._followChange()'),
     }, {
-        readLabels: 1, readLabelsInRead: 1, read: 2, readInConstructor: 1, readInReadAndTell: 1,
-        readAndTell: [1, 1, 1], readAndTellCalls: 3,
+        readLabels: 1, readLabelsInRead: 1, read: 2, readInFreshLengths: 1, readInReadAndTell: 1,
+        readAndTellCalls: 1, readAndTellInFollowChange: 1, followChange: [1, 1, 1], followChangeCalls: 3,
     });
 });
 
 test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, through its one label maker, a ' +
     'label each distinct text in a class; the sheet\'s widths are filled on the sheet its heights were filled on, ' +
-    'and both kinds of width fallback are named; every getter answers from the one stored read, and the tiles\' widths are handed out as a copy', () => {
+    'and both kinds of width fallback are named; every getter answers from the one stored read (read again first ' +
+    'where it is stale, _freshLengths), and the tiles\' widths are handed out as a copy', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const getterBodies = [...source.matchAll(/^ {4}get (\w+)\(\) \{$/gm)]
         .map(([, getterName]) => statementsOf(methodBody(source, `get ${getterName}() {`)).slice(1, -1).join(' '));
@@ -3622,14 +3639,14 @@ test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, 
         fallbacksNamed: ['...textWidths.fallbackNames,', '...sheetWidthFallbackNames,']
             .map(spread => occurrenceCount(methodBody(source, '_read() {'), spread)),
         lengthsStored: occurrenceCount(source, 'this._lengths = '),
-        gettersReadTheStoredRead: getterBodies.every(body => body.includes('this._lengths.')),
+        gettersReadTheStoredRead: getterBodies.every(body => body.includes('this._freshLengths().')),
         getterCount: getterBodies.length,
         textWidthsCopied: statementsOf(methodBody(source, 'get textWidthsPx() {')).slice(1, -1),
     }, {
-        samplesRead: 1, sampleLabels: 1, widthsOnHeights: [1, 1, 1], fallbacksNamed: [1, 1], lengthsStored: 2,
+        samplesRead: 1, sampleLabels: 1, widthsOnHeights: [1, 1, 1], fallbacksNamed: [1, 1], lengthsStored: 3,
         gettersReadTheStoredRead: true, getterCount: 7,
         textWidthsCopied: [
-            'return Object.fromEntries(Object.entries(this._lengths.textWidthsPx).map(([tileKey, widthsPx]) =>',
+            'return Object.fromEntries(Object.entries(this._freshLengths().textWidthsPx).map(([tileKey, widthsPx]) =>',
             '[tileKey, {...widthsPx}]));',
         ],
     });

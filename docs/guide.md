@@ -801,8 +801,9 @@ px) the menu runs past the screen's foot, as any menu taller than its screen doe
 opens on the sessions the extension holds, laid out and drawn before the menu's first frame, and those sampled as it
 opens follow within a few seconds. A new text size with the menu open lays it out again at once; a new work area is
 followed at the next open. A row's click closes the menu, then takes you to the session. Its lengths come from the
-extension's one measurer, made at `enable()`: should it fail, one line in the shell's journal says so and the tile draws
-at its default lengths.
+extension's one measurer, made at `enable()`, which reads nothing until the tile is first built; a text size changed
+while the menu is closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in
+the shell's journal says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1259,7 +1260,9 @@ not. In a 60 s window:
 | a one-shot fallback timeout (the cover check's, the layer's or the dropdown's) found armed at `perf`'s reading, with Samples flowing | none |
 
 The dropdown's Sessions tile adds no state: every state runs with the menu closed, and a closed menu's tile is
-frozen and is handed no update, so it draws nothing until the menu opens.
+frozen and is handed no update, so it draws nothing until the menu opens. Its measurer reads nothing at `enable()`, nor
+while the menu is closed: a text size, a theme or a monitor changed then only marks its lengths stale, and the next
+open reads them once. An install with no cockpit service never builds the tile, so its measurer never reads.
 
 `scripts/resource-pulse-nested.sh perf` measures both, in the isolated nested shell and never on the live
 desktop:
@@ -1484,7 +1487,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1528 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1533 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

@@ -39,8 +39,11 @@ const SESSIONS_ITEM_PROPERTIES = {reactive: false, can_focus: false, style_class
 const SESSIONS_ITEM_MENU_POSITION = 1;
 /** The one cockpit tile the dropdown draws, by its card id: its pacing's drawn card ids. */
 const DROPDOWN_COCKPIT_CARD_IDS = Object.freeze([COCKPIT_SESSIONS_CARD_ID]);
-/** The dropdown, as its pacing's journal line names it (cockpitSourceDrawing.js). */
-const PACING_SURFACE_NAME = 'the dropdown';
+/**
+ * The dropdown, as its pacing's journal line names it (cockpitSourceDrawing.js) and as the measurer knows it among its
+ * readers (cockpitLengthsMeasurer.js setReaderShowing).
+ */
+const DROPDOWN_SURFACE_NAME = 'the dropdown';
 /** Clutter's for_height of -1: an actor's width for its own height, with no height constraint (the system card's). */
 const UNCONSTRAINED_HEIGHT = -1;
 /** Clutter's for_width of -1: an actor's height for its own width (the dropdown's menu and its Sessions tile's). */
@@ -139,7 +142,7 @@ export class DropdownSessions {
         this._menu.addMenuItem(this._sessionsItem, SESSIONS_ITEM_MENU_POSITION);
         this._sessionsPacing = new CockpitSourcePacing({
             cockpitClient: this._cockpitClient, drawnCardIds: () => DROPDOWN_COCKPIT_CARD_IDS,
-            drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: PACING_SURFACE_NAME,
+            drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: DROPDOWN_SURFACE_NAME,
         });
     }
 
@@ -197,14 +200,17 @@ export class DropdownSessions {
     }
 
     /**
-     * Lays the Sessions tile out (_layOutSessionsTile), then draws it from what the cockpit client holds now, while it
-     * is still frozen (so it only records it), then unfreezes it, which draws that record: the latest at once, at the
-     * menu's room, drawn once, waiting for no event (the layer's reveal, setCardFrozen, does the same). What the
-     * watch, wanted while the menu is open, brings comes as a Changed, drawn on the next Sample.
+     * Tells the measurer the dropdown shows its lengths (so a change while the menu is open is read at once), lays the
+     * Sessions tile out (_layOutSessionsTile, whose lengths are read again first where a change came while the menu
+     * was closed), then draws it from what the cockpit client holds now, while it is still frozen (so it only records
+     * it), then unfreezes it, which draws that record: the latest at once, at the menu's room, drawn once, waiting for
+     * no event (the layer's reveal, setCardFrozen, does the same). What the watch, wanted while the menu is open,
+     * brings comes as a Changed, drawn on the next Sample.
      *
      * @returns {void}
      */
     _showLatestSessions() {
+        this._setShowingLengths(true);
         this._layOutSessionsTile();
         this._drawSessionsTile();
         this._sessionsTile.setFrozen(false);
@@ -303,7 +309,8 @@ export class DropdownSessions {
     /**
      * Forgets what the pacing holds (the pending sources and the fallback timeout), freezes the Sessions tile and hides
      * its tooltip: no leave-event reaches a row whose menu closed under the pointer, and a pending show would bring the
-     * tooltip up over a closed menu.
+     * tooltip up over a closed menu. Last it tells the measurer the dropdown no longer shows its lengths, so a change
+     * while the menu is closed is read at the next open, not at once.
      *
      * @returns {void}
      */
@@ -311,6 +318,19 @@ export class DropdownSessions {
         this._sessionsPacing.reset();
         this._sessionsTile.setFrozen(true);
         this._sessionsTooltip.hide();
+        this._setShowingLengths(false);
+    }
+
+    /**
+     * Tells the measurer whether the dropdown shows its lengths now (cockpitLengthsMeasurer.js setReaderShowing):
+     * while it does, a change is read at once and told; while it does not, it is read at the next open. Nothing
+     * without a measurer.
+     *
+     * @param {boolean} isShowing - True from the open, false from the close or the teardown.
+     * @returns {void}
+     */
+    _setShowingLengths(isShowing) {
+        this._lengthsMeasurer?.setReaderShowing(DROPDOWN_SURFACE_NAME, isShowing);
     }
 
     /**
@@ -393,11 +413,11 @@ export class DropdownSessions {
 
     /**
      * Removes the dropdown's cockpit part, each step guarded (lib/teardown.js runEveryStep), in an order that never
-     * calls into a destroyed actor: the cockpit client listener first, so no event reaches what follows; the pacing
-     * (its fallback timeout); the tile (which hides the tooltip as it goes, and leaves the item); the item (which
-     * leaves the menu); last the tooltip (its label leaves the chrome). The fields are cleared first, the placement
-     * last handed with them. What was never built is skipped, so it also undoes a build that failed half-way. The
-     * indicator calls it as it is destroyed.
+     * calls into a destroyed actor: the cockpit client listener first, so no event reaches what follows; the
+     * dropdown no longer one of the measurer's readers; the pacing (its fallback timeout); the tile (which hides the
+     * tooltip as it goes, and leaves the item); the item (which leaves the menu); last the tooltip (its label leaves
+     * the chrome). The fields are cleared first, the placement last handed with them. What was never built is
+     * skipped, so it also undoes a build that failed half-way. The indicator calls it as it is destroyed.
      *
      * @returns {void}
      */
@@ -415,6 +435,7 @@ export class DropdownSessions {
         this._sessionsTileLayoutText = null;
         runEveryStep([
             {name: 'remove the cockpit listener', run: () => this._cockpitClient.removeListener(cockpitListenerId)},
+            {name: 'stop showing the lengths', run: () => this._setShowingLengths(false)},
             {name: 'destroy the pacing', run: () => sessionsPacing?.destroy()},
             {name: 'destroy the tile', run: () => sessionsTile?.destroy()},
             {name: 'destroy the item', run: () => sessionsItem?.destroy()},

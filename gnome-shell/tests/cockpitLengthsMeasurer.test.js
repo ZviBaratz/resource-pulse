@@ -1,6 +1,7 @@
 // cockpitLengthsMeasurer.js run under plain gjs: St is handed in, so a fake St, a fake theme context and a fake
-// caller's actor stand in for the shell's. The rows hold what the measurer leaves on them: the handlers it connects,
-// the hidden parent each read builds under the caller's actor, and what a read that throws leaves behind.
+// caller's actor stand in for the shell's. The rows hold when the measurer reads (lazily: at a getter's asking, and at
+// a change only while a reader shows), whom it tells, and what it leaves on the shell's parts: the handlers it
+// connects, the hidden parent each read builds under the caller's actor, and what a read that throws leaves behind.
 import {test, assertEqual} from './harness.js';
 import {CockpitLengthsMeasurer} from '../extensions/resource-pulse@zvibaratz.github.io/cockpitLengthsMeasurer.js';
 import {DEFAULT_COCKPIT_SIZES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
@@ -12,10 +13,16 @@ const FAKE_LINE_HEIGHT_PX = 18;
 const FAKE_CHARACTER_WIDTH_PX = 7;
 /** What a fake label that cannot be made throws. */
 const LABEL_FAILURE_MESSAGE = 'a label could not be made';
-/** The label whose making throws, by its place in the read: one in the middle of the first read. */
+/** The label whose making throws, by its place in the reads: one in the middle of the first read. */
 const FAILING_LABEL_NUMBER = 3;
+/** The text scaling a change sets in the fake St: every label's height and width grow by it. */
+const LARGER_TEXT_SCALING = 1.25;
+/** The reader the rows show and hide, as the dropdown names itself. */
+const DROPDOWN_READER_NAME = 'the dropdown';
+/** A second reader, as the cockpit layer would name itself. */
+const LAYER_READER_NAME = 'the cockpit layer';
 
-/** A GObject's connect and disconnect, with the handlers it holds counted. */
+/** A GObject's connect, disconnect and emit, with the handlers it holds counted. */
 class FakeSignalSource {
     constructor() {
         this._handlers = new Map();
@@ -31,6 +38,11 @@ class FakeSignalSource {
     disconnect(handlerId) {
         if (!this._handlers.delete(handlerId))
             throw new Error(`no handler ${handlerId} to disconnect`);
+    }
+
+    emit(signalName) {
+        for (const handler of [...this._handlers.values()].filter(entry => entry.signalName === signalName))
+            handler.callback(this);
     }
 
     /** @returns {number} The handlers connected now. */
@@ -58,14 +70,16 @@ class FakeParentActor extends FakeSignalSource {
 
 /**
  * A fake St namespace: a Widget that leaves its parent when destroyed, and a Label whose natural size follows its
- * text, the making of one of which may throw.
+ * text and the fake's text scaling, the making of one of which may throw. It counts the labels made, so a row can
+ * tell whether a read happened.
  *
  * @param {object} [options] - The fake's faults.
  * @param {number|null} [options.failingLabelNumber] - The label, by the order of making, whose making throws.
- * @returns {{Widget: Function, Label: Function}} The namespace.
+ * @returns {{Widget: Function, Label: Function, labelsMade: number, textScaling: number}} The namespace, its count
+ *     and its text scaling, which a row may change.
  */
 function fakeSt({failingLabelNumber = null} = {}) {
-    let labelsMade = 0;
+    const namespace = {labelsMade: 0, textScaling: 1};
     class Widget {
         constructor(properties) {
             Object.assign(this, properties);
@@ -86,8 +100,8 @@ function fakeSt({failingLabelNumber = null} = {}) {
     }
     class Label {
         constructor({style_class: styleClass, text}) {
-            labelsMade++;
-            if (labelsMade === failingLabelNumber)
+            namespace.labelsMade++;
+            if (namespace.labelsMade === failingLabelNumber)
                 throw new Error(LABEL_FAILURE_MESSAGE);
             this.styleClass = styleClass;
             this.text = text;
@@ -96,29 +110,70 @@ function fakeSt({failingLabelNumber = null} = {}) {
         ensure_style() {}
 
         get_preferred_height() {
-            return [FAKE_LINE_HEIGHT_PX, FAKE_LINE_HEIGHT_PX];
+            const heightPx = FAKE_LINE_HEIGHT_PX * namespace.textScaling;
+            return [heightPx, heightPx];
         }
 
         get_preferred_width() {
-            const widthPx = this.text.length * FAKE_CHARACTER_WIDTH_PX;
+            const widthPx = this.text.length * FAKE_CHARACTER_WIDTH_PX * namespace.textScaling;
             return [widthPx, widthPx];
         }
     }
-    return {Widget, Label};
+    return Object.assign(namespace, {Widget, Label});
 }
 
 /**
- * The measurer's parameters, against the composition's default sizes and the tile's default lengths.
+ * The measurer's parameters, against the composition's default sizes and the tile's default lengths, with a count of
+ * the times it tells its caller.
  *
  * @param {object} St - The fake St.
  * @returns {{St: object, parentActor: FakeParentActor, themeContext: FakeSignalSource, defaultSheet: object,
- *     defaultSessionsLengths: object}} The parameters.
+ *     defaultSessionsLengths: object, onLengthsChanged: Function, toldCount: number}} The parameters.
  */
 function measurerParameters(St) {
-    return {
+    const parameters = {
         St, parentActor: new FakeParentActor(), themeContext: new FakeSignalSource(),
-        defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
+        defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS, toldCount: 0,
     };
+    parameters.onLengthsChanged = () => parameters.toldCount++;
+    return parameters;
+}
+
+/**
+ * A measurer made against a fake St and fake shell parts.
+ *
+ * @param {object} [faults] - The fake St's faults (fakeSt).
+ * @returns {{measurer: CockpitLengthsMeasurer, St: object, parameters: object}} The measurer, its St and its
+ *     parameters.
+ */
+function newMeasurer(faults) {
+    const St = fakeSt(faults);
+    const parameters = measurerParameters(St);
+    return {measurer: new CockpitLengthsMeasurer(parameters), St, parameters};
+}
+
+/**
+ * Asks a measurer for its Sessions tile's lengths, as the dropdown does at its build and its open.
+ *
+ * @param {CockpitLengthsMeasurer} measurer - The measurer.
+ * @returns {object} The lengths.
+ */
+function askForSessionsLengths(measurer) {
+    return measurer.sessionsLengths;
+}
+
+/**
+ * Whether a step read the labels, and how often the caller was told, from the counts before and after it.
+ *
+ * @param {{St: object, parameters: object}} made - A measurer's St and parameters (newMeasurer).
+ * @param {function(): void} step - The step.
+ * @returns {{read: boolean, told: number}} Whether any label was made in it, and the times the caller was told.
+ */
+function readingsOfStep({St, parameters}, step) {
+    const labelsBefore = St.labelsMade;
+    const toldBefore = parameters.toldCount;
+    step();
+    return {read: St.labelsMade > labelsBefore, told: parameters.toldCount - toldBefore};
 }
 
 /**
@@ -134,28 +189,118 @@ function leftBehind({parentActor, themeContext}) {
     };
 }
 
-test('cockpitLengthsMeasurer.js: a first read that throws (a label that cannot be made) throws out of the ' +
-    'constructor and leaves no handler on the theme context or the caller\'s actor, and no hidden parent under it, ' +
-    'since nothing holds the measurer to destroy it', () => {
-    const parameters = measurerParameters(fakeSt({failingLabelNumber: FAILING_LABEL_NUMBER}));
+test('cockpitLengthsMeasurer.js: made, it reads nothing (no label is built) and listens to the theme\'s changed and ' +
+    'to its actor\'s destroy; its first read is the first getter\'s asking, which tells nobody; a second getter ' +
+    'answers the same read', () => {
+    const made = newMeasurer();
+    const listening = leftBehind(made.parameters);
+    assertEqual({
+        madeRead: made.St.labelsMade > 0,
+        listening,
+        firstGetter: readingsOfStep(made, () => made.measurer.sessionsLengths),
+        secondGetter: readingsOfStep(made, () => made.measurer.lineBoxesPx),
+    }, {
+        madeRead: false,
+        listening: {themeHandlers: 1, parentHandlers: 1, childrenLeft: 0},
+        firstGetter: {read: true, told: 0},
+        secondGetter: {read: false, told: 0},
+    });
+});
+
+test('cockpitLengthsMeasurer.js: with no reader showing, a theme\'s changed, a measureAgain and a setGroups read ' +
+    'nothing and tell nobody; they mark the read stale, and the next getter reads again, once, at the new text size, ' +
+    'still telling nobody', () => {
+    const made = newMeasurer();
+    const lineBoxesBefore = made.measurer.lineBoxesPx;
+    made.St.textScaling = LARGER_TEXT_SCALING;
+    assertEqual({
+        changed: readingsOfStep(made, () => made.parameters.themeContext.emit('changed')),
+        measureAgain: readingsOfStep(made, () => made.measurer.measureAgain()),
+        setGroups: readingsOfStep(made, () => made.measurer.setGroups([])),
+        nextGetter: readingsOfStep(made, () => made.measurer.sessionsLengths),
+        getterAfter: readingsOfStep(made, () => made.measurer.sheet),
+        lineBoxesMoved: JSON.stringify(made.measurer.lineBoxesPx) !== JSON.stringify(lineBoxesBefore),
+    }, {
+        changed: {read: false, told: 0}, measureAgain: {read: false, told: 0}, setGroups: {read: false, told: 0},
+        nextGetter: {read: true, told: 0}, getterAfter: {read: false, told: 0}, lineBoxesMoved: true,
+    });
+});
+
+test('cockpitLengthsMeasurer.js: while a reader shows, a theme\'s changed reads at once and tells the caller once ' +
+    'when the lengths moved, and not when they did not; once the reader no longer shows, a change only marks the ' +
+    'read stale again', () => {
+    const made = newMeasurer();
+    made.measurer.setReaderShowing(DROPDOWN_READER_NAME, true);
+    askForSessionsLengths(made.measurer);
+    made.St.textScaling = LARGER_TEXT_SCALING;
+    const moved = readingsOfStep(made, () => made.parameters.themeContext.emit('changed'));
+    const unmoved = readingsOfStep(made, () => made.parameters.themeContext.emit('changed'));
+    made.measurer.setReaderShowing(DROPDOWN_READER_NAME, false);
+    assertEqual({moved, unmoved, hidden: readingsOfStep(made, () => made.parameters.themeContext.emit('changed'))}, {
+        moved: {read: true, told: 1}, unmoved: {read: true, told: 0}, hidden: {read: false, told: 0},
+    });
+});
+
+test('cockpitLengthsMeasurer.js: readers are counted by name: while one of two still shows, a measureAgain reads at ' +
+    'once; a name shown twice is still one reader', () => {
+    const made = newMeasurer();
+    askForSessionsLengths(made.measurer);
+    made.measurer.setReaderShowing(DROPDOWN_READER_NAME, true);
+    made.measurer.setReaderShowing(DROPDOWN_READER_NAME, true);
+    made.measurer.setReaderShowing(LAYER_READER_NAME, true);
+    made.measurer.setReaderShowing(LAYER_READER_NAME, false);
+    const oneStillShowing = readingsOfStep(made, () => made.measurer.measureAgain());
+    made.measurer.setReaderShowing(DROPDOWN_READER_NAME, false);
+    assertEqual({oneStillShowing, noneShowing: readingsOfStep(made, () => made.measurer.measureAgain())},
+        {oneStillShowing: {read: true, told: 0}, noneShowing: {read: false, told: 0}});
+});
+
+test('cockpitLengthsMeasurer.js: a read that throws (a label that cannot be made) throws to the getter\'s asker and ' +
+    'leaves no hidden parent under the caller\'s actor; destroy then lets both handlers go', () => {
+    const made = newMeasurer({failingLabelNumber: FAILING_LABEL_NUMBER});
     let thrownMessage = null;
     try {
-        new CockpitLengthsMeasurer(parameters);
+        askForSessionsLengths(made.measurer);
     } catch (error) {
         thrownMessage = error.message;
     }
-    assertEqual({thrownMessage, ...leftBehind(parameters)},
-        {thrownMessage: LABEL_FAILURE_MESSAGE, themeHandlers: 0, parentHandlers: 0, childrenLeft: 0});
-});
-
-test('cockpitLengthsMeasurer.js: a measurer made listens to the theme\'s changed and to its actor\'s destroy, ' +
-    'leaves no hidden parent once its read is done, and destroy lets both handlers go', () => {
-    const parameters = measurerParameters(fakeSt());
-    const measurer = new CockpitLengthsMeasurer(parameters);
-    const made = leftBehind(parameters);
-    measurer.destroy();
-    assertEqual({made, destroyed: leftBehind(parameters)}, {
-        made: {themeHandlers: 1, parentHandlers: 1, childrenLeft: 0},
+    const afterTheThrow = leftBehind(made.parameters);
+    made.measurer.destroy();
+    assertEqual({thrownMessage, afterTheThrow, destroyed: leftBehind(made.parameters)}, {
+        thrownMessage: LABEL_FAILURE_MESSAGE,
+        afterTheThrow: {themeHandlers: 1, parentHandlers: 1, childrenLeft: 0},
         destroyed: {themeHandlers: 0, parentHandlers: 0, childrenLeft: 0},
     });
+});
+
+test('cockpitLengthsMeasurer.js: a measurer stopped (destroyed, or its actor destroyed) reads nothing from the ' +
+    'stage: its getters answer the last read, or the defaults with every length named where it made none, and a ' +
+    'reader showing changes nothing', () => {
+    const neverRead = newMeasurer();
+    neverRead.measurer.destroy();
+    const readOnce = newMeasurer();
+    const lengthsRead = readOnce.measurer.sessionsLengths;
+    readOnce.measurer.setReaderShowing(DROPDOWN_READER_NAME, true);
+    readOnce.parameters.parentActor.emit('destroy');
+    readOnce.St.textScaling = LARGER_TEXT_SCALING;
+    assertEqual({
+        neverReadGetter: readingsOfStep(neverRead, () => neverRead.measurer.sessionsLengths),
+        neverReadLengths: neverRead.measurer.sessionsLengths,
+        neverReadAllNamed: neverRead.measurer.fallbackNames.length > 0,
+        stoppedMeasureAgain: readingsOfStep(readOnce, () => readOnce.measurer.measureAgain()),
+        stoppedLengths: readOnce.measurer.sessionsLengths,
+        stoppedThemeHandlers: readOnce.parameters.themeContext.handlerCount,
+    }, {
+        neverReadGetter: {read: false, told: 0}, neverReadLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
+        neverReadAllNamed: true, stoppedMeasureAgain: {read: false, told: 0}, stoppedLengths: lengthsRead,
+        stoppedThemeHandlers: 0,
+    });
+});
+
+test('cockpitLengthsMeasurer.js: a measurer made, read and destroyed lets both handlers go and leaves no hidden ' +
+    'parent', () => {
+    const made = newMeasurer();
+    askForSessionsLengths(made.measurer);
+    made.measurer.destroy();
+    assertEqual(leftBehind(made.parameters), {themeHandlers: 0, parentHandlers: 0, childrenLeft: 0});
 });

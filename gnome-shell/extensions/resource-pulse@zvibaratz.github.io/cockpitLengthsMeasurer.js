@@ -10,7 +10,7 @@
 //   stage). Hidden, they are never painted and never take the pointer.
 // - The sheet's widths that hold text are each its tile's own sum of the widths `textWidthsPx` gives that tile.
 //   **One read, both ends:** a caller hands Heaviest and Sessions their `textWidthsPx` and places them with the
-//   sheet's widths from the same read, the getters read after the same onLengthsChanged (or the constructor), and
+//   sheet's widths from the same read, the getters read after the same onLengthsChanged (or the same open), and
 //   hands Heaviest the sheet's `heaviest.stopWidthPx` as its stop. Connections takes no `textWidthsPx`: it lays
 //   itself out from its own texts' widths, and its widths feed the sheet alone. A tile is measured whole or not at
 //   all: where any width of it cannot be read, it is handed its defaults and the sheet keeps its defaults, which
@@ -26,19 +26,24 @@
 // - St applies a label's style to its text only when the label maps, and a hidden label never maps, so every read
 //   calls ensure_style() on each label first: without it a hidden label answers one default height whatever its
 //   class.
-// - A read again on the stage's St.ThemeContext `changed`, which a change of text scaling or of the interface font
-//   fires, and whenever the caller asks (measureAgain), for example when the cockpit moves to another monitor. When
-//   anything the getters give has changed, the caller is told once: onLengthsChanged.
+// - Lazy, since most installs draw nothing it measures: it reads nothing until a getter is first asked, then keeps
+//   that read. A change that may move a length (the stage's St.ThemeContext `changed`, which a change of text scaling
+//   or of the interface font fires, and any stylesheet loaded or unloaded; setGroups; measureAgain, which the caller
+//   asks for when the cockpit may have moved to another monitor) is read at once only while a reader shows what the
+//   getters give (setReaderShowing); with none showing, it only marks the read stale, and the next getter asked reads
+//   again. A change read at once tells the caller, once, when anything the getters give has changed:
+//   onLengthsChanged. A read on a getter's asking tells nobody: its asker reads what it gives.
+// - Readers by name, so more than one can show: the dropdown's Sessions tile while its menu is open.
 // - An St call that throws is logged and read as null, a bad reading (lib/measuredLengths.js), never an error thrown
 //   into the caller. A parent that is not on the stage gives no reading at all: every length, width and text width
 //   keeps its default, and each is named. Once the caller's actor is destroyed the measurer stops, as after
-//   destroy().
-// - A read happens only at construction, on the theme's `changed`, on setGroups and on measureAgain: never in a
-//   layout, a paint or a tile's update.
+//   destroy(): a stopped measurer reads nothing from the stage, and its getters answer its last read (the defaults
+//   where it made none).
+// - A read happens only at a getter's asking when there is no read or a stale one, and on a change while a reader
+//   shows: never in a layout's allocation, a paint or a tile's update.
 // - St is handed in by the caller, so this module imports pure modules alone and its table runs under plain gjs.
-// - Its first read comes before it listens to anything, and a read's hidden parent is destroyed however the read
-//   ends: a construction that throws leaves no handler and no actor behind, since nothing would hold the measurer to
-//   destroy it.
+// - The constructor reads nothing, so it cannot throw from a read, and a read's hidden parent is destroyed however
+//   the read ends: a read that throws leaves no actor behind.
 import {cockpitCaptionText} from './lib/cockpitFormat.js';
 import {
     COUNT_SLOT_SAMPLE_TEXT, LINE_SAMPLE_TEXT, LineKind, TILE_TEXT_CLASS, annunciatorCellWidthPx,
@@ -145,17 +150,18 @@ function copiedGroups(groups) {
 
 export class CockpitLengthsMeasurer {
     /**
-     * Reads once, then listens for the theme's changes and the end of the caller's actor: listening last, so a first
-     * read that throws leaves nothing connected.
+     * Listens for the theme's changes and the end of the caller's actor, and reads nothing: the first getter asked
+     * reads.
      *
      * @param {object} params - What it measures in, and against.
      * @param {object} params.St - The St namespace (gi://St), whose Widget and Label it builds the hidden labels with.
      * @param {Clutter.Actor} params.parentActor - Where on the stage the hidden labels are built: the Shell's uiGroup,
      *     or, for one monitor's scale, a mapped actor wholly on that monitor that has been through a layout.
-     * @param {St.ThemeContext} params.themeContext - The stage's theme context, whose `changed` reads again.
+     * @param {St.ThemeContext} params.themeContext - The stage's theme context, whose `changed` may move a length.
      * @param {object} params.defaultSheet - The layout's default sheet: every length not measured, and each fallback.
      * @param {object} params.defaultSessionsLengths - The Sessions tile's default lengths, the same way.
-     * @param {function(): void} [params.onLengthsChanged] - Told when a read changes what the getters give.
+     * @param {function(): void} [params.onLengthsChanged] - Told when a change read while a reader shows changes what
+     *     the getters give.
      */
     constructor({St, parentActor, themeContext, defaultSheet, defaultSessionsLengths, onLengthsChanged = () => {}}) {
         this._St = St;
@@ -165,20 +171,24 @@ export class CockpitLengthsMeasurer {
         this._defaultSessionsLengths = defaultSessionsLengths;
         this._onLengthsChanged = onLengthsChanged;
         this._groups = [];
-        this._lengths = this._read();
+        // The last read, null until the first; stale once a change came with no reader showing.
+        this._lengths = null;
+        this._isStale = false;
+        // The readers showing what the getters give now, by name.
+        this._showingReaderNames = new Set();
         this._isListening = true;
-        this._themeChangedId = themeContext.connect('changed', () => this._readAndTell());
+        this._themeChangedId = themeContext.connect('changed', () => this._followChange());
         this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());
     }
 
     /** @returns {object} The layout's sheet, its lengths that hold text measured. */
     get sheet() {
-        return this._lengths.sheet;
+        return this._freshLengths().sheet;
     }
 
     /** @returns {object} The Sessions tile's lengths, measured. */
     get sessionsLengths() {
-        return this._lengths.sessionsLengths;
+        return this._freshLengths().sessionsLengths;
     }
 
     /**
@@ -188,18 +198,18 @@ export class CockpitLengthsMeasurer {
      *     take theirs; Connections takes none.
      */
     get textWidthsPx() {
-        return Object.fromEntries(Object.entries(this._lengths.textWidthsPx).map(([tileKey, widthsPx]) =>
+        return Object.fromEntries(Object.entries(this._freshLengths().textWidthsPx).map(([tileKey, widthsPx]) =>
             [tileKey, {...widthsPx}]));
     }
 
     /** @returns {Array<number|null>} Each group's plate legend, by its place in the groups last set; null for none. */
     get plateLegendWidthsPx() {
-        return [...this._lengths.plateLegendWidthsPx];
+        return [...this._freshLengths().plateLegendWidthsPx];
     }
 
     /** @returns {number|null} The "Waiting on you" cell's one whole width, which the plate draws the cell at. */
     get countSlotWidthPx() {
-        return this._lengths.countSlotWidthPx;
+        return this._freshLengths().countSlotWidthPx;
     }
 
     /**
@@ -207,16 +217,17 @@ export class CockpitLengthsMeasurer {
      *     (`textWidths.<tile>.<part>`, every part of a tile that fell back), and the sheet's widths.
      */
     get fallbackNames() {
-        return [...this._lengths.fallbackNames];
+        return [...this._freshLengths().fallbackNames];
     }
 
     /** @returns {object} Each kind of line's natural height, keyed by LineKind value: what the lengths are made of. */
     get lineBoxesPx() {
-        return {...this._lengths.lineBoxesPx};
+        return {...this._freshLengths().lineBoxesPx};
     }
 
     /**
-     * Takes the layout's groups, a copy of them, and reads again for their legends. After destroy it does nothing.
+     * Takes the layout's groups, a copy of them, and follows them as a change: read again for their legends at once
+     * while a reader shows, at the next getter otherwise. After destroy it does nothing.
      *
      * @param {*} groups - The layout's groups, as the lenient reader gives them.
      * @returns {void}
@@ -225,17 +236,33 @@ export class CockpitLengthsMeasurer {
         if (!this._isListening)
             return;
         this._groups = copiedGroups(groups);
-        this._readAndTell();
+        this._followChange();
     }
 
     /**
-     * Reads again, with labels built afresh: for the caller to ask when something it knows of may change a length,
-     * such as the cockpit moving to another monitor.
+     * Follows a change the caller knows of that may move a length, such as the cockpit moving to another monitor: read
+     * again, with labels built afresh, at once while a reader shows, at the next getter otherwise.
      *
      * @returns {void}
      */
     measureAgain() {
-        this._readAndTell();
+        this._followChange();
+    }
+
+    /**
+     * Says whether a reader shows what the getters give now: while any does, a change is read at once and told;
+     * while none does, it only marks the read stale. A reader that comes to show reads through the getters, which read
+     * again where the read is stale.
+     *
+     * @param {string} readerName - The reader's own name, such as 'the dropdown'.
+     * @param {boolean} isShowing - True while it shows, false once it no longer does.
+     * @returns {void}
+     */
+    setReaderShowing(readerName, isShowing) {
+        if (isShowing)
+            this._showingReaderNames.add(readerName);
+        else
+            this._showingReaderNames.delete(readerName);
     }
 
     /**
@@ -263,16 +290,44 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
+     * A change that may move a length: read and told at once while a reader shows; otherwise the read, if any, is
+     * marked stale. Nothing once stopped.
+     *
+     * @returns {void}
+     */
+    _followChange() {
+        if (!this._isListening)
+            return;
+        if (this._showingReaderNames.size > 0)
+            this._readAndTell();
+        else
+            this._isStale = this._lengths !== null;
+    }
+
+    /**
+     * The read the getters answer from: the last one, read again first where there is none or, while listening, where
+     * it is stale. Tells nobody: the asker reads what it gives.
+     *
+     * @returns {CockpitLengths} The read.
+     */
+    _freshLengths() {
+        if (this._lengths === null || (this._isStale && this._isListening)) {
+            this._lengths = this._read();
+            this._isStale = false;
+        }
+        return this._lengths;
+    }
+
+    /**
      * Reads, and tells the caller when what the getters give has changed.
      *
      * @returns {void}
      */
     _readAndTell() {
-        if (!this._isListening)
-            return;
         const lengths = this._read();
         const isChanged = JSON.stringify(lengths) !== JSON.stringify(this._lengths);
         this._lengths = lengths;
+        this._isStale = false;
         if (isChanged)
             this._onLengthsChanged();
     }
@@ -282,12 +337,12 @@ export class CockpitLengthsMeasurer {
      *
      * @returns {{lineBoxesPx: object, annunciatorWidthsPx: object, countSlotTextWidthPx: number|null,
      *     groupCaptionWidthsPx: object, sampleWidthsPx: object}} The readings, null where unread; all null where the
-     *     parent is not on the stage.
+     *     parent is not on the stage, or the measurer has stopped.
      */
     _readLabels() {
-        const isParentOnStage = this._parentActor.get_stage() !== null;
+        const isStageReadable = this._isListening && this._parentActor.get_stage() !== null;
         // Hidden before any label is added, so no label ever maps.
-        const holder = isParentOnStage ? new this._St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) : null;
+        const holder = isStageReadable ? new this._St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) : null;
         try {
             if (holder !== null)
                 this._parentActor.add_child(holder);

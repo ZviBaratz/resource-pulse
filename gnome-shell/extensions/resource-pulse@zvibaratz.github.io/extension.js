@@ -338,12 +338,14 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Makes the one measurer of the cockpit's text (cockpitLengthsMeasurer.js), which reads once now: under the Shell's
-     * uiGroup, which lies on every monitor, against the composition's default sizes and the Sessions tile's default
-     * lengths, with St handed in. It reads again on the theme's `changed` and at measureAgain, and calls
-     * _onCockpitLengthsChanged when what it gives has changed. Its construction is the one statement guarded: one that
-     * throws is one journal line and null (it reads before it listens, so it leaves nothing connected), the dropdown's
-     * Sessions tile then draws at the defaults, and enable() goes on.
+     * Makes the one measurer of the cockpit's text (cockpitLengthsMeasurer.js), under the Shell's uiGroup, which lies
+     * on every monitor, against the composition's default sizes and the Sessions tile's default lengths, with St
+     * handed in. It reads nothing now: its first read is the first reader's asking (the dropdown's Sessions tile, built
+     * when the cockpit first answers), so an install with no cockpit service never reads. A theme `changed` or a
+     * measureAgain is read at once while a reader shows (the dropdown's menu open), and _onCockpitLengthsChanged called
+     * when what it gives has changed; with none showing, it is read at the next reader's asking. Its construction is
+     * the one statement guarded: one that throws is one journal line and null, the dropdown's Sessions tile then draws
+     * at the defaults, and enable() goes on.
      *
      * @returns {CockpitLengthsMeasurer|null} The measurer, or null where it could not be made.
      */
