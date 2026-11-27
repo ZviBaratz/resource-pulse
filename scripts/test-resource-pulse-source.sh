@@ -9,7 +9,7 @@
 # service. The Shell glue (extension.js, indicator.js, card.js and the cockpit's
 # three Shell modules) must parse and get as far as its first
 # `resource:///org/gnome/shell` import, and the measurer of the cockpit's lengths
-# as far as its St import; the pure modules must import no Shell
+# load whole, with no St import; the pure modules must import no Shell
 # module, nothing may block the shell's main loop, and metadata.json must say what
 # GNOME 50 needs; resource-pulse-module-closure.sh must follow each side's imports;
 # only privateBus.js may open a bus connection in a test; and the cockpit service
@@ -89,20 +89,18 @@ for toolkit_file in compactCardLayout.js machineCaptionsRow.js machineMark.js wr
   fi
 done
 
-# The measurer of the cockpit's lengths imports St and no Shell module, so plain gjs stops at St instead: its typelib
-# lives only in the Shell's own directory. Measured on gjs 1.88: "Requiring St, version none: Typelib file for
-# namespace 'St' (any version) not found". Getting there proves the file parsed.
-ST_IMPORT_NEEDLE='Requiring St'
+# The measurer of the cockpit's lengths imports no Shell module and not St, which its caller hands in, so plain gjs
+# loads it whole, and its own rows run it (gnome-shell/tests/cockpitLengthsMeasurer.test.js). A load that fails, or
+# says anything (an St import would stop at "Requiring St"), fails the row.
 measurer_path="$EXT_DIR/cockpitLengthsMeasurer.js"
-row_name="cockpitLengthsMeasurer.js parses and gets as far as its St import"
+row_name="cockpitLengthsMeasurer.js loads whole under plain gjs: it imports no St"
 if [[ ! -r "$measurer_path" ]]; then
   bad "$row_name — cannot read $measurer_path"
 else
-  parse_output="$(timeout "$GLUE_PARSE_TIMEOUT_SECONDS" gjs -m "$measurer_path" 2>&1)"
-  if [[ "$parse_output" == *"$SYNTAX_ERROR_NEEDLE"* ]]; then
-    bad "$row_name — gjs reported a SyntaxError: $parse_output"
-  elif [[ "$parse_output" != *"$ST_IMPORT_NEEDLE"* ]]; then
-    bad "$row_name — gjs never reached its St import: $parse_output"
+  load_output="$(timeout "$GLUE_PARSE_TIMEOUT_SECONDS" gjs -m "$measurer_path" 2>&1)"
+  load_status=$?
+  if (( load_status != 0 )) || [[ -n "$load_output" ]]; then
+    bad "$row_name — gjs exited $load_status: $load_output"
   else
     ok "$row_name"
   fi

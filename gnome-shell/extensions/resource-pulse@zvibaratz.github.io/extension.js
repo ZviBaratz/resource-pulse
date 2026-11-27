@@ -340,16 +340,17 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * Makes the one measurer of the cockpit's text (cockpitLengthsMeasurer.js), which reads once now: under the Shell's
      * uiGroup, which lies on every monitor, against the composition's default sizes and the Sessions tile's default
-     * lengths. It reads again on the theme's `changed` and at measureAgain, and calls _onCockpitLengthsChanged when
-     * what it gives has changed. Its construction is the one statement guarded: one that throws is one journal line
-     * and null, the dropdown's Sessions tile then draws at the defaults, and enable() goes on.
+     * lengths, with St handed in. It reads again on the theme's `changed` and at measureAgain, and calls
+     * _onCockpitLengthsChanged when what it gives has changed. Its construction is the one statement guarded: one that
+     * throws is one journal line and null (it reads before it listens, so it leaves nothing connected), the dropdown's
+     * Sessions tile then draws at the defaults, and enable() goes on.
      *
      * @returns {CockpitLengthsMeasurer|null} The measurer, or null where it could not be made.
      */
     _newLengthsMeasurer() {
         try {
             return new CockpitLengthsMeasurer({
-                parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),
+                St, parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),
                 defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
                 onLengthsChanged: () => this._onCockpitLengthsChanged(),
             });

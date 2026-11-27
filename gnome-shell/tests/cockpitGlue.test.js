@@ -2241,7 +2241,7 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
         make: [
             'try {',
             'return new CockpitLengthsMeasurer({',
-            'parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),',
+            'St, parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),',
             'defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,',
             'onLengthsChanged: () => this._onCockpitLengthsChanged(),',
             '});',
@@ -3435,9 +3435,10 @@ test('stylesheet.css: every rule of the text block selects one class alone, so a
     assertEqual(selectors, [TILE_TEXT_CLASS, ...Object.values(LineKind)].map(className => `.${className}`));
 });
 
-test('cockpitLengthsMeasurer.js: imports St and pure modules alone, nothing of the Shell\'s', () =>
+test('cockpitLengthsMeasurer.js: imports pure modules alone, nothing of the Shell\'s and not St, which its ' +
+    'caller hands in (so its table runs under plain gjs)', () =>
     assertEqual(importStatementSpecifiers(readExtensionFile(MEASURER_SOURCE_FILE)),
-        ['gi://St', './lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredTextWidths.js',
+        ['./lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredTextWidths.js',
             './lib/plateCaptions.js']));
 
 /**
@@ -3463,35 +3464,45 @@ test('cockpitLengthsMeasurer.js: a read applies the label\'s style first, then a
     ]));
 
 test('cockpitLengthsMeasurer.js: every read builds a hidden parent with the tiles\' text class under the caller\'s ' +
-    'actor, only while that actor is on the stage, adds each label to it in its kind\'s class, and destroys it after ' +
-    'the last read, so no label keeps a scale or a size from an earlier read', () => {
+    'actor, only while that actor is on the stage, adds each label to it in its kind\'s class, and destroys it in a ' +
+    'finally, however the read ends, so no label keeps a scale or a size from an earlier read and none is left behind',
+() => {
     const statements = statementsOf(methodBody(codeOf(MEASURER_SOURCE_FILE), '_readLabels() {'));
     assertEqual({
-        opening: statements.slice(0, 12),
-        closing: statements.slice(-3),
+        opening: statements.slice(0, 13),
+        closing: statements.slice(-4),
     }, {
         opening: [
             '_readLabels() {', 'const isParentOnStage = this._parentActor.get_stage() !== null;',
-            'const holder = isParentOnStage ? new St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) : null;',
-            'if (holder !== null)', 'this._parentActor.add_child(holder);', 'const measure = (lineKind, text) => {',
-            'if (holder === null)', 'return null;', 'const label = new St.Label({style_class: lineKind, text});',
-            'holder.add_child(label);', 'return naturalSizeOf(label);', '};',
+            'const holder = isParentOnStage ? new this._St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) ' +
+                ': null;',
+            TRY_OPENING_LINE, 'if (holder !== null)', 'this._parentActor.add_child(holder);',
+            'const measure = (lineKind, text) => {', 'if (holder === null)', 'return null;',
+            'const label = new this._St.Label({style_class: lineKind, text});', 'holder.add_child(label);',
+            'return naturalSizeOf(label);', '};',
         ],
-        closing: ['holder?.destroy();', 'return readings;', '}'],
+        closing: ['} finally {', 'holder?.destroy();', '}', '}'],
     });
 });
 
-test('cockpitLengthsMeasurer.js: the constructor listens to the theme\'s changed, which reads again, and to the ' +
-    'caller\'s actor\'s destroy, which stops it; it builds no label of its own', () => {
+test('cockpitLengthsMeasurer.js: the constructor reads first, then listens to the theme\'s changed, which reads ' +
+    'again, and to the caller\'s actor\'s destroy, which stops it, so a first read that throws leaves nothing ' +
+    'connected; it builds no label of its own', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
-    const constructorBody = methodBody(source, 'constructor(');
+    const constructorStatements = statementsOf(methodBody(source, 'constructor('));
     assertEqual({
-        listens: ["this._themeChangedId = themeContext.connect('changed', () => this._readAndTell());",
-            "this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());"]
-            .map(statement => occurrenceCount(constructorBody, statement)),
-        labelsBuiltInConstructor: occurrenceCount(constructorBody, 'new St.'),
-        labelsBuilt: occurrenceCount(source, 'new St.Label('),
-    }, {listens: [1, 1], labelsBuiltInConstructor: 0, labelsBuilt: 1});
+        lastStatements: constructorStatements.slice(-5, -1),
+        labelsBuiltInConstructor: occurrenceCount(constructorStatements.join(' '), 'new this._St.'),
+        labelsBuilt: occurrenceCount(source, 'new this._St.Label('),
+    }, {
+        lastStatements: [
+            'this._lengths = this._read();', 'this._isListening = true;',
+            "this._themeChangedId = themeContext.connect('changed', () => this._readAndTell());",
+            "this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());",
+        ],
+        labelsBuiltInConstructor: 0,
+        labelsBuilt: 1,
+    });
 });
 
 test('cockpitLengthsMeasurer.js: destroy stops listening to the caller\'s actor and the theme, once; after it, or ' +
@@ -3549,7 +3560,7 @@ test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, 
     const getterBodies = [...source.matchAll(/^ {4}get (\w+)\(\) \{$/gm)]
         .map(([, getterName]) => statementsOf(methodBody(source, `get ${getterName}() {`)).slice(1, -1).join(' '));
     assertEqual({
-        samplesRead: occurrenceCount(methodBody(source, '_readLabels() {'),
+        samplesRead: occurrenceCount(statementsOf(methodBody(source, '_readLabels() {')).join(' '),
             'sampleWidthsPx: sampleWidthsOf(SAMPLE_LABELS, (lineKind, text) => measure(lineKind, text)?.widthPx ?? null),'),
         sampleLabels: occurrenceCount(source, 'const SAMPLE_LABELS = sampleLabelsOf(TILE_TEXT_WIDTH_ENTRIES);'),
         widthsOnHeights: ['measuredSheet(this._defaultSheet, lineBoxesPx);',

@@ -35,7 +35,10 @@
 //   destroy().
 // - A read happens only at construction, on the theme's `changed`, on setGroups and on measureAgain: never in a
 //   layout, a paint or a tile's update.
-import St from 'gi://St';
+// - St is handed in by the caller, so this module imports pure modules alone and its table runs under plain gjs.
+// - Its first read comes before it listens to anything, and a read's hidden parent is destroyed however the read
+//   ends: a construction that throws leaves no handler and no actor behind, since nothing would hold the measurer to
+//   destroy it.
 import {cockpitCaptionText} from './lib/cockpitFormat.js';
 import {
     COUNT_SLOT_SAMPLE_TEXT, LINE_SAMPLE_TEXT, LineKind, TILE_TEXT_CLASS, annunciatorCellWidthPx,
@@ -142,9 +145,11 @@ function copiedGroups(groups) {
 
 export class CockpitLengthsMeasurer {
     /**
-     * Reads once, and listens for the theme's changes and the end of the caller's actor.
+     * Reads once, then listens for the theme's changes and the end of the caller's actor: listening last, so a first
+     * read that throws leaves nothing connected.
      *
      * @param {object} params - What it measures in, and against.
+     * @param {object} params.St - The St namespace (gi://St), whose Widget and Label it builds the hidden labels with.
      * @param {Clutter.Actor} params.parentActor - Where on the stage the hidden labels are built: the Shell's uiGroup,
      *     or, for one monitor's scale, a mapped actor wholly on that monitor that has been through a layout.
      * @param {St.ThemeContext} params.themeContext - The stage's theme context, whose `changed` reads again.
@@ -152,17 +157,18 @@ export class CockpitLengthsMeasurer {
      * @param {object} params.defaultSessionsLengths - The Sessions tile's default lengths, the same way.
      * @param {function(): void} [params.onLengthsChanged] - Told when a read changes what the getters give.
      */
-    constructor({parentActor, themeContext, defaultSheet, defaultSessionsLengths, onLengthsChanged = () => {}}) {
+    constructor({St, parentActor, themeContext, defaultSheet, defaultSessionsLengths, onLengthsChanged = () => {}}) {
+        this._St = St;
         this._parentActor = parentActor;
         this._themeContext = themeContext;
         this._defaultSheet = defaultSheet;
         this._defaultSessionsLengths = defaultSessionsLengths;
         this._onLengthsChanged = onLengthsChanged;
         this._groups = [];
+        this._lengths = this._read();
         this._isListening = true;
         this._themeChangedId = themeContext.connect('changed', () => this._readAndTell());
         this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());
-        this._lengths = this._read();
     }
 
     /** @returns {object} The layout's sheet, its lengths that hold text measured. */
@@ -272,7 +278,7 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * Builds the labels under a fresh hidden parent, reads them, and destroys them all.
+     * Builds the labels under a fresh hidden parent, reads them, and destroys them all, however the read ends.
      *
      * @returns {{lineBoxesPx: object, annunciatorWidthsPx: object, countSlotTextWidthPx: number|null,
      *     groupCaptionWidthsPx: object, sampleWidthsPx: object}} The readings, null where unread; all null where the
@@ -281,29 +287,33 @@ export class CockpitLengthsMeasurer {
     _readLabels() {
         const isParentOnStage = this._parentActor.get_stage() !== null;
         // Hidden before any label is added, so no label ever maps.
-        const holder = isParentOnStage ? new St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) : null;
-        if (holder !== null)
-            this._parentActor.add_child(holder);
-        const measure = (lineKind, text) => {
-            if (holder === null)
-                return null;
-            const label = new St.Label({style_class: lineKind, text});
-            holder.add_child(label);
-            return naturalSizeOf(label);
-        };
-        const widthOfCaption = (lineKind, caption) => measure(lineKind, cockpitCaptionText(caption))?.widthPx ?? null;
-        const readings = {
-            lineBoxesPx: Object.fromEntries(Object.values(LineKind).map(lineKind =>
-                [lineKind, measure(lineKind, sampleTextOf(lineKind))?.heightPx ?? null])),
-            annunciatorWidthsPx: Object.fromEntries(ANNUNCIATOR_CAPTIONS.map(caption =>
-                [caption, widthOfCaption(LineKind.ANNUNCIATOR, caption)])),
-            countSlotTextWidthPx: widthOfCaption(LineKind.ANNUNCIATOR, COUNT_SLOT_SAMPLE_TEXT),
-            groupCaptionWidthsPx: Object.fromEntries(plateGroupCaptionsOf(this._groups).map(groupCaption =>
-                [groupCaption, widthOfCaption(LineKind.GROUP_CAPTION, groupCaption)])),
-            sampleWidthsPx: sampleWidthsOf(SAMPLE_LABELS, (lineKind, text) => measure(lineKind, text)?.widthPx ?? null),
-        };
-        holder?.destroy();
-        return readings;
+        const holder = isParentOnStage ? new this._St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) : null;
+        try {
+            if (holder !== null)
+                this._parentActor.add_child(holder);
+            const measure = (lineKind, text) => {
+                if (holder === null)
+                    return null;
+                const label = new this._St.Label({style_class: lineKind, text});
+                holder.add_child(label);
+                return naturalSizeOf(label);
+            };
+            const widthOfCaption = (lineKind, caption) =>
+                measure(lineKind, cockpitCaptionText(caption))?.widthPx ?? null;
+            return {
+                lineBoxesPx: Object.fromEntries(Object.values(LineKind).map(lineKind =>
+                    [lineKind, measure(lineKind, sampleTextOf(lineKind))?.heightPx ?? null])),
+                annunciatorWidthsPx: Object.fromEntries(ANNUNCIATOR_CAPTIONS.map(caption =>
+                    [caption, widthOfCaption(LineKind.ANNUNCIATOR, caption)])),
+                countSlotTextWidthPx: widthOfCaption(LineKind.ANNUNCIATOR, COUNT_SLOT_SAMPLE_TEXT),
+                groupCaptionWidthsPx: Object.fromEntries(plateGroupCaptionsOf(this._groups).map(groupCaption =>
+                    [groupCaption, widthOfCaption(LineKind.GROUP_CAPTION, groupCaption)])),
+                sampleWidthsPx: sampleWidthsOf(SAMPLE_LABELS,
+                    (lineKind, text) => measure(lineKind, text)?.widthPx ?? null),
+            };
+        } finally {
+            holder?.destroy();
+        }
     }
 
     /**
