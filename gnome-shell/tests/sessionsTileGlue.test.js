@@ -279,7 +279,8 @@ test('the Sessions tile: built once: every actor is made and put in the tree in 
     }));
 
 test('sessionsTile.js: a placement builds the rows the flow can list with the same figures the flow is handed at ' +
-    'every render, and draws the latest again; the tile builds its first rows with itself', () => {
+    'every render, and draws the latest again; the tile builds its first rows with itself, the cockpit\'s 48 unless ' +
+    'its caller asks for fewer, bounded as the flow bounds a count', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     const setLayoutBody = methodBody(tileSource, 'setLayout({');
     assertEqual({
@@ -289,9 +290,15 @@ test('sessionsTile.js: a placement builds the rows the flow can list with the sa
         redraws: statementsOf(setLayoutBody).at(-2),
         flowsWithIt: occurrenceCount(methodBody(tileSource, '_placeColumns('),
             'const flow = sessionsFlow({...flowTile, sessionCountByState});'),
-        firstRows: occurrenceCount(methodBody(tileSource, '_init({'),
-            'this._columns.ensureSlotsFor({columnCount: 1, rowCount: SESSIONS_TILE_FIRST_ROW_COUNT});'),
-    }, {flowTile: 1, grows: 1, redraws: 'this._redrawLatestRender();', flowsWithIt: 1, firstRows: 1});
+        firstRowsDefault: occurrenceCount(methodBody(tileSource, '_init({'),
+            'firstRowCount = SESSIONS_TILE_FIRST_ROW_COUNT,'),
+        firstRows: statementsOf(methodBody(tileSource, '_init({')).filter(statement =>
+            statement.includes('firstBuiltRowCount')),
+    }, {
+        flowTile: 1, grows: 1, redraws: 'this._redrawLatestRender();', flowsWithIt: 1, firstRowsDefault: 1,
+        firstRows: ['const firstBuiltRowCount = boundedCount(firstRowCount, SESSIONS_TILE_FIRST_ROW_COUNT);',
+            'this._columns.ensureSlotsFor({columnCount: 1, rowCount: firstBuiltRowCount});'],
+    });
 });
 
 test('sessionsTileStrip.js: a strip asks for a repaint only when its history changed or as it comes back from ' +
@@ -480,8 +487,8 @@ test('the Sessions tile: every length is an inline style built by pixelLengthSty
         placing: SOURCE_FILES.map(fileName => functionNamesWithLine(codeOf(fileName), GEOMETRY_CALL_PATTERN)),
         rootRestyles: occurrenceCount(tileCode, 'setActorStyle(this,'),
         setLayoutTakesSidePadding: SET_LAYOUT_SIDE_PADDING_PATTERN.test(tileCode),
-        sidePaddingAtConstruction: occurrenceCount(tileCode,
-            '_init({tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX}) {'),
+        sidePaddingAtConstruction: occurrenceCount(methodBody(readExtensionFile(TILE_SOURCE_FILE), '_init({'),
+            'tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX,'),
         defaultFromTheSheet: occurrenceCount(tileCode,
             'const DEFAULT_SIDE_PADDING_PX = DEFAULT_COCKPIT_SIZES.sessions.sidePaddingPx;'),
         movedRowCall: occurrenceCount(methodBody(readExtensionFile(TILE_SOURCE_FILE), '_init({'), MOVED_ROW_CALL),

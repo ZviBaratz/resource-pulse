@@ -3,8 +3,9 @@
 // Shell glue only, on the base every tile shares (cockpitTileBase.js): the flow decides what each column lists, and
 // lib/sessionsTileContent.js and lib/sessionsTileGeometry.js what each part says and where it stands.
 //
-// - Built once: the header, the columns' area and SESSIONS_TILE_FIRST_ROW_COUNT rows with the tile; a placement whose
-//   flow can list more builds the rest then, and no update makes or destroys an actor.
+// - Built once: the header, the columns' area and its first rows with the tile (SESSIONS_TILE_FIRST_ROW_COUNT, or
+//   fewer where the caller's placements never list that many); a placement whose flow can list more builds the rest
+//   then, and no update makes or destroys an actor.
 // - A placement (setLayout) is the tile's rectangle, its column count, its lengths and its text widths. The tile
 //   calls the flow at every render with those same figures, so what it lists is what the layout counted. The column
 //   count is the caller's: the tile never changes one the layout gives, and bounds any other as the flow does.
@@ -127,9 +128,15 @@ class SessionsTile extends CockpitTileBase {
      *     clicked.
      * @param {number} [options.sidePaddingPx] - The tile's side padding, both sides together, from its edge: the
      *     composition's sheet's, so that the tile and the composition hold one figure. Fixed for the tile's life.
+     * @param {number} [options.firstRowCount] - The rows built with the tile: SESSIONS_TILE_FIRST_ROW_COUNT, the
+     *     cockpit's, unless the caller's placements list fewer (the dropdown's one column). Bounded as the flow bounds a
+     *     count, to SESSIONS_TILE_FIRST_ROW_COUNT at most; a placement that lists more builds them then.
      * @returns {void}
      */
-    _init({tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX}) {
+    _init({
+        tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX,
+        firstRowCount = SESSIONS_TILE_FIRST_ROW_COUNT,
+    }) {
         super._init({
             tooltip, tileStyleClass: 'rp-sessions-tile', noDataStyleClass: 'rp-sessions-no-data',
             paddingInlinePx: paddingInsideBorderPx(sidePaddingPx),
@@ -144,7 +151,8 @@ class SessionsTile extends CockpitTileBase {
             hideHoverRow: hoverRow => this._hideHoverRow(hoverRow),
             hideTooltipIfHovered: hoverRow => this._hideTooltipIfHovered(hoverRow),
         });
-        this._columns.ensureSlotsFor({columnCount: 1, rowCount: SESSIONS_TILE_FIRST_ROW_COUNT});
+        const firstBuiltRowCount = boundedCount(firstRowCount, SESSIONS_TILE_FIRST_ROW_COUNT);
+        this._columns.ensureSlotsFor({columnCount: 1, rowCount: firstBuiltRowCount});
         this._dataBox.add_child(this._columns.actor);
         /** @type {object|null} The latest placement, in the figures each render reads. */
         this._placement = null;
