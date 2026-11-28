@@ -5160,6 +5160,7 @@ $lit_detail; then $out_detail"
 #   $1 - the variable's name
 #   $2 - the captions' options, as one JSON object
 #######################################
+# shellcheck disable=SC2034  # followed_options is a nameref: each write sets the caller's variable.
 note_followed_figures() {
     local -n followed_options="$1"
     local captions_options="$2" row_count tile_height_px
