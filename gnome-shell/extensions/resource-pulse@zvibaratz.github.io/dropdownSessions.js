@@ -187,8 +187,10 @@ export class DropdownSessions {
     }
 
     /**
-     * The Sessions tile follows the menu: opening shows the latest at once (_showLatestSessions), closing freezes it
-     * (_freezeSessionsTile). Nothing when it was not built; never thrown into the menu's signal handler.
+     * The Sessions tile follows the menu: opening shows the latest at once (_showLatestSessions); closing first tells
+     * the measurer the dropdown no longer shows its lengths, so a change while the menu is closed is read at the next
+     * open, not at once, then freezes the tile (_freezeSessionsTile). Each its own step, so a freeze that throws still
+     * leaves the measurer told. Nothing when it was not built; never thrown into the menu's signal handler.
      *
      * @param {boolean} isOpen - True once the menu is open, false once it is closed.
      * @returns {void}
@@ -196,10 +198,12 @@ export class DropdownSessions {
     followMenu(isOpen) {
         if (this._sessionsTile === null)
             return;
-        if (isOpen)
+        if (isOpen) {
             this._runCockpitStep('be drawn as the menu opens', () => this._showLatestSessions());
-        else
-            this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsTile());
+            return;
+        }
+        this._runCockpitStep('stop showing the lengths', () => this._setShowingLengths(false));
+        this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsTile());
     }
 
     /**
@@ -319,8 +323,7 @@ export class DropdownSessions {
     /**
      * Forgets what the pacing holds (the pending sources and the fallback timeout), freezes the Sessions tile and hides
      * its tooltip: no leave-event reaches a row whose menu closed under the pointer, and a pending show would bring the
-     * tooltip up over a closed menu. Last it tells the measurer the dropdown no longer shows its lengths, so a change
-     * while the menu is closed is read at the next open, not at once.
+     * tooltip up over a closed menu.
      *
      * @returns {void}
      */
@@ -328,7 +331,6 @@ export class DropdownSessions {
         this._sessionsPacing.reset();
         this._sessionsTile.setFrozen(true);
         this._sessionsTooltip.hide();
-        this._setShowingLengths(false);
     }
 
     /**

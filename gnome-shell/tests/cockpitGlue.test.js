@@ -1980,16 +1980,17 @@ test('extension.js: DisplayConfig is asked in one place, which marks it asked fo
 });
 
 /**
- * One method of extension.js compiled from its own text, comments removed, to run on a stand-in for the extension:
- * its body as a function whose free names are the scope's.
+ * One method of one of the extension's files compiled from its own text, comments removed, to run on a stand-in for
+ * its object: its body as a function whose free names are the scope's.
  *
+ * @param {string} sourceFile - The file, under the extension's directory.
  * @param {string} declarationLine - The method's declaration as it starts its line, for example '_addCockpitLayer() {'.
  * @param {string[]} parameterNames - Its parameters, in order.
  * @param {Object<string, *>} [scope] - The names its body reads from the module (its imports), by name.
  * @returns {Function} The method, to be called with the stand-in as this; a method not found does nothing.
  */
-function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
-    const bodyText = methodBody(readExtensionFile(EXTENSION_SOURCE_FILE), declarationLine)
+function compiledMethodOf(sourceFile, declarationLine, parameterNames, scope = {}) {
+    const bodyText = methodBody(readExtensionFile(sourceFile), declarationLine)
         .split('\n').slice(1, -1).join('\n');
     const scopeNames = Object.keys(scope);
     const methodSource = `return function (${parameterNames.join(', ')}) {\n${bodyText}\n};`;
@@ -1997,6 +1998,18 @@ function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
     // eslint-disable-next-line no-new-func
     const makeMethod = new Function(...scopeNames, methodSource);
     return makeMethod(...scopeNames.map(name => scope[name]));
+}
+
+/**
+ * One method of extension.js compiled from its own text, to run on a stand-in for the extension (compiledMethodOf).
+ *
+ * @param {string} declarationLine - The method's declaration as it starts its line.
+ * @param {string[]} parameterNames - Its parameters, in order.
+ * @param {Object<string, *>} [scope] - The names its body reads from the module, by name.
+ * @returns {Function} The method, to be called with the stand-in as this.
+ */
+function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
+    return compiledMethodOf(EXTENSION_SOURCE_FILE, declarationLine, parameterNames, scope);
 }
 
 test('extension.js, its own methods on a stand-in: a monitors change whose read of the cockpit\'s text throws is one ' +
@@ -2862,9 +2875,9 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
 test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resources" before the Sessions tile (the ' +
     'tile takes the room the rest of the menu leaves), then tells the measurer the dropdown shows its lengths, lays ' +
     'the tile out, draws it from what the cockpit client holds and unfreezes it (the latest at once, at the menu\'s ' +
-    'room, drawn once, waiting for no event); closing forgets what its pacing holds (the pending sources, the ' +
-    'fallback), freezes it, hides its tooltip and tells the measurer it no longer shows them; each guarded, and ' +
-    'nothing without the tile', () =>
+    'room, drawn once, waiting for no event); closing first tells the measurer it no longer shows them, then forgets ' +
+    'what its pacing holds (the pending sources, the fallback), freezes it and hides its tooltip; each guarded, the ' +
+    'close\'s two steps each its own, and nothing without the tile', () =>
     assertEqual({
         openState: indicatorMethodStatements('_onMenuOpenStateChanged(isOpen) {'),
         follow: dropdownSessionsMethodStatements('followMenu(isOpen) {'),
@@ -2880,9 +2893,11 @@ test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resourc
         follow: [
             'if (this._sessionsTile === null)',
             'return;',
-            'if (isOpen)',
+            'if (isOpen) {',
             "this._runCockpitStep('be drawn as the menu opens', () => this._showLatestSessions());",
-            'else',
+            'return;',
+            '}',
+            "this._runCockpitStep('stop showing the lengths', () => this._setShowingLengths(false));",
             "this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsTile());",
         ],
         open: [
@@ -2891,7 +2906,6 @@ test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resourc
         ],
         close: [
             'this._sessionsPacing.reset();', 'this._sessionsTile.setFrozen(true);', 'this._sessionsTooltip.hide();',
-            'this._setShowingLengths(false);',
         ],
         draw: [
             'drawCockpitDataCard({',
@@ -2900,6 +2914,36 @@ test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resourc
         ],
         showing: ['this._lengthsMeasurer?.setReaderShowing(DROPDOWN_SURFACE_NAME, isShowing);'],
     }));
+
+test('dropdownSessions.js, its own methods on a stand-in: a close whose freeze throws still tells the measurer the ' +
+    'dropdown no longer shows its lengths, so a change while the menu is closed is read at the next open; the ' +
+    'freeze\'s failure is logged under its own step', () => {
+    const dropdownSurfaceName = 'the dropdown';
+    const closeWith = freezeSessionsTile => {
+        const showingCalls = [];
+        const failedStepNames = [];
+        const standIn = {
+            _sessionsTile: {}, _freezeSessionsTile: freezeSessionsTile,
+            _lengthsMeasurer: {setReaderShowing: (surfaceName, isShowing) => showingCalls.push([surfaceName, isShowing])},
+            _logCockpitFailure: stepName => failedStepNames.push(stepName),
+        };
+        standIn._runCockpitStep = compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE, '_runCockpitStep(stepName, step) {',
+            ['stepName', 'step']);
+        standIn._setShowingLengths = compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE,
+            '_setShowingLengths(isShowing) {', ['isShowing'], {DROPDOWN_SURFACE_NAME: dropdownSurfaceName});
+        compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE, 'followMenu(isOpen) {', ['isOpen']).call(standIn, false);
+        return {showingCalls, failedStepNames};
+    };
+    assertEqual({
+        freezeThrows: closeWith(() => {
+            throw new Error('no tile');
+        }),
+        freezes: closeWith(() => {}),
+    }, {
+        freezeThrows: {showingCalls: [[dropdownSurfaceName, false]], failedStepNames: ['be frozen as the menu closes']},
+        freezes: {showingCalls: [[dropdownSurfaceName, false]], failedStepNames: []},
+    });
+});
 
 test('dropdownSessions.js: the Sessions tile is placed (lib/dropdownSessionsLayout.js) at the system card\'s ' +
     'preferred (natural) width, which the stylesheet gives it, not its allocated width, which the opening menu has ' +
