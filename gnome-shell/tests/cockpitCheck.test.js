@@ -469,7 +469,7 @@ function makeSessionsTile(origin) {
  * @returns {object} The row.
  */
 function dropdownTileRow(shell, name) {
-    return shell.stateObj._indicator._sessionsTile._columns._rows.find(row => row._name.text === name);
+    return shell.stateObj._indicator._dropdownSessions._sessionsTile._columns._rows.find(row => row._name.text === name);
 }
 
 /**
@@ -596,10 +596,13 @@ function buildExtensionParts(shell) {
         },
         _getMenuItems: () => [cardItem, sessionsItem, openResourcesItem],
     };
+    // The dropdown's cockpit part (dropdownSessions.js), as the indicator holds it.
+    const dropdownSessions = {
+        _sessionsItem: sessionsItem, _sessionsTile: dropdownSessionsTile, _sessionsPacing: {_fallbackSourceId: null},
+        _sessionsTooltip: makeTooltip(shell.uiGroup),
+    };
     const indicator = {
-        menu, _sessionsItem: sessionsItem, _sessionsTile: dropdownSessionsTile, _dropdownCard: dropdownCard,
-        _sessionsPacing: {_fallbackSourceId: null},
-        _openResourcesItem: openResourcesItem, _sessionsTooltip: makeTooltip(shell.uiGroup),
+        menu, _dropdownSessions: dropdownSessions, _dropdownCard: dropdownCard, _openResourcesItem: openResourcesItem,
         // The top bar's own hover label, in the top chrome as indicator.js adds it.
         _hoverLabel: shell.uiGroup.add_child(new FakeActor({styleClasses: ['resource-pulse-hover-label']})),
         // The mark with the fixture's waiting count on its disc, and the dropdown's line led by its cell.
@@ -656,7 +659,7 @@ function makeCaptionsRow(cellWords) {
 function tearDownExtensionParts(stateObj, {leaveHoverLabelBehind = false} = {}) {
     const layer = stateObj._layer;
     layer?.get_parent()?.remove_child(layer);
-    for (const tooltip of [layer?._tooltip, stateObj._indicator?._sessionsTooltip])
+    for (const tooltip of [layer?._tooltip, stateObj._indicator?._dropdownSessions?._sessionsTooltip])
         tooltip?._label.get_parent()?.remove_child(tooltip._label);
     const hoverLabel = stateObj._indicator?._hoverLabel;
     if (!leaveHoverLabelBehind)
@@ -1020,10 +1023,10 @@ test('cockpit check: session-row-point gives the middle of the first session row
             dropdownTileRow(shell_, 'alpha-sync').actor.mapped = false;
         }, options: {surface: 'dropdown'}, needle: 'is not on screen'},
         'no-dropdown-tile': {breakShell: shell_ => {
-            shell_.stateObj._indicator._sessionsTile = null;
+            shell_.stateObj._indicator._dropdownSessions._sessionsTile = null;
         }, options: {surface: 'dropdown'}, needle: 'the dropdown has no Sessions tile'},
         'tile-rows-unreadable': {breakShell: shell_ => {
-            delete shell_.stateObj._indicator._sessionsTile._columns._rows;
+            delete shell_.stateObj._indicator._dropdownSessions._sessionsTile._columns._rows;
         }, options: {surface: 'dropdown'}},
         'unknown-surface': {options: {surface: 'panel'}},
         'rows-unreadable': {breakShell: shell_ => {
@@ -1046,7 +1049,7 @@ test('cockpit check: session-row-point gives the middle of the first session row
  * @returns {object} The tooltip.
  */
 function showTooltip(shell, surface, text, {isRaised = true} = {}) {
-    const tooltip = surface === 'layer' ? shell.stateObj._layer._tooltip : shell.stateObj._indicator._sessionsTooltip;
+    const tooltip = surface === 'layer' ? shell.stateObj._layer._tooltip : shell.stateObj._indicator._dropdownSessions._sessionsTooltip;
     tooltip._isShown = true;
     if (isRaised)
         tooltip._label.get_parent()?.set_child_above_sibling(tooltip._label, null);
@@ -1502,10 +1505,10 @@ test('cockpit check: draw-watch takes a name drawn with no Sample since the chan
         anEarlierEventFirstTooSoon: drawnWithNoSampleAt({drawnAtMs: 1500, changeAtMs: 1000, isOtherEventFirst: true}),
         dropdownTooSoon: drawnWithNoSampleAt({drawnAtMs: 100, surface: 'dropdown', prepare: armLayerFallback}),
         dropdownFallbackArmed: drawnWithNoSampleAt({drawnAtMs: 100, surface: 'dropdown', prepare: shell => {
-            shell.stateObj._indicator._sessionsPacing._fallbackSourceId = ARMED_FALLBACK_SOURCE_ID;
+            shell.stateObj._indicator._dropdownSessions._sessionsPacing._fallbackSourceId = ARMED_FALLBACK_SOURCE_ID;
         }}),
         dropdownPacingUnreadable: drawnWithNoSampleAt({drawnAtMs: 100, surface: 'dropdown', prepare: shell => {
-            delete shell.stateObj._indicator._sessionsPacing;
+            delete shell.stateObj._indicator._dropdownSessions._sessionsPacing;
         }}),
     }, {
         justBeforeTheBound: drawnTooSoon(earliestFallbackMs - 1),
@@ -1516,7 +1519,7 @@ test('cockpit check: draw-watch takes a name drawn with no Sample since the chan
         anEarlierEventFirstTooSoon: drawnTooSoon(500),
         dropdownTooSoon: drawnTooSoon(100),
         dropdownFallbackArmed: fallbackArmedBefore('dropdown'),
-        dropdownPacingUnreadable: pacingUnreadable('dropdown', '_indicator._sessionsPacing._fallbackSourceId'),
+        dropdownPacingUnreadable: pacingUnreadable('dropdown', '_indicator._dropdownSessions._sessionsPacing._fallbackSourceId'),
     });
 });
 
@@ -1713,7 +1716,7 @@ test('cockpit check: layer-removed is ok with no layer, the v2 card top right in
         }, needle: 'not top right of the work area'},
         'sessions-item-hidden': {breakShell: shell => {
             takeLayerAway(shell);
-            shell.stateObj._indicator._sessionsItem.visible = false;
+            shell.stateObj._indicator._dropdownSessions._sessionsItem.visible = false;
         }, needle: "the dropdown's sessions item is hidden while the cockpit is live"},
         'cockpit-not-live': {breakShell: shell => {
             takeLayerAway(shell);
@@ -1737,13 +1740,13 @@ test('cockpit check: dropdown-order is ok for the sessions item second, under th
         'out-of-order': {breakShell: shell => {
             const indicator = shell.stateObj._indicator;
             indicator.menu._getMenuItems = () => [indicator._dropdownCard.get_parent(), indicator._openResourcesItem,
-                indicator._sessionsItem];
+                indicator._dropdownSessions._sessionsItem];
         }, needle: 'the sessions item is item 2, not 1'},
         hidden: {breakShell: shell => {
-            shell.stateObj._indicator._sessionsItem.visible = false;
+            shell.stateObj._indicator._dropdownSessions._sessionsItem.visible = false;
         }, needle: 'hidden while the cockpit is live'},
         'no-item': {breakShell: shell => {
-            shell.stateObj._indicator._sessionsItem = null;
+            shell.stateObj._indicator._dropdownSessions._sessionsItem = null;
         }, needle: 'the dropdown has no sessions item'},
         'not-live': {breakShell: shell => {
             shell.stateObj._cockpitClient.state = 'vanished';
@@ -1775,12 +1778,12 @@ async () => {
         'other-names': {options: groupsOptions([blocked, {...working, names: ['gamma-ci', 'beta-docs', 'delta-ui']},
             idle]), needle: 'working lists beta-docs, not gamma-ci'},
         'no-more-line': {breakShell: shell_ => {
-            shell_.stateObj._indicator._sessionsTile._columns._moreSlotByState.working.actor.visible = false;
+            shell_.stateObj._indicator._dropdownSessions._sessionsTile._columns._moreSlotByState.working.actor.visible = false;
         }, options: groupsOptions(DROPDOWN_GROUPS), needle: 'working lists 1 of 3 with no "+2 more" after them'},
         'an-item-more': {options: groupsOptions([blocked, working]),
             needle: "the tile shows more than the fixture's groups: heading idle"},
         'a-run-on-heading': {breakShell: shell_ => {
-            const runOnSlot = shell_.stateObj._indicator._sessionsTile._columns._continuedSlots[0];
+            const runOnSlot = shell_.stateObj._indicator._dropdownSessions._sessionsTile._columns._continuedSlots[0];
             runOnSlot.actor.visible = true;
             runOnSlot.place.yPx = 200;
         }, options: groupsOptions(DROPDOWN_GROUPS), needle: 'more than the fixture\'s groups: continued heading'},
@@ -1798,7 +1801,7 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     'but a session\'s name), bad for each fault, could-not-judge closed or with no measurer field; dropdown-closed is ' +
     'ok closed with the tile frozen and its tooltip hidden', async () => {
     const open = shell => check(shell, 'dropdown-open');
-    const sessionsTile = shell => shell.stateObj._indicator._sessionsTile;
+    const sessionsTile = shell => shell.stateObj._indicator._dropdownSessions._sessionsTile;
     const menuActor = shell => shell.stateObj._indicator.menu.actor;
     const openAnd = breakOpenShell => shell => {
         open(shell);

@@ -6,8 +6,8 @@
 # State table for the SOURCE of the Resource Pulse GNOME Shell extension
 # (gnome-shell/extensions/resource-pulse@zvibaratz.github.io): rows that read the files, or run
 # a small helper over them, and need no bus, no stub of the live session and no
-# service. The Shell glue (extension.js, indicator.js, card.js and the cockpit's
-# three Shell modules) must parse and get as far as its first
+# service. The Shell glue (extension.js, indicator.js, dropdownSessions.js, card.js
+# and the cockpit's three Shell modules) must parse and get as far as its first
 # `resource:///org/gnome/shell` import, and the measurer of the cockpit's lengths
 # load whole, with no St import; the pure modules must import no Shell
 # module, nothing may block the shell's main loop, and metadata.json must say what
@@ -50,7 +50,8 @@ printf '\nShell glue and packaging (%s)\n' "$EXT_DIR"
 # from: resource:///…", a parse error says "SyntaxError" and never gets there.
 SHELL_IMPORT_NEEDLE='resource:///org/gnome/shell'
 SYNTAX_ERROR_NEEDLE='SyntaxError'
-for glue_file in extension.js indicator.js card.js cockpitTooltip.js cockpitCards.js cockpitLayer.js; do
+for glue_file in extension.js indicator.js dropdownSessions.js card.js cockpitTooltip.js cockpitCards.js \
+  cockpitLayer.js; do
   glue_path="$EXT_DIR/$glue_file"
   row_name="$glue_file parses and gets as far as its Shell imports"
   if [[ ! -r "$glue_path" ]]; then
@@ -856,7 +857,7 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# seventy-six modules and the cockpit service's twenty-one (below), five of them
+# seventy-seven modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both. The
 # shell side reaches cockpitCards.js and its three lib modules (cockpitFormat,
 # cockpitProtocol, cockpitStaleness) through indicator.js (the Resources helpers)
@@ -864,27 +865,27 @@ sorted_closure() {
 # (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
 # and data-card drawing (cockpitSourceDrawing.js), the DisplayConfig reader
 # (displayConfig.js), and lib/'s cockpitGrid, cockpitInteraction, cockpitMonitor
-# and cockpitWiring. extension.js reaches all nine; indicator.js imports three
-# of them itself, for the dropdown's Sessions tile (cockpitSourceDrawing.js,
-# cockpitTooltip.js and lib/cockpitWiring.js), with lib/teardown.js, one of the
-# five both sides share. indicator.js also reaches lib/cockpitCaptions.js, and
-# through it lib/mountFaults.js, for the captions it judges from the cockpit
-# client. The mark reaches lib/markFace.js, and the caption line
-# wrappedRowsLayout.js and through it lib/wrappedRows.js. The dropdown's
-# Sessions tile brings its six shell modules (sessionsTile.js, its cells,
-# columns, row and strip, and the base, cockpitTileBase.js) and ten of lib/
-# (cockpitCompositionGroups, cockpitCompositionSizes, measuredLengths,
-# plateCaptions, sessionsFlow, sessionsTileContent, sessionsTileGeometry,
-# sessionsTileSlots, tileLineBoxes, tileRenderGate), with
-# lib/dropdownSessionsLayout.js; the extension's cockpitLengthsMeasurer.js
-# brings three more of lib/ (connectionsFit, heaviestRankings,
-# measuredTextWidths).
+# and cockpitWiring. extension.js reaches all nine; the dropdown's cockpit part
+# (dropdownSessions.js, which indicator.js imports) imports three of them, for
+# its Sessions tile (cockpitSourceDrawing.js, cockpitTooltip.js and
+# lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share.
+# indicator.js also reaches lib/cockpitCaptions.js, and through it
+# lib/mountFaults.js, for the captions it judges from the cockpit client. The
+# mark reaches lib/markFace.js, and the caption line wrappedRowsLayout.js and
+# through it lib/wrappedRows.js. The dropdown's Sessions tile brings its six
+# shell modules (sessionsTile.js, its cells, columns, row and strip, and the
+# base, cockpitTileBase.js) and ten of lib/ (cockpitCompositionGroups,
+# cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
+# sessionsTileContent, sessionsTileGeometry, sessionsTileSlots, tileLineBoxes,
+# tileRenderGate), with lib/dropdownSessionsLayout.js; the extension's
+# cockpitLengthsMeasurer.js brings three more of lib/ (connectionsFit,
+# heaviestRankings, measuredTextWidths).
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
 EXPECTED_SHELL_CLOSURE='card.js cockpitCards.js cockpitClient.js cockpitLayer.js cockpitLengthsMeasurer.js '
 EXPECTED_SHELL_CLOSURE+='cockpitSourceDrawing.js cockpitTileBase.js cockpitTooltip.js compactCardLayout.js '
-EXPECTED_SHELL_CLOSURE+='displayConfig.js extension.js graph.js indicator.js lib/agentsTrack.js lib/cardRepaint.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitCaptions.js '
+EXPECTED_SHELL_CLOSURE+='displayConfig.js dropdownSessions.js extension.js graph.js indicator.js lib/agentsTrack.js '
+EXPECTED_SHELL_CLOSURE+='lib/cardRepaint.js lib/cockpitCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionGroups.js lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitGrid.js lib/cockpitInteraction.js lib/cockpitMonitor.js lib/cockpitProtocol.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitWiring.js lib/compactCardGeometry.js lib/connectionsFit.js '
@@ -1154,7 +1155,7 @@ check "no file under service/ or lib/ names a stat-only path outside lib/constan
   "real: $(stat_only_mentions "$EXT_DIR") fixture: $(stat_only_mentions "$STAT_ONLY_FIXTURE_DIR")" \
   "real: named-in=[] list=closed fixture: named-in=[lib/constants.js service/sources/planted.js service/sources/plantedLocal.js] list=closed"
 
-EXPECTED_ROWS=66
+EXPECTED_ROWS=67
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

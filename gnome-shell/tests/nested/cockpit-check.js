@@ -166,7 +166,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
     /** The field each surface's pacing holds its fallback's id in, as read from the extension's object. */
     const PACING_FALLBACK_FIELD_PATHS = Object.freeze({
         [LAYER_SURFACE]: '_layer._pacing._fallbackSourceId',
-        [DROPDOWN_SURFACE]: '_indicator._sessionsPacing._fallbackSourceId',
+        [DROPDOWN_SURFACE]: '_indicator._dropdownSessions._sessionsPacing._fallbackSourceId',
     });
     const MS_PER_SECOND = 1000;
     const USEC_PER_MS = 1000;
@@ -244,6 +244,19 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
+     * @param {object} stateObj - The extension's object.
+     * @returns {object} The top bar indicator's cockpit part (dropdownSessions.js), which holds the dropdown's
+     *     sessions item, its tile, its tooltip and its pacing.
+     * @throws {MissingPartError} When there is none.
+     */
+    function dropdownCockpitPart(stateObj) {
+        const cockpitPart = readField(topBarIndicator(stateObj), '_dropdownSessions', "the dropdown's cockpit part");
+        if (cockpitPart === null)
+            throw new MissingPartError("no cockpit part in the top bar indicator's dropdown");
+        return cockpitPart;
+    }
+
+    /**
      * @param {object} layer - The cockpit layer.
      * @param {string} cardId - A card id.
      * @returns {object} The layer's card of that id.
@@ -269,7 +282,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             return layerCard(cockpitLayer(stateObj), SESSIONS_CARD_ID);
         if (surface !== DROPDOWN_SURFACE)
             throw new CouldNotJudgeError(`unknown surface '${surface}': ${LAYER_SURFACE} or ${DROPDOWN_SURFACE}`);
-        const tile = readField(topBarIndicator(stateObj), '_sessionsTile', "the dropdown's Sessions tile");
+        const tile = readField(dropdownCockpitPart(stateObj), '_sessionsTile', "the dropdown's Sessions tile");
         if (tile === null)
             throw new MissingPartError('the dropdown has no Sessions tile');
         return tile;
@@ -611,7 +624,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         if (surface === LAYER_SURFACE)
             return readField(cockpitLayer(stateObj), '_tooltip', "the layer's tooltip");
         sessionsActorOf(stateObj, surface);
-        return readField(topBarIndicator(stateObj), '_sessionsTooltip', "the dropdown's tooltip");
+        return readField(dropdownCockpitPart(stateObj), '_sessionsTooltip', "the dropdown's tooltip");
     }
 
     /**
@@ -900,14 +913,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * Whether a surface's pacing has its one-shot fallback armed now: the layer's (_pacing) or the dropdown's
-     * (_sessionsPacing on the top bar indicator).
+     * (_sessionsPacing on the top bar indicator's cockpit part).
      *
      * @param {object} stateObj - The extension's object.
      * @param {string} surface - LAYER_SURFACE or DROPDOWN_SURFACE.
      * @returns {boolean|null} Armed or not; null when the pacing or its fallback's id cannot be read.
      */
     function isSurfaceFallbackArmed(stateObj, surface) {
-        const pacing = surface === DROPDOWN_SURFACE ? topBarIndicator(stateObj)._sessionsPacing
+        const pacing = surface === DROPDOWN_SURFACE ? topBarIndicator(stateObj)._dropdownSessions?._sessionsPacing
             : cockpitLayer(stateObj)._pacing;
         const fallbackSourceId = pacing?._fallbackSourceId;
         return fallbackSourceId === undefined ? null : fallbackSourceId !== null;
@@ -1206,7 +1219,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const stateObj = extensionObject();
         const layer = readField(stateObj, '_layer', "the extension's cockpit layer");
         const v2Card = readField(stateObj, '_card', "the extension's v2 card");
-        const sessionsItem = readField(topBarIndicator(stateObj), '_sessionsItem', "the dropdown's sessions item");
+        const sessionsItem = readField(dropdownCockpitPart(stateObj), '_sessionsItem', "the dropdown's sessions item");
         const cockpitState = readField(stateObj, '_cockpitClient', "the extension's cockpit client").state;
         const backgroundGroup = readField(Main.layoutManager, '_backgroundGroup', "the shell's background group");
         const monitors = Main.layoutManager.monitors;
@@ -1240,7 +1253,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
     function judgeDropdownOrder() {
         const stateObj = extensionObject();
         const indicator = topBarIndicator(stateObj);
-        const sessionsItem = readField(indicator, '_sessionsItem', "the dropdown's sessions item");
+        const sessionsItem = readField(dropdownCockpitPart(stateObj), '_sessionsItem', "the dropdown's sessions item");
         if (sessionsItem === null)
             return badAnswer(['the dropdown has no sessions item']);
         const cockpitState = readField(stateObj, '_cockpitClient', "the extension's cockpit client").state;
@@ -1462,7 +1475,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push(`${stripsShown.length} strip(s) shown at one column of the system card's width`);
         if (tile.get_offscreen_redirect() !== Clutter.OffscreenRedirect.ALWAYS)
             faults.push('the Sessions tile does not draw through its own texture');
-        if (tile.get_parent() !== indicator._sessionsItem)
+        if (tile.get_parent() !== dropdownCockpitPart(stateObj)._sessionsItem)
             faults.push('the Sessions tile is not inside its menu item');
         const cutTexts = cutLabelTexts(tile, new Set(rows.map(row => row.nameLabel)));
         if (cutTexts.length > 0)

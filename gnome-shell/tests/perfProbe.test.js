@@ -433,7 +433,7 @@ function addFakeCockpit(shell, parts, layer, visibleCardIds) {
     shell.extension._layer = layer;
     shell.extension._visibleCardIds = visibleCardIds;
     shell.extension._coverFallbackSourceId = null;
-    parts.indicator._sessionsPacing = {_fallbackSourceId: null};
+    parts.indicator._dropdownSessions = {_sessionsPacing: {_fallbackSourceId: null}};
 }
 
 test('perf probe: read-cockpit answers the grid\'s visible and drawn card ids sorted, each part\'s redirect and no ' +
@@ -474,13 +474,13 @@ test('perf probe: read-cockpit names each armed fallback timeout (the cover chec
             layer._pacing._fallbackSourceId = 42;
         },
         'dropdown-pacing-fallback': () => {
-            parts.indicator._sessionsPacing._fallbackSourceId = 43;
+            parts.indicator._dropdownSessions._sessionsPacing._fallbackSourceId = 43;
         },
     };
     for (const [timerName, arm] of Object.entries(armers)) {
         shell.extension._coverFallbackSourceId = null;
         layer._pacing._fallbackSourceId = null;
-        parts.indicator._sessionsPacing._fallbackSourceId = null;
+        parts.indicator._dropdownSessions._sessionsPacing._fallbackSourceId = null;
         arm();
         armedOneAtATime[timerName] = runProbe(shell.scope, 'read-cockpit').armedCockpitTimers;
     }
@@ -508,7 +508,7 @@ test('perf probe: read-cockpit with no layer (the v2 card top right) answers nul
     const parts = makeExtensionParts();
     const shell = makeFakeShell(parts);
     addFakeCockpit(shell, parts, null, ['system']);
-    parts.indicator._sessionsPacing = null;
+    parts.indicator._dropdownSessions._sessionsPacing = null;
     runProbe(shell.scope, 'attach-enabled');
     assertEqual(runProbe(shell.scope, 'read-cockpit'), {
         mode: 'enabled', visibleCardIds: ['system'], layerCardIds: null, cockpitRedirects: null,
@@ -539,10 +539,10 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
             layer._pacing = {};
         },
         dropdownPacing: (_shell, parts) => {
-            delete parts.indicator._sessionsPacing;
+            delete parts.indicator._dropdownSessions._sessionsPacing;
         },
         dropdownPacingTimer: (_shell, parts) => {
-            parts.indicator._sessionsPacing = {};
+            parts.indicator._dropdownSessions._sessionsPacing = {};
         },
     };
     const refusalOf = answer => ({refused: typeof answer.refused, missing: answer.missing});

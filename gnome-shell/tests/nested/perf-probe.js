@@ -83,7 +83,8 @@ function resourcePulsePerfProbe(request) {
         layerCards: "the layer's drawn card ids and cards (drawnCardIds, _cardsById)",
         layerRedirect: "the layer's offscreen redirect (get_offscreen_redirect)",
         layerPacing: "the layer's pacing and its fallback timeout (_pacing._fallbackSourceId)",
-        dropdownPacing: "the dropdown's pacing (_indicator._sessionsPacing: the pacing, or null with no sessions item)",
+        dropdownPacing: "the dropdown's pacing (_indicator._dropdownSessions._sessionsPacing: the pacing, or null " +
+            'with no sessions item)',
     };
     /** The one-shot fallback timeouts read-cockpit names when armed, in the order it names them. */
     const COVER_FALLBACK_TIMER_NAME = 'cover-fallback';
@@ -317,7 +318,7 @@ function resourcePulsePerfProbe(request) {
             if (layer._pacing?._fallbackSourceId === undefined)
                 missing.push('layerPacing');
         }
-        const dropdownPacing = indicator._sessionsPacing;
+        const dropdownPacing = indicator._dropdownSessions?._sessionsPacing;
         if (dropdownPacing === undefined || (dropdownPacing !== null && dropdownPacing._fallbackSourceId === undefined))
             missing.push('dropdownPacing');
         return missing;
@@ -378,7 +379,7 @@ function resourcePulsePerfProbe(request) {
             return {refused: `cannot read the cockpit's facts from ${missingDescriptions}`, missing};
         }
         const layer = parts.extension._layer;
-        const dropdownPacing = parts.indicator._sessionsPacing;
+        const dropdownPacing = parts.indicator._dropdownSessions._sessionsPacing;
         return {
             mode: ENABLED_MODE,
             visibleCardIds: [...parts.extension._visibleCardIds].sort(),

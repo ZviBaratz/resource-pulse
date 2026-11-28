@@ -790,19 +790,19 @@ still is, within three unwatched intervals of its last sample. If the cockpit se
 from the sampler, the others say `no data since HH:MM`, and the extension starts the service again at its next
 enable (systemd restarts one that crashed before then).
 
-**The dropdown** shows the Sessions tile (`sessionsTile.js`) under its system card once the cockpit service has
-answered: the sessions by what each needs from you, those waiting on you first, each with how long it has waited,
-then working, done, idle and unknown, each heading with its count, and a group cut short ends with "+N more". It
-is one column as wide as the system card, so it shows no strips, and as tall as the menu's room leaves it
-(`lib/dropdownSessionsLayout.js`): the menu's max-height, which the shell sets at each open from the panel's
-monitor's work area, less everything else the menu draws, at most 560 px, and never less than the tile's title,
-column labels and five headings. On a work area too short for that floor (at text scaling 1, one under about
-600 px) the menu runs past the screen's foot, as any menu taller than its screen does. It is live while the menu is
-open: it opens on the sessions the extension holds, laid out and drawn before the menu's first frame, and those
-sampled as it opens follow within a few seconds. A new text size with the menu open lays it out again at once; a new
-work area is followed at the next open. A row's click closes the menu, then takes you to the session. Its lengths
-come from the extension's one measurer, made at `enable()`: should it fail, one line in the shell's journal says so
-and the tile draws at its default lengths.
+**The dropdown** shows the Sessions tile (`sessionsTile.js`, which `dropdownSessions.js` builds, places and paces) under
+its system card once the cockpit service has answered: the sessions by what each needs from you, those waiting on you
+first, each with how long it has waited, then working, done, idle and unknown, each heading with its count, and a group
+cut short ends with "+N more". It is one column as wide as the system card, so it shows no strips, and as tall as the
+menu's room leaves it (`lib/dropdownSessionsLayout.js`): the menu's max-height, which the shell sets at each open from
+the panel's monitor's work area, less everything else the menu draws, at most 560 px, and never less than the tile's
+title, column labels and five headings. On a work area too short for that floor (at text scaling 1, one under about 600
+px) the menu runs past the screen's foot, as any menu taller than its screen does. It is live while the menu is open: it
+opens on the sessions the extension holds, laid out and drawn before the menu's first frame, and those sampled as it
+opens follow within a few seconds. A new text size with the menu open lays it out again at once; a new work area is
+followed at the next open. A row's click closes the menu, then takes you to the session. Its lengths come from the
+extension's one measurer, made at `enable()`: should it fail, one line in the shell's journal says so and the tile draws
+at its default lengths.
 
 **Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1486,7 +1486,7 @@ CI's steps, to every table.
 
 - `scripts/test-resource-pulse-gjs.sh` (1528 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
-- `scripts/test-resource-pulse-source.sh` (66 checks): what the extension's files say: the Shell glue's parse and the
+- `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (18 checks): `resource-pulse-cost.sh`, over a fake `/proc`.
