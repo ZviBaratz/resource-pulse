@@ -803,7 +803,8 @@ readonly EVAL_TIMEOUT_SECONDS=60
 readonly EVAL_CODE_MAX_BYTES=131071
 # Prints an in-shell file without its whole-line comments: a line that is a `//` comment, a `/* … */` on one line, and
 # every line of one over several. A comment after code, or code after a comment, is kept with its line. The in-shell
-# files hold no template literal over several lines, so no such line is a string's.
+# files hold no string over several lines (a template literal, or a string continued with a backslash), so no such
+# line is a string's: scripts/test-resource-pulse-nested-check.sh holds every file ask_nested hands Eval to that.
 # shellcheck disable=SC2016  # An awk program: awk binds $0.
 readonly WHOLE_LINE_COMMENTS_STRIPPER_AWK='
     is_in_block_comment { if (index($0, "*/")) is_in_block_comment = 0; next }

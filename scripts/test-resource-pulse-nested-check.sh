@@ -89,6 +89,30 @@ check "nested: a request hands the nested shell's Eval its in-shell file's code 
   "$eval_code_summary" \
   "sample=[function sample(request, options) {|    /* kept */ return 1; // a comment after code|}|sample('probe', {});] check-file-fits=1 at-the-cap=0/0/1 over-the-cap=2/1/0"
 
+# The comment stripper's ground: no file ask_nested hands Eval holds a string over several lines, where a line that
+# reads as a comment would be the string's and be stripped from it. The files are found from the script's own calls.
+# multi_line_string_lines <file>: how many of its lines leave a template literal open or closed (an odd count of
+# backticks: with an even count on every line, none is open at any line's end) or end in a backslash.
+multi_line_string_lines() {
+  awk '{ backtick_count = gsub(/`/, "`"); if (backtick_count % 2 == 1 || /\\$/) line_count++ }
+    END { print line_count + 0 }' "$1"
+}
+eval_file_summary=""
+eval_file_count=0
+while read -r eval_file_constant; do
+  eval_file_path="$(nested_constant_text "$eval_file_constant")"
+  [[ -f "$eval_file_path" ]] || fatal "cannot read $eval_file_constant ($eval_file_path) from $NESTED_SCRIPT"
+  eval_file_summary+=" ${eval_file_path##*/}:$(multi_line_string_lines "$eval_file_path")"
+  (( eval_file_count += 1 ))
+done < <(grep -o 'ask_nested "\$[A-Z_]*"' "$NESTED_SCRIPT" | grep -o '[A-Z][A-Z_]*' | sort -u)
+MULTI_LINE_STRING_SAMPLE="$WIRING_TMP/multi-line-string-sample.js"
+# shellcheck disable=SC2016  # The backticks are the planted JavaScript's template literals, the text under test.
+printf '%s\n' 'const message = `a first line' '// a line of the string that reads as a comment' 'its last line`;' \
+  "const continued = 'a string \\" "continued';" 'const oneLine = `whole on its line`;' >"$MULTI_LINE_STRING_SAMPLE"
+check "nested: no file ask_nested hands the nested shell's Eval (found from the script's calls) holds a string over several lines, a template literal or a string continued with a backslash, whose lines the comment stripper could take for comments; a planted file's are found" \
+  "files=${eval_file_count}[$eval_file_summary ] planted=$(multi_line_string_lines "$MULTI_LINE_STRING_SAMPLE")" \
+  "files=2[ cockpit-check.js:0 pointer.js:0 ] planted=3"
+
 # Refusals, each before the stand-in gjs starts or busctl is asked anything it
 # acts with. Each prints exit/its own message/busctl calls/windows started.
 # check_refusal_verdict <needle> <fixture: yes, no or none (no run)> <args...> [-- run values...]
@@ -1067,7 +1091,7 @@ check "nested: check cockpit's first layer and grid steps ask again while their 
   "settles=layer:ok grid:ok/placement-asked=$((FIRST_PASS_SETTLE_PLACEMENT_ASKS + LAYER_READD_PLACEMENT_ASKS))/geometry-asked=3 never=layer:bad/1/first-pass-placement-asked=$CHECK_STATE_SETTLE_ATTEMPTS"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=40
+EXPECTED_ROWS=41
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
