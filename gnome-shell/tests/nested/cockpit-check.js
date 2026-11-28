@@ -111,7 +111,8 @@
 //                                       area is over SHORT_WORK_AREA_HEIGHT_PX, so the Sessions tile is left the room
 //                                       a short screen would leave it (under its cap), or removes it; answers the
 //                                       spacer's height as spacerHeightPx
-//   lock-path {timeoutMs}               disables the extension: nothing of it left in the shell; enables it: new
+//   lock-path {timeoutMs}               disables the extension: nothing of it left in the shell, and the lengths
+//                                       measurer it held destroyed; enables it: new
 //                                       parts, and the grid back at once, from the kept layout (an enable() that
 //                                       throws: bad at once, naming the extension's error)
 //   monotonic-time                      the shell's monotonic clock in µs (GLib.get_monotonic_time, the clock the
@@ -2139,7 +2140,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * The lock path: disables the extension, then judges that nothing of it is left in the shell (no actor of its
-     * classes on the stage, no layer and no lengths measurer held); enables it, and
+     * classes on the stage, no layer and no lengths measurer held, and the measurer it held destroyed: stopped
+     * listening, as cockpitLengthsMeasurer.js destroy() leaves it, since between reads it has no actor on the stage
+     * to be found by); enables it, and
      * judges at the moment it becomes ACTIVE (inside the state-changed signal, before any D-Bus answer can be read)
      * that the grid is already back, from the layout kept at disable(), and that its parts are new objects (the lengths
      * measurer too, when the first enable had one). An
@@ -2172,6 +2175,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push('after disable, the extension still holds a layer');
         if (readField(stateObj, '_lengthsMeasurer', "the extension's lengths measurer") !== null)
             faults.push('after disable, the extension still holds its lengths measurer');
+        const oldLengthsMeasurer = oldParts['lengths measurer'];
+        const isOldMeasurerListening = oldLengthsMeasurer !== null &&
+            readField(oldLengthsMeasurer, '_isListening', "the lengths measurer's listening") !== false;
+        if (isOldMeasurerListening) {
+            faults.push('after disable, the lengths measurer it held still listens to the theme: it was not ' +
+                'destroyed');
+        }
         let activation = null;
         // An enable() that throws puts the extension in ERROR (logExtensionError), with its error kept.
         let enableErrorText = null;

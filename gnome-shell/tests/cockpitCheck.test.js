@@ -919,7 +919,10 @@ function wrapLastCaptionCell(shell) {
  * @param {{leaveHoverLabelBehind?: boolean}} [faults] - What this disable leaves behind.
  * @returns {void}
  */
-function tearDownExtensionParts(stateObj, {leaveHoverLabelBehind = false} = {}) {
+function tearDownExtensionParts(stateObj, {leaveHoverLabelBehind = false, leaveMeasurerListening = false} = {}) {
+    // disable() destroys the measurer it holds (cockpitLengthsMeasurer.js destroy), which stops it listening.
+    if (stateObj._lengthsMeasurer && !leaveMeasurerListening)
+        stateObj._lengthsMeasurer._isListening = false;
     const layer = stateObj._layer;
     layer?.get_parent()?.remove_child(layer);
     for (const tooltip of [layer?._tooltip, stateObj._indicator?._dropdownSessions?._sessionsTooltip])
@@ -987,8 +990,8 @@ function makeHealthyShell() {
     display.focus_window = probeWindow;
     const lifecycle = {leaveActorBehind: false, leaveHoverLabelBehind: false, leaveCaptionBehind: false,
         leaveCardBehind: false, leaveDropdownTileBehind: false, leaveMeasurerParentBehind: false,
-        keepLengthsMeasurer: false, buildLayerAfterActivation: false, reuseOldCard: false,
-        reuseOldLengthsMeasurer: false, neverDeactivates: false,
+        keepLengthsMeasurer: false, leaveMeasurerListening: false, buildLayerAfterActivation: false,
+        reuseOldCard: false, reuseOldLengthsMeasurer: false, neverDeactivates: false,
         enableThrows: false};
     const extensionManager = {
         lookup: uuid => (uuid === EXTENSION_UUID ? extension : undefined),
@@ -2526,7 +2529,8 @@ test('cockpit check: captions-room narrows the open dropdown\'s captions\' line 
 
 test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the grid back at ' +
     'once; bad for an actor left behind (the layer, the top bar\'s hover label, a caption, the desktop card, the ' +
-    'dropdown\'s Sessions tile, the lengths measurer\'s hidden parent), the lengths measurer still held, no layer at ' +
+    'dropdown\'s Sessions tile, the lengths measurer\'s hidden parent), the lengths measurer still held or let go ' +
+    'without being destroyed (still listening; one destroyed is ok), no layer at ' +
     'the activation, an old part kept (the lengths measurer among them, unless neither enable had one), or an ' +
     'enable() that throws (the extension ERROR, its error named, at once); ' +
     'could-not-judge when the extension never becomes INACTIVE', async () => {
@@ -2554,6 +2558,13 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         'measurer-kept': {breakShell: shell => {
             shell.lifecycle.keepLengthsMeasurer = true;
         }, options: timeoutOptions, needle: 'after disable, the extension still holds its lengths measurer'},
+        'measurer-destroyed': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {sessionsLengths: null, _isListening: true};
+        }, options: timeoutOptions},
+        'measurer-not-destroyed': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {sessionsLengths: null, _isListening: true};
+            shell.lifecycle.leaveMeasurerListening = true;
+        }, options: timeoutOptions, needle: 'after disable, the lengths measurer it held still listens to the theme'},
         'layer-later': {breakShell: shell => {
             shell.lifecycle.buildLayerAfterActivation = true;
         }, options: timeoutOptions, needle: 'the grid is not back at once'},
@@ -2576,7 +2587,8 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
     }), {
         healthy: OK, 'left-behind': `${BAD}+needle`, 'hover-label-left': `${BAD}+needle`,
         'caption-left': `${BAD}+needle`, 'card-left': `${BAD}+needle`, 'dropdown-tile-left': `${BAD}+needle`,
-        'measurer-parent-left': `${BAD}+needle`, 'measurer-kept': `${BAD}+needle`, 'layer-later': `${BAD}+needle`,
+        'measurer-parent-left': `${BAD}+needle`, 'measurer-kept': `${BAD}+needle`, 'measurer-destroyed': OK,
+        'measurer-not-destroyed': `${BAD}+needle`, 'layer-later': `${BAD}+needle`,
         'old-card-kept': `${BAD}+needle`, 'old-measurer-kept': `${BAD}+needle`, 'no-measurer-either-time': OK,
         'never-inactive': COULD_NOT_JUDGE, 'enable-throws': `${BAD}+needle`,
     });

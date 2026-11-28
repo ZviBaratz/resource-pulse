@@ -1225,7 +1225,8 @@ refuses the run before either service starts.
   before (a line that kept its rows, or a tile left the same room, cannot be judged), and again once the fixture
   is put back and Offline has gone out; closed, the tile frozen,
   handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
-  no tile's and no hidden parent of the lengths measurer's among them, and no measurer held; then enable, and the
+  no tile's and no hidden parent of the lengths measurer's among them, no measurer held, and the one it held
+  destroyed; then enable, and the
   new dropdown's Sessions tile judged again as at the first open); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
