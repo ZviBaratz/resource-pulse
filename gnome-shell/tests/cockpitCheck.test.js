@@ -125,6 +125,9 @@ const OVERFULL_MEMORY_WIDTH_PX = 92;
 const LARGER_TEXT_SCALING_FACTOR = 1.25;
 const INTERFACE_SETTINGS_SCHEMA_ID = 'org.gnome.desktop.interface';
 const TEXT_SCALING_FACTOR_KEY = 'text-scaling-factor';
+/** nested/cockpit-check.js's: a 1280 x 800 monitor's work area under the top bar, and dropdown-spacer's name. */
+const SHORT_WORK_AREA_HEIGHT_PX = 768;
+const DROPDOWN_SPACER_NAME = 'resource-pulse-check-dropdown-spacer';
 /** A wait short enough for the rows, long enough for the fake's timeouts to look a few times. */
 const SHORT_TIMEOUT_MS = 200;
 /** Where the fake shell's monotonic clock starts, in µs; a row moves it. */
@@ -281,6 +284,20 @@ class FakeActor {
 
     get handlerCount() {
         return this._handlers.size;
+    }
+}
+
+/** An St.Widget as dropdown-spacer makes one: named, of a fixed height; destroy() takes it out of its parent. */
+class FakeStWidget extends FakeActor {
+    constructor({name = '', height = 0, reactive = false} = {}) {
+        super({rect: {x: 0, y: 0, width: 0, height}, reactive});
+        this.name = name;
+        this.isDestroyed = false;
+    }
+
+    destroy() {
+        this.get_parent()?.remove_child(this);
+        this.isDestroyed = true;
     }
 }
 
@@ -712,6 +729,8 @@ function buildExtensionParts(shell) {
     const menu = {
         isOpen: false,
         actor: menuActor,
+        // The menu's box holds its items; the fake's items are the actor's own children.
+        box: menuActor,
         // Whether the stage paints a frame after an open, as it does; a row turns it off.
         paintsFrameAfterOpen: true,
         // GNOME Shell 50.1's PopupMenu.open() (js/ui/popupMenu.js) raises the menu's actor to the top of its parent,
@@ -997,7 +1016,7 @@ function makeHealthyShell() {
                 },
                 Gio: {Settings: FakeSettings},
                 Pango: {EllipsizeMode: PANGO_ELLIPSIZE_MODE},
-                St: {ThemeContext: {get_for_stage: () => themeContext}},
+                St: {ThemeContext: {get_for_stage: () => themeContext}, Widget: FakeStWidget},
             }},
             globalThis: {},
             Meta: {WindowType: WINDOW_TYPE, MaximizeFlags: {BOTH: 3}},
@@ -2241,6 +2260,36 @@ async () => {
     }, {
         raised: [OK, 1], same: [OK, LARGER_TEXT_SCALING_FACTOR], notFollowed: `${COULD_NOT_JUDGE}+needle`,
         notANumber: COULD_NOT_JUDGE, schemaIds: [INTERFACE_SETTINGS_SCHEMA_ID], factorNow: 1, themeHandlers: 0,
+    });
+});
+
+test('cockpit check: dropdown-spacer adds to the dropdown\'s menu box a spacer of the check\'s own, as tall as the ' +
+    'work area is over a 1280 x 800 monitor\'s, a second add replacing it; none on a work area that short; removing ' +
+    'takes it out; could-not-judge for an isAdded that is not a boolean', () => {
+    const shell = makeHealthyShell();
+    const menuBox = shell.stateObj._indicator.menu.box;
+    const spacersInTheMenu = () => menuBox.get_children().filter(child => child.name === DROPDOWN_SPACER_NAME);
+    const added = check(shell, 'dropdown-spacer', {isAdded: true});
+    const [firstSpacer] = spacersInTheMenu();
+    const addedAgain = check(shell, 'dropdown-spacer', {isAdded: true});
+    const spacersAfterTheSecondAdd = spacersInTheMenu();
+    const removed = check(shell, 'dropdown-spacer', {isAdded: false});
+    const spacerCountAfterTheRemove = spacersInTheMenu().length;
+    const shortWorkArea = {...WORK_AREA, height: SHORT_WORK_AREA_HEIGHT_PX - 40};
+    shell.scope.Main.layoutManager.getWorkAreaForMonitor = () => ({...shortWorkArea});
+    const onAShortScreen = check(shell, 'dropdown-spacer', {isAdded: true});
+    const notABoolean = check(shell, 'dropdown-spacer', {isAdded: 'yes'});
+    const tallWorkAreaSpacerPx = WORK_AREA.height - SHORT_WORK_AREA_HEIGHT_PX;
+    assertEqual({
+        added: [added.verdict, added.spacerHeightPx, firstSpacer.height],
+        addedAgain: [addedAgain.verdict, spacersAfterTheSecondAdd.length, spacersAfterTheSecondAdd[0] !== firstSpacer,
+            firstSpacer.isDestroyed],
+        removed: [removed.verdict, removed.spacerHeightPx, spacerCountAfterTheRemove],
+        onAShortScreen: [onAShortScreen.verdict, onAShortScreen.spacerHeightPx],
+        notABoolean: notABoolean.verdict,
+    }, {
+        added: [OK, tallWorkAreaSpacerPx, tallWorkAreaSpacerPx], addedAgain: [OK, 1, true, true], removed: [OK, 0, 0],
+        onAShortScreen: [OK, 0], notABoolean: COULD_NOT_JUDGE,
     });
 });
 

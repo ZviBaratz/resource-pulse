@@ -5020,15 +5020,25 @@ inside it"
 # reaches the Sessions tile only at the next open: nothing handed to it while
 # closed (dropdown-closed), and at the open's first frame the tile at the new
 # size's height in the menu (a placement whose height never reached the menu
-# is seen there, before anything after the open lays the menu out again). The
-# dropdown is closed and the text size put back on every path.
+# is seen there, before anything after the open lays the menu out again).
+# On a tall monitor the tile stands at its cap at either size, so no height
+# would change: the check's own spacer in the menu (dropdown-spacer) leaves it
+# a short screen's room first, and an open and close at the first size places
+# it there, so the judged open differs from the last by the text size alone.
+# The dropdown is closed, the text size put back and the spacer taken out on
+# every path.
 #######################################
 check_dropdown_text_size_step() {
     local text_scaling_options previous_factor="" first_frame_detail=""
     begin_check_step
-    text_scaling_options="$(jq -cn --argjson factor "$CLOSED_CHANGE_TEXT_SCALING_FACTOR" '{factor: $factor}')"
-    ask_check text-scaling "$text_scaling_options"
+    ask_check dropdown-spacer '{"isAdded": true}'
     note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        check_dropdown_placed_in_room
+        text_scaling_options="$(jq -cn --argjson factor "$CLOSED_CHANGE_TEXT_SCALING_FACTOR" '{factor: $factor}')"
+        ask_check text-scaling "$text_scaling_options"
+        note_setup_answer
+    fi
     if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
         previous_factor="$(check_answer_field previousFactor)"
         poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-closed
@@ -5042,8 +5052,28 @@ check_dropdown_text_size_step() {
         '{factor: $factor}')"
     ask_check text-scaling "$text_scaling_options"
     note_setup_answer
+    ask_check dropdown-spacer '{"isAdded": false}'
+    note_setup_answer
     end_check_step dropdown-text-size "a text size changed while the menu was closed reached nothing until the \
 open: $first_frame_detail"
+}
+
+#######################################
+# Within the dropdown-text-size step: opens the dropdown once at the first
+# text size, judges the tile placed in the room the spacer leaves it
+# (dropdown-tile), and closes it, so the step's judged open is the first after
+# the text size changes. Leaves CHECK_VERDICT ok only when all three were ok.
+#######################################
+check_dropdown_placed_in_room() {
+    ask_check dropdown-open
+    note_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile
+        note_answer
+    fi
+    local placed_verdict="$CHECK_VERDICT"
+    close_dropdown_in_step
+    [[ "$placed_verdict" == "$CHECK_OK_VERDICT" ]] || CHECK_VERDICT="$placed_verdict"
 }
 
 #######################################

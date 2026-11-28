@@ -1214,7 +1214,9 @@ refuses the run before either service starts.
   through its own texture, no label cut but a session's name, and no label of its header (which none cuts)
   squeezed or past its edge; a header too wide to show whole, from a session it does not list made to hold an
   absurd memory, leaving a part out and the rest whole; a text size changed while the menu is closed reaching
-  nothing until the next open, whose first frame draws the tile at its new height; closed, the tile frozen,
+  nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
+  room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor);
+  closed, the tile frozen,
   handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
   no tile's and no hidden parent of the lengths measurer's among them, and no measurer held; then enable, and the
   new dropdown's Sessions tile judged again as at the first open); a
@@ -1492,7 +1494,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1536 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1537 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

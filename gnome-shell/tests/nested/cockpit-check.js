@@ -95,6 +95,10 @@
 //   text-scaling {factor}               sets the text size in the nested shell's own interface settings (the run's own
 //                                       dconf) and answers once St's theme has followed it, with the factor it
 //                                       replaced as previousFactor
+//   dropdown-spacer {isAdded}           adds to the dropdown's menu a spacer of the check's own, as tall as the work
+//                                       area is over SHORT_WORK_AREA_HEIGHT_PX, so the Sessions tile is left the room
+//                                       a short screen would leave it (under its cap), or removes it; answers the
+//                                       spacer's height as spacerHeightPx
 //   lock-path {timeoutMs}               disables the extension: nothing of it left in the shell; enables it: new
 //                                       parts, and the grid back at once, from the kept layout (an enable() that
 //                                       throws: bad at once, naming the extension's error)
@@ -178,6 +182,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
     /** Two text sizes closer than this are one. */
     const TEXT_SCALING_TOLERANCE = 1e-6;
     /**
+     * The work area's height under the top bar on a 1280 x 800 monitor: the dropdown's Sessions tile stands under its
+     * cap there at text scaling 1 and 1.25, so a text-size change changes its height. dropdown-spacer leaves the tile
+     * that room on a taller monitor (at the default one the tile stands at its cap at either size).
+     */
+    const SHORT_WORK_AREA_HEIGHT_PX = 768;
+    /** The name of dropdown-spacer's spacer, so it is known for the check's own in the menu. */
+    const DROPDOWN_SPACER_NAME = 'resource-pulse-check-dropdown-spacer';
+    /**
      * What dropdown-closed counts of the calls that reach the Sessions tile while the menu is closed, by the method
      * that takes each (sessionsTile.js): its placement, and the two updates a drawing hands it (cockpitSourceDrawing.js
      * drawCockpitDataCard).
@@ -230,7 +242,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
     // A state made by an earlier version of this file (a pass of the same run before a fix) may lack a newer field:
     // each such field is read with `?? null`.
     globalThis[CHECK_STATE_KEY] ??= {rememberedWindows: null, focusCount: null, drawWatch: null, drawWatchAnswer: null,
-        closedTileCalls: null};
+        closedTileCalls: null, dropdownSpacer: null};
     const checkState = globalThis[CHECK_STATE_KEY];
 
     const okAnswer = (detail, data = {}) => ({verdict: OK_VERDICT, detail, ...data});
@@ -1814,6 +1826,35 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
+     * Adds a spacer of the check's own to the dropdown's menu, under its items, or removes it. As tall as the work area
+     * is over SHORT_WORK_AREA_HEIGHT_PX (none on a work area that short already), it takes that much of the menu's
+     * room from the Sessions tile, which reads the menu's other items as the rest of the menu, so the tile is left the
+     * room a short screen would leave it. A spacer already added is removed first, so a second add replaces it.
+     *
+     * @param {{isAdded: boolean}} options - True to add the spacer, false to remove it.
+     * @returns {object} dropdown-spacer's answer, with the spacer's height (0 once removed) as spacerHeightPx.
+     * @throws {CouldNotJudgeError} When isAdded is not a boolean.
+     */
+    function setDropdownSpacer({isAdded}) {
+        if (typeof isAdded !== 'boolean')
+            throw new CouldNotJudgeError('dropdown-spacer takes isAdded as a boolean');
+        const menuBox = readField(topBarIndicator(extensionObject()).menu, 'box', "the dropdown's menu box");
+        const addedSpacer = checkState.dropdownSpacer ?? null;
+        checkState.dropdownSpacer = null;
+        if (addedSpacer !== null && addedSpacer.get_parent() !== null)
+            addedSpacer.destroy();
+        if (!isAdded)
+            return okAnswer("the check's spacer is out of the dropdown's menu", {spacerHeightPx: 0});
+        const workAreaHeightPx = Main.layoutManager.getWorkAreaForMonitor(ONLY_MONITOR_INDEX).height;
+        const spacerHeightPx = Math.max(0, workAreaHeightPx - SHORT_WORK_AREA_HEIGHT_PX);
+        const spacer = new St.Widget({name: DROPDOWN_SPACER_NAME, height: spacerHeightPx, reactive: false});
+        menuBox.add_child(spacer);
+        checkState.dropdownSpacer = spacer;
+        return okAnswer(`a spacer of ${spacerHeightPx} px in the dropdown's menu leaves the Sessions tile the room a ` +
+            `${SHORT_WORK_AREA_HEIGHT_PX} px work area would`, {spacerHeightPx});
+    }
+
+    /**
      * Waits until a condition holds, looking every STATE_POLL_INTERVAL_MS, at most timeoutMs.
      *
      * @param {function(): boolean} condition - What to wait for.
@@ -1968,6 +2009,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'dropdown-tile': judgeDropdownTile,
         'dropdown-closed': judgeDropdownClosed,
         'text-scaling': setTextScaling,
+        'dropdown-spacer': setDropdownSpacer,
         'lock-path': judgeLockPath,
         'monotonic-time': () => okAnswer("the shell's monotonic clock", {monotonicUsec: GLib.get_monotonic_time()}),
     };
