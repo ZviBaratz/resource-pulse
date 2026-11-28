@@ -69,7 +69,9 @@
 //   tile-at-card {leftPid, rightPid,    unminimizes and unmaximizes both windows and tiles them over the work area
 //     sliverPx}                         side by side, the seam at the middle of the layer's first card at least
 //                                       SEAM_CARD_MIN_WIDTH_PX wide, the right window sliverPx right of it; answers
-//                                       the card, the seam and the two placements. No card to cross: could not judge
+//                                       the card, the seam, the two placements and openCardIds, the cards the open
+//                                       column crosses (it runs the work area's full height, so a card stacked
+//                                       above or below the seam card is open too). No card to cross: could not judge
 //   windows-placed {placements}         each window's frame is its placement's rect, pending while one is not (the
 //                                       move may not have landed yet)
 //   row-name {surface, name}            the first session row of that surface shows that name
@@ -994,6 +996,21 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
+     * The cards a column of the work area's full height crosses, in the layer's order: those whose cell overlaps it
+     * horizontally. Empty for a column with no width.
+     *
+     * @param {Array<{cardId: string, rect: object}>} cardRects - The layer's cards and their cells.
+     * @param {{x: number, width: number}} column - The column's left edge and width, in stage pixels.
+     * @returns {string[]} The ids of the cards it crosses.
+     */
+    function cardIdsCrossingColumn(cardRects, {x, width}) {
+        const columnRight = x + width;
+        return cardRects
+            .filter(({rect}) => width > 0 && rect.x < columnRight && rect.x + rect.width > x)
+            .map(({cardId}) => cardId);
+    }
+
+    /**
      * Tiles two windows side by side over the work area, as Super+Left and Super+Right would, with their seam across a
      * card: the left one from the work area's left edge to the seam, the right one from sliverPx right of the seam to
      * the work area's right edge, both its full height. Each is unminimized and unmaximized first, since Mutter does
@@ -1001,10 +1018,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
      *
      * @param {{leftPid: number, rightPid: number, sliverPx: number}} tiling - The two windows' processes, and how
      *     wide a column to leave open at the seam.
-     * @returns {object} tile-at-card's answer, with the card, the seam's x and each window's placement.
+     * @returns {object} tile-at-card's answer, with the card, the seam's x, each window's placement and the cards the
+     *     open column crosses.
      */
     function tileAtCard({leftPid, rightPid, sliverPx}) {
-        const {cardId, rect: cardRect} = seamCard(cockpitLayer(extensionObject()));
+        const layer = cockpitLayer(extensionObject());
+        const {cardId, rect: cardRect} = seamCard(layer);
         const workArea = Main.layoutManager.getWorkAreaForMonitor(ONLY_MONITOR_INDEX);
         const seamX = Math.round(cardRect.x + cardRect.width / 2);
         const rightWindowX = seamX + sliverPx;
@@ -1022,8 +1041,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
                 window.unmaximize();
             window.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
         }
+        const openCardIds = cardIdsCrossingColumn(layer.cardRects(), {x: seamX, width: sliverPx});
         return okAnswer(`tiled with the seam at x ${seamX}, across the ${cardId} card, ${sliverPx} px open`,
-            {cardId, seamX, placements});
+            {cardId, seamX, placements, openCardIds});
     }
 
     /**

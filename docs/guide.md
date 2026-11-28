@@ -1217,9 +1217,9 @@ refuses the run before either service starts.
   window's focus, from every window minimized, a reply naming no window, one not focused, two quick
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
   must count with every card still frozen and no watch held; its two windows tiled side by side with their seam
-  across a card, which together freeze every card, then that seam opened by one pixel, which shows that card
-  alone, and closed again; a source made stale and put back; the layout taken away (an unreadable
-  `cockpit.json`, so the card goes back top right) and given back (the grid at its cells again, heard with
+  across a card, which together freeze every card, then that seam opened by one pixel, which shows the cards
+  that column crosses and no other, and closed again; a source made stale and put back; the layout taken away (an
+  unreadable `cockpit.json`, so the card goes back top right) and given back (the grid at its cells again, heard with
   nothing of the cockpit seen and no dropdown opened); the dropdown (its Sessions tile judged in the request that
   opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
   count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the

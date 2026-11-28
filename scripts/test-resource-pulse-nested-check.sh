@@ -856,9 +856,11 @@ check "nested: check cockpit's log steps take a shell log they could not read pa
 
 # cover-by-two, in the same pass: after visible-change, the decoy and the probe tiled at the seam card three times
 # (closed, a pixel open, closed), each tiling waited for by windows-placed with tile-at-card's placements, and the
-# cover asked after each: covered with both windows followed, then that card alone visible, then covered; then both
-# minimized and every card visible again. A sliver whose card stays frozen is bad on that step alone; a grid with no
-# card to tile across could not judge all three, asking no cover-state between them.
+# cover asked after each: covered with both windows followed, then the cards tile-at-card says the open column crosses
+# visible (the stand-in names the system card and the connections card below it), then covered; then both minimized
+# and every card visible again. A sliver whose card stays frozen is bad on that step alone; a tiling that names no card
+# the open column crosses could not judge the sliver alone; a grid with no card to tile across could not judge all
+# three, asking no cover-state between them.
 check_cockpit_stubbed "$CHECK_ANSWERS"
 cover_by_two_calls="$(awk '$2 == "tile-at-card" { is_tiling = 1 } is_tiling && count < 12 { print; count++ }' \
   "$CHECK_CALL_OPTIONS")"
@@ -895,9 +897,14 @@ cover_by_two_summary+=" no-card=$CHECK_STUB_EXIT/$(check_step_verdicts cover-by-
   'could not judge cover-by-two: the layer draws no card to tile the windows across' <<<"$CHECK_STUB_OUTPUT")"
 cover_by_two_summary+="/$(awk '$2 == "tile-at-card" { is_tiling = 1 } is_tiling && $2 == "minimize-window" { exit }
   is_tiling && $2 == "cover-state" { count++ } END { print count + 0 }' "$CHECK_CALLS")"
-check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the seam card closed, a pixel open and closed, waits for each placement, and asks the cover after each (covered with both followed, that card alone visible, covered), then minimizes both and sees every card again; a sliver whose card stays frozen is bad on its step alone, and a grid with no card to tile across could not judge all three" \
+no_open_card_answers="$(answers_with no-open-card resourcePulseCockpitCheck.tile-at-card \
+  "$(jq -c 'del(.openCardIds)' "$CHECK_ANSWERS/resourcePulseCockpitCheck.tile-at-card")")"
+check_cockpit_stubbed "$no_open_card_answers"
+cover_by_two_summary+=" no-open=$CHECK_STUB_EXIT/$(check_step_verdicts cover-by-two cover-by-two-sliver \
+  cover-by-two-closed | tr ' ' ',')"
+check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the seam card closed, a pixel open and closed, waits for each placement, and asks the cover after each (covered with both followed, the cards the open column crosses visible, covered), then minimizes both and sees every card again; a sliver whose card stays frozen is bad on its step alone, a tiling that names no card the open column crosses could not judge the sliver alone, and a grid with no card to tile across could not judge all three" \
   "$cover_by_two_summary" \
-  'requests=[tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state minimize-window minimize-window cover-state ] slivers=0 1 0  tiled=3 placed=3 covers=[{"expect":"covered","followedPids":[decoy,probe]} {"expect":"cards","visible":["system"]} {"expect": "covered"} {"expect": "visible"} ] verdicts=cover-by-two:ok,cover-by-two-sliver:ok,cover-by-two-closed:ok sliver-frozen=1/cover-by-two:ok,cover-by-two-sliver:bad,cover-by-two-closed:ok no-card=2/cover-by-two:unjudged,cover-by-two-sliver:unjudged,cover-by-two-closed:unjudged/1/0'
+  'requests=[tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state minimize-window minimize-window cover-state ] slivers=0 1 0  tiled=3 placed=3 covers=[{"expect":"covered","followedPids":[decoy,probe]} {"expect":"cards","visible":["system","connections"]} {"expect": "covered"} {"expect": "visible"} ] verdicts=cover-by-two:ok,cover-by-two-sliver:ok,cover-by-two-closed:ok sliver-frozen=1/cover-by-two:ok,cover-by-two-sliver:bad,cover-by-two-closed:ok no-card=2/cover-by-two:unjudged,cover-by-two-sliver:unjudged,cover-by-two-closed:unjudged/1/0 no-open=2/cover-by-two:ok,cover-by-two-sliver:unjudged,cover-by-two-closed:ok'
 
 # A step whose precondition is missing prints its own could-not-judge line, so
 # the summary counts every step: with the check's windows never shown, the

@@ -1698,8 +1698,9 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
 });
 
 test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and tiles them over the work area, the ' +
-    'seam at the middle of the first card wide enough and the right window the sliver right of it; with no card, or ' +
-    'none wide enough, it could not judge', () => {
+    'seam at the middle of the first card wide enough and the right window the sliver right of it, and names the ' +
+    'cards the open column crosses (none while closed, not one that only touches it); with no card, or none wide ' +
+    'enough, it could not judge', () => {
     const tiling = sliverPx => ({leftPid: DECOY_PID, rightPid: PROBE_PID, sliverPx});
     const shell = makeHealthyShell();
     shell.decoyWindow.minimized = true;
@@ -1708,12 +1709,19 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
     const closedFrames = [shell.decoyWindow.get_frame_rect(), shell.probeWindow.get_frame_rect()];
     const unmaximizeArgumentLists = shell.probeWindow.unmaximizeArgumentLists;
     const shownAgain = !shell.decoyWindow.minimized && !shell.probeWindow.isMaximized;
-    check(shell, 'tile-at-card', tiling(1));
+    const sliverAnswer = check(shell, 'tile-at-card', tiling(1));
     const sliverFrames = [shell.decoyWindow.get_frame_rect(), shell.probeWindow.get_frame_rect()];
     const narrowShell = makeHealthyShell();
     narrowShell.stateObj._layer.cardRects = () => [
         {cardId: 'apps', rect: {x: 680, y: 80, width: 7, height: 500}},
         {cardId: 'sessions', rect: {...CELLS_BY_CARD_ID.sessions}},
+    ];
+    // Cells either side of the open column x 340 to 341, each touching it: neither is open.
+    const touchingShell = makeHealthyShell();
+    touchingShell.stateObj._layer.cardRects = () => [
+        {cardId: 'system', rect: {...CELLS_BY_CARD_ID.system}},
+        {cardId: 'apps', rect: {x: 341, y: 620, width: 600, height: 500}},
+        {cardId: 'connections', rect: {x: 300, y: 620, width: 40, height: 500}},
     ];
     const noCardShell = makeHealthyShell();
     noCardShell.stateObj._layer.cardRects = () => [];
@@ -1722,6 +1730,8 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
     assertEqual({
         closed: [closedAnswer.verdict, closedAnswer.cardId, closedAnswer.seamX, closedAnswer.placements],
         closedFrames, unmaximizeArgumentLists, shownAgain, sliverFrames,
+        openCardIds: [closedAnswer.openCardIds, sliverAnswer.openCardIds,
+            check(touchingShell, 'tile-at-card', tiling(1)).openCardIds],
         skipsANarrowCard: check(narrowShell, 'tile-at-card', tiling(0)).cardId,
         noCard: Object.values(check(noCardShell, 'tile-at-card', tiling(0))),
         tooNarrow: check(tooNarrowShell, 'tile-at-card', tiling(0)).verdict,
@@ -1734,6 +1744,7 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         unmaximizeArgumentLists: [[]],
         shownAgain: true,
         sliverFrames: [{x: 0, y: 32, width: 340, height: 1888}, {x: 341, y: 32, width: 2731, height: 1888}],
+        openCardIds: [[], ['system', 'connections'], ['system']],
         skipsANarrowCard: 'sessions',
         noCard: [COULD_NOT_JUDGE, 'the layer draws no card to tile the windows across'],
         tooNarrow: COULD_NOT_JUDGE,
