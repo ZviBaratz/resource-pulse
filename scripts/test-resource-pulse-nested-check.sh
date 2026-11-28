@@ -228,6 +228,10 @@ healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 36 ok, 0 bad, 0
 # Each text-scaling's factor, in order: the step's, then the one the shell said it replaced, put back.
 healthy_check_summary+=" text-sizes=[$(sed -n -E 's/^resourcePulseCockpitCheck text-scaling \{"factor":([0-9.]+)\}$/\1/p' \
   "$CHECK_CALL_OPTIONS" | tr '\n' ' ')]"
+# The dropdown-captions step's line room and its two judges after Offline lights and goes out, each handed the figures
+# the dropdown-tile answer before it gave.
+healthy_check_summary+=" captions=[$(grep -E '^resourcePulseCockpitCheck (captions-room|dropdown-tile \{"(lit|unlit)Captions)' \
+  "$CHECK_CALL_OPTIONS" | sed 's/^resourcePulseCockpitCheck //' | tr '\n' ' ')]"
 healthy_check_summary+=" windows-opened=$(wc -l <"$CHECK_WINDOW_LAUNCHES")"
 healthy_check_summary+=" windows-left=$(find "$CHECK_RUN/state/windows" -type f 2>/dev/null | wc -l)"
 healthy_check_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state/cockpit-fixture.start.json" \
@@ -235,9 +239,9 @@ healthy_check_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state
 healthy_check_summary+=" perf=$(grep -c -x -F 'perf: cockpit: PASS: as the stand-in judges' <<<"$CHECK_STUB_OUTPUT")"
 healthy_check_summary+=" lock-path=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
 healthy_check_summary+=" clicks=$(check_stub_call_count '^resourcePulseNestedPointer click$')"
-check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back" \
+check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
-  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=36 summary=1 text-sizes=[1.25 1.5 ] windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
+  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=36 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
 # Before its screenshot the check moves the pointer off the grid, to its rest point (4 px in from the stage's left
 # edge at half its height: inside the margin the grid keeps at any size), and waits for it there, so that no hover or
 # tooltip an earlier step left is in the picture: the two requests right before the Screenshot call are that move and

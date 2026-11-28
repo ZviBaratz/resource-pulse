@@ -1219,9 +1219,11 @@ refuses the run before either service starts.
   absurd memory, leaving a part out and the rest whole; a text size changed while the menu is closed reaching
   nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
   room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor); in
-  that room, Offline lit beside the fixture's own captions with the menu open (its network made offline), the
-  tile judged again after the next Sample, and again once the fixture is put back and Offline has gone out, each
-  answer naming the line's rows; closed, the tile frozen,
+  that room, with the menu open, the captions' line narrowed to the one row the fixture's own captions take (a
+  padding of the check's own), so that Offline, lit beside them (the fixture's network made offline), takes a
+  second row: the tile judged after the next Sample, the line's rows and the tile's height both changed from
+  before (a line that kept its rows, or a tile left the same room, cannot be judged), and again once the fixture
+  is put back and Offline has gone out; closed, the tile frozen,
   handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
   no tile's and no hidden parent of the lengths measurer's among them, and no measurer held; then enable, and the
   new dropdown's Sessions tile judged again as at the first open); a
@@ -1499,7 +1501,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1538 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1539 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

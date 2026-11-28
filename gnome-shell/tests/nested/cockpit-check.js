@@ -83,7 +83,8 @@
 //                                       judges the tile there as dropdown-tile does, before anything after the open can
 //                                       lay the menu out again; both start watching the tile for dropdown-closed
 //   dropdown-tile {isHeaderOverfull?,   open: the Sessions tile unfrozen, as wide as the system card, as high as
-//     litCaptions?, unlitCaptions?}     lib/dropdownSessionsLayout.js gives for the menu's max-height less the rest of
+//     litCaptions?, unlitCaptions?,     lib/dropdownSessionsLayout.js gives for the menu's max-height less the rest of
+//     followsFrom?}
 //                                       the menu, the menu's content given its natural height at its width and the
 //                                       menu inside the work area, no strip shown, drawn
 //                                       through its own texture in its item, no label cut but a session's name, and
@@ -92,7 +93,14 @@
 //                                       extension's own header rule, at the parts' widths now, leaves a part out; with
 //                                       litCaptions or unlitCaptions (caption ids, lib/cockpitCaptions.js), pending
 //                                       until the captions' line shows each lit one and none of the unlit, then
-//                                       judged at the next Sample's frame, as the tile follows the line at a Sample
+//                                       judged at the next Sample's frame, as the tile follows the line at a Sample;
+//                                       with followsFrom {captionsRowCount, tileHeightPx} (an earlier answer's), a
+//                                       right tile is could-not-judge unless the line's rows and the tile's height
+//                                       both changed from those; an ok answer gives the tile's height and the line's
+//                                       rows as tileHeightPx and captionsRowCount
+//   captions-room {isNarrowed}          open: narrows the room of the dropdown's captions' line (a right padding of
+//                                       the check's own) to the one row its cells take now, so a caption more takes a
+//                                       second row; or gives the line its room back; answers the room as roomPx
 //   dropdown-closed                     closed: the menu closed, the Sessions tile frozen, its tooltip not shown, and
 //                                       no placement or update handed to the tile while the menu was closed, since a
 //                                       dropdown-open or dropdown-close first watched it (could-not-judge before)
@@ -193,6 +201,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const SHORT_WORK_AREA_HEIGHT_PX = 768;
     /** The name of dropdown-spacer's spacer, so it is known for the check's own in the menu. */
     const DROPDOWN_SPACER_NAME = 'resource-pulse-check-dropdown-spacer';
+    /**
+     * What captions-room leaves the captions' line past its cells' row: under the line's 6 px gap
+     * (stylesheet.css .rp-lit-captions), so no cell more fits beside them, and over the fraction of a pixel a cell's
+     * natural width may differ by between the menu's read of the line and its allocation.
+     */
+    const CAPTIONS_ROOM_SLACK_PX = 2;
     /**
      * What dropdown-closed counts of the calls that reach the Sessions tile while the menu is closed, by the method
      * that takes each (sessionsTile.js): its placement, and the two updates a drawing hands it (cockpitSourceDrawing.js
@@ -1618,23 +1632,35 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * With captions named, the tile is judged only once the captions' line shows each of litCaptions and none of
      * unlitCaptions, and then at the frame after the next Sample: the line follows the cockpit at once, at a client
      * event, and the tile follows the line at the dropdown's next Sample, so it is judged after that Sample has laid
-     * it out and a frame has allocated it.
+     * it out and a frame has allocated it. With followsFrom too (the figures an earlier answer gave), a right tile
+     * proves it followed the line only where the line's rows and the tile's height both changed from those: a line
+     * that kept its rows, or a tile left the same room (at its floor or its cap), would be right for a tile never
+     * laid out again, so either is could-not-judge.
      *
-     * @param {{isHeaderOverfull?: boolean, litCaptions?: string[], unlitCaptions?: string[]}} [expectation] -
-     *     isHeaderOverfull true where the fixture makes the header too wide to show whole: pending until the header's
-     *     rule leaves a part out (mustHeaderLeaveAPartOut); litCaptions and unlitCaptions, caption ids
-     *     (lib/cockpitCaptions.js) the line must and must not show.
+     * @param {{isHeaderOverfull?: boolean, litCaptions?: string[], unlitCaptions?: string[],
+     *     followsFrom?: {captionsRowCount: number, tileHeightPx: number}}} [expectation] - isHeaderOverfull true where
+     *     the fixture makes the header too wide to show whole: pending until the header's rule leaves a part out
+     *     (mustHeaderLeaveAPartOut); litCaptions and unlitCaptions, caption ids (lib/cockpitCaptions.js) the line must
+     *     and must not show; followsFrom, with them, the line's rows and the tile's height before the change.
      * @returns {Promise<object>} dropdown-tile's answer.
-     * @throws {CouldNotJudgeError} When a caption list is not a list of names, or no Sample or frame comes in time.
+     * @throws {CouldNotJudgeError} When a caption list is not a list of names, followsFrom is not two numbers with
+     *     captions named, no Sample or frame comes in time, or the tile had nothing to follow.
      */
     async function judgeDropdownTile(expectation = {}) {
-        const {litCaptions = [], unlitCaptions = []} = expectation;
+        const {litCaptions = [], unlitCaptions = [], followsFrom = null} = expectation;
         const isCaptionList = captionIds => Array.isArray(captionIds) &&
             captionIds.every(captionId => typeof captionId === 'string');
         if (!isCaptionList(litCaptions) || !isCaptionList(unlitCaptions))
             throw new CouldNotJudgeError('litCaptions and unlitCaptions must be lists of caption names');
+        const isNamingCaptions = litCaptions.length > 0 || unlitCaptions.length > 0;
+        const areFollowedFigures = followsFrom === null || (Number.isFinite(followsFrom?.captionsRowCount) &&
+            Number.isFinite(followsFrom?.tileHeightPx));
+        if (!areFollowedFigures || (followsFrom !== null && !isNamingCaptions)) {
+            throw new CouldNotJudgeError('followsFrom takes captionsRowCount and tileHeightPx as numbers, with ' +
+                'litCaptions or unlitCaptions');
+        }
         const modules = await importDropdownTileModules();
-        if (litCaptions.length === 0 && unlitCaptions.length === 0)
+        if (!isNamingCaptions)
             return dropdownTileAnswer(modules, expectation);
         const indicator = topBarIndicator(extensionObject());
         const shownCaptionIds = litCaptionIdsOf(indicator);
@@ -1654,9 +1680,47 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const tileAnswer = dropdownTileAnswer(modules, expectation);
         const lineText = describeCaptionIds(litCaptionIdsOf(indicator));
         const lineRowCount = captionsLineRowCount(indicator);
-        const lineRowsText = `${lineRowCount} ${lineRowCount === 1 ? 'row' : 'rows'}`;
+        if (followsFrom !== null && tileAnswer.verdict === OK_VERDICT)
+            throwUnlessTileFollowed({lineRowCount, tileHeightPx: tileAnswer.tileHeightPx, followsFrom});
+        const rowsBeforeText = followsFrom === null ? '' : describeRowCount(followsFrom.captionsRowCount);
+        const beforeText = followsFrom === null ? ''
+            : ` (${rowsBeforeText} before, the tile ${followsFrom.tileHeightPx} px high)`;
         return {...tileAnswer, detail: `after the next Sample, with the captions' line showing ${lineText} in ` +
-            `${lineRowsText}, ${tileAnswer.detail}`};
+            `${describeRowCount(lineRowCount)}${beforeText}, ${tileAnswer.detail}`};
+    }
+
+    /**
+     * A right tile proves it followed the captions' line only where the line's rows and the tile's height both
+     * changed from the figures before: otherwise it would be right for a tile never laid out again.
+     *
+     * @param {object} figures - What was read.
+     * @param {number} figures.lineRowCount - The line's rows now.
+     * @param {number} figures.tileHeightPx - The tile's height now.
+     * @param {{captionsRowCount: number, tileHeightPx: number}} figures.followsFrom - Both before the change.
+     * @returns {void}
+     * @throws {CouldNotJudgeError} When the line kept its rows, or the tile its height.
+     */
+    function throwUnlessTileFollowed({lineRowCount, tileHeightPx, followsFrom}) {
+        if (lineRowCount === followsFrom.captionsRowCount) {
+            throw new CouldNotJudgeError(`the captions' line kept its ${describeRowCount(lineRowCount)}, so the ` +
+                'Sessions tile had nothing to follow');
+        }
+        if (Math.abs(tileHeightPx - followsFrom.tileHeightPx) <= POSITION_TOLERANCE_PX) {
+            const rowsText = `${describeRowCount(followsFrom.captionsRowCount)} to ${describeRowCount(lineRowCount)}`;
+            throw new CouldNotJudgeError(`the captions' line went from ${rowsText} and the Sessions tile is ` +
+                `${tileHeightPx} px high, as before: the room it is left is the same (it stands at its floor or ` +
+                'its cap), so a tile never laid out again would be as right');
+        }
+    }
+
+    /**
+     * Names a count of the captions' line's rows for a detail.
+     *
+     * @param {number} rowCount - How many rows.
+     * @returns {string} "1 row" or "N rows".
+     */
+    function describeRowCount(rowCount) {
+        return `${rowCount} ${rowCount === 1 ? 'row' : 'rows'}`;
     }
 
     /**
@@ -1739,7 +1803,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
      *
      * @param {object} modules - From importDropdownTileModules.
      * @param {{isHeaderOverfull?: boolean}} expectation - As judgeDropdownTile takes it.
-     * @returns {object} The answer.
+     * @returns {object} The answer; an ok one with the tile's height as tileHeightPx and the captions' line's rows as
+     *     captionsRowCount, the figures a later dropdown-tile's followsFrom takes.
      * @throws {CouldNotJudgeError|MissingPartError} When the dropdown is not open, or a part cannot be read.
      */
     function dropdownTileAnswer(modules, {isHeaderOverfull = false}) {
@@ -1803,8 +1868,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
         faults.push(...headerLabelFaults(tile));
         const headerText = isHeaderOverfull ? 'its header leaves a part out, the rest whole inside it'
             : 'its header whole';
+        const followedFigures = {tileHeightPx: tile.height, captionsRowCount: captionsLineRowCount(indicator)};
         return judged(faults, `the open tile is ${tile.width}x${tile.height} px: the system card's width, the room ` +
-            `the menu leaves; no strip; nothing cut but a name; ${headerText}`);
+            `the menu leaves; no strip; nothing cut but a name; ${headerText}`, followedFigures);
     }
 
     /**
@@ -1989,6 +2055,60 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
+     * Narrows the room of the dropdown's captions' line, or gives it back. Narrowed, the line is given a right padding
+     * of the check's own, so that its content box holds the one row its cells take now and CAPTIONS_ROOM_SLACK_PX
+     * more: any caption that lights beside them takes a second row, and the rest of the menu grows by that row. The
+     * line asks its widest cell's width and its padding, under the menu's width here, so the menu keeps its width.
+     * Read from the line's allocation and its cells', so the menu must be open. A line narrowed already is given its
+     * room back first, so a second narrowing replaces the first.
+     *
+     * @param {{isNarrowed: boolean}} options - True to narrow the line's room, false to give it back.
+     * @returns {object} captions-room's answer, with the room left the line's cells as roomPx (0 once given back).
+     * @throws {CouldNotJudgeError} When isNarrowed is not a boolean, the dropdown is not open, the line shows no one
+     *     row of cells, or its cells fill it already.
+     */
+    function setCaptionsRoom({isNarrowed}) {
+        if (typeof isNarrowed !== 'boolean')
+            throw new CouldNotJudgeError('captions-room takes isNarrowed as a boolean');
+        const indicator = topBarIndicator(extensionObject());
+        const captionsRow = readField(indicator, '_captionsRow', "the dropdown's captions' line");
+        const narrowedLine = checkState.narrowedCaptionsLine ?? null;
+        checkState.narrowedCaptionsLine = null;
+        if (narrowedLine !== null && narrowedLine.line === captionsRow)
+            captionsRow.set_style(narrowedLine.style);
+        if (!isNarrowed)
+            return okAnswer("the captions' line has its own room", {roomPx: 0});
+        if (!indicator.menu.isOpen) {
+            throw new CouldNotJudgeError("the dropdown is not open: the captions' line's room is read from its " +
+                'allocation');
+        }
+        const rowCount = captionsLineRowCount(indicator);
+        if (rowCount !== 1) {
+            throw new CouldNotJudgeError(`the captions' line shows ${describeRowCount(rowCount)}, not one to narrow ` +
+                'it to');
+        }
+        const shownCells = captionsRow.get_children().filter(cell => cell.visible);
+        const cellBoxes = shownCells.map(cell => cell.get_allocation_box());
+        // In the line's own coordinates: its cells start inside its left padding.
+        const rowLeftPx = Math.min(...cellBoxes.map(cellBox => cellBox.x1));
+        const rowWidthPx = Math.max(...cellBoxes.map(cellBox => cellBox.x2)) - rowLeftPx;
+        const lineBox = captionsRow.get_allocation_box();
+        const lineWidthPx = lineBox.x2 - lineBox.x1;
+        const roomPx = rowWidthPx + CAPTIONS_ROOM_SLACK_PX;
+        const rightPaddingPx = lineWidthPx - rowLeftPx - roomPx;
+        if (rightPaddingPx <= 0) {
+            throw new CouldNotJudgeError(`the captions' line's ${cellBoxes.length} cells take ` +
+                `${Math.round(rowWidthPx)} px of its ${Math.round(lineWidthPx)}: no room to narrow`);
+        }
+        // St scales a stylesheet's px by the stage's scale factor.
+        const scaleFactor = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        checkState.narrowedCaptionsLine = {line: captionsRow, style: captionsRow.get_style()};
+        captionsRow.set_style(`padding-right: ${rightPaddingPx / scaleFactor}px;`);
+        return okAnswer(`the captions' line is left ${Math.round(roomPx)} px of its ${Math.round(lineWidthPx)}: its ` +
+            `${cellBoxes.length} cells' row, so a caption more takes a second row`, {roomPx});
+    }
+
+    /**
      * Waits until a condition holds, looking every STATE_POLL_INTERVAL_MS, at most timeoutMs.
      *
      * @param {function(): boolean} condition - What to wait for.
@@ -2144,6 +2264,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'dropdown-closed': judgeDropdownClosed,
         'text-scaling': setTextScaling,
         'dropdown-spacer': setDropdownSpacer,
+        'captions-room': setCaptionsRoom,
         'lock-path': judgeLockPath,
         'monotonic-time': () => okAnswer("the shell's monotonic clock", {monotonicUsec: GLib.get_monotonic_time()}),
     };

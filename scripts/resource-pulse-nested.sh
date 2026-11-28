@@ -713,6 +713,9 @@ readonly NESTED_FIRST_TEXT_SCALING_FACTOR=1
 readonly OFFLINE_NETWORK_JQ='.state.sources.network.uplink.connectivity = "none"'
 readonly OFFLINE_LIT_OPTIONS='{"litCaptions": ["Offline"]}'
 readonly OFFLINE_OUT_OPTIONS='{"unlitCaptions": ["Offline"]}'
+# Why a part of the dropdown-captions step could not be judged: an ok dropdown-tile gave no figures to follow from.
+readonly FOLLOWED_FIGURES_MISSING_NOTE="dropdown-tile was ok and gave no captionsRowCount and tileHeightPx to follow \
+from"
 # Each pass of check cockpit in a run keeps its own screenshot: shots/cockpit-<pass number>.png.
 readonly CHECK_SCREENSHOT_NAME_PREFIX='cockpit-'
 # check cockpit's passes in a run, counted in state/run.values (the last value is the latest pass's number).
@@ -5070,37 +5073,80 @@ open: $first_frame_detail"
 # The dropdown-captions step: the lit captions' line is part of the rest of
 # the menu, so the Sessions tile follows it at the next Sample. In a short
 # screen's room (dropdown-spacer, as dropdown-text-size gives it), with the
-# menu open, Offline lights beside the fixture's own captions (its network
-# made offline): once the line shows it, the tile is judged after the next
-# Sample (dropdown-tile {litCaptions}), the menu inside the work area; then
-# the fixture is put back, and the tile is judged again once Offline has gone
-# out. Each answer names the line's rows: on a wide card the line may keep one
-# row, and the tile its height. The dropdown is closed, the fixture put back and the spacer taken
-# out on every path.
+# menu open, the line's room is narrowed to the one row the fixture's own
+# captions take (captions-room), so a caption more takes a second row, and the
+# tile is judged there (dropdown-tile). Then Offline lights beside them (the
+# fixture's network made offline): once the line shows it, the tile is judged
+# after the next Sample, and must have followed the line, its rows and the
+# tile's height both changed from what the answer before gave
+# (dropdown-tile {litCaptions, followsFrom}); then the fixture is put back,
+# and the tile judged again once Offline has gone out, from the lit figures.
+# The line's room is given back, the dropdown closed, the fixture put back and
+# the spacer taken out on every path.
 #######################################
 check_dropdown_captions_step() {
-    local lit_detail="" out_detail=""
+    local lit_options="" out_options="" lit_detail="" out_detail=""
     begin_check_step
     ask_check dropdown-spacer '{"isAdded": true}'
     note_setup_answer
     if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
         ask_check dropdown-open
         note_answer
-        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] && rewrite_check_fixture "$OFFLINE_NETWORK_JQ"; then
-            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$OFFLINE_LIT_OPTIONS"
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            ask_check captions-room '{"isNarrowed": true}'
+            note_setup_answer
+        fi
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            ask_check dropdown-tile
+            note_answer
+            note_followed_figures lit_options "$OFFLINE_LIT_OPTIONS"
+        fi
+        if [[ -n "$lit_options" ]] && rewrite_check_fixture "$OFFLINE_NETWORK_JQ"; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$lit_options"
             note_answer
             lit_detail="$CHECK_DETAIL"
+            note_followed_figures out_options "$OFFLINE_OUT_OPTIONS"
             restore_check_fixture
-            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$OFFLINE_OUT_OPTIONS"
-            note_answer
-            out_detail="$CHECK_DETAIL"
+            if [[ -n "$out_options" ]]; then
+                poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$out_options"
+                note_answer
+                out_detail="$CHECK_DETAIL"
+            fi
         fi
+        ask_check captions-room '{"isNarrowed": false}'
+        note_setup_answer
         close_dropdown_in_step
     fi
     ask_check dropdown-spacer '{"isAdded": false}'
     note_setup_answer
     end_check_step dropdown-captions "the tile followed the captions' line as Offline lit and went out: \
 $lit_detail; then $out_detail"
+}
+
+#######################################
+# Within the dropdown-captions step: when the last answer was ok, set a
+# variable to dropdown-tile's options that follow from it: the captions'
+# options given, and followsFrom, the line's rows and the tile's height that
+# answer gave. Leaves the variable empty when the last answer was not ok, and
+# notes the step unjudged when it was ok and gave no such figures.
+# Arguments:
+#   $1 - the variable's name
+#   $2 - the captions' options, as one JSON object
+#######################################
+note_followed_figures() {
+    local -n followed_options="$1"
+    local captions_options="$2" row_count tile_height_px
+    followed_options=""
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    row_count="$(check_answer_field captionsRowCount)"
+    tile_height_px="$(check_answer_field tileHeightPx)"
+    if ! followed_options="$(jq -cn --argjson captions_options "$captions_options" \
+        --argjson row_count "${row_count:-null}" --argjson tile_height_px "${tile_height_px:-null}" \
+        '$captions_options + {followsFrom: {captionsRowCount: $row_count, tileHeightPx: $tile_height_px}}
+            | if (.followsFrom | map(numbers) | length) == 2 then . else error("no figures") end' 2>/dev/null)"; then
+        followed_options=""
+        note_unjudged "$FOLLOWED_FIGURES_MISSING_NOTE"
+    fi
 }
 
 #######################################

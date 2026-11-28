@@ -107,6 +107,16 @@ const CAPTIONS_ROW_AT_NO_WIDTH_PX = 28;
 /** The caption ids the fake's top bar last handed out (lib/cockpitCaptions.js), as its captions' line shows them. */
 const WAITING_CAPTION_ID = 'Waiting on you';
 const OFFLINE_CAPTION_ID = 'Offline';
+/**
+ * The fake captions' line's cells: 7 px a character of their words and 16 px of padding, 22 px high, 6 px apart in a
+ * row and between rows, laid out in one row of the menu's content width; a second row starts a cell's height and a
+ * gap below the first.
+ */
+const CAPTION_CELL_CHARACTER_WIDTH_PX = 7;
+const CAPTION_CELL_PADDING_PX = 16;
+const CAPTION_CELL_HEIGHT_PX = 22;
+const CAPTION_CELLS_GAP_PX = 6;
+const CAPTIONS_ROW_PITCH_PX = CAPTION_CELL_HEIGHT_PX + CAPTION_CELLS_GAP_PX;
 /** A measurer's lengths whose floor (500 + 5 headings of 24) stands above the cap. */
 const TALL_FLOOR_SESSIONS_LENGTHS = Object.freeze({...DEFAULT_SESSIONS_TILE_LENGTHS, aboveColumnsHeightPx: 500});
 const OPAQUE = 255;
@@ -280,6 +290,29 @@ class FakeActor {
 
     get_transformed_position() {
         return [this.rect.x, this.rect.y];
+    }
+
+    /**
+     * Clutter's allocation box: its rect, in its parent's coordinates.
+     *
+     * @returns {{x1: number, y1: number, x2: number, y2: number}} The box.
+     */
+    get_allocation_box() {
+        const {x, y, width, height} = this.rect;
+        return {x1: x, y1: y, x2: x + width, y2: y + height};
+    }
+
+    /**
+     * St's inline style.
+     *
+     * @returns {string|null} The style set last, or null before any.
+     */
+    get_style() {
+        return this.style ?? null;
+    }
+
+    set_style(style) {
+        this.style = style;
     }
 
     get_transformed_size() {
@@ -846,16 +879,37 @@ function makeMachineMark(countText) {
 }
 
 /**
- * The dropdown's caption line as machineCaptionsRow.js builds it: one cell a caption, each holding its words' label.
+ * The dropdown's caption line as machineCaptionsRow.js builds it: one cell a caption, each holding its words' label,
+ * laid out in one row of the menu's content width.
  *
  * @param {string[]} cellWords - Each cell's words, in order.
  * @returns {FakeActor} The line.
  */
 function makeCaptionsRow(cellWords) {
-    const captionsRow = new FakeActor();
-    for (const words of cellWords)
-        captionsRow.add_child(new FakeActor()).child = new FakeActor({text: words});
+    const captionsRow = new FakeActor({rect: {x: 0, y: 0, width: DROPDOWN_MENU_CONTENT_WIDTH_PX,
+        height: CAPTION_CELL_HEIGHT_PX}});
+    let cellLeftPx = 0;
+    for (const words of cellWords) {
+        const cellWidthPx = words.length * CAPTION_CELL_CHARACTER_WIDTH_PX + CAPTION_CELL_PADDING_PX;
+        const cell = captionsRow.add_child(new FakeActor({rect: {x: cellLeftPx, y: 0, width: cellWidthPx,
+            height: CAPTION_CELL_HEIGHT_PX}}));
+        cell.child = new FakeActor({text: words});
+        cellLeftPx += cellWidthPx + CAPTION_CELLS_GAP_PX;
+    }
     return captionsRow;
+}
+
+/**
+ * Moves the fake captions' line's last cell to a second row, as a line too narrow for its cells lays it out.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @returns {void}
+ */
+function wrapLastCaptionCell(shell) {
+    const captionsRow = shell.stateObj._indicator._captionsRow;
+    captionsRow.get_children().at(-1).rect = {...captionsRow.get_children().at(-1).rect, x: 0,
+        y: CAPTIONS_ROW_PITCH_PX};
+    captionsRow.rect.height = CAPTION_CELL_HEIGHT_PX + CAPTIONS_ROW_PITCH_PX;
 }
 
 /**
@@ -1009,6 +1063,8 @@ function makeHealthyShell() {
     // The nested shell's own interface settings, and St's theme context, which emits changed as the text size moves
     // (unless a row stops it following).
     const themeContext = new FakeActor();
+    // St's scale factor, the nested shell's.
+    themeContext.scale_factor = 1;
     const interfaceSettingsValues = {[TEXT_SCALING_FACTOR_KEY]: 1};
     const textSize = {isFollowedByTheme: true};
     const settingsSchemaIds = [];
@@ -2070,7 +2126,9 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     'asked at its width (at no width the captions\' line counts a row a cell); with litCaptions or unlitCaptions, ' +
     'pending until the captions\' line shows them lit or out, then judged after the next Sample and naming the ' +
     'line\'s rows, could-not-judge ' +
-    'with no Sample or with names not in a list; with isHeaderOverfull, pending while the header\'s rule ' +
+    'with no Sample or with names not in a list; with followsFrom too, a right tile could-not-judge unless the ' +
+    'line\'s rows and the tile\'s height both changed from those, a wrong one still bad, and followsFrom not two ' +
+    'numbers or with no captions could-not-judge; with isHeaderOverfull, pending while the header\'s rule ' +
     'leaves nothing out, ok once it leaves the memory out, bad for a header that shows it anyway; dropdown-closed is ' +
     'ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, could-not-judge before an ' +
     'open or a close watched the tile, or once it is another tile', async () => {
@@ -2085,6 +2143,14 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     const memoryLeftPx = sessionsTile(makeHealthyShell())._totalMemoryLabel.rect.x;
     const tallFloorPx = dropdownSessionsLeastHeightPx(TALL_FLOOR_SESSIONS_LENGTHS);
     const squeezedNaturalPx = DROPDOWN_MENU_CONTENT_HEIGHTS_PX.given + 60;
+    // Before a caption took a second row: the line's one row, and the tile a row taller.
+    const tileHeightBeforePx = DROPDOWN_SESSIONS_MOST_HEIGHT_PX + CAPTIONS_ROW_PITCH_PX;
+    const litFollowingOptions = {litCaptions: [OFFLINE_CAPTION_ID],
+        followsFrom: {captionsRowCount: 1, tileHeightPx: tileHeightBeforePx}};
+    const wrappedAfterASample = shell => {
+        wrapLastCaptionCell(shell);
+        shell.stateObj._client.isNextSampleComing = true;
+    };
     assertEqual(await verdictsOfCases('dropdown-tile', {
         healthy: {breakShell: open},
         frozen: {breakShell: openAnd(shell => {
@@ -2215,6 +2281,26 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
             needle: 'no Sample came within'},
         'captions-not-a-list': {breakShell: open, options: {litCaptions: OFFLINE_CAPTION_ID},
             needle: 'must be lists of caption names'},
+        'caption-followed': {breakShell: openAnd(wrappedAfterASample), options: litFollowingOptions,
+            needle: `in 2 rows (1 row before, the tile ${tileHeightBeforePx} px high), the open tile is ` +
+                `${DROPDOWN_CARD_WIDTH_PX}x${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px`},
+        'caption-rows-kept': {breakShell: openAnd(shell => {
+            shell.stateObj._client.isNextSampleComing = true;
+        }), options: litFollowingOptions, needle: "the captions' line kept its 1 row, so the Sessions tile had nothing"},
+        'caption-height-kept': {breakShell: openAnd(wrappedAfterASample), options: {...litFollowingOptions,
+            followsFrom: {captionsRowCount: 1, tileHeightPx: DROPDOWN_SESSIONS_MOST_HEIGHT_PX}},
+        needle: `went from 1 row to 2 rows and the Sessions tile is ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px high, as ` +
+            'before'},
+        'caption-not-followed': {breakShell: openAnd(shell => {
+            wrappedAfterASample(shell);
+            sessionsTile(shell).rect.height = tileHeightBeforePx;
+        }), options: litFollowingOptions,
+        needle: `the Sessions tile is ${tileHeightBeforePx} px high, not ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX}`},
+        'follows-from-not-numbers': {breakShell: open, options: {...litFollowingOptions,
+            followsFrom: {captionsRowCount: 'one', tileHeightPx: tileHeightBeforePx}},
+        needle: 'followsFrom takes captionsRowCount and tileHeightPx as numbers'},
+        'follows-from-no-captions': {breakShell: open, options: {followsFrom: litFollowingOptions.followsFrom},
+            needle: 'with litCaptions or unlitCaptions'},
     }), {
         healthy: OK, frozen: `${BAD}+needle`, narrower: `${BAD}+needle`, shorter: `${BAD}+needle`,
         'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
@@ -2230,6 +2316,9 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'caption-lit-after-a-sample': `${OK}+needle`, 'caption-not-lit-yet': `${PENDING}+needle`,
         'caption-not-out-yet': `${PENDING}+needle`, 'caption-out-after-a-sample': `${OK}+needle`,
         'caption-no-sample': `${COULD_NOT_JUDGE}+needle`, 'captions-not-a-list': `${COULD_NOT_JUDGE}+needle`,
+        'caption-followed': `${OK}+needle`, 'caption-rows-kept': `${COULD_NOT_JUDGE}+needle`,
+        'caption-height-kept': `${COULD_NOT_JUDGE}+needle`, 'caption-not-followed': `${BAD}+needle`,
+        'follows-from-not-numbers': `${COULD_NOT_JUDGE}+needle`, 'follows-from-no-captions': `${COULD_NOT_JUDGE}+needle`,
     });
     const openAndClose = shell => {
         check(shell, 'dropdown-open');
@@ -2379,6 +2468,59 @@ test('cockpit check: dropdown-spacer adds to the dropdown\'s menu box a spacer o
     }, {
         added: [OK, tallWorkAreaSpacerPx, tallWorkAreaSpacerPx], addedAgain: [OK, 1, true, true], removed: [OK, 0, 0],
         onAShortScreen: [OK, 0], notABoolean: COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: captions-room narrows the open dropdown\'s captions\' line to the one row its cells take and ' +
+    '2 px more (a right padding of the check\'s own, in St\'s unscaled px), a second narrowing replacing the first; ' +
+    'giving the room back puts the line\'s own style back; could-not-judge closed, with no one row of cells, with ' +
+    'cells that fill the line, or with an isNarrowed that is not a boolean; and an ok dropdown-tile gives the tile\'s ' +
+    'height and the line\'s rows, the figures followsFrom takes', async () => {
+    const shell = makeHealthyShell();
+    check(shell, 'dropdown-open');
+    const captionsRow = shell.stateObj._indicator._captionsRow;
+    const lastCellBox = captionsRow.get_children().at(-1).get_allocation_box();
+    const roomPx = lastCellBox.x2 + 2;
+    const narrowed = check(shell, 'captions-room', {isNarrowed: true});
+    const narrowedStyle = captionsRow.get_style();
+    shell.themeContext.scale_factor = 2;
+    const narrowedAgain = check(shell, 'captions-room', {isNarrowed: true});
+    const narrowedAgainStyle = captionsRow.get_style();
+    const givenBack = check(shell, 'captions-room', {isNarrowed: false});
+    const givenBackStyle = captionsRow.get_style();
+    const tileAnswer = await check(shell, 'dropdown-tile');
+    const openAnd = breakOpenShell => openShell => {
+        check(openShell, 'dropdown-open');
+        breakOpenShell(openShell);
+    };
+    const narrowing = {isNarrowed: true};
+    assertEqual({
+        narrowed: [narrowed.verdict, narrowed.roomPx, narrowedStyle],
+        narrowedAgain: [narrowedAgain.verdict, narrowedAgainStyle],
+        givenBack: [givenBack.verdict, givenBack.roomPx, givenBackStyle],
+        tileFigures: [tileAnswer.verdict, tileAnswer.tileHeightPx, tileAnswer.captionsRowCount],
+        refused: await verdictsOfCases('captions-room', {
+            closed: {options: narrowing, needle: 'the dropdown is not open'},
+            'given-back-closed': {options: {isNarrowed: false}},
+            'two-rows': {breakShell: openAnd(wrapLastCaptionCell), options: narrowing, needle: 'shows 2 rows, not one'},
+            'no-cell': {breakShell: openAnd(openShell => {
+                openShell.stateObj._indicator._captionsRow = makeCaptionsRow([]);
+            }), options: narrowing, needle: 'shows 0 rows, not one'},
+            'cells-fill-the-line': {breakShell: openAnd(openShell => {
+                openShell.stateObj._indicator._captionsRow.rect.width = lastCellBox.x2;
+            }), options: narrowing, needle: 'no room to narrow'},
+            'not-a-boolean': {options: {isNarrowed: 'yes'}, needle: 'takes isNarrowed as a boolean'},
+        }),
+    }, {
+        narrowed: [OK, roomPx, `padding-right: ${DROPDOWN_MENU_CONTENT_WIDTH_PX - roomPx}px;`],
+        narrowedAgain: [OK, `padding-right: ${(DROPDOWN_MENU_CONTENT_WIDTH_PX - roomPx) / 2}px;`],
+        givenBack: [OK, 0, null],
+        tileFigures: [OK, DROPDOWN_SESSIONS_MOST_HEIGHT_PX, 1],
+        refused: {
+            closed: `${COULD_NOT_JUDGE}+needle`, 'given-back-closed': OK, 'two-rows': `${COULD_NOT_JUDGE}+needle`,
+            'no-cell': `${COULD_NOT_JUDGE}+needle`, 'cells-fill-the-line': `${COULD_NOT_JUDGE}+needle`,
+            'not-a-boolean': `${COULD_NOT_JUDGE}+needle`,
+        },
     });
 });
 
