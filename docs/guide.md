@@ -804,8 +804,9 @@ followed at the next open. The lit captions' line at the menu's top is part of e
 lights with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample,
 and the tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session.
 Its lengths come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first
-built; a text size changed while the menu is closed is read at the next open, before the tile is laid out. Should the
-measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
+built, as the cockpit service first answers, and then reads once, usually with the menu closed; a text size changed
+while the menu is closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in
+the shell's journal says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1276,9 +1277,10 @@ not. In a 60 s window:
 | a one-shot fallback timeout (the cover check's, the layer's or the dropdown's) found armed at `perf`'s reading, with Samples flowing | none |
 
 The dropdown's Sessions tile adds no state: every state runs with the menu closed, and a closed menu's tile is
-frozen and is handed no update, so it draws nothing until the menu opens. Its measurer reads nothing at `enable()`, nor
-while the menu is closed: a text size, a theme or a monitor changed then only marks its lengths stale, and the next
-open reads them once. An install with no cockpit service never builds the tile, so its measurer never reads.
+frozen and is handed no update, so it draws nothing until the menu opens. Its measurer reads nothing at `enable()`:
+the tile's build reads once, as the cockpit service first answers, usually with the menu closed. After that nothing is
+read while the menu is closed: a text size, a theme or a monitor changed then only marks its lengths stale, and the
+next open reads them once. An install with no cockpit service never builds the tile, so its measurer never reads.
 
 `scripts/resource-pulse-nested.sh perf` measures both, in the isolated nested shell and never on the live
 desktop:

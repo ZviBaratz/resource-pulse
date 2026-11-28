@@ -35,9 +35,11 @@
 // docs/guide.md, "What it costs".
 //
 // The cockpit's text is measured by one CockpitLengthsMeasurer (cockpitLengthsMeasurer.js), made in enable() before
-// the indicator, which draws the dropdown's Sessions tile at its lengths. It reads again on the theme's `changed` and
-// when the monitors change, and the indicator is told when what it gives has changed. A measurer that cannot be made
-// is one journal line, and the tile draws at the defaults.
+// the indicator, which draws the dropdown's Sessions tile at its lengths. Making it reads nothing: the tile's build,
+// when the cockpit service first answers and usually with the menu closed, reads once. Then a theme's `changed` or a
+// monitors change is read at once only while the menu is open, and the indicator is told when what it gives has
+// changed; with the menu closed it only marks the read stale, and the next open reads again. A measurer that cannot
+// be made is one journal line, and the tile draws at the defaults.
 //
 // A click on a session row (the layer's sessions card or the dropdown's Sessions tile) does one safe thing or nothing,
 // one click at a time: it asks the cockpit service to focus the session's herdr pane (FocusSession), and when it
