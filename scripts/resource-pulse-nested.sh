@@ -5047,16 +5047,31 @@ open: $first_frame_detail"
 }
 
 #######################################
-# Steps 9 and 10: the lock path (disable, then enable again), then, with the
-# check's windows closed and the pointer off the grid, a screenshot of the
-# stage.
+# Steps 9 and 10: the lock path (disable, then enable again; then the second
+# enable's dropdown opened, its Sessions tile built again at the cockpit's
+# first answer and drawn at its own lengths measurer's first read, and closed),
+# then, with the check's windows closed and the pointer off the grid, a
+# screenshot of the stage.
 #######################################
 check_cockpit_lock_and_screenshot_steps() {
-    local shot_path shot_status
+    local shot_path shot_status lock_path_detail
     if [[ -n "$CHECK_GRID_NOT_BACK_NOTE" ]]; then
         print_unjudged_steps "$CHECK_GRID_NOT_BACK_NOTE" lock-path
     else
-        check_step_of_request lock-path 1 lock-path "{\"timeoutMs\": $LOCK_PATH_TIMEOUT_MS}"
+        begin_check_step
+        ask_check lock-path "{\"timeoutMs\": $LOCK_PATH_TIMEOUT_MS}"
+        note_answer
+        lock_path_detail="$CHECK_DETAIL"
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            ask_check dropdown-open
+            note_answer
+            if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+                poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile
+                note_answer
+            fi
+            close_dropdown_in_step
+        fi
+        end_check_step lock-path "$lock_path_detail; the second enable's dropdown drew its tile as the first did"
     fi
     close_check_windows
     begin_check_step

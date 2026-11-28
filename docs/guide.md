@@ -1215,7 +1215,9 @@ refuses the run before either service starts.
   squeezed or past its edge; a header too wide to show whole, from a session it does not list made to hold an
   absurd memory, leaving a part out and the rest whole; a text size changed while the menu is closed reaching
   nothing until the next open, whose first frame draws the tile at its new height; closed, the tile frozen,
-  handed nothing, and its tooltip gone); the lock path (disable, then enable); a
+  handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
+  no tile's and no hidden parent of the lengths measurer's among them, and no measurer held; then enable, and the
+  new dropdown's Sessions tile judged again as at the first open); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
   step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may

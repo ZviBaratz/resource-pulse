@@ -554,8 +554,8 @@ function addTileHeader(tile, topPx) {
  * @returns {FakeActor} The tile, frozen.
  */
 function makeSessionsTile(origin) {
-    const tile = new FakeSessionsTile({rect: {...origin, width: DROPDOWN_CARD_WIDTH_PX,
-        height: DROPDOWN_SESSIONS_MOST_HEIGHT_PX}});
+    const tile = new FakeSessionsTile({styleClasses: ['rp-tile-surface', 'rp-tile-text'], rect: {...origin,
+        width: DROPDOWN_CARD_WIDTH_PX, height: DROPDOWN_SESSIONS_MOST_HEIGHT_PX}});
     tile.redirect = OFFSCREEN_REDIRECT.ALWAYS;
     tile._renderGate = {isFrozen: true};
     addTileHeader(tile, origin.y + 8);
@@ -803,7 +803,8 @@ function tearDownExtensionParts(stateObj, {leaveHoverLabelBehind = false} = {}) 
         hoverLabel?.get_parent()?.remove_child(hoverLabel);
     const menuActor = stateObj._indicator?.menu.actor;
     menuActor?.get_parent()?.remove_child(menuActor);
-    Object.assign(stateObj, {_layer: null, _card: null, _client: null, _cockpitClient: null, _indicator: null});
+    Object.assign(stateObj, {_layer: null, _card: null, _client: null, _cockpitClient: null, _indicator: null,
+        _lengthsMeasurer: null});
 }
 
 /**
@@ -859,7 +860,9 @@ function makeHealthyShell() {
     display.stackOrder.push(decoyWindow, probeWindow);
     display.focus_window = probeWindow;
     const lifecycle = {leaveActorBehind: false, leaveHoverLabelBehind: false, leaveCaptionBehind: false,
-        leaveCardBehind: false, buildLayerAfterActivation: false, reuseOldCard: false, neverDeactivates: false,
+        leaveCardBehind: false, leaveDropdownTileBehind: false, leaveMeasurerParentBehind: false,
+        keepLengthsMeasurer: false, buildLayerAfterActivation: false, reuseOldCard: false,
+        reuseOldLengthsMeasurer: false, neverDeactivates: false,
         enableThrows: false};
     const extensionManager = {
         lookup: uuid => (uuid === EXTENSION_UUID ? extension : undefined),
@@ -868,8 +871,10 @@ function makeHealthyShell() {
         disableExtension() {
             if (lifecycle.neverDeactivates)
                 return true;
+            shell.oldLengthsMeasurer = stateObj._lengthsMeasurer;
             const keptLayer = stateObj._layer;
             const keptCard = stateObj._card;
+            const keptDropdownTile = stateObj._indicator._dropdownSessions._sessionsTile;
             if (lifecycle.leaveCaptionBehind)
                 backgroundGroup.add_child(keptLayer._captionLabels[0]);
             tearDownExtensionParts(stateObj, lifecycle);
@@ -877,6 +882,12 @@ function makeHealthyShell() {
                 backgroundGroup.add_child(keptLayer);
             if (lifecycle.leaveCardBehind)
                 backgroundGroup.add_child(keptCard);
+            if (lifecycle.leaveDropdownTileBehind)
+                uiGroup.add_child(keptDropdownTile);
+            if (lifecycle.leaveMeasurerParentBehind)
+                uiGroup.add_child(new FakeActor({styleClasses: ['rp-tile-text']}));
+            if (lifecycle.keepLengthsMeasurer)
+                stateObj._lengthsMeasurer = {sessionsLengths: null};
             extension.state = EXTENSION_STATE.INACTIVE;
             return true;
         },
@@ -893,6 +904,8 @@ function makeHealthyShell() {
             const newParts = buildExtensionParts(shell);
             if (lifecycle.reuseOldCard)
                 newParts._card = oldCard;
+            if (lifecycle.reuseOldLengthsMeasurer)
+                newParts._lengthsMeasurer = shell.oldLengthsMeasurer;
             const builtLayer = newParts._layer;
             if (lifecycle.buildLayerAfterActivation)
                 newParts._layer = null;
@@ -1979,7 +1992,8 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     'lengths, the menu\'s content not squeezed but at the floor, no strip, its own texture, in its item, nothing cut ' +
     'but a session\'s name, each label its header shows given its natural width inside it), bad for each fault (a ' +
     'header label squeezed, or past the header\'s edge, but for one hidden, transparent or that may be ellipsized), ' +
-    'could-not-judge closed or with no measurer field; with isHeaderOverfull, pending while the header\'s rule ' +
+    'could-not-judge closed or with no measurer field; pending with no tile while the cockpit has not answered, bad ' +
+    'with none once it is live; with isHeaderOverfull, pending while the header\'s rule ' +
     'leaves nothing out, ok once it leaves the memory out, bad for a header that shows it anyway; dropdown-closed is ' +
     'ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, could-not-judge before an ' +
     'open or a close watched the tile, or once it is another tile', async () => {
@@ -2090,6 +2104,13 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
             memoryLabel.rect.width = OVERFULL_MEMORY_WIDTH_PX;
         }), options: {isHeaderOverfull: true},
         needle: `the header's "${OVERFULL_MEMORY_TEXT}" ends at ${memoryLeftPx + OVERFULL_MEMORY_WIDTH_PX} px`},
+        'no-tile-before-the-answer': {breakShell: openAnd(shell => {
+            shell.stateObj._indicator._dropdownSessions._sessionsTile = null;
+            shell.stateObj._cockpitClient.state = 'starting';
+        }), needle: 'the cockpit has not answered yet'},
+        'no-tile-once-live': {breakShell: openAnd(shell => {
+            shell.stateObj._indicator._dropdownSessions._sessionsTile = null;
+        }), needle: 'the dropdown has no Sessions tile'},
     }), {
         healthy: OK, frozen: `${BAD}+needle`, narrower: `${BAD}+needle`, shorter: `${BAD}+needle`,
         'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
@@ -2099,7 +2120,8 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'no-measurer-field': COULD_NOT_JUDGE, 'header-squeezed': `${BAD}+needle`, 'header-spilled': `${BAD}+needle`,
         'header-spill-hidden': OK, 'header-count-transparent': OK, 'header-label-may-be-cut': OK,
         'overfull-not-drawn-yet': `${PENDING}+needle`, 'overfull-memory-left-out': `${OK}+needle`,
-        'overfull-every-part-shown': `${BAD}+needle`,
+        'overfull-every-part-shown': `${BAD}+needle`, 'no-tile-before-the-answer': `${PENDING}+needle`,
+        'no-tile-once-live': `${BAD}+needle`,
     });
     const openAndClose = shell => {
         check(shell, 'dropdown-open');
@@ -2223,9 +2245,11 @@ async () => {
 });
 
 test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the grid back at ' +
-    'once; bad for an actor left behind (the layer, the top bar\'s hover label, a caption, the desktop card), no ' +
-    'layer at the activation, an old part kept, or an enable() that throws (the extension ERROR, its error named, ' +
-    'at once); could-not-judge when the extension never becomes INACTIVE', async () => {
+    'once; bad for an actor left behind (the layer, the top bar\'s hover label, a caption, the desktop card, the ' +
+    'dropdown\'s Sessions tile, the lengths measurer\'s hidden parent), the lengths measurer still held, no layer at ' +
+    'the activation, an old part kept (the lengths measurer among them, unless neither enable had one), or an ' +
+    'enable() that throws (the extension ERROR, its error named, at once); ' +
+    'could-not-judge when the extension never becomes INACTIVE', async () => {
     const timeoutOptions = {timeoutMs: SHORT_TIMEOUT_MS};
     assertEqual(await verdictsOfCases('lock-path', {
         healthy: {options: timeoutOptions},
@@ -2241,12 +2265,28 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         'card-left': {breakShell: shell => {
             shell.lifecycle.leaveCardBehind = true;
         }, options: timeoutOptions, needle: 'after disable, 1 actors of the extension are left in the stage'},
+        'dropdown-tile-left': {breakShell: shell => {
+            shell.lifecycle.leaveDropdownTileBehind = true;
+        }, options: timeoutOptions, needle: 'after disable, 1 actors of the extension are left in the stage'},
+        'measurer-parent-left': {breakShell: shell => {
+            shell.lifecycle.leaveMeasurerParentBehind = true;
+        }, options: timeoutOptions, needle: 'after disable, 1 actors of the extension are left in the stage'},
+        'measurer-kept': {breakShell: shell => {
+            shell.lifecycle.keepLengthsMeasurer = true;
+        }, options: timeoutOptions, needle: 'after disable, the extension still holds its lengths measurer'},
         'layer-later': {breakShell: shell => {
             shell.lifecycle.buildLayerAfterActivation = true;
         }, options: timeoutOptions, needle: 'the grid is not back at once'},
         'old-card-kept': {breakShell: shell => {
             shell.lifecycle.reuseOldCard = true;
         }, options: timeoutOptions, needle: 'after enable, card are the old objects'},
+        'old-measurer-kept': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {sessionsLengths: null};
+            shell.lifecycle.reuseOldLengthsMeasurer = true;
+        }, options: timeoutOptions, needle: 'after enable, lengths measurer are the old objects'},
+        'no-measurer-either-time': {breakShell: shell => {
+            shell.lifecycle.reuseOldLengthsMeasurer = true;
+        }, options: timeoutOptions},
         'never-inactive': {breakShell: shell => {
             shell.lifecycle.neverDeactivates = true;
         }, options: timeoutOptions},
@@ -2255,8 +2295,9 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         }, options: timeoutOptions, needle: `enable() failed: the extension is ERROR: ${ENABLE_THROWS_ERROR_TEXT}`},
     }), {
         healthy: OK, 'left-behind': `${BAD}+needle`, 'hover-label-left': `${BAD}+needle`,
-        'caption-left': `${BAD}+needle`, 'card-left': `${BAD}+needle`, 'layer-later': `${BAD}+needle`,
-        'old-card-kept': `${BAD}+needle`,
+        'caption-left': `${BAD}+needle`, 'card-left': `${BAD}+needle`, 'dropdown-tile-left': `${BAD}+needle`,
+        'measurer-parent-left': `${BAD}+needle`, 'measurer-kept': `${BAD}+needle`, 'layer-later': `${BAD}+needle`,
+        'old-card-kept': `${BAD}+needle`, 'old-measurer-kept': `${BAD}+needle`, 'no-measurer-either-time': OK,
         'never-inactive': COULD_NOT_JUDGE, 'enable-throws': `${BAD}+needle`,
     });
 });

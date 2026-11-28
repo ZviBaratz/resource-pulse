@@ -116,10 +116,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const V2_CARD_STYLE_CLASS = 'rp-compact-card';
     /**
      * The style classes of everything the extension adds to the shell: none may be left after disable(). The top bar's
-     * hover label is in the top chrome, as the tooltips are; the captions are the layer's own.
+     * hover label is in the top chrome, as the tooltips are; the captions are the layer's own; every tile carries the
+     * tiles' surface and text classes (cockpitTileBase.js), and the lengths measurer's hidden parent, under the shell's
+     * uiGroup while it reads, the text class (cockpitLengthsMeasurer.js).
      */
     const LEFT_BEHIND_STYLE_CLASSES = [LAYER_STYLE_CLASS, 'rp-cockpit-tooltip', 'rp-cockpit-cell', 'rp-cockpit-caption',
-        V2_CARD_STYLE_CLASS, 'resource-pulse-hover-label'];
+        V2_CARD_STYLE_CLASS, 'resource-pulse-hover-label', 'rp-tile-surface', 'rp-tile-text'];
     const SYSTEM_CARD_ID = 'system';
     const SESSIONS_CARD_ID = 'sessions';
     const APPS_CARD_ID = 'apps';
@@ -132,6 +134,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const STALE_EXPECTATION = 'stale';
     const FRESH_EXPECTATION = 'fresh';
     const COCKPIT_LIVE_STATE = 'live';
+    /** The cockpit client's state before the service's first answer (lib/constants.js): the tile is built at it. */
+    const COCKPIT_STARTING_STATE = 'starting';
     const SOURCES_EVENT_TYPE = 'sources';
     const SESSIONS_SOURCE_NAME = 'sessions';
     const NO_DATA_SINCE_PREFIX = 'no data since ';
@@ -1590,7 +1594,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * Judges the open dropdown's Sessions tile as dropdown-tile does, at once.
+     * Judges the open dropdown's Sessions tile as dropdown-tile does, at once. Pending while the cockpit has not
+     * answered since the enable and no tile is built yet (the tile is built at that first answer, and shown at once
+     * in an open menu); a tile missing once the cockpit has answered is a missing part.
      *
      * @param {object} modules - From importDropdownTileModules.
      * @param {{isHeaderOverfull?: boolean}} expectation - As judgeDropdownTile takes it.
@@ -1603,6 +1609,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const indicator = topBarIndicator(stateObj);
         if (!indicator.menu.isOpen)
             throw new CouldNotJudgeError('the dropdown is not open');
+        const cockpitState = readField(stateObj, '_cockpitClient', "the extension's cockpit client").state;
+        const builtTile = readField(dropdownCockpitPart(stateObj), '_sessionsTile', "the dropdown's Sessions tile");
+        const isTileBuilt = builtTile !== null;
+        if (!isTileBuilt && cockpitState === COCKPIT_STARTING_STATE)
+            return pendingAnswer('the cockpit has not answered yet: the Sessions tile is built at its first answer');
         const tile = sessionsActorOf(stateObj, DROPDOWN_SURFACE);
         if (isHeaderOverfull && !mustHeaderLeaveAPartOut(tile, modules))
             return pendingAnswer("the header has room for every part: the fixture's wide header is not drawn yet");
@@ -1832,9 +1843,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * The lock path: disables the extension, then judges that nothing of it is left in the shell; enables it, and
+     * The lock path: disables the extension, then judges that nothing of it is left in the shell (no actor of its
+     * classes on the stage, no layer and no lengths measurer held); enables it, and
      * judges at the moment it becomes ACTIVE (inside the state-changed signal, before any D-Bus answer can be read)
-     * that the grid is already back, from the layout kept at disable(), and that its parts are new objects. An
+     * that the grid is already back, from the layout kept at disable(), and that its parts are new objects (the lengths
+     * measurer too, when the first enable had one). An
      * enable() that throws (the extension ERROR) is bad at once, naming the extension's error.
      *
      * @param {{timeoutMs?: number}} limits - How long each wait may take.
@@ -1848,6 +1861,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             layer: cockpitLayer(stateObj), card: readField(stateObj, '_card', "the extension's v2 card"),
             client: readField(stateObj, '_client', "the extension's pulse client"),
             indicator: topBarIndicator(stateObj),
+            'lengths measurer': readField(stateObj, '_lengthsMeasurer', "the extension's lengths measurer"),
         };
         const oldDrawnCardIds = [...oldParts.layer.drawnCardIds].sort();
         const faults = [];
@@ -1861,6 +1875,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push(`after disable, ${leftBehind.length} actors of the extension are left in the stage`);
         if (stateObj._layer !== null)
             faults.push('after disable, the extension still holds a layer');
+        if (readField(stateObj, '_lengthsMeasurer', "the extension's lengths measurer") !== null)
+            faults.push('after disable, the extension still holds its lengths measurer');
         let activation = null;
         // An enable() that throws puts the extension in ERROR (logExtensionError), with its error kept.
         let enableErrorText = null;
@@ -1886,8 +1902,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
         else if (JSON.stringify([...activation.drawnCardIds].sort()) !== JSON.stringify(oldDrawnCardIds))
             faults.push(`back at once with ${activation.drawnCardIds.join(', ')}, not ${oldDrawnCardIds.join(', ')}`);
         const newParts = {layer: stateObj._layer, card: stateObj._card, client: stateObj._client,
-            indicator: stateObj._indicator};
-        const reusedPartNames = Object.keys(oldParts).filter(partName => newParts[partName] === oldParts[partName]);
+            indicator: stateObj._indicator, 'lengths measurer': stateObj._lengthsMeasurer};
+        // A part the first enable did not have (a measurer whose make failed is null) cannot be reused.
+        const reusedPartNames = Object.keys(oldParts).filter(partName =>
+            oldParts[partName] !== null && newParts[partName] === oldParts[partName]);
         if (reusedPartNames.length > 0)
             faults.push(`after enable, ${reusedPartNames.join(', ')} are the old objects`);
         const layerActors = Main.layoutManager._backgroundGroup.get_children()
