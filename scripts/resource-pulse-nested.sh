@@ -707,6 +707,12 @@ readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by
 # shell did not say which it replaced: the nested shell's first, its own dconf's default.
 readonly CLOSED_CHANGE_TEXT_SCALING_FACTOR=1.25
 readonly NESTED_FIRST_TEXT_SCALING_FACTOR=1
+# The dropdown-captions step's rewrite: the fixture's network has no connectivity, so Offline lights beside the
+# fixture's own captions (lib/cockpitCaptions.js: the waiting caption and Mount); and what dropdown-tile then waits
+# for, by the caption's id (CockpitCaption.OFFLINE), lit and then gone out once the fixture is put back.
+readonly OFFLINE_NETWORK_JQ='.state.sources.network.uplink.connectivity = "none"'
+readonly OFFLINE_LIT_OPTIONS='{"litCaptions": ["Offline"]}'
+readonly OFFLINE_OUT_OPTIONS='{"unlitCaptions": ["Offline"]}'
 # Each pass of check cockpit in a run keeps its own screenshot: shots/cockpit-<pass number>.png.
 readonly CHECK_SCREENSHOT_NAME_PREFIX='cockpit-'
 # check cockpit's passes in a run, counted in state/run.values (the last value is the latest pass's number).
@@ -4950,6 +4956,7 @@ card's width and the room the menu leaves"
     end_check_step dropdown-closed "closed, the tile froze and its tooltip went"
     check_dropdown_header_step
     check_dropdown_text_size_step
+    check_dropdown_captions_step
     begin_check_step
     # The dropdown's tile draws only while its menu is open: the watch is armed only once the open is ok.
     ask_check dropdown-open
@@ -5057,6 +5064,43 @@ check_dropdown_text_size_step() {
     note_setup_answer
     end_check_step dropdown-text-size "a text size changed while the menu was closed reached nothing until the \
 open: $first_frame_detail"
+}
+
+#######################################
+# The dropdown-captions step: the lit captions' line is part of the rest of
+# the menu, so the Sessions tile follows it at the next Sample. In a short
+# screen's room (dropdown-spacer, as dropdown-text-size gives it), with the
+# menu open, Offline lights beside the fixture's own captions (its network
+# made offline): once the line shows it, the tile is judged after the next
+# Sample (dropdown-tile {litCaptions}), the menu inside the work area; then
+# the fixture is put back, and the tile is judged again once Offline has gone
+# out. Each answer names the line's rows: on a wide card the line may keep one
+# row, and the tile its height. The dropdown is closed, the fixture put back and the spacer taken
+# out on every path.
+#######################################
+check_dropdown_captions_step() {
+    local lit_detail="" out_detail=""
+    begin_check_step
+    ask_check dropdown-spacer '{"isAdded": true}'
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        ask_check dropdown-open
+        note_answer
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] && rewrite_check_fixture "$OFFLINE_NETWORK_JQ"; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$OFFLINE_LIT_OPTIONS"
+            note_answer
+            lit_detail="$CHECK_DETAIL"
+            restore_check_fixture
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$OFFLINE_OUT_OPTIONS"
+            note_answer
+            out_detail="$CHECK_DETAIL"
+        fi
+        close_dropdown_in_step
+    fi
+    ask_check dropdown-spacer '{"isAdded": false}'
+    note_setup_answer
+    end_check_step dropdown-captions "the tile followed the captions' line as Offline lit and went out: \
+$lit_detail; then $out_detail"
 }
 
 #######################################

@@ -7,7 +7,7 @@
 // opened, the extension disabled and enabled) and judges what it read:
 //   {verdict: 'ok', detail, ...data}      what the step asks for holds; data carries what the harness needs next
 //   {verdict: 'bad', detail}              it does not; detail names every fault found
-//   {verdict: 'pending', detail}          draw-watch-read, window-clear and dropdown-tile's isHeaderOverfull only:
+//   {verdict: 'pending', detail}          draw-watch-read, window-clear and dropdown-tile's expectations only:
 //                                         what it waits for has not happened yet (the harness asks again, and one
 //                                         still pending at the end is could-not-judge)
 //   {verdict: 'could-not-judge', detail}  a part it reads is not there, or not of the shape it reads (the extension
@@ -82,13 +82,17 @@
 //                                       isJudgedAtFirstFrame, it waits for the stage's first frame after the open and
 //                                       judges the tile there as dropdown-tile does, before anything after the open can
 //                                       lay the menu out again; both start watching the tile for dropdown-closed
-//   dropdown-tile {isHeaderOverfull?}   open: the Sessions tile unfrozen, as wide as the system card, as high as
-//                                       lib/dropdownSessionsLayout.js gives for the menu's max-height less the rest of
-//                                       the menu, the menu's content given its natural height, no strip shown, drawn
+//   dropdown-tile {isHeaderOverfull?,   open: the Sessions tile unfrozen, as wide as the system card, as high as
+//     litCaptions?, unlitCaptions?}     lib/dropdownSessionsLayout.js gives for the menu's max-height less the rest of
+//                                       the menu, the menu's content given its natural height at its width and the
+//                                       menu inside the work area, no strip shown, drawn
 //                                       through its own texture in its item, no label cut but a session's name, and
 //                                       each label its header shows (never cut, so too wide it would only spill) given
 //                                       its natural width inside the header; with isHeaderOverfull, pending until the
-//                                       extension's own header rule, at the parts' widths now, leaves a part out
+//                                       extension's own header rule, at the parts' widths now, leaves a part out; with
+//                                       litCaptions or unlitCaptions (caption ids, lib/cockpitCaptions.js), pending
+//                                       until the captions' line shows each lit one and none of the unlit, then
+//                                       judged at the next Sample's frame, as the tile follows the line at a Sample
 //   dropdown-closed                     closed: the menu closed, the Sessions tile frozen, its tooltip not shown, and
 //                                       no placement or update handed to the tile while the menu was closed, since a
 //                                       dropdown-open or dropdown-close first watched it (could-not-judge before)
@@ -162,8 +166,6 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const MORE_ITEM_KIND = 'more';
     /** A group's heading again atop the next column, which a tile of one column never shows. */
     const CONTINUED_ITEM_KIND = 'continued heading';
-    /** Clutter's for_width of -1: an actor's height for its own width. */
-    const UNCONSTRAINED_WIDTH = -1;
     /** Clutter's for_height of -1: an actor's width for its own height. */
     const UNCONSTRAINED_HEIGHT = -1;
     /** The sessions item's place in the dropdown, under the card's item (0) and above "Open Resources" (2). */
@@ -176,6 +178,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
     /** How long text-scaling waits for St's theme to follow a new text size, and dropdown-open for its first frame. */
     const THEME_CHANGE_TIMEOUT_MS = 5000;
     const FIRST_FRAME_TIMEOUT_MS = 2000;
+    /** How long dropdown-tile waits for the next Sample, which the top bar's client takes every 2 s. */
+    const NEXT_SAMPLE_TIMEOUT_MS = 10000;
     /** The nested shell's own interface settings (the run's own dconf) and the text size they hold. */
     const INTERFACE_SETTINGS_SCHEMA_ID = 'org.gnome.desktop.interface';
     const TEXT_SCALING_FACTOR_KEY = 'text-scaling-factor';
@@ -1611,13 +1615,121 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * drawn through its own texture, in its item; no label cut but a session's name; and every label its header shows
      * whole inside it (headerLabelFaults). Every figure is read after the modules are loaded, in one stretch.
      *
-     * @param {{isHeaderOverfull?: boolean}} [expectation] - True where the fixture makes the header too wide to show
-     *     whole: pending until the header's rule leaves a part out (mustHeaderLeaveAPartOut).
+     * With captions named, the tile is judged only once the captions' line shows each of litCaptions and none of
+     * unlitCaptions, and then at the frame after the next Sample: the line follows the cockpit at once, at a client
+     * event, and the tile follows the line at the dropdown's next Sample, so it is judged after that Sample has laid
+     * it out and a frame has allocated it.
+     *
+     * @param {{isHeaderOverfull?: boolean, litCaptions?: string[], unlitCaptions?: string[]}} [expectation] -
+     *     isHeaderOverfull true where the fixture makes the header too wide to show whole: pending until the header's
+     *     rule leaves a part out (mustHeaderLeaveAPartOut); litCaptions and unlitCaptions, caption ids
+     *     (lib/cockpitCaptions.js) the line must and must not show.
      * @returns {Promise<object>} dropdown-tile's answer.
+     * @throws {CouldNotJudgeError} When a caption list is not a list of names, or no Sample or frame comes in time.
      */
     async function judgeDropdownTile(expectation = {}) {
+        const {litCaptions = [], unlitCaptions = []} = expectation;
+        const isCaptionList = captionIds => Array.isArray(captionIds) &&
+            captionIds.every(captionId => typeof captionId === 'string');
+        if (!isCaptionList(litCaptions) || !isCaptionList(unlitCaptions))
+            throw new CouldNotJudgeError('litCaptions and unlitCaptions must be lists of caption names');
         const modules = await importDropdownTileModules();
-        return dropdownTileAnswer(modules, expectation);
+        if (litCaptions.length === 0 && unlitCaptions.length === 0)
+            return dropdownTileAnswer(modules, expectation);
+        const indicator = topBarIndicator(extensionObject());
+        const shownCaptionIds = litCaptionIdsOf(indicator);
+        const captionsNotLit = litCaptions.filter(captionId => !shownCaptionIds.includes(captionId));
+        const captionsStillLit = unlitCaptions.filter(captionId => shownCaptionIds.includes(captionId));
+        if (captionsNotLit.length > 0 || captionsStillLit.length > 0) {
+            const waitedFor = [...captionsNotLit.map(captionId => `${captionId} to light`),
+                ...captionsStillLit.map(captionId => `${captionId} to go out`)].join(', ');
+            return pendingAnswer(`the captions' line shows ${describeCaptionIds(shownCaptionIds)}: waiting for ` +
+                waitedFor);
+        }
+        const pulseClient = readField(indicator, '_client', "the top bar's client");
+        if (!await nextHistoryChange(pulseClient, NEXT_SAMPLE_TIMEOUT_MS))
+            throw new CouldNotJudgeError(`no Sample came within ${NEXT_SAMPLE_TIMEOUT_MS} ms`);
+        if (!await nextSignal(global.stage, 'after-paint', FIRST_FRAME_TIMEOUT_MS))
+            throw new CouldNotJudgeError(`no frame was painted within ${FIRST_FRAME_TIMEOUT_MS} ms of the Sample`);
+        const tileAnswer = dropdownTileAnswer(modules, expectation);
+        const lineText = describeCaptionIds(litCaptionIdsOf(indicator));
+        const lineRowCount = captionsLineRowCount(indicator);
+        const lineRowsText = `${lineRowCount} ${lineRowCount === 1 ? 'row' : 'rows'}`;
+        return {...tileAnswer, detail: `after the next Sample, with the captions' line showing ${lineText} in ` +
+            `${lineRowsText}, ${tileAnswer.detail}`};
+    }
+
+    /**
+     * The rows the dropdown's captions' line lays its shown cells out in, read from where each cell is placed.
+     *
+     * @param {object} indicator - The top-bar indicator.
+     * @returns {number} How many rows; 0 while the line is hidden or not built.
+     * @throws {CouldNotJudgeError} When the indicator holds no such field.
+     */
+    function captionsLineRowCount(indicator) {
+        const captionsRow = readField(indicator, '_captionsRow', "the dropdown's captions' line");
+        if (!captionsRow?.visible)
+            return 0;
+        const cellTopsPx = captionsRow.get_children()
+            .filter(cell => cell.visible)
+            .map(cell => Math.round(cell.get_transformed_position()[1]));
+        return new Set(cellTopsPx).size;
+    }
+
+    /**
+     * The caption ids the top bar last handed its mark and the dropdown's captions' line (indicator.js _litCaptions):
+     * what the line shows.
+     *
+     * @param {object} indicator - The top-bar indicator.
+     * @returns {string[]} The ids, in the line's order; none before the first answer.
+     * @throws {CouldNotJudgeError} When the indicator holds no such field.
+     */
+    function litCaptionIdsOf(indicator) {
+        const litCaptions = readField(indicator, '_litCaptions', "the top bar's lit captions");
+        return [...(litCaptions?.captions ?? [])];
+    }
+
+    /**
+     * Names caption ids for a detail.
+     *
+     * @param {string[]} captionIds - The ids.
+     * @returns {string} Their names joined, or "no caption".
+     */
+    function describeCaptionIds(captionIds) {
+        return captionIds.length === 0 ? 'no caption' : captionIds.join(', ');
+    }
+
+    /**
+     * Waits for the top bar's client's next change of its histories (a Sample), at most timeoutMs; its listener and
+     * the timeout are removed either way. The indicator's own listener was added first, so it has run when this one
+     * is told.
+     *
+     * @param {object} pulseClient - The top bar's client (pulseClient.js).
+     * @param {number} timeoutMs - How long at most.
+     * @returns {Promise<boolean>} Whether it came in time.
+     */
+    function nextHistoryChange(pulseClient, timeoutMs) {
+        return new Promise(resolve => {
+            let isSettled = false;
+            let timeoutId = null;
+            let listenerId = null;
+            const settle = hasCome => {
+                if (isSettled)
+                    return;
+                isSettled = true;
+                if (listenerId !== null)
+                    pulseClient.removeHistoryListener(listenerId);
+                if (timeoutId !== null)
+                    GLib.source_remove(timeoutId);
+                resolve(hasCome);
+            };
+            listenerId = pulseClient.addHistoryListener(() => settle(true));
+            timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
+                timeoutId = null;
+                settle(false);
+                return GLib.SOURCE_REMOVE;
+            });
+        });
     }
 
     /**
@@ -1653,7 +1765,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const restOfMenuHeightPx = menuActor.height - tile.height;
         const expectedHeightPx = dropdownSessionsHeightPx({menuMostHeightPx, restOfMenuHeightPx, lengths});
         const isAtFloor = tile.height <= dropdownSessionsLeastHeightPx(lengths) + POSITION_TOLERANCE_PX;
-        const [, contentNaturalHeightPx] = menuActor.bin.get_preferred_height(UNCONSTRAINED_WIDTH);
+        // At the content's own width: at no width the captions' line counts a row for each cell.
+        const [, contentNaturalHeightPx] = menuActor.bin.get_preferred_height(menuActor.bin.width);
+        const [, menuTopPx] = menuActor.get_transformed_position();
+        const menuBottomPx = Math.round(menuTopPx + menuActor.height);
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(ONLY_MONITOR_INDEX);
+        const workAreaBottomPx = workArea.y + workArea.height;
         const systemCardWidthPx = readField(indicator, '_dropdownCard', "the dropdown's system card").width;
         const faults = [];
         if (readField(tile, '_renderGate', "the tile's render gate").isFrozen)
@@ -1668,6 +1785,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push(`the menu's content needs ${contentNaturalHeightPx} px and is given ${menuActor.bin.height}: ` +
                 'the menu is taller than its max-height');
         }
+        if (!isAtFloor && menuBottomPx > workAreaBottomPx + POSITION_TOLERANCE_PX)
+            faults.push(`the menu ends at ${menuBottomPx} px, past the work area's foot at ${workAreaBottomPx}`);
         const labelsRows = listField(columns, '_labelsRows', "the tile's column labels");
         const stripsShown = [...rows.filter(row => row.actor.visible).map(row => row.strip),
             ...labelsRows.filter(labelsRow => labelsRow.actor.visible).map(labelsRow => labelsRow.stripAxis)]

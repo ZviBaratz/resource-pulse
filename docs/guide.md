@@ -1212,13 +1212,16 @@ refuses the run before either service starts.
   opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
   count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
   tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the menu's
-  max-height less the rest of the menu, the menu's content not squeezed under its max-height, no strip, drawn
+  max-height less the rest of the menu, the menu's content not squeezed under its max-height and the menu inside
+  the work area, no strip, drawn
   through its own texture, no label cut but a session's name, and no label of its header (which none cuts)
   squeezed or past its edge; a header too wide to show whole, from a session it does not list made to hold an
   absurd memory, leaving a part out and the rest whole; a text size changed while the menu is closed reaching
   nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
-  room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor);
-  closed, the tile frozen,
+  room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor); in
+  that room, Offline lit beside the fixture's own captions with the menu open (its network made offline), the
+  tile judged again after the next Sample, and again once the fixture is put back and Offline has gone out, each
+  answer naming the line's rows; closed, the tile frozen,
   handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
   no tile's and no hidden parent of the lengths measurer's among them, and no measurer held; then enable, and the
   new dropdown's Sessions tile judged again as at the first open); a

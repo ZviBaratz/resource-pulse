@@ -97,6 +97,16 @@ const DROPDOWN_HIDDEN_HEADING_STATES = ['done', 'unknown'];
 const DROPDOWN_MENU_MOST_HEIGHT_PX = 1200;
 const DROPDOWN_REST_OF_MENU_HEIGHT_PX = 300;
 const DROPDOWN_MENU_CONTENT_HEIGHTS_PX = Object.freeze({least: 800, natural: 840, given: 840});
+/** The fake menu's content width, the width its content is laid out at. */
+const DROPDOWN_MENU_CONTENT_WIDTH_PX = 404;
+/**
+ * What the fake menu's content adds to its natural height when asked at no width: its captions' line counts a row
+ * for each cell there, so its second cell takes a row of its own.
+ */
+const CAPTIONS_ROW_AT_NO_WIDTH_PX = 28;
+/** The caption ids the fake's top bar last handed out (lib/cockpitCaptions.js), as its captions' line shows them. */
+const WAITING_CAPTION_ID = 'Waiting on you';
+const OFFLINE_CAPTION_ID = 'Offline';
 /** A measurer's lengths whose floor (500 + 5 headings of 24) stands above the cap. */
 const TALL_FLOOR_SESSIONS_LENGTHS = Object.freeze({...DEFAULT_SESSIONS_TILE_LENGTHS, aboveColumnsHeightPx: 500});
 const OPAQUE = 255;
@@ -742,7 +752,11 @@ function buildExtensionParts(shell) {
             get height() {
                 return menuContentHeightsPx.given;
             },
-            get_preferred_height: _forWidth => [menuContentHeightsPx.least, menuContentHeightsPx.natural],
+            width: DROPDOWN_MENU_CONTENT_WIDTH_PX,
+            get_preferred_height: forWidth => {
+                const captionsExtraPx = forWidth < 0 ? CAPTIONS_ROW_AT_NO_WIDTH_PX : 0;
+                return [menuContentHeightsPx.least, menuContentHeightsPx.natural + captionsExtraPx];
+            },
         },
     });
     const cardItem = menuActor.add_child(new FakeActor());
@@ -782,19 +796,33 @@ function buildExtensionParts(shell) {
         _sessionsItem: sessionsItem, _sessionsTile: dropdownSessionsTile, _sessionsPacing: {_fallbackSourceId: null},
         _sessionsTooltip: makeTooltip(shell.uiGroup),
     };
+    const pulseListeners = new FakeListeners();
+    const pulseClient = {
+        historyListeners: pulseListeners,
+        // Whether a Sample comes right after the next listener is added, and a frame after it; a row turns it on.
+        isNextSampleComing: false,
+        addHistoryListener: callback => {
+            const listenerId = pulseListeners.add(callback);
+            if (pulseClient.isNextSampleComing) {
+                pulseClient.isNextSampleComing = false;
+                Promise.resolve().then(() => {
+                    callback();
+                    Promise.resolve().then(() => shell.stage.emit('after-paint'));
+                });
+            }
+            return listenerId;
+        },
+        removeHistoryListener: listenerId => pulseListeners.remove(listenerId),
+    };
     const indicator = {
         menu, _dropdownSessions: dropdownSessions, _dropdownCard: dropdownCard, _openResourcesItem: openResourcesItem,
+        // The top bar's client (the extension's), and the captions it last handed out, as its line shows them.
+        _client: pulseClient, _litCaptions: {captions: [WAITING_CAPTION_ID, OFFLINE_CAPTION_ID]},
         // The top bar's own hover label, in the top chrome as indicator.js adds it.
         _hoverLabel: shell.uiGroup.add_child(new FakeActor({styleClasses: ['resource-pulse-hover-label']})),
         // The mark with the fixture's waiting count on its disc, and the dropdown's line led by its cell.
         _machineMark: makeMachineMark(FIXTURE_WAITING_COUNT_TEXT),
         _captionsRow: makeCaptionsRow([`${FIXTURE_WAITING_COUNT_TEXT} WAITING ON YOU`, 'OFFLINE']),
-    };
-    const pulseListeners = new FakeListeners();
-    const pulseClient = {
-        historyListeners: pulseListeners,
-        addHistoryListener: callback => pulseListeners.add(callback),
-        removeHistoryListener: listenerId => pulseListeners.remove(listenerId),
     };
     return {
         _layer: layer, _card: v2Card, _client: pulseClient, _cockpitClient: new FakeCockpitClient(),
@@ -2038,7 +2066,11 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     'header\'s content box), bad for each fault (a header label squeezed, past the header\'s edge or into its ' +
     'padding, but for one hidden, transparent or that may be ellipsized), ' +
     'could-not-judge closed or with no measurer field; pending with no tile while the cockpit has not answered, bad ' +
-    'with none once it is live; with isHeaderOverfull, pending while the header\'s rule ' +
+    'with none once it is live; bad for a menu that ends past the work area\'s foot, its content\'s natural height ' +
+    'asked at its width (at no width the captions\' line counts a row a cell); with litCaptions or unlitCaptions, ' +
+    'pending until the captions\' line shows them lit or out, then judged after the next Sample and naming the ' +
+    'line\'s rows, could-not-judge ' +
+    'with no Sample or with names not in a list; with isHeaderOverfull, pending while the header\'s rule ' +
     'leaves nothing out, ok once it leaves the memory out, bad for a header that shows it anyway; dropdown-closed is ' +
     'ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, could-not-judge before an ' +
     'open or a close watched the tile, or once it is another tile', async () => {
@@ -2160,6 +2192,29 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'no-tile-once-live': {breakShell: openAnd(shell => {
             shell.stateObj._indicator._dropdownSessions._sessionsTile = null;
         }), needle: 'the dropdown has no Sessions tile'},
+        'past-the-work-area': {breakShell: openAnd(shell => {
+            menuActor(shell).rect.y = WORK_AREA.y + WORK_AREA.height - menuActor(shell).rect.height + 40;
+        }), needle: `the menu ends at ${WORK_AREA.y + WORK_AREA.height + 40} px, past the work area's foot at ` +
+            `${WORK_AREA.y + WORK_AREA.height}`},
+        'caption-lit-after-a-sample': {breakShell: openAnd(shell => {
+            shell.stateObj._client.isNextSampleComing = true;
+        }), options: {litCaptions: [OFFLINE_CAPTION_ID]},
+        needle: `after the next Sample, with the captions' line showing ${WAITING_CAPTION_ID}, ${OFFLINE_CAPTION_ID} ` +
+            'in 1 row'},
+        'caption-not-lit-yet': {breakShell: openAnd(shell => {
+            shell.stateObj._indicator._litCaptions = {captions: [WAITING_CAPTION_ID]};
+        }), options: {litCaptions: [OFFLINE_CAPTION_ID]}, needle: `waiting for ${OFFLINE_CAPTION_ID} to light`},
+        'caption-not-out-yet': {breakShell: open, options: {unlitCaptions: [OFFLINE_CAPTION_ID]},
+            needle: `waiting for ${OFFLINE_CAPTION_ID} to go out`},
+        'caption-out-after-a-sample': {breakShell: openAnd(shell => {
+            shell.stateObj._indicator._litCaptions = {captions: [WAITING_CAPTION_ID]};
+            shell.stateObj._client.isNextSampleComing = true;
+        }), options: {unlitCaptions: [OFFLINE_CAPTION_ID]},
+        needle: `with the captions' line showing ${WAITING_CAPTION_ID} in 1 row, the open tile`},
+        'caption-no-sample': {breakShell: open, options: {litCaptions: [OFFLINE_CAPTION_ID]},
+            needle: 'no Sample came within'},
+        'captions-not-a-list': {breakShell: open, options: {litCaptions: OFFLINE_CAPTION_ID},
+            needle: 'must be lists of caption names'},
     }), {
         healthy: OK, frozen: `${BAD}+needle`, narrower: `${BAD}+needle`, shorter: `${BAD}+needle`,
         'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
@@ -2171,7 +2226,10 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'header-label-may-be-cut': OK,
         'overfull-not-drawn-yet': `${PENDING}+needle`, 'overfull-memory-left-out': `${OK}+needle`,
         'overfull-every-part-shown': `${BAD}+needle`, 'no-tile-before-the-answer': `${PENDING}+needle`,
-        'no-tile-once-live': `${BAD}+needle`,
+        'no-tile-once-live': `${BAD}+needle`, 'past-the-work-area': `${BAD}+needle`,
+        'caption-lit-after-a-sample': `${OK}+needle`, 'caption-not-lit-yet': `${PENDING}+needle`,
+        'caption-not-out-yet': `${PENDING}+needle`, 'caption-out-after-a-sample': `${OK}+needle`,
+        'caption-no-sample': `${COULD_NOT_JUDGE}+needle`, 'captions-not-a-list': `${COULD_NOT_JUDGE}+needle`,
     });
     const openAndClose = shell => {
         check(shell, 'dropdown-open');
