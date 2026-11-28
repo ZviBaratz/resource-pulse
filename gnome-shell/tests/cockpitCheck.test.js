@@ -2122,8 +2122,10 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     'dropdownSessionsLayout.js gives for the menu\'s max-height less the rest of the menu at the measurer\'s ' +
     'lengths, the menu\'s content not squeezed but at the floor, no strip, its own texture, in its item, nothing cut ' +
     'but a session\'s name, each label its header shows given its natural width less its margins, inside the ' +
-    'header\'s content box), bad for each fault (a header label squeezed, past the header\'s edge or into its ' +
-    'padding, but for one hidden, transparent or that may be ellipsized), ' +
+    'header\'s content box, and each part that may give way shown where the header\'s rule shows it and not where ' +
+    'it leaves it out), bad for each fault (a header label squeezed, past the header\'s edge or into its ' +
+    'padding, but for one hidden, transparent or that may be ellipsized; a part left out with room for it, or shown ' +
+    'without; the memory not judged with no session), ' +
     'could-not-judge closed or with no measurer field; pending with no tile while the cockpit has not answered, bad ' +
     'with none once it is live; bad for a menu that ends past the work area\'s foot, its content\'s natural height ' +
     'asked at its width (at no width the captions\' line counts a row a cell); with litCaptions or unlitCaptions, ' +
@@ -2228,8 +2230,23 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
             `at ${DROPDOWN_HEADER_CONTENT_RIGHT_PX}`},
         'header-spill-hidden': {breakShell: openAnd(shell => {
             const memoryLabel = sessionsTile(shell)._totalMemoryLabel;
+            Object.assign(memoryLabel, {text: OVERFULL_MEMORY_TEXT, naturalWidthPx: OVERFULL_MEMORY_WIDTH_PX});
             memoryLabel.rect.x = DROPDOWN_HEADER_RIGHT_PX;
             memoryLabel.visible = false;
+        })},
+        'title-word-left-out-with-room': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._titleLabel.opacity = TRANSPARENT;
+        }), needle: "the header leaves its title word out, though the header's rule has room for it"},
+        'memory-left-out-with-room': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._totalMemoryLabel.opacity = TRANSPARENT;
+        }), needle: "the header leaves its memory out, though the header's rule has room for it"},
+        'memory-shown-without-room': {breakShell: openAnd(shell => {
+            const memoryLabel = sessionsTile(shell)._totalMemoryLabel;
+            Object.assign(memoryLabel, {text: OVERFULL_MEMORY_TEXT, naturalWidthPx: OVERFULL_MEMORY_WIDTH_PX});
+        }), needle: "the header shows its memory, which the header's rule leaves out"},
+        'no-session-no-memory': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._countLabel.text = '0';
+            sessionsTile(shell)._totalMemoryLabel.opacity = TRANSPARENT;
         })},
         'header-count-transparent': {breakShell: openAnd(shell => {
             const countLabel = sessionsTile(shell)._countLabel;
@@ -2311,7 +2328,9 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`, 'cut-heading': `${BAD}+needle`,
         'cut-more-line': `${BAD}+needle`, 'cut-name': OK, 'cut-hidden': OK, closed: COULD_NOT_JUDGE,
         'no-measurer-field': COULD_NOT_JUDGE, 'header-squeezed': `${BAD}+needle`, 'header-spilled': `${BAD}+needle`,
-        'header-in-its-padding': `${BAD}+needle`, 'header-spill-hidden': OK, 'header-count-transparent': OK,
+        'header-in-its-padding': `${BAD}+needle`, 'header-spill-hidden': OK,
+        'title-word-left-out-with-room': `${BAD}+needle`, 'memory-left-out-with-room': `${BAD}+needle`,
+        'memory-shown-without-room': `${BAD}+needle`, 'no-session-no-memory': OK, 'header-count-transparent': OK,
         'header-label-may-be-cut': OK,
         'overfull-not-drawn-yet': `${PENDING}+needle`, 'overfull-memory-left-out': `${OK}+needle`,
         'overfull-every-part-shown': `${BAD}+needle`, 'no-tile-before-the-answer': `${PENDING}+needle`,

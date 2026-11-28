@@ -89,7 +89,9 @@
 //                                       menu inside the work area, no strip shown, drawn
 //                                       through its own texture in its item, no label cut but a session's name, and
 //                                       each label its header shows (never cut, so too wide it would only spill) given
-//                                       its natural width inside the header; with isHeaderOverfull, pending until the
+//                                       its natural width inside the header, the title's word and the memory shown
+//                                       where the extension's own header rule shows them and not where it leaves them
+//                                       out; with isHeaderOverfull, pending until the
 //                                       extension's own header rule, at the parts' widths now, leaves a part out; with
 //                                       litCaptions or unlitCaptions (caption ids, lib/cockpitCaptions.js), pending
 //                                       until the captions' line shows each lit one and none of the unlit, then
@@ -200,6 +202,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * that room on a taller monitor (at the default one the tile stands at its cap at either size).
      */
     const SHORT_WORK_AREA_HEIGHT_PX = 768;
+    /** The header's count with no session (sessionsTileContent.js sessionsTileHeader): then it has no memory. */
+    const NO_SESSION_COUNT_TEXT = '0';
     /** The name of dropdown-spacer's spacer, so it is known for the check's own in the menu. */
     const DROPDOWN_SPACER_NAME = 'resource-pulse-check-dropdown-spacer';
     /**
@@ -1553,17 +1557,18 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * Whether the Sessions tile's header must leave a part out: the extension's own rule (lib/sessionsTileGeometry.js
-     * sessionsHeaderPartsShown) asked here, at the header's allocated width (the rule takes its padding off itself)
-     * and the widths St gives its parts' texts now, as sessionsTile.js _showHeaderParts asks it, so a tile that shows
-     * every part whatever the rule says is still found to need one left out. The state counts' box is given at its
-     * natural width, its gap (a margin) in it, as the tile gives it.
+     * Which of the Sessions tile's header parts that may give way the extension's own rule shows
+     * (lib/sessionsTileGeometry.js sessionsHeaderPartsShown), asked here, at the header's allocated width (the rule
+     * takes its padding off itself) and the widths St gives its parts' texts now, as sessionsTile.js _showHeaderParts
+     * asks it, so what a tile shows is judged against the rule, not against itself. The state counts' box is given
+     * at its natural width, its gap (a margin) in it, as the tile gives it; the memory at none while the header counts
+     * no session, as the tile has no memory then and its label keeps the last one's text.
      *
      * @param {object} tile - The tile.
      * @param {object} modules - From importDropdownTileModules.
-     * @returns {boolean} True when the rule leaves the title's word or the memory out.
+     * @returns {{isTitleWordShown: boolean, isTotalMemoryShown: boolean}} What the rule shows.
      */
-    function mustHeaderLeaveAPartOut(tile, {sessionsHeaderPartsShown, titleCountGapPx, headerItemGapPx}) {
+    function headerPartsTheRuleShows(tile, {sessionsHeaderPartsShown, titleCountGapPx, headerItemGapPx}) {
         const header = readField(tile, '_header', "the Sessions tile's header");
         const titleWordLabel = readField(tile, '_titleLabel', "the header's title word");
         const titleCountLabel = readField(tile, '_countLabel', "the header's count");
@@ -1571,16 +1576,63 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const totalMemoryLabel = readField(tile, '_totalMemoryLabel', "the header's memory");
         const textWidthPx = label => (label.text === ''
             ? 0 : Math.ceil(label.clutter_text.get_preferred_width(UNCONSTRAINED_HEIGHT)[1]));
-        const totalMemoryTextWidthPx = textWidthPx(totalMemoryLabel);
+        const hasTotalMemory = titleCountLabel.text !== NO_SESSION_COUNT_TEXT;
+        const totalMemoryTextWidthPx = hasTotalMemory ? textWidthPx(totalMemoryLabel) : 0;
         const [, stateCountsNaturalWidthPx] = stateCountsBox.get_preferred_width(UNCONSTRAINED_HEIGHT);
-        const {isTitleWordShown, isTotalMemoryShown} = sessionsHeaderPartsShown({
+        return sessionsHeaderPartsShown({
             headerWidthPx: header.width,
             titleWordWidthPx: textWidthPx(titleWordLabel),
             titleCountWidthPx: titleCountGapPx + textWidthPx(titleCountLabel),
             stateCountsWidthPx: Math.ceil(stateCountsNaturalWidthPx),
             totalMemoryWidthPx: totalMemoryTextWidthPx === 0 ? 0 : headerItemGapPx + totalMemoryTextWidthPx,
         });
+    }
+
+    /**
+     * Whether the Sessions tile's header must leave a part out (headerPartsTheRuleShows), so that a tile that shows
+     * every part whatever the rule says is still found to need one left out.
+     *
+     * @param {object} tile - The tile.
+     * @param {object} modules - From importDropdownTileModules.
+     * @returns {boolean} True when the rule leaves the title's word or the memory out.
+     */
+    function mustHeaderLeaveAPartOut(tile, modules) {
+        const {isTitleWordShown, isTotalMemoryShown} = headerPartsTheRuleShows(tile, modules);
         return !isTitleWordShown || !isTotalMemoryShown;
+    }
+
+    /**
+     * Judges the header's parts that may give way against the extension's own rule (headerPartsTheRuleShows): each
+     * part the rule shows is to be shown, and each it leaves out not, so a header that leaves a part out though it
+     * has room for it is found, as is one that shows a part it has no room for. A part is shown while it is visible
+     * and not transparent (a part left out is made transparent, sessionsTileCells.js showCell). The memory is judged
+     * only while the header counts a session: with none it has no memory to show.
+     *
+     * @param {object} tile - The tile.
+     * @param {{isTitleWordShown: boolean, isTotalMemoryShown: boolean}} partsShown - What the rule shows.
+     * @returns {string[]} The faults; none when the header shows what the rule shows.
+     */
+    function headerPartFaults(tile, partsShown) {
+        const titleWordLabel = readField(tile, '_titleLabel', "the header's title word");
+        const titleCountLabel = readField(tile, '_countLabel', "the header's count");
+        const totalMemoryLabel = readField(tile, '_totalMemoryLabel', "the header's memory");
+        const judgedParts = [
+            {label: titleWordLabel, partName: 'title word', isShownByRule: partsShown.isTitleWordShown},
+        ];
+        if (titleCountLabel.text !== NO_SESSION_COUNT_TEXT) {
+            judgedParts.push({
+                label: totalMemoryLabel, partName: 'memory', isShownByRule: partsShown.isTotalMemoryShown,
+            });
+        }
+        const faults = [];
+        for (const {label, partName, isShownByRule} of judgedParts) {
+            const isShownNow = label.visible && label.opacity > 0;
+            if (isShownNow && !isShownByRule)
+                faults.push(`the header shows its ${partName}, which the header's rule leaves out`);
+            else if (!isShownNow && isShownByRule)
+                faults.push(`the header leaves its ${partName} out, though the header's rule has room for it`);
+        }
+        return faults;
     }
 
     /**
@@ -1867,6 +1919,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         if (cutTexts.length > 0)
             faults.push(`cut short, and not a session's name: ${cutTexts.join(', ')}`);
         faults.push(...headerLabelFaults(tile));
+        faults.push(...headerPartFaults(tile, headerPartsTheRuleShows(tile, modules)));
         const headerText = isHeaderOverfull ? 'its header leaves a part out, the rest whole inside it'
             : 'its header whole';
         const followedFigures = {tileHeightPx: tile.height, captionsRowCount: captionsLineRowCount(indicator)};

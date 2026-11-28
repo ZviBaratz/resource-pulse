@@ -1214,8 +1214,9 @@ refuses the run before either service starts.
   tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the menu's
   max-height less the rest of the menu, the menu's content not squeezed under its max-height and the menu inside
   the work area, no strip, drawn
-  through its own texture, no label cut but a session's name, and no label of its header (which none cuts)
-  squeezed or past its edge; a header too wide to show whole, from a session it does not list made to hold an
+  through its own texture, no label cut but a session's name, no label of its header (which none cuts)
+  squeezed or past its edge, and its title's word and memory shown just where the extension's own header rule
+  shows them; a header too wide to show whole, from a session it does not list made to hold an
   absurd memory, leaving a part out and the rest whole; a text size changed while the menu is closed reaching
   nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
   room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor); in
