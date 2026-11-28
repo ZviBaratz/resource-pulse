@@ -875,7 +875,8 @@ check "nested: check cockpit's layer-readd is bad when the layout taken away lea
 
 # layer-readd needs no dropdown: with every dropdown-open and dropdown-close answered bad, it is judged ok all the
 # same, asks neither, puts the fixture back as start wrote it, and the steps that need the grid are judged; the
-# dropdown's own steps are judged on their own answers, none as could not be judged for layer-readd's sake.
+# dropdown's own steps are judged on their own answers, none as could not be judged for layer-readd's sake. lock-path
+# is bad here on its own answer: after the enable it opens the new dropdown, answered bad like every open.
 DROPDOWN_NOT_OPEN_DETAIL='the dropdown is not open'
 DROPDOWN_NOT_CLOSED_DETAIL='the dropdown is not closed'
 dropdown_unusable_answers="$(answers_with dropdown-unusable \
@@ -888,9 +889,9 @@ dropdown_unusable_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/s
   && printf restored || printf changed)"
 dropdown_unusable_summary+=" unjudged-for-layer-readd=$(grep -c -E '^could not judge dropdown-[a-z]+: .*layer-readd' \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the grid are judged, and no dropdown step is left unjudged for its sake" \
+check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the grid are judged, and no dropdown step is left unjudged for its sake; lock-path is bad for its own dropdown's open" \
   "$dropdown_unusable_summary" \
-  "layer-readd:ok lock-path:ok count-budgets:ok requests=[layer-removed layer-placement grid-geometry ] fixture=restored unjudged-for-layer-readd=0"
+  "layer-readd:ok lock-path:bad count-budgets:ok requests=[layer-removed layer-placement grid-geometry ] fixture=restored unjudged-for-layer-readd=0"
 
 # A fixture layer-readd could not rewrite: the step could not be judged, asks neither half, and leaves the fixture as
 # start wrote it; the later steps that need the grid are judged as ever (the layout never went).
