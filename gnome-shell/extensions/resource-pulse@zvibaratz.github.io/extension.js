@@ -146,6 +146,8 @@ const SESSION_ACTIVATION_FAILURE_LOG_KEY = 'could not activate a session';
 const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\'s text';
 /** What a measurer that could not be made leaves: the journal line's consequence. */
 const LENGTHS_MEASURER_FAILURE_CONSEQUENCE = 'so the dropdown draws at the default lengths';
+/** What a read again that throws (at a monitors change) leaves: the journal line's consequence. */
+const LENGTHS_REMEASURE_FAILURE_CONSEQUENCE = 'so the dropdown keeps the lengths it last read';
 
 /**
  * The index in its panel box of the system menu (quick settings), so an indicator inserted there sits just left
@@ -531,17 +533,36 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * The monitors changed: DisplayConfig's answer describes the old ones, so it is forgotten, with the mark that it
      * was asked for; the cockpit's text is measured again, since a monitor of another scale changes no theme yet can
-     * change a length (the measurer tells the indicator only when something changed); and the cards are placed before
-     * the next frame. That placement decides the layer again, which asks DisplayConfig about the new monitors whenever
-     * the client holds a layout, a layer shown or not (until it answers, the monitor rule falls back).
+     * change a length (the measurer tells the indicator only when something changed; a read that throws is one journal
+     * line, _measureLengthsAgain); and the cards are placed before the next frame, whatever the read did. That
+     * placement decides the layer again, which asks DisplayConfig about the new monitors whenever the client holds a
+     * layout, a layer shown or not (until it answers, the monitor rule falls back).
      *
      * @returns {void}
      */
     _onMonitorsChanged() {
         this._displayConfigState = null;
         this._isDisplayConfigAsked = false;
-        this._lengthsMeasurer?.measureAgain();
+        this._measureLengthsAgain();
         this._queueCardPlacement();
+    }
+
+    /**
+     * Asks the measurer to read the cockpit's text again: at once while the dropdown's menu is open (a reader shows),
+     * else at its next open. A read builds hidden labels, and an St call there may throw: that is one journal line,
+     * and the dropdown keeps the lengths it last read, so the monitors' handler goes on to place the cards. Nothing
+     * without a measurer.
+     *
+     * @returns {void}
+     */
+    _measureLengthsAgain() {
+        try {
+            this._lengthsMeasurer?.measureAgain();
+        } catch (error) {
+            const errorText = describeErrorWithStack(error);
+            const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_REMEASURE_FAILURE_CONSEQUENCE}: ${errorText}`;
+            this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);
+        }
     }
 
     /**

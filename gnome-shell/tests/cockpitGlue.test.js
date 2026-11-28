@@ -1876,7 +1876,7 @@ test('extension.js: the layer goes on the monitor cockpitMonitorIndexFor chooses
         ],
         onMonitorsChanged: [
             'this._displayConfigState = null;', 'this._isDisplayConfigAsked = false;',
-            'this._lengthsMeasurer?.measureAgain();', 'this._queueCardPlacement();',
+            'this._measureLengthsAgain();', 'this._queueCardPlacement();',
         ],
         onAnswer: [
             'if (!this._isDisplayConfigAsked)', 'return;', 'this._displayConfigState = displayConfigState;',
@@ -1999,6 +1999,41 @@ function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
     return makeMethod(...scopeNames.map(name => scope[name]));
 }
 
+test('extension.js, its own methods on a stand-in: a monitors change whose read of the cockpit\'s text throws is one ' +
+    'journal line under the measurer\'s key, and the cards are still placed; with no measurer, or a read that ' +
+    'throws nothing, no line', () => {
+    const failureScope = {
+        describeErrorWithStack: error => error.message,
+        LENGTHS_MEASURER_FAILURE_LOG_KEY: 'the measurer\'s key', LENGTHS_REMEASURE_FAILURE_CONSEQUENCE: 'the lengths kept',
+    };
+    const onMonitorsChanged = compiledExtensionMethod('_onMonitorsChanged() {', []);
+    const measureLengthsAgain = compiledExtensionMethod('_measureLengthsAgain() {', [], failureScope);
+    const monitorsChangeWith = lengthsMeasurer => {
+        const loggedLines = [];
+        let placementCount = 0;
+        const standIn = {
+            _displayConfigState: [1], _isDisplayConfigAsked: true, _lengthsMeasurer: lengthsMeasurer,
+            _errorLog: {log: (line, logKey) => loggedLines.push([line, logKey])},
+            _queueCardPlacement: () => placementCount++,
+        };
+        standIn._measureLengthsAgain = measureLengthsAgain;
+        onMonitorsChanged.call(standIn);
+        return {loggedLines, placementCount};
+    };
+    assertEqual({
+        throws: monitorsChangeWith({measureAgain: () => {
+            throw new Error('no label');
+        }}),
+        reads: monitorsChangeWith({measureAgain: () => {}}),
+        noMeasurer: monitorsChangeWith(null),
+    }, {
+        throws: {loggedLines: [['the measurer\'s key, the lengths kept: no label', 'the measurer\'s key']],
+            placementCount: 1},
+        reads: {loggedLines: [], placementCount: 1},
+        noMeasurer: {loggedLines: [], placementCount: 1},
+    });
+});
+
 test('extension.js, its own methods on a stand-in: a read that failed is asked again at the next layer add, once, ' +
     'and never at a decision; one asked again and not yet answered is not asked a third time; after an answer an ' +
     'add asks nothing; a monitors change asks again at the next decision', () => {
@@ -2012,7 +2047,7 @@ test('extension.js, its own methods on a stand-in: a read that failed is asked a
         _displayConfigReader: {requestState: () => requestCount++},
         _layer: null, _isCockpitSeen: false, _card: {disconnectObject() {}},
         _cockpitClient: {}, _client: {}, _errorLog: {},
-        _activateSession() {}, _queueCardPlacement() {},
+        _activateSession() {}, _queueCardPlacement() {}, _measureLengthsAgain() {},
     };
     standIn._askDisplayConfig = compiledExtensionMethod('_askDisplayConfig() {', []);
     standIn._askDisplayConfigForTheseMonitors = compiledExtensionMethod('_askDisplayConfigForTheseMonitors() {', []);
@@ -2229,6 +2264,7 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
         madeOnce: madeCounts.reduce((total, madeCount) => total + madeCount, 0),
         madeBetween: measurerIndex < 1 ? [] : enableStatements.slice(measurerIndex - 1, measurerIndex + 2),
         make: extensionMethodStatements('_newLengthsMeasurer() {'),
+        measureAgain: extensionMethodStatements('_measureLengthsAgain() {'),
         forwarded: extensionMethodStatements('_onCockpitLengthsChanged() {'),
         logKey: occurrenceCount(codeOf(EXTENSION_SOURCE_FILE),
             "const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\\'s text';"),
@@ -2253,6 +2289,16 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
                 '${errorText}`;',
             'this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);',
             'return null;',
+            '}',
+        ],
+        measureAgain: [
+            'try {',
+            'this._lengthsMeasurer?.measureAgain();',
+            '} catch (error) {',
+            'const errorText = describeErrorWithStack(error);',
+            'const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_REMEASURE_FAILURE_CONSEQUENCE}: ' +
+                '${errorText}`;',
+            'this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);',
             '}',
         ],
         forwarded: ['this._indicator?.onLengthsChanged();'],

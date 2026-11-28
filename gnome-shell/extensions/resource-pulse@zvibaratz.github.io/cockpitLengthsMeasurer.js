@@ -34,8 +34,11 @@
 //   again. A change read at once tells the caller, once, when anything the getters give has changed:
 //   onLengthsChanged. A read on a getter's asking tells nobody: its asker reads what it gives.
 // - Readers by name, so more than one can show: the dropdown's Sessions tile while its menu is open.
-// - An St call that throws is logged and read as null, a bad reading (lib/measuredLengths.js), never an error thrown
-//   into the caller. A parent that is not on the stage gives no reading at all: every length, width and text width
+// - A label's read that throws (its style, its preferred sizes) is logged and read as null, a bad reading
+//   (lib/measuredLengths.js). Building the labels (the hidden parent, a label, an add_child) is not guarded: a throw
+//   there reaches the caller of the read, the last read stays, and the hidden parent is still destroyed (the
+//   extension guards its measureAgain at a monitors change; at the theme's `changed`, GJS logs it). A parent that is
+//   not on the stage gives no reading at all: every length, width and text width
 //   keeps its default, and each is named. Once the caller's actor is destroyed the measurer stops, as after
 //   destroy(): a stopped measurer reads nothing from the stage, and its getters answer its last read (the defaults
 //   where it made none).
