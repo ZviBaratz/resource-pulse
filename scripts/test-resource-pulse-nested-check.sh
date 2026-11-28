@@ -52,6 +52,43 @@ usage_summary+=" check=$(grep -c -x -F '       scripts/resource-pulse-nested.sh 
 check "nested: the usage lists window <title>, pointer <x> <y> [click] and check cockpit" "$usage_summary" \
   "window=1 pointer=1 check=1"
 
+# What a request hands the nested shell's Eval: its in-shell file's code without the whole-line comments, then the
+# call; and code longer than one argument may be, refused before any busctl. A busctl of its own records each call.
+EVAL_CODE_BIN="$WIRING_TMP/eval-code-bin"
+EVAL_CODE_CALLS="$WIRING_TMP/eval-code-calls"
+install_stub "$EVAL_CODE_BIN" busctl "#!/bin/bash
+printf 'busctl\n' >>'$EVAL_CODE_CALLS'
+printf '%s\n' '{\"type\":\"bs\",\"data\":[true,\"answered\"]}'"
+EVAL_CODE_SAMPLE="$WIRING_TMP/eval-code-sample.js"
+printf '%s\n' '// a line comment' '/**' ' * a doc comment over lines' ' */' 'function sample(request, options) {' \
+  '    /* a block comment on one line */' '    /* kept */ return 1; // a comment after code' '}' >"$EVAL_CODE_SAMPLE"
+# sent_eval_code <file>: the code run_nested_request hands Eval for the request probe of the file's function sample.
+sent_eval_code() {
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  bash -c 'source "$1" || exit 99; eval_in_nested_shell() { printf "%s" "$2"; }
+    run_nested_request unix:path=/nonexistent "$2" sample probe "{}"' sent-eval-code "$NESTED_SCRIPT" "$1"
+}
+# eval_of_length <bytes>: eval_in_nested_shell given code of that many bytes, as exit/the size line's count/busctl calls.
+eval_of_length() {
+  local eval_output eval_exit
+  : >"$EVAL_CODE_CALLS"
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  eval_output="$(PATH="$EVAL_CODE_BIN:$PATH" bash -c 'source "$1" || exit 99; code="$(printf "%*s" "$2" "")"
+    eval_in_nested_shell unix:path=/nonexistent "$code"' eval-of-length "$NESTED_SCRIPT" "$1" 2>&1)"
+  eval_exit=$?
+  printf '%s/%s/%s' "$eval_exit" "$(grep -c -F "the Eval's code is $1 bytes, over the" <<<"$eval_output")" \
+    "$(wc -l <"$EVAL_CODE_CALLS")"
+}
+eval_code_max_bytes="$(nested_constant EVAL_CODE_MAX_BYTES)"
+eval_code_summary="sample=[$(sent_eval_code "$EVAL_CODE_SAMPLE" | tr '\n' '|')]"
+check_code_bytes="$(sent_eval_code "$REPO_ROOT/gnome-shell/tests/nested/cockpit-check.js" | wc -c)"
+eval_code_summary+=" check-file-fits=$(( check_code_bytes <= eval_code_max_bytes ))"
+eval_code_summary+=" at-the-cap=$(eval_of_length "$eval_code_max_bytes")"
+eval_code_summary+=" over-the-cap=$(eval_of_length "$(( eval_code_max_bytes + 1 ))")"
+check "nested: a request hands the nested shell's Eval its in-shell file's code without the whole-line comments (a // line, a block comment on one line or over several), keeping a comment beside code, then its call, so check cockpit's file fits one argument; code up to $eval_code_max_bytes bytes is sent, and code over it refused (exit 2) with its size said and no busctl" \
+  "$eval_code_summary" \
+  "sample=[function sample(request, options) {|    /* kept */ return 1; // a comment after code|}|sample('probe', {});] check-file-fits=1 at-the-cap=0/0/1 over-the-cap=2/1/0"
+
 # Refusals, each before the stand-in gjs starts or busctl is asked anything it
 # acts with. Each prints exit/its own message/busctl calls/windows started.
 # check_refusal_verdict <needle> <fixture: yes, no or none (no run)> <args...> [-- run values...]
@@ -1030,7 +1067,7 @@ check "nested: check cockpit's first layer and grid steps ask again while their 
   "settles=layer:ok grid:ok/placement-asked=$((FIRST_PASS_SETTLE_PLACEMENT_ASKS + LAYER_READD_PLACEMENT_ASKS))/geometry-asked=3 never=layer:bad/1/first-pass-placement-asked=$CHECK_STATE_SETTLE_ATTEMPTS"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=39
+EXPECTED_ROWS=40
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

@@ -798,6 +798,23 @@ readonly STOP_GRACE_SECONDS=15
 readonly SWEEP_GRACE_SECONDS=3
 readonly POLL_INTERVAL_SECONDS=0.2
 readonly EVAL_TIMEOUT_SECONDS=60
+# The longest code an Eval can carry: busctl takes it as one argument, and Linux passes no argument longer than
+# MAX_ARG_STRLEN (32 pages of 4 KiB) with its closing NUL, failing the exec with "Argument list too long".
+readonly EVAL_CODE_MAX_BYTES=131071
+# Prints an in-shell file without its whole-line comments: a line that is a `//` comment, a `/* … */` on one line, and
+# every line of one over several. A comment after code, or code after a comment, is kept with its line. The in-shell
+# files hold no template literal over several lines, so no such line is a string's.
+# shellcheck disable=SC2016  # An awk program: awk binds $0.
+readonly WHOLE_LINE_COMMENTS_STRIPPER_AWK='
+    is_in_block_comment { if (index($0, "*/")) is_in_block_comment = 0; next }
+    /^[[:space:]]*\/\// { next }
+    /^[[:space:]]*\/\*/ {
+        rest_of_line = substr($0, index($0, "/*") + 2)
+        if (!index(rest_of_line, "*/")) { is_in_block_comment = 1; next }
+        if (rest_of_line ~ /\*\/[[:space:]]*$/) next
+    }
+    { print }
+'
 readonly SCREENSHOT_NAME_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 readonly WHOLE_NUMBER_PATTERN='^[0-9]+$'
 readonly POSITIVE_WHOLE_NUMBER_PATTERN='^[1-9][0-9]*$'
@@ -1828,13 +1845,20 @@ live_run_session_address() {
 
 #######################################
 # Run JavaScript in the nested shell over its private bus and print the JSON
-# result. Returns 0 on success, 1 when the code threw, 2 when the call failed.
+# result. Returns 0 on success, 1 when the code threw, 2 when the call failed,
+# or when the code is longer than one Eval carries (EVAL_CODE_MAX_BYTES), which
+# is said in a note, with no call made.
 # Arguments:
 #   $1 - verified private bus address
 #   $2 - JavaScript
 #######################################
 eval_in_nested_shell() {
-    local address="$1" code="$2" reply has_succeeded result
+    local address="$1" code="$2" reply has_succeeded result code_byte_count
+    code_byte_count="$(LC_ALL=C; printf '%s' "${#code}")"
+    if (( code_byte_count > EVAL_CODE_MAX_BYTES )); then
+        note "the Eval's code is $code_byte_count bytes, over the $EVAL_CODE_MAX_BYTES one argument may be"
+        return "$EXIT_REFUSED"
+    fi
     reply="$(busctl --address="$address" --json=short --timeout="$EVAL_TIMEOUT_SECONDS" \
         call org.gnome.Shell /org/gnome/Shell org.gnome.Shell Eval s "$code" 2>&1)" \
         || { note "the Eval call failed: $reply"; return "$EXIT_REFUSED"; }
@@ -3891,8 +3915,10 @@ check_shell_log_offset() {
 
 #######################################
 # Run one request of an in-shell file in the nested shell and print its JSON
-# answer: the file's text, then one call of its function with the request and
-# its options, through Eval.
+# answer: the file's code, then one call of its function with the request and
+# its options, through Eval. The code is sent without its whole-line comments
+# (WHOLE_LINE_COMMENTS_STRIPPER_AWK), so the check's file, mostly its own
+# documentation, stays well inside what one Eval carries (EVAL_CODE_MAX_BYTES).
 # Arguments:
 #   $1 - verified private bus address
 #   $2 - the file (COCKPIT_CHECK_PATH or POINTER_SCRIPT_PATH)
@@ -3901,9 +3927,10 @@ check_shell_log_offset() {
 #   $5 - options, as one JSON object
 #######################################
 run_nested_request() {
-    local address="$1" script_path="$2" function_name="$3" request="$4" options_json="$5" script_text
-    script_text="$(<"$script_path")" || return "$EXIT_REFUSED"
-    eval_in_nested_shell "$address" "$script_text"$'\n'"$function_name('$request', $options_json);"
+    local address="$1" script_path="$2" function_name="$3" request="$4" options_json="$5" script_code
+    script_code="$(awk "$WHOLE_LINE_COMMENTS_STRIPPER_AWK" "$script_path")" \
+        || { note "cannot read $script_path"; return "$EXIT_REFUSED"; }
+    eval_in_nested_shell "$address" "$script_code"$'\n'"$function_name('$request', $options_json);"
 }
 
 #######################################

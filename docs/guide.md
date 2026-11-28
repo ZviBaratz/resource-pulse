@@ -1199,6 +1199,10 @@ refuses the run before either service starts.
   closes it.
 - `pointer <x> <y> [click]` moves the nested shell's own virtual pointer to a point in stage pixels and,
   when asked, clicks the primary button there. A pointer that never arrives is exit 2.
+- `window`, `pointer` and `check cockpit` ask the nested shell through its Eval, each request sending its in-shell
+  file's code without the file's whole-line comments: busctl carries the code as one argument, which Linux caps at
+  131071 bytes, and the check's file is mostly its own documentation. Code longer than that is refused with a line
+  giving its size, and nothing is asked.
 - `check cockpit` judges the cockpit, in a run started with `--gc-log --replay` whose session has no window
   yet, one line a step: `ok`, `bad` or `could not judge`, never `ok` for a step it could not judge. The
   steps: the extension active and its log free of errors; the layer and the grid (each asked again for up
@@ -1521,7 +1525,7 @@ CI's steps, to every table.
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (39 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (40 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
