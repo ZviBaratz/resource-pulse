@@ -7,9 +7,9 @@
 // opened, the extension disabled and enabled) and judges what it read:
 //   {verdict: 'ok', detail, ...data}      what the step asks for holds; data carries what the harness needs next
 //   {verdict: 'bad', detail}              it does not; detail names every fault found
-//   {verdict: 'pending', detail}          draw-watch-read and window-clear only: what it waits for has not happened
-//                                         yet (the harness asks again, and one still pending at the end is
-//                                         could-not-judge)
+//   {verdict: 'pending', detail}          draw-watch-read, window-clear and dropdown-tile's isHeaderOverfull only:
+//                                         what it waits for has not happened yet (the harness asks again, and one
+//                                         still pending at the end is could-not-judge)
 //   {verdict: 'could-not-judge', detail}  a part it reads is not there, or not of the shape it reads (the extension
 //                                         or the shell changed shape), or a precondition of the step does not hold:
 //                                         never ok and never bad, and the harness makes it exit 2
@@ -18,11 +18,13 @@
 // sessions item) is bad: the extension is not drawing what it should. A failure of the harness's own setup (a window
 // it cannot place clear of the card, or minimize) is could-not-judge too: it is no fault of the extension.
 //
-// GNOME 50.1's Eval awaits the value its code evaluates to (shellDBus.js EvalAsync), so lock-path answers with a
-// Promise and waits inside the shell. Every other request answers at once; the harness does the waiting between
+// GNOME 50.1's Eval awaits the value its code evaluates to (shellDBus.js EvalAsync), so lock-path, text-scaling and
+// dropdown-open's isJudgedAtFirstFrame answer with a Promise and wait inside the shell (dropdown-tile's Promise only
+// loads the extension's modules). Every other request answers at once; the harness does the waiting between
 // requests. Its state outlives each Eval in globalThis.__resourcePulseCockpitCheck (a remembered window snapshot, a
-// FocusSession count, a draw watch and its final answer), and each handler it connects is removed when its answer is
-// final.
+// FocusSession count, a draw watch and its final answer, the dropdown's tile watched while closed), and each handler
+// it connects is removed when its answer is final; the tile's methods it wraps stay wrapped until lock-path disables
+// the extension, or a new tile is watched.
 //
 // Requests (options in braces):
 //   extension-active                    the extension is ACTIVE
@@ -73,15 +75,26 @@
 //   stale-card {cardId, expect}         'stale': the card shows "no data since ..."; 'fresh': its rows, no such line
 //   dropdown-order                      the sessions item is the menu's second item, under the card's and above
 //                                       "Open Resources", shown, with the cockpit LIVE
-//   dropdown-open {groups?},            opens or closes the top bar dropdown, with no animation; given the fixture's
-//     dropdown-close                    groups, the open also judges that the Sessions tile shows at once, in this
-//                                       request, from the top: each group's heading with its count, its first sessions
-//                                       in urgency order, and "+N more" where it is cut short, group after group
-//   dropdown-tile                       open: the Sessions tile unfrozen, as wide as the system card, as high as
+//   dropdown-open {groups?,             opens or closes the top bar dropdown, with no animation; given the fixture's
+//     isJudgedAtFirstFrame?},           groups, the open also judges that the Sessions tile shows at once, in this
+//     dropdown-close                    request, from the top: each group's heading with its count, its first sessions
+//                                       in urgency order, and "+N more" where it is cut short, group after group; with
+//                                       isJudgedAtFirstFrame, it waits for the stage's first frame after the open and
+//                                       judges the tile there as dropdown-tile does, before anything after the open can
+//                                       lay the menu out again; both start watching the tile for dropdown-closed
+//   dropdown-tile {isHeaderOverfull?}   open: the Sessions tile unfrozen, as wide as the system card, as high as
 //                                       lib/dropdownSessionsLayout.js gives for the menu's max-height less the rest of
 //                                       the menu, the menu's content given its natural height, no strip shown, drawn
-//                                       through its own texture in its item, and no label cut but a session's name
-//   dropdown-closed                     closed: the menu closed, the Sessions tile frozen, its tooltip not shown
+//                                       through its own texture in its item, no label cut but a session's name, and
+//                                       each label its header shows (never cut, so too wide it would only spill) given
+//                                       its natural width inside the header; with isHeaderOverfull, pending until the
+//                                       extension's own header rule, at the parts' widths now, leaves a part out
+//   dropdown-closed                     closed: the menu closed, the Sessions tile frozen, its tooltip not shown, and
+//                                       no placement or update handed to the tile while the menu was closed, since a
+//                                       dropdown-open or dropdown-close first watched it (could-not-judge before)
+//   text-scaling {factor}               sets the text size in the nested shell's own interface settings (the run's own
+//                                       dconf) and answers once St's theme has followed it, with the factor it
+//                                       replaced as previousFactor
 //   lock-path {timeoutMs}               disables the extension: nothing of it left in the shell; enables it: new
 //                                       parts, and the grid back at once, from the kept layout (an enable() that
 //                                       throws: bad at once, naming the extension's error)
@@ -129,6 +142,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const TOOLTIP_LINE_SEPARATOR = '\n';
     /** The dropdown's Sessions placement, under the extension's directory: the height dropdown-tile expects. */
     const DROPDOWN_LAYOUT_MODULE_PATH_PARTS = ['lib', 'dropdownSessionsLayout.js'];
+    /**
+     * The Sessions tile's header rule and the gaps it counts, under the extension's directory: dropdown-tile's
+     * isHeaderOverfull asks the rule whether the header must leave a part out.
+     */
+    const SESSIONS_GEOMETRY_MODULE_PATH_PARTS = ['lib', 'sessionsTileGeometry.js'];
+    const DRAWING_CONSTANTS_MODULE_PATH_PARTS = ['lib', 'drawingConstants.js'];
     /** What the open Sessions tile shows from the top, as dropdown-open reads it. */
     const HEADING_ITEM_KIND = 'heading';
     const ROW_ITEM_KIND = 'row';
@@ -137,6 +156,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const CONTINUED_ITEM_KIND = 'continued heading';
     /** Clutter's for_width of -1: an actor's height for its own width. */
     const UNCONSTRAINED_WIDTH = -1;
+    /** Clutter's for_height of -1: an actor's width for its own height. */
+    const UNCONSTRAINED_HEIGHT = -1;
     /** The sessions item's place in the dropdown, under the card's item (0) and above "Open Resources" (2). */
     const CARD_ITEM_INDEX = 0;
     const SESSIONS_ITEM_INDEX = 1;
@@ -144,6 +165,24 @@ function resourcePulseCockpitCheck(request, options = {}) {
     /** How often lock-path looks at the extension's state while it waits, and how long it waits by default. */
     const STATE_POLL_INTERVAL_MS = 50;
     const DEFAULT_LOCK_PATH_TIMEOUT_MS = 10000;
+    /** How long text-scaling waits for St's theme to follow a new text size, and dropdown-open for its first frame. */
+    const THEME_CHANGE_TIMEOUT_MS = 5000;
+    const FIRST_FRAME_TIMEOUT_MS = 2000;
+    /** The nested shell's own interface settings (the run's own dconf) and the text size they hold. */
+    const INTERFACE_SETTINGS_SCHEMA_ID = 'org.gnome.desktop.interface';
+    const TEXT_SCALING_FACTOR_KEY = 'text-scaling-factor';
+    /** Two text sizes closer than this are one. */
+    const TEXT_SCALING_TOLERANCE = 1e-6;
+    /**
+     * What dropdown-closed counts of the calls that reach the Sessions tile while the menu is closed, by the method
+     * that takes each (sessionsTile.js): its placement, and the two updates a drawing hands it (cockpitSourceDrawing.js
+     * drawCockpitDataCard).
+     */
+    const PLACEMENT_CALL_KIND = 'placement';
+    const UPDATE_CALL_KIND = 'update';
+    const TILE_CALL_KIND_BY_METHOD_NAME = Object.freeze({
+        setLayout: PLACEMENT_CALL_KIND, update: UPDATE_CALL_KIND, showNoData: UPDATE_CALL_KIND,
+    });
     /**
      * lib/constants.js COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS: a surface's pacing arms its one-shot fallback at a
      * cockpit event that finds none armed, and the fallback draws what is pending when no Sample came within it.
@@ -175,6 +214,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const PENDING_VERDICT = 'pending';
     const COULD_NOT_JUDGE_VERDICT = 'could-not-judge';
     const Clutter = imports.gi.Clutter;
+    const Gio = imports.gi.Gio;
+    const Pango = imports.gi.Pango;
+    const St = imports.gi.St;
 
     /** Thrown when a step cannot be judged; the answer is could-not-judge with its message. */
     class CouldNotJudgeError extends Error {}
@@ -183,7 +225,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     // A state made by an earlier version of this file (a pass of the same run before a fix) may lack a newer field:
     // each such field is read with `?? null`.
-    globalThis[CHECK_STATE_KEY] ??= {rememberedWindows: null, focusCount: null, drawWatch: null, drawWatchAnswer: null};
+    globalThis[CHECK_STATE_KEY] ??= {rememberedWindows: null, focusCount: null, drawWatch: null, drawWatchAnswer: null,
+        closedTileCalls: null};
     const checkState = globalThis[CHECK_STATE_KEY];
 
     const okAnswer = (detail, data = {}) => ({verdict: OK_VERDICT, detail, ...data});
@@ -1290,6 +1333,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             throw new CouldNotJudgeError('dropdown-open takes groups as a list');
         const stateObj = extensionObject();
         const menu = topBarIndicator(stateObj).menu;
+        watchClosedTileCalls(stateObj);
         if (isOpening)
             menu.open(false);
         else
@@ -1413,16 +1457,118 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * Where the extension's lib/dropdownSessionsLayout.js is, as a module URL.
+     * The labels shown under an actor (found by their ClutterText): a hidden actor, or one of no opacity, shows
+     * nothing under it.
      *
+     * @param {object} actor - The actor.
+     * @returns {object[]} The labels.
+     */
+    function shownLabelsUnder(actor) {
+        if (!actor.visible || actor.opacity === 0)
+            return [];
+        const ownLabels = actor.clutter_text === undefined ? [] : [actor];
+        return [...ownLabels, ...actor.get_children().flatMap(shownLabelsUnder)];
+    }
+
+    /**
+     * Judges the Sessions tile's header by its allocation. Its labels are never cut (their text is never ellipsized),
+     * so one too wide for the header would not show as cut: it would be squeezed, or spill past the header's edge. So
+     * each such label it shows is to be given at least its natural width, and to end inside the header.
+     *
+     * @param {object} tile - The tile.
+     * @returns {string[]} The faults; none when every label the header shows is whole inside it.
+     */
+    function headerLabelFaults(tile) {
+        const header = readField(tile, '_header', "the Sessions tile's header");
+        const [headerLeftPx] = header.get_transformed_position();
+        const [headerWidthPx] = header.get_transformed_size();
+        const headerRightPx = headerLeftPx + headerWidthPx;
+        const wholeLabels = shownLabelsUnder(header)
+            .filter(label => label.clutter_text.ellipsize === Pango.EllipsizeMode.NONE);
+        const faults = [];
+        for (const label of wholeLabels) {
+            const [, naturalWidthPx] = label.get_preferred_width(UNCONSTRAINED_HEIGHT);
+            const [labelLeftPx] = label.get_transformed_position();
+            const [labelWidthPx] = label.get_transformed_size();
+            const labelRightPx = labelLeftPx + labelWidthPx;
+            if (labelWidthPx + POSITION_TOLERANCE_PX < naturalWidthPx) {
+                faults.push(`the header's "${label.text}" is given ${Math.round(labelWidthPx)} px of the ` +
+                    `${Math.round(naturalWidthPx)} it needs`);
+            }
+            if (labelRightPx > headerRightPx + POSITION_TOLERANCE_PX) {
+                faults.push(`the header's "${label.text}" ends at ${Math.round(labelRightPx)} px, past the header's ` +
+                    `edge at ${Math.round(headerRightPx)}`);
+            }
+        }
+        return faults;
+    }
+
+    /**
+     * Whether the Sessions tile's header must leave a part out: the extension's own rule (lib/sessionsTileGeometry.js
+     * sessionsHeaderPartsShown) asked here, at the header's allocated width and the widths St gives its parts' texts
+     * now, as sessionsTile.js _showHeaderParts asks it, so a tile that shows every part whatever the rule says is
+     * still found to need one left out.
+     *
+     * @param {object} tile - The tile.
+     * @param {object} modules - From importDropdownTileModules.
+     * @returns {boolean} True when the rule leaves the title's word or the memory out.
+     */
+    function mustHeaderLeaveAPartOut(tile, {sessionsHeaderPartsShown, titleCountGapPx, headerItemGapPx}) {
+        const header = readField(tile, '_header', "the Sessions tile's header");
+        const titleWordLabel = readField(tile, '_titleLabel', "the header's title word");
+        const titleCountLabel = readField(tile, '_countLabel', "the header's count");
+        const stateCountsBox = readField(tile, '_stateCountsBox', "the header's state counts");
+        const totalMemoryLabel = readField(tile, '_totalMemoryLabel', "the header's memory");
+        const textWidthPx = label => (label.text === ''
+            ? 0 : Math.ceil(label.clutter_text.get_preferred_width(UNCONSTRAINED_HEIGHT)[1]));
+        const totalMemoryTextWidthPx = textWidthPx(totalMemoryLabel);
+        const [, stateCountsNaturalWidthPx] = stateCountsBox.get_preferred_width(UNCONSTRAINED_HEIGHT);
+        const {isTitleWordShown, isTotalMemoryShown} = sessionsHeaderPartsShown({
+            headerWidthPx: header.width,
+            titleWordWidthPx: textWidthPx(titleWordLabel),
+            titleCountWidthPx: titleCountGapPx + textWidthPx(titleCountLabel),
+            stateCountsWidthPx: Math.ceil(stateCountsNaturalWidthPx),
+            totalMemoryWidthPx: totalMemoryTextWidthPx === 0 ? 0 : headerItemGapPx + totalMemoryTextWidthPx,
+        });
+        return !isTitleWordShown || !isTotalMemoryShown;
+    }
+
+    /**
+     * Where one of the extension's own modules is, as a module URL: the URL the extension loaded it from, so the
+     * module is the one it runs.
+     *
+     * @param {string[]} pathParts - The module's path under the extension's directory.
      * @returns {string} The URL.
      * @throws {CouldNotJudgeError} When the shell does not know the extension's directory.
      */
-    function dropdownLayoutModuleUrl() {
+    function extensionModuleUrl(pathParts) {
         const extensionPath = Main.extensionManager.lookup(EXTENSION_UUID)?.path;
         if (typeof extensionPath !== 'string')
             throw new CouldNotJudgeError(`the shell knows no directory of ${EXTENSION_UUID}`);
-        return GLib.filename_to_uri(GLib.build_filenamev([extensionPath, ...DROPDOWN_LAYOUT_MODULE_PATH_PARTS]), null);
+        return GLib.filename_to_uri(GLib.build_filenamev([extensionPath, ...pathParts]), null);
+    }
+
+    /**
+     * Loads what dropdown-tile judges by from the extension's own modules: the dropdown's placement
+     * (lib/dropdownSessionsLayout.js), the header's rule (lib/sessionsTileGeometry.js) and the gaps it counts
+     * (lib/drawingConstants.js).
+     *
+     * @returns {Promise<object>} dropdownSessionsHeightPx, dropdownSessionsLeastHeightPx, sessionsHeaderPartsShown,
+     *     titleCountGapPx and headerItemGapPx.
+     */
+    async function importDropdownTileModules() {
+        const modulePathParts = [
+            DROPDOWN_LAYOUT_MODULE_PATH_PARTS, SESSIONS_GEOMETRY_MODULE_PATH_PARTS, DRAWING_CONSTANTS_MODULE_PATH_PARTS,
+        ];
+        const [layoutModule, geometryModule, drawingConstants] =
+            await Promise.all(modulePathParts.map(pathParts => import(extensionModuleUrl(pathParts))));
+        return {
+            dropdownSessionsHeightPx: layoutModule.dropdownSessionsHeightPx,
+            dropdownSessionsLeastHeightPx: layoutModule.dropdownSessionsLeastHeightPx,
+            sessionsHeaderPartsShown: geometryModule.sessionsHeaderPartsShown,
+            titleCountGapPx: drawingConstants.SESSIONS_TITLE_COUNT_GAP_PX,
+            headerItemGapPx: drawingConstants.SESSIONS_HEADER_ITEM_GAP_PX,
+        };
     }
 
     /**
@@ -1431,18 +1577,35 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * shell's figure) less the rest of the menu (the menu's allocated height less the tile's), at the measurer's
      * lengths; the menu's content given its natural height (none of it squeezed under the max-height), except where
      * the tile stands at its floor, where the menu cannot fit by design; no strip shown, the rows' nor the labels';
-     * drawn through its own texture, in its item; and no label cut but a session's name. Every figure is read after
-     * the module is loaded, in one stretch.
+     * drawn through its own texture, in its item; no label cut but a session's name; and every label its header shows
+     * whole inside it (headerLabelFaults). Every figure is read after the modules are loaded, in one stretch.
      *
+     * @param {{isHeaderOverfull?: boolean}} [expectation] - True where the fixture makes the header too wide to show
+     *     whole: pending until the header's rule leaves a part out (mustHeaderLeaveAPartOut).
      * @returns {Promise<object>} dropdown-tile's answer.
      */
-    async function judgeDropdownTile() {
-        const {dropdownSessionsHeightPx, dropdownSessionsLeastHeightPx} = await import(dropdownLayoutModuleUrl());
+    async function judgeDropdownTile(expectation = {}) {
+        const modules = await importDropdownTileModules();
+        return dropdownTileAnswer(modules, expectation);
+    }
+
+    /**
+     * Judges the open dropdown's Sessions tile as dropdown-tile does, at once.
+     *
+     * @param {object} modules - From importDropdownTileModules.
+     * @param {{isHeaderOverfull?: boolean}} expectation - As judgeDropdownTile takes it.
+     * @returns {object} The answer.
+     * @throws {CouldNotJudgeError|MissingPartError} When the dropdown is not open, or a part cannot be read.
+     */
+    function dropdownTileAnswer(modules, {isHeaderOverfull = false}) {
+        const {dropdownSessionsHeightPx, dropdownSessionsLeastHeightPx} = modules;
         const stateObj = extensionObject();
         const indicator = topBarIndicator(stateObj);
         if (!indicator.menu.isOpen)
             throw new CouldNotJudgeError('the dropdown is not open');
         const tile = sessionsActorOf(stateObj, DROPDOWN_SURFACE);
+        if (isHeaderOverfull && !mustHeaderLeaveAPartOut(tile, modules))
+            return pendingAnswer("the header has room for every part: the fixture's wide header is not drawn yet");
         const rows = sessionRowsOf(stateObj, DROPDOWN_SURFACE);
         const columns = readField(tile, '_columns', "the Sessions tile's columns");
         const menuActor = readField(indicator.menu, 'actor', "the dropdown's menu actor");
@@ -1480,15 +1643,122 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const cutTexts = cutLabelTexts(tile, new Set(rows.map(row => row.nameLabel)));
         if (cutTexts.length > 0)
             faults.push(`cut short, and not a session's name: ${cutTexts.join(', ')}`);
+        faults.push(...headerLabelFaults(tile));
+        const headerText = isHeaderOverfull ? 'its header leaves a part out, the rest whole inside it'
+            : 'its header whole';
         return judged(faults, `the open tile is ${tile.width}x${tile.height} px: the system card's width, the room ` +
-            'the menu leaves; no strip; nothing cut but a name');
+            `the menu leaves; no strip; nothing cut but a name; ${headerText}`);
     }
 
-    /** @returns {object} dropdown-closed's answer. */
+    /**
+     * Opens the dropdown and judges its Sessions tile at the stage's first frame after the open, as dropdown-tile
+     * does: what the open handed the tile has been laid out there, and nothing after the open (a Sample, a label
+     * of the system card) has laid the menu out again. The modules are loaded before the open, so only the frame is
+     * waited for.
+     *
+     * @param {{groups?: Array<{state: string, names: string[]}>}} expectation - As setDropdownOpen takes it.
+     * @returns {Promise<object>} dropdown-open's answer.
+     * @throws {CouldNotJudgeError} When no frame is painted within FIRST_FRAME_TIMEOUT_MS.
+     */
+    async function openDropdownJudgingFirstFrame({groups}) {
+        const modules = await importDropdownTileModules();
+        const openAnswer = setDropdownOpen(true, {groups});
+        if (openAnswer.verdict !== OK_VERDICT)
+            return openAnswer;
+        if (!await nextSignal(global.stage, 'after-paint', FIRST_FRAME_TIMEOUT_MS))
+            throw new CouldNotJudgeError(`no frame was painted within ${FIRST_FRAME_TIMEOUT_MS} ms of the open`);
+        const tileAnswer = dropdownTileAnswer(modules, {});
+        return {...tileAnswer, detail: `at the open's first frame, ${tileAnswer.detail}`};
+    }
+
+    /**
+     * Waits for an object's next emission of a signal, at most timeoutMs; its handler and the timeout are removed
+     * either way.
+     *
+     * @param {object} emitter - The object.
+     * @param {string} signalName - The signal.
+     * @param {number} timeoutMs - How long at most.
+     * @returns {Promise<boolean>} Whether it came in time.
+     */
+    function nextSignal(emitter, signalName, timeoutMs) {
+        return new Promise(resolve => {
+            let isSettled = false;
+            let timeoutId = null;
+            const settle = hasCome => {
+                if (isSettled)
+                    return;
+                isSettled = true;
+                emitter.disconnect(handlerId);
+                if (timeoutId !== null)
+                    GLib.source_remove(timeoutId);
+                resolve(hasCome);
+            };
+            const handlerId = emitter.connect(signalName, () => settle(true));
+            timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
+                timeoutId = null;
+                settle(false);
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
+    /**
+     * Counts what reaches the dropdown's Sessions tile while its menu is closed, from now on: each placement
+     * (setLayout) and each update (update, showNoData) made then, its methods wrapped on the tile's object (put back
+     * by unwatchClosedTileCalls). Asked again for the tile it watches, it keeps the counts; for a new tile (the
+     * extension enabled again), it starts afresh. Nothing while the cockpit part has built no tile.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @returns {void}
+     * @throws {CouldNotJudgeError} When the tile lacks one of the methods.
+     */
+    function watchClosedTileCalls(stateObj) {
+        const indicator = topBarIndicator(stateObj);
+        const tile = indicator._dropdownSessions?._sessionsTile ?? null;
+        if (tile === null || checkState.closedTileCalls?.tile === tile)
+            return;
+        const methodNames = Object.keys(TILE_CALL_KIND_BY_METHOD_NAME);
+        const missingMethodName = methodNames.find(methodName => typeof tile[methodName] !== 'function');
+        if (missingMethodName !== undefined)
+            throw new CouldNotJudgeError(`the Sessions tile has no ${missingMethodName}`);
+        unwatchClosedTileCalls();
+        const menu = indicator.menu;
+        const countByKind = {[PLACEMENT_CALL_KIND]: 0, [UPDATE_CALL_KIND]: 0};
+        for (const methodName of methodNames) {
+            const ownMethod = tile[methodName];
+            const callKind = TILE_CALL_KIND_BY_METHOD_NAME[methodName];
+            tile[methodName] = function (...callArguments) {
+                if (!menu.isOpen)
+                    countByKind[callKind]++;
+                return ownMethod.apply(this, callArguments);
+            };
+        }
+        checkState.closedTileCalls = {tile, countByKind};
+    }
+
+    /** Puts the watched tile's own methods back (its class's), if a tile is watched. */
+    function unwatchClosedTileCalls() {
+        const closedTileCalls = checkState.closedTileCalls ?? null;
+        if (closedTileCalls === null)
+            return;
+        for (const methodName of Object.keys(TILE_CALL_KIND_BY_METHOD_NAME))
+            delete closedTileCalls.tile[methodName];
+        checkState.closedTileCalls = null;
+    }
+
+    /**
+     * @returns {object} dropdown-closed's answer.
+     * @throws {CouldNotJudgeError} When nothing has watched this tile's calls yet.
+     */
     function judgeDropdownClosed() {
         const stateObj = extensionObject();
         const indicator = topBarIndicator(stateObj);
         const tile = sessionsActorOf(stateObj, DROPDOWN_SURFACE);
+        const closedTileCalls = checkState.closedTileCalls ?? null;
+        if (closedTileCalls?.tile !== tile) {
+            throw new CouldNotJudgeError('nothing has watched what reaches the Sessions tile while the menu is ' +
+                'closed: a dropdown-open or dropdown-close comes first');
+        }
         const faults = [];
         if (indicator.menu.isOpen)
             faults.push('the dropdown is still open');
@@ -1496,7 +1766,40 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push('the Sessions tile is not frozen while the menu is closed');
         if (readField(surfaceTooltip(stateObj, DROPDOWN_SURFACE), '_isShown', "the tooltip's shown mark"))
             faults.push("the dropdown's tooltip is still shown");
-        return judged(faults, 'closed: the tile frozen, its tooltip hidden');
+        const placementCount = closedTileCalls.countByKind[PLACEMENT_CALL_KIND];
+        const updateCount = closedTileCalls.countByKind[UPDATE_CALL_KIND];
+        if (placementCount + updateCount > 0) {
+            faults.push(`while the menu was closed, the Sessions tile was handed ${placementCount} placement(s) and ` +
+                `${updateCount} update(s)`);
+        }
+        return judged(faults, 'closed: the tile frozen and handed nothing while closed, its tooltip hidden');
+    }
+
+    /**
+     * Sets the text size in the nested shell's own interface settings (the run's own dconf, which the harness checks
+     * holds the run's settings), then waits for St's theme to follow it.
+     *
+     * @param {{factor: number}} options - The text-scaling-factor to set.
+     * @returns {Promise<object>} text-scaling's answer, with the factor it replaced as previousFactor.
+     * @throws {CouldNotJudgeError} When the factor is not a number, or the theme does not follow within
+     *     THEME_CHANGE_TIMEOUT_MS.
+     */
+    async function setTextScaling({factor}) {
+        if (typeof factor !== 'number' || !Number.isFinite(factor))
+            throw new CouldNotJudgeError('text-scaling takes its factor as a number');
+        const interfaceSettings = new Gio.Settings({schema_id: INTERFACE_SETTINGS_SCHEMA_ID});
+        const previousFactor = interfaceSettings.get_double(TEXT_SCALING_FACTOR_KEY);
+        const detail = `the text size is ${factor}, was ${previousFactor}`;
+        if (Math.abs(previousFactor - factor) < TEXT_SCALING_TOLERANCE)
+            return okAnswer(detail, {previousFactor});
+        const themeChanged = nextSignal(St.ThemeContext.get_for_stage(global.stage), 'changed',
+            THEME_CHANGE_TIMEOUT_MS);
+        interfaceSettings.set_double(TEXT_SCALING_FACTOR_KEY, factor);
+        if (!await themeChanged) {
+            throw new CouldNotJudgeError(`St's theme did not follow the text size ${factor} within ` +
+                `${THEME_CHANGE_TIMEOUT_MS} ms`);
+        }
+        return okAnswer(detail, {previousFactor});
     }
 
     /**
@@ -1548,6 +1851,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
         };
         const oldDrawnCardIds = [...oldParts.layer.drawnCardIds].sort();
         const faults = [];
+        // The tile is destroyed with the rest: its own methods are put back first.
+        unwatchClosedTileCalls();
         Main.extensionManager.disableExtension(EXTENSION_UUID);
         if (!await waitUntil(() => extension.state === extensionStates.INACTIVE, timeoutMs))
             throw new CouldNotJudgeError(`the extension did not become INACTIVE within ${timeoutMs} ms`);
@@ -1639,10 +1944,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'apps-rows': judgeAppsRows,
         'layer-removed': judgeLayerRemoved,
         'dropdown-order': judgeDropdownOrder,
-        'dropdown-open': expectation => setDropdownOpen(true, expectation),
+        'dropdown-open': expectation => (expectation.isJudgedAtFirstFrame === true
+            ? openDropdownJudgingFirstFrame(expectation) : setDropdownOpen(true, expectation)),
         'dropdown-close': () => setDropdownOpen(false),
         'dropdown-tile': judgeDropdownTile,
         'dropdown-closed': judgeDropdownClosed,
+        'text-scaling': setTextScaling,
         'lock-path': judgeLockPath,
         'monotonic-time': () => okAnswer("the shell's monotonic clock", {monotonicUsec: GLib.get_monotonic_time()}),
     };

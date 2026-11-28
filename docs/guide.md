@@ -1211,8 +1211,11 @@ refuses the run before either service starts.
   count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
   tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the menu's
   max-height less the rest of the menu, the menu's content not squeezed under its max-height, no strip, drawn
-  through its own texture, and no label cut but a session's name; closed, the tile frozen and its tooltip gone);
-  the lock path (disable, then enable); a
+  through its own texture, no label cut but a session's name, and no label of its header (which none cuts)
+  squeezed or past its edge; a header too wide to show whole, from a session it does not list made to hold an
+  absurd memory, leaving a part out and the rest whole; a text size changed while the menu is closed reaching
+  nothing until the next open, whose first frame draws the tile at its new height; closed, the tile frozen,
+  handed nothing, and its tooltip gone); the lock path (disable, then enable); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
   step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may
@@ -1487,7 +1490,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1533 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1536 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

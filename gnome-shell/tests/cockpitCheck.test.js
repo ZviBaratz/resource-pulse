@@ -101,6 +101,30 @@ const DROPDOWN_MENU_CONTENT_HEIGHTS_PX = Object.freeze({least: 800, natural: 840
 const TALL_FLOOR_SESSIONS_LENGTHS = Object.freeze({...DEFAULT_SESSIONS_TILE_LENGTHS, aboveColumnsHeightPx: 500});
 const OPAQUE = 255;
 const TRANSPARENT = 0;
+/** Pango.EllipsizeMode as the check reads a label's: NONE for the header's labels, which are never cut. */
+const PANGO_ELLIPSIZE_MODE = Object.freeze({NONE: 0, END: 3});
+/** The fake tile's header, in stage pixels: inside the tile (x 2600, 400 px wide), as its side padding leaves it. */
+const DROPDOWN_HEADER_LEFT_PX = 2610;
+const DROPDOWN_HEADER_WIDTH_PX = 380;
+const DROPDOWN_HEADER_RIGHT_PX = DROPDOWN_HEADER_LEFT_PX + DROPDOWN_HEADER_WIDTH_PX;
+/**
+ * The fake header's parts, from its left, each with its text, its width and the gap before it (lib/drawingConstants.js
+ * SESSIONS_TITLE_COUNT_GAP_PX after the word, SESSIONS_HEADER_ITEM_GAP_PX before the counts and the memory): 352 px
+ * in all, inside the 360 the header's rule leaves of its 380.
+ */
+const DROPDOWN_HEADER_PARTS = Object.freeze([
+    {field: '_titleLabel', text: 'Sessions', widthPx: 70, gapPx: 0},
+    {field: '_countLabel', text: '42', widthPx: 22, gapPx: 9},
+    {field: '_stateCountsBox', text: null, widthPx: 206, gapPx: 12},
+    {field: '_totalMemoryLabel', text: '17.9G', widthPx: 33, gapPx: 12},
+]);
+/** A memory too wide to show with the header's other parts: the header's rule leaves it out. */
+const OVERFULL_MEMORY_TEXT = '93132257479.4G';
+const OVERFULL_MEMORY_WIDTH_PX = 92;
+/** A text size text-scaling sets, larger than the nested shell's first. */
+const LARGER_TEXT_SCALING_FACTOR = 1.25;
+const INTERFACE_SETTINGS_SCHEMA_ID = 'org.gnome.desktop.interface';
+const TEXT_SCALING_FACTOR_KEY = 'text-scaling-factor';
 /** A wait short enough for the rows, long enough for the fake's timeouts to look a few times. */
 const SHORT_TIMEOUT_MS = 200;
 /** Where the fake shell's monotonic clock starts, in µs; a row moves it. */
@@ -169,6 +193,31 @@ class FakeActor {
 
     get height() {
         return this.rect.height;
+    }
+
+    /**
+     * Clutter's preferred width: here its natural width, set or, by default, its width.
+     *
+     * @param {number} _forHeight - The height it is asked at (any).
+     * @returns {number[]} [least, natural], both the natural width.
+     */
+    get_preferred_width(_forHeight) {
+        const naturalWidthPx = this.naturalWidthPx ?? this.rect.width;
+        return [naturalWidthPx, naturalWidthPx];
+    }
+
+    /**
+     * Emits a signal to its handlers, each with this actor first.
+     *
+     * @param {string} signalName - The signal.
+     * @param {...*} signalArguments - What the handlers are given after the actor.
+     * @returns {void}
+     */
+    emit(signalName, ...signalArguments) {
+        for (const [handlerSignalName, handler] of [...this._handlers.values()]) {
+            if (handlerSignalName === signalName)
+                handler(this, ...signalArguments);
+        }
     }
 
     add_child(child) {
@@ -417,19 +466,99 @@ function makeTileRow(columns, origin, {name, paneId, topPx, isShown = true}) {
 }
 
 /**
- * The dropdown's Sessions tile as the checks read it: its render gate, drawn through its own texture, and its
- * columns showing DROPDOWN_GROUPS, one column wide (its labels row's strip axis hidden, no run-on heading shown). Its
- * rows stand in the columns' list out of their shown order (a row stays with its session): beta-docs before
+ * The dropdown's Sessions tile's class: the methods that hand it a placement or an update are its class's, as
+ * sessionsTile.js has them, and each records its call.
+ */
+class FakeSessionsTile extends FakeActor {
+    /**
+     * @param {object} params - As FakeActor takes them.
+     */
+    constructor(params) {
+        super(params);
+        this.handedCalls = [];
+    }
+
+    /**
+     * @param {object} layout - The placement.
+     * @returns {void}
+     */
+    setLayout(layout) {
+        this.handedCalls.push(['setLayout', layout]);
+    }
+
+    /**
+     * @param {object} sessions - A sessions source.
+     * @returns {void}
+     */
+    update(sessions) {
+        this.handedCalls.push(['update', sessions]);
+    }
+
+    /**
+     * @param {string} noDataText - What it says in place of its data.
+     * @returns {void}
+     */
+    showNoData(noDataText) {
+        this.handedCalls.push(['showNoData', noDataText]);
+    }
+}
+
+/**
+ * A label of the tile's header (sessionsTile.js newWholeLabel): never ellipsized, its natural width its text's.
+ *
+ * @param {string} text - Its text.
+ * @param {{x: number, y: number, width: number, height: number}} rect - Where it is, in stage pixels.
+ * @returns {FakeActor} The label.
+ */
+function makeWholeLabel(text, rect) {
+    const label = new FakeActor({text, rect});
+    label.naturalWidthPx = rect.width;
+    label.clutter_text = {
+        ellipsize: PANGO_ELLIPSIZE_MODE.NONE,
+        get_preferred_width: _forHeight => [label.naturalWidthPx, label.naturalWidthPx],
+        get_layout: () => ({is_ellipsized: () => false}),
+    };
+    return label;
+}
+
+/**
+ * The tile's header as sessionsTile.js builds it, every part shown and inside it (DROPDOWN_HEADER_PARTS): the title's
+ * word and count, the state counts' box with one state's count, and the memory; each held in the tile's field.
+ *
+ * @param {FakeActor} tile - The tile.
+ * @param {number} topPx - The header's top, in stage pixels.
+ * @returns {void}
+ */
+function addTileHeader(tile, topPx) {
+    const partHeightPx = 24;
+    tile._header = tile.add_child(new FakeActor({rect: {x: DROPDOWN_HEADER_LEFT_PX, y: topPx,
+        width: DROPDOWN_HEADER_WIDTH_PX, height: partHeightPx}}));
+    let partLeftPx = DROPDOWN_HEADER_LEFT_PX;
+    for (const {field, text, widthPx, gapPx} of DROPDOWN_HEADER_PARTS) {
+        partLeftPx += gapPx;
+        const rect = {x: partLeftPx, y: topPx, width: widthPx, height: partHeightPx};
+        const part = text === null ? new FakeActor({rect}) : makeWholeLabel(text, rect);
+        tile[field] = tile._header.add_child(part);
+        partLeftPx += widthPx;
+    }
+    tile._stateCountsBox.add_child(makeWholeLabel('5', {...tile._stateCountsBox.rect, width: 8}));
+}
+
+/**
+ * The dropdown's Sessions tile as the checks read it: its render gate, drawn through its own texture, its header, and
+ * its columns showing DROPDOWN_GROUPS, one column wide (its labels row's strip axis hidden, no run-on heading shown).
+ * Its rows stand in the columns' list out of their shown order (a row stays with its session): beta-docs before
  * alpha-sync, and first a hidden row whose last place is above both.
  *
  * @param {{x: number, y: number}} origin - Its top left, in stage pixels.
  * @returns {FakeActor} The tile, frozen.
  */
 function makeSessionsTile(origin) {
-    const tile = new FakeActor({rect: {...origin, width: DROPDOWN_CARD_WIDTH_PX,
+    const tile = new FakeSessionsTile({rect: {...origin, width: DROPDOWN_CARD_WIDTH_PX,
         height: DROPDOWN_SESSIONS_MOST_HEIGHT_PX}});
     tile.redirect = OFFSCREEN_REDIRECT.ALWAYS;
     tile._renderGate = {isFrozen: true};
+    addTileHeader(tile, origin.y + 8);
     const columns = tile.add_child(new FakeActor());
     const tops = DROPDOWN_ITEM_TOPS_PX;
     const headingSlot = (state, topPx, countText) => makeTileSlot(columns, topPx, {
@@ -583,12 +712,20 @@ function buildExtensionParts(shell) {
     const menu = {
         isOpen: false,
         actor: menuActor,
+        // Whether the stage paints a frame after an open, as it does; a row turns it off.
+        paintsFrameAfterOpen: true,
         // GNOME Shell 50.1's PopupMenu.open() (js/ui/popupMenu.js) raises the menu's actor to the top of its parent,
-        // Main.uiGroup, on every open: above the top chrome a tooltip's label was added to when it was made.
+        // Main.uiGroup, on every open: above the top chrome a tooltip's label was added to when it was made. The
+        // menu is open before its open-state-changed handlers run, and the cockpit part's places the tile, draws it
+        // and unfreezes it (dropdownSessions.js _showLatestSessions); the open's frame comes after.
         open() {
             this.isOpen = true;
             this.actor.get_parent().set_child_above_sibling(this.actor, null);
+            dropdownSessionsTile.setLayout({});
+            dropdownSessionsTile.update({});
             dropdownSessionsTile._renderGate.isFrozen = false;
+            if (this.paintsFrameAfterOpen)
+                Promise.resolve().then(() => shell.stage.emit('after-paint'));
         },
         close() {
             this.isOpen = false;
@@ -682,6 +819,7 @@ function makeFakeGLib(clock) {
         SOURCE_REMOVE,
         SOURCE_CONTINUE,
         get_monotonic_time: () => clock.usec,
+        source_remove: _sourceId => true,
         build_filenamev: pathParts => GLib.build_filenamev(pathParts),
         filename_to_uri: (filePath, hostName) => GLib.filename_to_uri(filePath, hostName),
         timeout_add(_priority, _intervalMs, callback) {
@@ -783,9 +921,45 @@ function makeHealthyShell() {
     stage.context = {get_backend: () => ({get_default_seat: () => seat})};
     const pointerPosition = {x: 0, y: 0};
     const clock = {usec: FAKE_CLOCK_START_USEC};
+    // The nested shell's own interface settings, and St's theme context, which emits changed as the text size moves
+    // (unless a row stops it following).
+    const themeContext = new FakeActor();
+    const interfaceSettingsValues = {[TEXT_SCALING_FACTOR_KEY]: 1};
+    const textSize = {isFollowedByTheme: true};
+    const settingsSchemaIds = [];
+    class FakeSettings {
+        /**
+         * @param {{schema_id: string}} params - The schema, recorded.
+         */
+        constructor({schema_id: schemaId}) {
+            settingsSchemaIds.push(schemaId);
+        }
+
+        /**
+         * @param {string} key - A key.
+         * @returns {number} Its value.
+         */
+        get_double(key) {
+            return interfaceSettingsValues[key];
+        }
+
+        /**
+         * Sets a key, and the theme follows (it emits changed) unless a row stopped it.
+         *
+         * @param {string} key - A key.
+         * @param {number} value - Its value.
+         * @returns {boolean} True, as Gio's does for a key it holds.
+         */
+        set_double(key, value) {
+            interfaceSettingsValues[key] = value;
+            if (textSize.isFollowedByTheme)
+                themeContext.emit('changed');
+            return true;
+        }
+    }
     Object.assign(shell, {
         stateObj, extension, display, decoyWindow, probeWindow, lifecycle, devices, seat, pointerPosition, clock,
-        managerListeners,
+        managerListeners, themeContext, interfaceSettingsValues, textSize, settingsSchemaIds,
         scope: {
             Main: {
                 extensionManager,
@@ -803,10 +977,15 @@ function makeHealthyShell() {
                 stage, display, backend: {},
                 get_pointer: () => [pointerPosition.x, pointerPosition.y, 0],
             },
-            imports: {gi: {Clutter: {
-                OffscreenRedirect: OFFSCREEN_REDIRECT, InputDeviceType: {POINTER_DEVICE: 1}, BUTTON_PRIMARY: 1,
-                ButtonState: {RELEASED: 0, PRESSED: 1},
-            }}},
+            imports: {gi: {
+                Clutter: {
+                    OffscreenRedirect: OFFSCREEN_REDIRECT, InputDeviceType: {POINTER_DEVICE: 1}, BUTTON_PRIMARY: 1,
+                    ButtonState: {RELEASED: 0, PRESSED: 1},
+                },
+                Gio: {Settings: FakeSettings},
+                Pango: {EllipsizeMode: PANGO_ELLIPSIZE_MODE},
+                St: {ThemeContext: {get_for_stage: () => themeContext}},
+            }},
             globalThis: {},
             Meta: {WindowType: WINDOW_TYPE, MaximizeFlags: {BOTH: 3}},
             GLib: makeFakeGLib(clock),
@@ -1798,8 +1977,12 @@ async () => {
 test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s width, the height lib/' +
     'dropdownSessionsLayout.js gives for the menu\'s max-height less the rest of the menu at the measurer\'s ' +
     'lengths, the menu\'s content not squeezed but at the floor, no strip, its own texture, in its item, nothing cut ' +
-    'but a session\'s name), bad for each fault, could-not-judge closed or with no measurer field; dropdown-closed is ' +
-    'ok closed with the tile frozen and its tooltip hidden', async () => {
+    'but a session\'s name, each label its header shows given its natural width inside it), bad for each fault (a ' +
+    'header label squeezed, or past the header\'s edge, but for one hidden, transparent or that may be ellipsized), ' +
+    'could-not-judge closed or with no measurer field; with isHeaderOverfull, pending while the header\'s rule ' +
+    'leaves nothing out, ok once it leaves the memory out, bad for a header that shows it anyway; dropdown-closed is ' +
+    'ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, could-not-judge before an ' +
+    'open or a close watched the tile, or once it is another tile', async () => {
     const open = shell => check(shell, 'dropdown-open');
     const sessionsTile = shell => shell.stateObj._indicator._dropdownSessions._sessionsTile;
     const menuActor = shell => shell.stateObj._indicator.menu.actor;
@@ -1808,6 +1991,7 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         breakOpenShell(shell);
     };
     const defaultFloorPx = dropdownSessionsLeastHeightPx(DEFAULT_SESSIONS_TILE_LENGTHS);
+    const memoryLeftPx = sessionsTile(makeHealthyShell())._totalMemoryLabel.rect.x;
     const tallFloorPx = dropdownSessionsLeastHeightPx(TALL_FLOOR_SESSIONS_LENGTHS);
     const squeezedNaturalPx = DROPDOWN_MENU_CONTENT_HEIGHTS_PX.given + 60;
     assertEqual(await verdictsOfCases('dropdown-tile', {
@@ -1871,22 +2055,171 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'no-measurer-field': {breakShell: openAnd(shell => {
             delete shell.stateObj._lengthsMeasurer;
         })},
+        'header-squeezed': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._totalMemoryLabel.rect.width = 20;
+        }), needle: 'the header\'s "17.9G" is given 20 px of the 33 it needs'},
+        'header-spilled': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._totalMemoryLabel.rect.x = DROPDOWN_HEADER_RIGHT_PX - 10;
+        }), needle: `the header's "17.9G" ends at ${DROPDOWN_HEADER_RIGHT_PX + 23} px, past the header's edge at ` +
+            `${DROPDOWN_HEADER_RIGHT_PX}`},
+        'header-spill-hidden': {breakShell: openAnd(shell => {
+            const memoryLabel = sessionsTile(shell)._totalMemoryLabel;
+            memoryLabel.rect.x = DROPDOWN_HEADER_RIGHT_PX;
+            memoryLabel.visible = false;
+        })},
+        'header-count-transparent': {breakShell: openAnd(shell => {
+            const countLabel = sessionsTile(shell)._countLabel;
+            countLabel.rect.width = 0;
+            countLabel.opacity = TRANSPARENT;
+        })},
+        'header-label-may-be-cut': {breakShell: openAnd(shell => {
+            const memoryLabel = sessionsTile(shell)._totalMemoryLabel;
+            memoryLabel.clutter_text.ellipsize = PANGO_ELLIPSIZE_MODE.END;
+            memoryLabel.rect.width = 20;
+        })},
+        'overfull-not-drawn-yet': {breakShell: open, options: {isHeaderOverfull: true},
+            needle: 'the header has room for every part'},
+        'overfull-memory-left-out': {breakShell: openAnd(shell => {
+            const memoryLabel = sessionsTile(shell)._totalMemoryLabel;
+            Object.assign(memoryLabel, {text: OVERFULL_MEMORY_TEXT, naturalWidthPx: OVERFULL_MEMORY_WIDTH_PX});
+            memoryLabel.visible = false;
+        }), options: {isHeaderOverfull: true}, needle: 'its header leaves a part out, the rest whole inside it'},
+        'overfull-every-part-shown': {breakShell: openAnd(shell => {
+            const memoryLabel = sessionsTile(shell)._totalMemoryLabel;
+            Object.assign(memoryLabel, {text: OVERFULL_MEMORY_TEXT, naturalWidthPx: OVERFULL_MEMORY_WIDTH_PX});
+            memoryLabel.rect.width = OVERFULL_MEMORY_WIDTH_PX;
+        }), options: {isHeaderOverfull: true},
+        needle: `the header's "${OVERFULL_MEMORY_TEXT}" ends at ${memoryLeftPx + OVERFULL_MEMORY_WIDTH_PX} px`},
     }), {
         healthy: OK, frozen: `${BAD}+needle`, narrower: `${BAD}+needle`, shorter: `${BAD}+needle`,
         'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
         'squeezed-at-floor': OK, 'row-strip': `${BAD}+needle`, 'strip-axis': `${BAD}+needle`, 'hidden-row-strip': OK,
         'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`, 'cut-heading': `${BAD}+needle`,
         'cut-more-line': `${BAD}+needle`, 'cut-name': OK, 'cut-hidden': OK, closed: COULD_NOT_JUDGE,
-        'no-measurer-field': COULD_NOT_JUDGE,
+        'no-measurer-field': COULD_NOT_JUDGE, 'header-squeezed': `${BAD}+needle`, 'header-spilled': `${BAD}+needle`,
+        'header-spill-hidden': OK, 'header-count-transparent': OK, 'header-label-may-be-cut': OK,
+        'overfull-not-drawn-yet': `${PENDING}+needle`, 'overfull-memory-left-out': `${OK}+needle`,
+        'overfull-every-part-shown': `${BAD}+needle`,
     });
+    const openAndClose = shell => {
+        check(shell, 'dropdown-open');
+        check(shell, 'dropdown-close');
+    };
+    const closedAnd = actWhileClosed => shell => {
+        openAndClose(shell);
+        actWhileClosed(shell);
+    };
     assertEqual(await verdictsOfCases('dropdown-closed', {
-        healthy: {},
+        healthy: {breakShell: openAndClose},
         'still-open': {breakShell: open, needle: 'the dropdown is still open'},
-        'tooltip-up': {breakShell: shell => showTooltip(shell, 'dropdown', 'x'), needle: 'tooltip is still shown'},
-        'not-frozen': {breakShell: shell => {
+        'tooltip-up': {breakShell: closedAnd(shell => showTooltip(shell, 'dropdown', 'x')),
+            needle: 'tooltip is still shown'},
+        'not-frozen': {breakShell: closedAnd(shell => {
             sessionsTile(shell)._renderGate.isFrozen = false;
-        }, needle: 'not frozen while the menu is closed'},
-    }), {healthy: OK, 'still-open': `${BAD}+needle`, 'tooltip-up': `${BAD}+needle`, 'not-frozen': `${BAD}+needle`});
+        }), needle: 'not frozen while the menu is closed'},
+        'placed-while-closed': {breakShell: closedAnd(shell => sessionsTile(shell).setLayout({})),
+            needle: 'while the menu was closed, the Sessions tile was handed 1 placement(s) and 0 update(s)'},
+        'updated-while-closed': {breakShell: closedAnd(shell => {
+            sessionsTile(shell).update({});
+            sessionsTile(shell).showNoData('no data');
+        }), needle: 'handed 0 placement(s) and 2 update(s)'},
+        'handed-while-open': {breakShell: shell => {
+            open(shell);
+            sessionsTile(shell).setLayout({});
+            check(shell, 'dropdown-close');
+        }},
+        'never-watched': {needle: 'a dropdown-open or dropdown-close comes first'},
+        'another-tile': {breakShell: closedAnd(shell => {
+            shell.stateObj._indicator._dropdownSessions._sessionsTile = makeSessionsTile({x: 2600, y: 260});
+        })},
+    }), {
+        healthy: OK, 'still-open': `${BAD}+needle`, 'tooltip-up': `${BAD}+needle`, 'not-frozen': `${BAD}+needle`,
+        'placed-while-closed': `${BAD}+needle`, 'updated-while-closed': `${BAD}+needle`, 'handed-while-open': OK,
+        'never-watched': `${COULD_NOT_JUDGE}+needle`, 'another-tile': COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: dropdown-open with isJudgedAtFirstFrame opens the dropdown, waits for the stage\'s next frame ' +
+    '(after-paint) and judges the Sessions tile there as dropdown-tile does: ok when it holds, bad for a tile at ' +
+    'another height at that frame, could-not-judge when no frame comes; the frame\'s handler is let go either way',
+async () => {
+    const firstFrameOptions = {isJudgedAtFirstFrame: true};
+    assertEqual(await verdictsOfCases('dropdown-open', {
+        healthy: {options: firstFrameOptions, needle: "at the open's first frame, the open tile is 400x"},
+        'another-height': {breakShell: shell => {
+            shell.stateObj._indicator._dropdownSessions._sessionsTile.rect.height = 500;
+        }, options: firstFrameOptions, needle: "at the open's first frame, the Sessions tile is 500 px high"},
+        'no-frame': {breakShell: shell => {
+            shell.stateObj._indicator.menu.paintsFrameAfterOpen = false;
+        }, options: firstFrameOptions, needle: 'no frame was painted within'},
+    }), {healthy: `${OK}+needle`, 'another-height': `${BAD}+needle`, 'no-frame': `${COULD_NOT_JUDGE}+needle`});
+    const handlersLeftOnStage = [];
+    for (const paintsFrameAfterOpen of [true, false]) {
+        const shell = makeHealthyShell();
+        shell.stateObj._indicator.menu.paintsFrameAfterOpen = paintsFrameAfterOpen;
+        const handlerCountBefore = shell.stage.handlerCount;
+        // eslint-disable-next-line no-await-in-loop
+        await check(shell, 'dropdown-open', firstFrameOptions);
+        handlersLeftOnStage.push(shell.stage.handlerCount - handlerCountBefore);
+    }
+    assertEqual(handlersLeftOnStage, [0, 0]);
+});
+
+test('cockpit check: dropdown-open and dropdown-close watch the dropdown\'s Sessions tile once, wrapping the ' +
+    'methods of its class that place and update it, and each call still reaches the tile; lock-path puts the ' +
+    'tile\'s own methods back before it disables the extension, and the next tile is watched afresh at the next ' +
+    'open or close', async () => {
+    const tileMethodNames = ['setLayout', 'update', 'showNoData'];
+    const ownMethodNames = tile => tileMethodNames.filter(methodName => Object.hasOwn(tile, methodName));
+    const openAndCloseTwice = shell_ => {
+        for (const request of ['dropdown-open', 'dropdown-close', 'dropdown-open', 'dropdown-close'])
+            check(shell_, request);
+    };
+    const shell = makeHealthyShell();
+    const oldTile = shell.stateObj._indicator._dropdownSessions._sessionsTile;
+    const wrappedBeforeAnyRequest = ownMethodNames(oldTile);
+    openAndCloseTwice(shell);
+    const wrappedAfterOpens = ownMethodNames(oldTile);
+    oldTile.showNoData('no data');
+    const handedMethodNames = oldTile.handedCalls.map(([methodName]) => methodName);
+    const closedAfterAnUpdate = check(shell, 'dropdown-closed').verdict;
+    const lockPathVerdict = (await check(shell, 'lock-path', {timeoutMs: SHORT_TIMEOUT_MS})).verdict;
+    const newTile = shell.stateObj._indicator._dropdownSessions._sessionsTile;
+    const closedBeforeTheNewTileIsWatched = check(shell, 'dropdown-closed').verdict;
+    openAndCloseTwice(shell);
+    assertEqual({
+        wrappedBeforeAnyRequest, wrappedAfterOpens, handedMethodNames, closedAfterAnUpdate, lockPathVerdict,
+        ownAfterLockPath: ownMethodNames(oldTile), isNewTile: newTile !== oldTile, closedBeforeTheNewTileIsWatched,
+        closedOnceWatched: check(shell, 'dropdown-closed').verdict,
+    }, {
+        wrappedBeforeAnyRequest: [], wrappedAfterOpens: tileMethodNames,
+        handedMethodNames: ['setLayout', 'update', 'setLayout', 'update', 'showNoData'], closedAfterAnUpdate: BAD,
+        lockPathVerdict: OK, ownAfterLockPath: [], isNewTile: true, closedBeforeTheNewTileIsWatched: COULD_NOT_JUDGE,
+        closedOnceWatched: OK,
+    });
+});
+
+test('cockpit check: text-scaling sets the text size in the nested shell\'s own interface settings and answers ' +
+    'once St\'s theme has changed, with the factor it replaced; the same factor answers at once; could-not-judge for ' +
+    'a theme that does not follow, or a factor that is not a number; the theme\'s handler is let go each time',
+async () => {
+    const shell = makeHealthyShell();
+    const raised = await check(shell, 'text-scaling', {factor: LARGER_TEXT_SCALING_FACTOR});
+    const same = await check(shell, 'text-scaling', {factor: LARGER_TEXT_SCALING_FACTOR});
+    shell.textSize.isFollowedByTheme = false;
+    const notFollowed = await check(shell, 'text-scaling', {factor: 1});
+    const notANumber = await check(shell, 'text-scaling', {factor: '1.5'});
+    const notFollowedNeedle = "St's theme did not follow the text size 1 within";
+    assertEqual({
+        raised: [raised.verdict, raised.previousFactor], same: [same.verdict, same.previousFactor],
+        notFollowed: `${notFollowed.verdict}${notFollowed.detail.includes(notFollowedNeedle) ? '+needle' : ''}`,
+        notANumber: notANumber.verdict, schemaIds: [...new Set(shell.settingsSchemaIds)],
+        factorNow: shell.interfaceSettingsValues[TEXT_SCALING_FACTOR_KEY],
+        themeHandlers: shell.themeContext.handlerCount,
+    }, {
+        raised: [OK, 1], same: [OK, LARGER_TEXT_SCALING_FACTOR], notFollowed: `${COULD_NOT_JUDGE}+needle`,
+        notANumber: COULD_NOT_JUDGE, schemaIds: [INTERFACE_SETTINGS_SCHEMA_ID], factorNow: 1, themeHandlers: 0,
+    });
 });
 
 test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the grid back at ' +

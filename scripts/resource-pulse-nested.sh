@@ -695,6 +695,17 @@ readonly DROPDOWN_GROUPS_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' reduce sessions_by_u
     if length > 0 and .[-1].state == $session.state then .[-1].names += [$session.name]
     else . + [{state: $session.state, names: [$session.name]}] end)'
 readonly FIRST_SESSION_NAME_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' first(sessions_by_urgency[]).name'
+# The dropdown-header step's rewrite: the last session, by urgency, of the fixture's largest group (which the tile cuts
+# short, so it never lists that session) holds memory enough to make the header's total too wide to show with the
+# rest, so the header's rule must leave a part out.
+readonly OVERFULL_HEADER_MEMORY_BYTES=100000000000000000000
+# shellcheck disable=SC2016  # A jq program: jq binds $memory_bytes.
+readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
+    | max_by(length) | last.key) as $index | .state.sources.sessions.rows[$index].memoryBytes = $memory_bytes'
+# The text size the dropdown-text-size step sets while the dropdown is closed, and the one it puts back where the
+# shell did not say which it replaced: the nested shell's first, its own dconf's default.
+readonly CLOSED_CHANGE_TEXT_SCALING_FACTOR=1.25
+readonly NESTED_FIRST_TEXT_SCALING_FACTOR=1
 # Each pass of check cockpit in a run keeps its own screenshot: shots/cockpit-<pass number>.png.
 readonly CHECK_SCREENSHOT_NAME_PREFIX='cockpit-'
 # check cockpit's passes in a run, counted in state/run.values (the last value is the latest pass's number).
@@ -4902,7 +4913,8 @@ judge_layout_given_back() {
 #######################################
 # Step 8: the dropdown's sessions item, its Sessions tile open (each group's
 # first sessions by urgency at once, then its size in the menu) and closed, its
-# tooltip above the menu and gone when it closes, a change drawn on the next
+# tooltip above the menu and gone when it closes, a header too wide to show
+# whole, a text size changed while it is closed, a change drawn on the next
 # Sample while open, and a row's click closing the menu and focusing the probe.
 #######################################
 check_cockpit_dropdown_steps() {
@@ -4935,6 +4947,8 @@ card's width and the room the menu leaves"
     poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-closed
     note_answer
     end_check_step dropdown-closed "closed, the tile froze and its tooltip went"
+    check_dropdown_header_step
+    check_dropdown_text_size_step
     begin_check_step
     # The dropdown's tile draws only while its menu is open: the watch is armed only once the open is ok.
     ask_check dropdown-open
@@ -4967,6 +4981,69 @@ card's width and the room the menu leaves"
         note_answer
     fi
     end_check_step dropdown-click "a row's click inside the menu's grab closed the menu and focused the probe"
+}
+
+#######################################
+# Close the dropdown a step opened; one that could not be closed is a part of
+# the step that could not be judged.
+#######################################
+close_dropdown_in_step() {
+    ask_check dropdown-close
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || note_unjudged "could not close the dropdown: $CHECK_DETAIL"
+}
+
+#######################################
+# The dropdown-header step: a header too wide to show whole (the fixture's
+# OVERFULL_HEADER_JQ rewrite, made while the menu is closed) leaves a part out
+# by the extension's own rule, and every label it still shows is given its
+# natural width inside it; dropdown-tile is pending until the tile draws the
+# rewritten fixture. The dropdown is closed and the fixture put back.
+#######################################
+check_dropdown_header_step() {
+    begin_check_step
+    if rewrite_check_fixture "$OVERFULL_HEADER_JQ" --argjson memory_bytes "$OVERFULL_HEADER_MEMORY_BYTES"; then
+        ask_check dropdown-open
+        note_answer
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile '{"isHeaderOverfull": true}'
+            note_answer
+        fi
+        close_dropdown_in_step
+    fi
+    restore_check_fixture
+    end_check_step dropdown-header "a header too wide to show whole left a part out and showed the rest whole \
+inside it"
+}
+
+#######################################
+# The dropdown-text-size step: a text size changed while the menu is closed
+# reaches the Sessions tile only at the next open: nothing handed to it while
+# closed (dropdown-closed), and at the open's first frame the tile at the new
+# size's height in the menu (a placement whose height never reached the menu
+# is seen there, before anything after the open lays the menu out again). The
+# dropdown is closed and the text size put back on every path.
+#######################################
+check_dropdown_text_size_step() {
+    local text_scaling_options previous_factor="" first_frame_detail=""
+    begin_check_step
+    text_scaling_options="$(jq -cn --argjson factor "$CLOSED_CHANGE_TEXT_SCALING_FACTOR" '{factor: $factor}')"
+    ask_check text-scaling "$text_scaling_options"
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        previous_factor="$(check_answer_field previousFactor)"
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-closed
+        note_answer
+        ask_check dropdown-open '{"isJudgedAtFirstFrame": true}'
+        note_answer
+        first_frame_detail="$CHECK_DETAIL"
+        close_dropdown_in_step
+    fi
+    text_scaling_options="$(jq -cn --argjson factor "${previous_factor:-$NESTED_FIRST_TEXT_SCALING_FACTOR}" \
+        '{factor: $factor}')"
+    ask_check text-scaling "$text_scaling_options"
+    note_setup_answer
+    end_check_step dropdown-text-size "a text size changed while the menu was closed reached nothing until the \
+open: $first_frame_detail"
 }
 
 #######################################
