@@ -8,6 +8,9 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsFlow.js';
 import {SESSIONS_TILE_FIRST_ROW_COUNT} from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {DEFAULT_COCKPIT_SIZES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
+import {
+    wrappedRowPlacements, wrappedRowsRequestedWidth,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wrappedRows.js';
 
 /** The Sessions tile's lengths St gives at text scaling 1.25 in the isolated nested shell. */
 const LENGTHS_AT_1_25 = Object.freeze({
@@ -38,29 +41,67 @@ test('dropdownSessionsLayout: the tile takes the room the menu leaves, 356 px of
         [356, 356, MOST_HEIGHT_PX, MOST_HEIGHT_PX]));
 
 /**
- * The rest of a menu 742 px high (the isolated nested shell's at 1280 x 800) with no caption lit, and what the
- * captions' line adds to it: one row of cells 22 px high, the line's 6 px gap under it, and a second row 6 px below
- * the first.
+ * The rest of a menu 742 px high (the isolated nested shell's at 1280 x 800) with no caption lit, the menu's 6 px gap
+ * under the captions' line once it shows, and the line as its own layout packs it (lib/wrappedRows.js): its cells
+ * 22 px high and 6 px apart, at the card's width at text scaling 1, 416 px. The cells' widths are of the order of the
+ * captions' there: the fixture's own two (the waiting caption and Mount), and eight lit at once.
  */
 const MENU_AT_800_MOST_HEIGHT_PX = 742;
 const REST_WITH_NO_CAPTION_PX = 330;
-const CAPTIONS_ONE_LINE_PX = 28;
-const CAPTIONS_TWO_LINES_PX = 56;
+const GAP_UNDER_CAPTIONS_PX = 6;
+const CAPTIONS_LINE_WIDTH_PX = 416;
+const CAPTION_CELL_GAP_PX = 6;
+const CAPTION_CELL_HEIGHT_PX = 22;
+const FIXTURE_CAPTION_WIDTHS_PX = [126, 58];
+const EIGHT_CAPTION_WIDTHS_PX = [126, 72, 74, 64, 82, 70, 58, 106];
 
-test('dropdownSessionsLayout: the captions\' line takes its rows from the tile, which gives the menu back the same ' +
-    'height whatever is lit, 742 px with no caption, one line of them or two, and takes the room back when they go ' +
-    'out', () => {
-    const restsPx = [0, CAPTIONS_ONE_LINE_PX, CAPTIONS_TWO_LINES_PX, 0]
-        .map(captionsHeightPx => REST_WITH_NO_CAPTION_PX + captionsHeightPx);
-    const tileHeightsPx = restsPx.map(restOfMenuHeightPx => dropdownSessionsLayout.dropdownSessionsHeightPx({
+/**
+ * The captions' line as its layout packs cells of the given widths into a line of the given width.
+ *
+ * @param {number[]} cellWidthsPx - The lit cells' widths.
+ * @param {number} lineWidthPx - The width the line is asked at.
+ * @returns {{rowCount: number, heightPx: number}} Its rows, and their height with the gaps between them.
+ */
+function packedCaptionsLine(cellWidthsPx, lineWidthPx) {
+    const cellSizes = cellWidthsPx.map(width => ({width, height: CAPTION_CELL_HEIGHT_PX}));
+    const {rowCount, height} = wrappedRowPlacements({cellSizes, lineWidth: lineWidthPx, gap: CAPTION_CELL_GAP_PX});
+    return {rowCount, heightPx: height};
+}
+
+/**
+ * The tile's height under a captions' line: the rest of the menu is the rest with no caption, and the line with the
+ * gap under it once it shows a row.
+ *
+ * @param {{heightPx: number}} captionsLine - The line, as packedCaptionsLine gives it.
+ * @returns {{tileHeightPx: number, menuHeightPx: number}} The tile's height, and the menu's with it.
+ */
+function placedUnderCaptions({heightPx}) {
+    const restOfMenuHeightPx = REST_WITH_NO_CAPTION_PX + (heightPx === 0 ? 0 : heightPx + GAP_UNDER_CAPTIONS_PX);
+    const tileHeightPx = dropdownSessionsLayout.dropdownSessionsHeightPx({
         menuMostHeightPx: MENU_AT_800_MOST_HEIGHT_PX, restOfMenuHeightPx, lengths: DEFAULT_SESSIONS_TILE_LENGTHS,
-    }));
+    });
+    return {tileHeightPx, menuHeightPx: tileHeightPx + restOfMenuHeightPx};
+}
+
+test('dropdownSessionsLayout: the captions\' line takes from the tile the rows its own layout packs (lib/' +
+    'wrappedRows.js) at the card\'s 416 px: none lit, the fixture\'s two in one row, eight in two, then none again, ' +
+    'so the menu stays 742 px high whatever is lit; packed at no width (its widest cell\'s), the fixture\'s two ' +
+    'would take two rows and leave the tile a row short of its room', () => {
+    const lines = [[], FIXTURE_CAPTION_WIDTHS_PX, EIGHT_CAPTION_WIDTHS_PX, []]
+        .map(cellWidthsPx => packedCaptionsLine(cellWidthsPx, CAPTIONS_LINE_WIDTH_PX));
+    const placements = lines.map(placedUnderCaptions);
+    const lineAtNoWidth = packedCaptionsLine(FIXTURE_CAPTION_WIDTHS_PX,
+        wrappedRowsRequestedWidth(FIXTURE_CAPTION_WIDTHS_PX));
     assertEqual({
-        tileHeightsPx,
-        menuHeightsPx: tileHeightsPx.map((tileHeightPx, index) => tileHeightPx + restsPx[index]),
+        rowCounts: lines.map(({rowCount}) => rowCount),
+        tileHeightsPx: placements.map(({tileHeightPx}) => tileHeightPx),
+        menuHeightsPx: placements.map(({menuHeightPx}) => menuHeightPx),
+        atNoWidth: {rowCount: lineAtNoWidth.rowCount, ...placedUnderCaptions(lineAtNoWidth)},
     }, {
+        rowCounts: [0, 1, 2, 0],
         tileHeightsPx: [412, 384, 356, 412],
         menuHeightsPx: Array(4).fill(MENU_AT_800_MOST_HEIGHT_PX),
+        atNoWidth: {rowCount: 2, tileHeightPx: 356, menuHeightPx: MENU_AT_800_MOST_HEIGHT_PX},
     });
 });
 
