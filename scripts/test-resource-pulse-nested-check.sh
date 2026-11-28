@@ -52,6 +52,67 @@ usage_summary+=" check=$(grep -c -x -F '       scripts/resource-pulse-nested.sh 
 check "nested: the usage lists window <title>, pointer <x> <y> [click] and check cockpit" "$usage_summary" \
   "window=1 pointer=1 check=1"
 
+# What a request hands the nested shell's Eval: its in-shell file's code without the whole-line comments, then the
+# call; and code longer than one argument may be, refused before any busctl. A busctl of its own records each call.
+EVAL_CODE_BIN="$WIRING_TMP/eval-code-bin"
+EVAL_CODE_CALLS="$WIRING_TMP/eval-code-calls"
+install_stub "$EVAL_CODE_BIN" busctl "#!/bin/bash
+printf 'busctl\n' >>'$EVAL_CODE_CALLS'
+printf '%s\n' '{\"type\":\"bs\",\"data\":[true,\"answered\"]}'"
+EVAL_CODE_SAMPLE="$WIRING_TMP/eval-code-sample.js"
+printf '%s\n' '// a line comment' '/**' ' * a doc comment over lines' ' */' 'function sample(request, options) {' \
+  '    /* a block comment on one line */' '    /* kept */ return 1; // a comment after code' '}' >"$EVAL_CODE_SAMPLE"
+# sent_eval_code <file>: the code run_nested_request hands Eval for the request probe of the file's function sample.
+sent_eval_code() {
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  bash -c 'source "$1" || exit 99; eval_in_nested_shell() { printf "%s" "$2"; }
+    run_nested_request unix:path=/nonexistent "$2" sample probe "{}"' sent-eval-code "$NESTED_SCRIPT" "$1"
+}
+# eval_of_length <bytes>: eval_in_nested_shell given code of that many bytes, as exit/the size line's count/busctl calls.
+eval_of_length() {
+  local eval_output eval_exit
+  : >"$EVAL_CODE_CALLS"
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  eval_output="$(PATH="$EVAL_CODE_BIN:$PATH" bash -c 'source "$1" || exit 99; code="$(printf "%*s" "$2" "")"
+    eval_in_nested_shell unix:path=/nonexistent "$code"' eval-of-length "$NESTED_SCRIPT" "$1" 2>&1)"
+  eval_exit=$?
+  printf '%s/%s/%s' "$eval_exit" "$(grep -c -F "the Eval's code is $1 bytes, over the" <<<"$eval_output")" \
+    "$(wc -l <"$EVAL_CODE_CALLS")"
+}
+eval_code_max_bytes="$(nested_constant EVAL_CODE_MAX_BYTES)"
+eval_code_summary="sample=[$(sent_eval_code "$EVAL_CODE_SAMPLE" | tr '\n' '|')]"
+check_code_bytes="$(sent_eval_code "$REPO_ROOT/gnome-shell/tests/nested/cockpit-check.js" | wc -c)"
+eval_code_summary+=" check-file-fits=$(( check_code_bytes <= eval_code_max_bytes ))"
+eval_code_summary+=" at-the-cap=$(eval_of_length "$eval_code_max_bytes")"
+eval_code_summary+=" over-the-cap=$(eval_of_length "$(( eval_code_max_bytes + 1 ))")"
+check "nested: a request hands the nested shell's Eval its in-shell file's code without the whole-line comments (a // line, a block comment on one line or over several), keeping a comment beside code, then its call, so check cockpit's file fits one argument; code up to $eval_code_max_bytes bytes is sent, and code over it refused (exit 2) with its size said and no busctl" \
+  "$eval_code_summary" \
+  "sample=[function sample(request, options) {|    /* kept */ return 1; // a comment after code|}|sample('probe', {});] check-file-fits=1 at-the-cap=0/0/1 over-the-cap=2/1/0"
+
+# The comment stripper's ground: no file ask_nested hands Eval holds a string over several lines, where a line that
+# reads as a comment would be the string's and be stripped from it. The files are found from the script's own calls.
+# multi_line_string_lines <file>: how many of its lines leave a template literal open or closed (an odd count of
+# backticks: with an even count on every line, none is open at any line's end) or end in a backslash.
+multi_line_string_lines() {
+  awk '{ backtick_count = gsub(/`/, "`"); if (backtick_count % 2 == 1 || /\\$/) line_count++ }
+    END { print line_count + 0 }' "$1"
+}
+eval_file_summary=""
+eval_file_count=0
+while read -r eval_file_constant; do
+  eval_file_path="$(nested_constant_text "$eval_file_constant")"
+  [[ -f "$eval_file_path" ]] || fatal "cannot read $eval_file_constant ($eval_file_path) from $NESTED_SCRIPT"
+  eval_file_summary+=" ${eval_file_path##*/}:$(multi_line_string_lines "$eval_file_path")"
+  (( eval_file_count += 1 ))
+done < <(grep -o 'ask_nested "\$[A-Z_]*"' "$NESTED_SCRIPT" | grep -o '[A-Z][A-Z_]*' | sort -u)
+MULTI_LINE_STRING_SAMPLE="$WIRING_TMP/multi-line-string-sample.js"
+# shellcheck disable=SC2016  # The backticks are the planted JavaScript's template literals, the text under test.
+printf '%s\n' 'const message = `a first line' '// a line of the string that reads as a comment' 'its last line`;' \
+  "const continued = 'a string \\" "continued';" 'const oneLine = `whole on its line`;' >"$MULTI_LINE_STRING_SAMPLE"
+check "nested: no file ask_nested hands the nested shell's Eval (found from the script's calls) holds a string over several lines, a template literal or a string continued with a backslash, whose lines the comment stripper could take for comments; a planted file's are found" \
+  "files=${eval_file_count}[$eval_file_summary ] planted=$(multi_line_string_lines "$MULTI_LINE_STRING_SAMPLE")" \
+  "files=2[ cockpit-check.js:0 pointer.js:0 ] planted=3"
+
 # Refusals, each before the stand-in gjs starts or busctl is asked anything it
 # acts with. Each prints exit/its own message/busctl calls/windows started.
 # check_refusal_verdict <needle> <fixture: yes, no or none (no run)> <args...> [-- run values...]
@@ -215,7 +276,9 @@ check "nested: pointer moves (and clicks) through pointer.js, then waits until t
 CHECK_STEP_NAMES="extension early-log layer grid apps-rows interactive hover windows click click-log click-show-desktop"
 CHECK_STEP_NAMES+=" click-no-window click-no-window-again click-not-focused click-twice cover cover-holds-changes"
 CHECK_STEP_NAMES+=" covered-follows reveal visible-change stale stale-recovers layer-readd dropdown-order dropdown-open dropdown-tooltip"
-CHECK_STEP_NAMES+=" dropdown-closed dropdown-change dropdown-click lock-path screenshot log count-budgets"
+CHECK_STEP_NAMES+=" dropdown-closed dropdown-header dropdown-short-list dropdown-text-size dropdown-captions"
+CHECK_STEP_NAMES+=" dropdown-change dropdown-click"
+CHECK_STEP_NAMES+=" lock-path screenshot log count-budgets"
 # check_steps_seen prints the step names of the output's step lines, in order.
 check_steps_seen() {
   sed -n -E 's/^(ok|bad|could not judge) ([a-z-]+): .*/\2/p' <<<"$CHECK_STUB_OUTPUT" | tr '\n' ' '
@@ -223,7 +286,17 @@ check_steps_seen() {
 check_cockpit_stubbed "$CHECK_ANSWERS"
 healthy_check_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
 healthy_check_summary+=" ok=$(grep -c '^ok ' <<<"$CHECK_STUB_OUTPUT")"
-healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 33 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 37 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+# Each text-scaling's factor, in order: the step's, then the one the shell said it replaced, put back.
+healthy_check_summary+=" text-sizes=[$(sed -n -E 's/^resourcePulseCockpitCheck text-scaling \{"factor":([0-9.]+)\}$/\1/p' \
+  "$CHECK_CALL_OPTIONS" | tr '\n' ' ')]"
+# The dropdown-captions step's line room and its two judges after Offline lights and goes out, each handed the figures
+# the dropdown-tile answer before it gave.
+healthy_check_summary+=" captions=[$(grep -E '^resourcePulseCockpitCheck (captions-room|dropdown-tile \{"(lit|unlit)Captions)' \
+  "$CHECK_CALL_OPTIONS" | sed 's/^resourcePulseCockpitCheck //' | tr '\n' ' ')]"
+# The dropdown-short-list step's judge, on the fixture's short list.
+healthy_check_summary+=" short-list=$(grep -c -x -F 'resourcePulseCockpitCheck dropdown-tile {"isListShort": true}' \
+  "$CHECK_CALL_OPTIONS")"
 healthy_check_summary+=" windows-opened=$(wc -l <"$CHECK_WINDOW_LAUNCHES")"
 healthy_check_summary+=" windows-left=$(find "$CHECK_RUN/state/windows" -type f 2>/dev/null | wc -l)"
 healthy_check_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state/cockpit-fixture.start.json" \
@@ -231,9 +304,9 @@ healthy_check_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state
 healthy_check_summary+=" perf=$(grep -c -x -F 'perf: cockpit: PASS: as the stand-in judges' <<<"$CHECK_STUB_OUTPUT")"
 healthy_check_summary+=" lock-path=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
 healthy_check_summary+=" clicks=$(check_stub_call_count '^resourcePulseNestedPointer click$')"
-check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows and putting the run's fixture back" \
+check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
-  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=33 summary=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
+  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=37 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
 # Before its screenshot the check moves the pointer off the grid, to its rest point (4 px in from the stage's left
 # edge at half its height: inside the margin the grid keeps at any size), and waits for it there, so that no hover or
 # tooltip an earlier step left is in the picture: the two requests right before the Screenshot call are that move and
@@ -463,12 +536,12 @@ both_answers="$(answers_with both "${first_pass_bad_grid_pairs[@]}" resourcePuls
   "{\"verdict\":\"could-not-judge\",\"detail\":\"$UNJUDGED_STALE_DETAIL\"}")"
 check_cockpit_stubbed "$bad_grid_answers"
 faulted_check_summary="bad-grid=$CHECK_STUB_EXIT/$(grep -c -x -F "bad grid: $BAD_GRID_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 32 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 36 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$unjudged_stale_answers"
 faulted_check_summary+=" unjudged-stale=$CHECK_STUB_EXIT/$(grep -c -x -F "could not judge stale: $UNJUDGED_STALE_DETAIL" \
-  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 31 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 35 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$both_answers"
-faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 30 ok, 1 bad, 2 could not judge' \
+faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 34 ok, 1 bad, 2 could not judge' \
   <<<"$CHECK_STUB_OUTPUT")"
 silent_log_answers="$(answers_with silent-log)"
 rm -f "$silent_log_answers"/click-*.log
@@ -494,35 +567,32 @@ faulted_check_summary+=" perf-unwritable=$CHECK_STUB_EXIT/$(check_step_verdicts 
 check "nested: check cockpit runs every step whatever one answers: a bad step is exit 1 naming it, one that could not be judged exit 2, both exit 1, a step with a bad part bad whatever else in it could not be judged; a log without the provoked focus lines fails the clicks and cannot judge the log, a Mutter warning after a click is bad, and perf's lines that cannot be written are no breach" \
   "$faulted_check_summary" \
   "bad-grid=1/1/1 unjudged-stale=2/1/1 both=1/1 silent-log=1/2/1 mixed-step=1/1 mutter-warning=1/2 perf-unwritable=2/count-budgets:unjudged"
-# check cockpit opens the dropdown asking for the session names its card shows
-# (the fixture's first by urgency, as many as lib/constants.js
-# SESSIONS_CARD_ROW_LIMIT: its five sessions waiting on you, the longest wait
-# first, then its working one of the most memory, the six names the gjs table's
-# fixture row pins too), so that the request that opens the menu judges the
-# rows at once (only the widths, which need an allocation, are polled after it);
-# and it arms the dropdown's draw watch only once that open is ok: a closed
-# menu's card draws nothing, which would read as the pacing's fault. The cover
-# steps ask the card's first row by urgency for its name, and rename that
-# session. Each request's options are read from what the stand-in recorded.
-# Every dropdown-open of a pass is the dropdown's steps' own.
-FIXTURE_SESSION_NAMES_BY_URGENCY_JSON='["consolidate-logging-config","api-v2","triage-nightly-ci-failures",'
-FIXTURE_SESSION_NAMES_BY_URGENCY_JSON+='"fix-flaky-tests","migrate-legacy-auth-to-oidc-flow","fix-flaky-tests"]'
+# check cockpit opens the dropdown asking for the fixture's sessions as the
+# dropdown's Sessions tile groups them: each group in lib/sessionOrder.js's
+# order with its names by urgency (five waiting on you, the longest wait first;
+# eleven working, the most memory first; five done, fifteen idle and six of no
+# known state), so that the request that opens the menu judges the tile's
+# headings, rows and "+N more" lines at once (only its size, which needs an
+# allocation, is polled after it); and it arms the dropdown's draw watch only
+# once that open is ok: a closed menu's tile draws nothing, which would read as
+# the pacing's fault. The cover steps ask the card's first row by urgency for
+# its name, and rename that session. Each request's options are read from what
+# the stand-in recorded. Every dropdown-open of a pass is the dropdown's steps'
+# own.
+FIXTURE_GROUPS_SUMMARY='blocked:5:consolidate-logging-config,api-v2 working:11:fix-flaky-tests,'
+FIXTURE_GROUPS_SUMMARY+='write-integration-tests-for-api done:5:delta-ui,benchmark-cold-start-latency idle:15:beta-docs,'
+FIXTURE_GROUPS_SUMMARY+='eta-cli unknown:6:investigate-memory-leak-sampler,update-dependency-lockfiles-q4'
 FIXTURE_FIRST_SESSION_BY_URGENCY_NAME='consolidate-logging-config'
-# The card's row limit, read from lib/constants.js: the harness's own copy, the names pinned above and the names the
-# recorded open asks for are each held to it.
-LIB_SESSIONS_CARD_ROW_LIMIT="$(sed -n -E 's/^export const SESSIONS_CARD_ROW_LIMIT = ([0-9]+);$/\1/p' \
-  "$EXT_DIR/lib/constants.js")"
-[[ "$LIB_SESSIONS_CARD_ROW_LIMIT" =~ ^[1-9][0-9]*$ ]] \
-  || fatal "cannot read SESSIONS_CARD_ROW_LIMIT from lib/constants.js"
+# Each recorded open that carries groups, as each group's state, its count of names and its first two names; two
+# such opens would be joined by " / ".
+GROUPS_SUMMARY_JQ='map(select(has("groups")) | .groups
+  | map("\(.state):\(.names | length):\(.names[0:2] | join(","))") | join(" ")) | join(" / ")'
 DROPDOWN_OPEN_CALL_PREFIX='resourcePulseCockpitCheck dropdown-open '
 check_cockpit_stubbed "$CHECK_ANSWERS"
-# Every recorded open's options; the names' count of each that carries names.
-dropdown_open_names_counts="$(grep -F "$DROPDOWN_OPEN_CALL_PREFIX{" "$CHECK_CALL_OPTIONS" \
-  | cut -c "$(( ${#DROPDOWN_OPEN_CALL_PREFIX} + 1 ))-" | jq -s -c 'map(select(has("names")) | .names | length)')"
-dropdown_sequencing_summary="limits=$(nested_constant SESSIONS_CARD_ROW_LIMIT)"
-dropdown_sequencing_summary+="/$(jq 'length' <<<"$FIXTURE_SESSION_NAMES_BY_URGENCY_JSON")/$dropdown_open_names_counts"
-dropdown_sequencing_summary+=" open-with-names=$(grep -c -x -F \
-  "$DROPDOWN_OPEN_CALL_PREFIX{\"names\":$FIXTURE_SESSION_NAMES_BY_URGENCY_JSON}" "$CHECK_CALL_OPTIONS")"
+# Every recorded open's options.
+dropdown_open_groups_summary="$(grep -F "$DROPDOWN_OPEN_CALL_PREFIX{" "$CHECK_CALL_OPTIONS" \
+  | cut -c "$(( ${#DROPDOWN_OPEN_CALL_PREFIX} + 1 ))-" | jq -s -r "$GROUPS_SUMMARY_JQ")"
+dropdown_sequencing_summary="groups=[$dropdown_open_groups_summary]"
 dropdown_sequencing_summary+=" first-row-asked=$(grep -c -x -F \
   "resourcePulseCockpitCheck row-name {\"surface\":\"layer\",\"name\":\"$FIXTURE_FIRST_SESSION_BY_URGENCY_NAME\"}" \
   "$CHECK_CALL_OPTIONS")"
@@ -533,10 +603,9 @@ check_cockpit_stubbed "$closed_dropdown_answers"
 dropdown_sequencing_summary+=" closed-arms=$(check_stub_call_count '^resourcePulseCockpitCheck draw-watch-arm$')"
 dropdown_sequencing_summary+=" closed-change=$(grep -c -x -F "could not judge dropdown-change: $CLOSED_DROPDOWN_DETAIL" \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit opens the dropdown with the fixture's first session names by urgency, as many as lib/constants.js SESSIONS_CARD_ROW_LIMIT (the harness's copy and the pinned names that many, and of the recorded opens exactly one carries names, that many), so the open itself judges the rows at once, asks the card's first row by urgency in the cover steps, and arms the dropdown's draw watch only once the open is ok (the visible step's watch is the one other arm)" \
+check "nested: check cockpit opens the dropdown with the fixture's sessions as the Sessions tile groups them (each group in lib/sessionOrder.js's order, its count and its names by urgency; of the recorded opens exactly one carries them), so the open itself judges the tile's headings, rows and \"+N more\" lines at once, asks the card's first row by urgency in the cover steps, and arms the dropdown's draw watch only once the open is ok (the visible step's watch is the one other arm)" \
   "$dropdown_sequencing_summary" \
-  "limits=$LIB_SESSIONS_CARD_ROW_LIMIT/$LIB_SESSIONS_CARD_ROW_LIMIT/[$LIB_SESSIONS_CARD_ROW_LIMIT] open-with-names=1 \
-first-row-asked=1 closed-arms=1 closed-change=1"
+  "groups=[$FIXTURE_GROUPS_SUMMARY] first-row-asked=1 closed-arms=1 closed-change=1"
 
 # The harness's jq twin of lib/sessionOrder.js: its group list is the module's
 # SESSION_GROUP_ORDER, and over the synthetic rows the gjs table holds the
@@ -592,7 +661,7 @@ unminimized_answers="$(answers_with unminimized resourcePulseCockpitCheck.minimi
 check_cockpit_stubbed "$unminimized_answers"
 unminimized_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts cover)"
 unminimized_summary+=" named=$(grep -c -x -F "could not judge cover: $UNMINIMIZED_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 32 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 36 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 unminimized_summary+=" asked=$(check_stub_call_count '^resourcePulseCockpitCheck minimize-all$')"
 check "nested: check cockpit takes a minimize-all that could not be judged (a window that did not minimize) for its step's own setup: that step could not be judged, never ok" \
   "$unminimized_summary" "exit=2 cover:unjudged named=1 summary=1 asked=5"
@@ -708,7 +777,7 @@ unreadable_state_summary+=" limiter-times=$(grep -c -E '^check-(no-window|not-fo
 unreadable_state_summary+=" named=$(grep -c -F "cannot read the run's state ($CHECK_RUN/state/run.values)" \
   <<<"$CHECK_STUB_OUTPUT")/$(grep -c -F "the run's state ($CHECK_RUN/state/run.values) cannot be read" \
   <<<"$CHECK_STUB_OUTPUT")"
-unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 28 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 32 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 STATE_READER_RUN="$WIRING_TMP/state-reader-run"
 mkdir -p "$STATE_READER_RUN/state/run.values" || fatal "cannot lay out $STATE_READER_RUN"
 # state_reader_case prints read_recorded_run_value's status and what it printed, for the check's pass number.
@@ -794,7 +863,7 @@ never_shown_answers="$(answers_with never-shown resourcePulseCockpitCheck.window
   '{"verdict":"bad","detail":"no window of pid 1 yet"}')"
 check_cockpit_stubbed "$never_shown_answers"
 skipped_steps_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
-skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 18 ok, 0 bad, 15 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 22 ok, 0 bad, 15 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" click-lines=$(grep -c -E \
   "^could not judge click[a-z-]*: the check's windows could not be set up \\(see the windows step\\)$" \
   <<<"$CHECK_STUB_OUTPUT")"
@@ -875,7 +944,8 @@ check "nested: check cockpit's layer-readd is bad when the layout taken away lea
 
 # layer-readd needs no dropdown: with every dropdown-open and dropdown-close answered bad, it is judged ok all the
 # same, asks neither, puts the fixture back as start wrote it, and the steps that need the grid are judged; the
-# dropdown's own steps are judged on their own answers, none as could not be judged for layer-readd's sake.
+# dropdown's own steps are judged on their own answers, none as could not be judged for layer-readd's sake. lock-path
+# is bad here on its own answer: after the enable it opens the new dropdown, answered bad like every open.
 DROPDOWN_NOT_OPEN_DETAIL='the dropdown is not open'
 DROPDOWN_NOT_CLOSED_DETAIL='the dropdown is not closed'
 dropdown_unusable_answers="$(answers_with dropdown-unusable \
@@ -888,9 +958,9 @@ dropdown_unusable_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/s
   && printf restored || printf changed)"
 dropdown_unusable_summary+=" unjudged-for-layer-readd=$(grep -c -E '^could not judge dropdown-[a-z]+: .*layer-readd' \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the grid are judged, and no dropdown step is left unjudged for its sake" \
+check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the grid are judged, and no dropdown step is left unjudged for its sake; lock-path is bad for its own dropdown's open" \
   "$dropdown_unusable_summary" \
-  "layer-readd:ok lock-path:ok count-budgets:ok requests=[layer-removed layer-placement grid-geometry ] fixture=restored unjudged-for-layer-readd=0"
+  "layer-readd:ok lock-path:bad count-budgets:ok requests=[layer-removed layer-placement grid-geometry ] fixture=restored unjudged-for-layer-readd=0"
 
 # A fixture layer-readd could not rewrite: the step could not be judged, asks neither half, and leaves the fixture as
 # start wrote it; the later steps that need the grid are judged as ever (the layout never went).
@@ -972,27 +1042,27 @@ check "nested: a window whose pid record cannot be written is ended at once, sin
 
 # A fixture that could not be put back makes the step that ran on it could not
 # judge: the step after the cover's put-back (stale), the stale step whose own
-# put-back failed (stale-recovers, layer-readd), and the step after the dropdown's
-# (dropdown-click); layer-readd then judges no second half, and the later steps
+# put-back failed (stale-recovers, layer-readd, dropdown-header, dropdown-short-list, dropdown-captions), and the step
+# after the dropdown's (dropdown-click); layer-readd then judges no second half, and the later steps
 # that need the grid (lock-path, count-budgets) could not be judged either,
 # since the layout may not be back. Every put-back fails here.
 CHECK_FIXTURE_NOT_RESTORED_DETAIL="the run's fixture could not be put back as start wrote it, so this step ran on a"
 CHECK_FIXTURE_NOT_RESTORED_DETAIL+=" rewritten one"
 CHECK_GRID_NOT_BACK_DETAIL='layer-readd could not put the layout back, so the grid this step needs may not be drawn'
 CHECK_STUB_RESTORE_FAILS=1 check_cockpit_stubbed "$CHECK_ANSWERS"
-restore_failed_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts stale stale-recovers layer-readd dropdown-click \
-  lock-path count-budgets)"
+restore_failed_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts stale stale-recovers layer-readd dropdown-header \
+  dropdown-short-list dropdown-text-size dropdown-captions dropdown-click lock-path count-budgets)"
 restore_failed_summary+=" named=$(grep -c -E \
-  "^could not judge (stale|stale-recovers|layer-readd|dropdown-click): $CHECK_FIXTURE_NOT_RESTORED_DETAIL$" \
+  "^could not judge (stale|stale-recovers|layer-readd|dropdown-header|dropdown-short-list|dropdown-captions|dropdown-click): $CHECK_FIXTURE_NOT_RESTORED_DETAIL$" \
   <<<"$CHECK_STUB_OUTPUT")"
 restore_failed_summary+=" grid-named=$(grep -c -E "^could not judge (lock-path|count-budgets): $CHECK_GRID_NOT_BACK_DETAIL$" \
   <<<"$CHECK_STUB_OUTPUT")"
 restore_failed_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 restore_failed_summary+=" lock-path-asked=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
-restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 27 ok, 0 bad, 6 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 28 ok, 0 bad, 9 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the grid (lock-path, count-budgets) could not be judged" \
   "$restore_failed_summary" \
-  "exit=2 stale:unjudged stale-recovers:unjudged layer-readd:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=4 grid-named=2 placement-asked=1 lock-path-asked=0 summary=1"
+  "exit=2 stale:unjudged stale-recovers:unjudged layer-readd:unjudged dropdown-header:unjudged dropdown-short-list:unjudged dropdown-text-size:ok dropdown-captions:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=7 grid-named=2 placement-asked=1 lock-path-asked=0 summary=1"
 
 # The first pass's layer and grid steps ask again while the answer is bad, as layer-readd's do: a shell just started
 # may not have placed its grid for good (DisplayConfig's answer places it again). A first answer that is bad and a
@@ -1025,7 +1095,7 @@ check "nested: check cockpit's first layer and grid steps ask again while their 
   "settles=layer:ok grid:ok/placement-asked=$((FIRST_PASS_SETTLE_PLACEMENT_ASKS + LAYER_READD_PLACEMENT_ASKS))/geometry-asked=3 never=layer:bad/1/first-pass-placement-asked=$CHECK_STATE_SETTLE_ATTEMPTS"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=39
+EXPECTED_ROWS=41
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

@@ -2,7 +2,7 @@
 // dropdown in indicator.js): whether the cockpit's layer is drawn and which layout is kept across enables,
 // where the v2 card goes, which surfaces a cover leaves seen, what a cockpit client event changes and when,
 // what a data card draws, which sources a tick pulls on suspicion, which frozen cards a tick repaints,
-// and whether the dropdown shows its sessions card. The glue reads the shell and the clients
+// and whether the dropdown shows its Sessions tile. The glue reads the shell and the clients
 // into the plain inputs below, calls these, and assigns. Pure: no Gio, GLib, Shell, St, Clutter or Meta import, so it
 // runs under plain gjs.
 //
@@ -320,8 +320,8 @@ export function frozenCardsDueRepaint({frozenPaintedAtUsecByCardId, nowUsec, isC
 }
 
 /**
- * Says whether the top-bar dropdown shows its sessions card: once the cockpit has answered, LIVE or
- * VANISHED (the service gone: the card then says when it last had data). Never while STARTING, before any answer, nor
+ * Says whether the top-bar dropdown shows its Sessions tile: once the cockpit has answered, LIVE or
+ * VANISHED (the service gone: the tile then says when it last had data). Never while STARTING, before any answer, nor
  * SKIPPED, with no cockpit configured, so a user without the cockpit sees v2's dropdown unchanged.
  *
  * @param {string} clientState - The cockpit client's CockpitClientState.

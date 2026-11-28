@@ -161,10 +161,10 @@ checks them: [What it costs](#what-it-costs).
 amber outline, but **N waiting on you** in dark words on amber (on a light menu each takes a darker amber,
 wherever it contrasts more with the menu, and the filled one white words on it). They wrap onto a second row
 where they pass the card's width. Then comes a second card, live while it is open; under it, once the cockpit
-service has answered, the cockpit's sessions card ([Drawing the cockpit](#drawing-the-cockpit)); and an **Open
-Resources** button (Resources, else System Monitor; hidden when neither is installed). Resting the pointer on the
-graphs shows a one-line summary, and the lit captions after it separated by commas, never while the dropdown is
-open.
+service has answered, the sessions, those waiting on you first ([Drawing the cockpit](#drawing-the-cockpit)); and
+an **Open Resources** button (Resources, else System Monitor; hidden when neither is installed). Resting the
+pointer on the graphs shows a one-line summary, and the lit captions after it separated by commas, never while
+the dropdown is open.
 
 **The mark.** Left of the graphs, in a slot 20 pixels wide that keeps its width lit or not, an amber ring shows
 while any caption is lit, and an amber disc with the count in place of the ring while a session waits on you
@@ -790,10 +790,25 @@ still is, within three unwatched intervals of its last sample. If the cockpit se
 from the sampler, the others say `no data since HH:MM`, and the extension starts the service again at its next
 enable (systemd restarts one that crashed before then).
 
-**The dropdown** shows the sessions card under its system card once the cockpit service has answered, with
-the same rows and tooltips, live while the menu is open: it opens on the sessions the extension holds, and
-those sampled as it opens follow within a few seconds. A row's click closes the menu, then takes you to the
-session.
+**The dropdown** shows the Sessions tile (`sessionsTile.js`, which `dropdownSessions.js` builds, places and paces) under
+its system card once the cockpit service has answered: the sessions by what each needs from you, those waiting on you
+first, each with how long it has waited, then working, done, idle and unknown, each heading with its count, and a group
+cut short ends with "+N more". It is one column as wide as the system card, so it shows no strips, no taller than what
+it lists and never more than the room the menu leaves it (`lib/dropdownSessionsLayout.js`): a short list gives a short
+tile, and so a short menu, and a longer one fills the room, the menu's max-height, which the shell sets at each open
+from the panel's monitor's work area, less everything else the menu draws. It is at most 560 px, and never less than the
+tile's title, column labels and five headings, so a list of none or one stands at that floor. On a work area too short
+for the floor (at text scaling 1, one under about 600 px) the menu runs past the screen's foot, as any menu taller than
+its screen does. It is live while the menu is open: it opens on the sessions the extension holds, laid out and drawn
+before the menu's first frame, and those sampled as it opens follow within a few seconds; a list that grows or shrinks
+takes its new height as it is drawn. A new text size with the menu open lays it out again at once; a new work area is
+followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that lights
+with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample, and the
+tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
+come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first built, as the
+cockpit service first answers, and then reads once, usually with the menu closed; a text size changed while the menu is
+closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in the shell's journal
+says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -837,8 +852,8 @@ draws the cards. What they will show:
   its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js` with the line boxes the
   measurer reads, so a tile's heights are the layout's.
 
-**The tiles' widths that hold text.** Heaviest's, Connections' and the Sessions tile's (`sessionsTile.js`, built
-and not yet drawn too) are fixed parts with the widths the measurer reads of each tile's sample texts in their own
+**The tiles' widths that hold text.** Heaviest's, Connections' and the Sessions tile's (`sessionsTile.js`, which
+the dropdown draws) are fixed parts with the widths the measurer reads of each tile's sample texts in their own
 classes: Heaviest's `docker.service` and its widest value; a mount's `nas-media` and the wider of `888G free` and
 `no answer`; the line's words; a Sessions row's widest age and memory and its two names. Each is the tile's own sum
 (`lib/measuredTextWidths.js`) and a width of the composition's default sizes (`DEFAULT_COCKPIT_SIZES`). Heaviest
@@ -1186,6 +1201,12 @@ refuses the run before either service starts.
   closes it.
 - `pointer <x> <y> [click]` moves the nested shell's own virtual pointer to a point in stage pixels and,
   when asked, clicks the primary button there. A pointer that never arrives is exit 2.
+- `window`, `pointer` and `check cockpit` ask the nested shell through its Eval, each request sending its in-shell
+  file's code without the file's whole-line comments: busctl carries the code as one argument, which Linux caps at
+  131071 bytes, and the check's file is mostly its own documentation. Code longer than that is refused with a line
+  giving its size, and nothing is asked. A line is stripped by its first characters alone, so no in-shell file may
+  hold a string over several lines (a template literal, or a string continued with a backslash); a table row holds
+  each to that.
 - `check cockpit` judges the cockpit, in a run started with `--gc-log --replay` whose session has no window
   yet, one line a step: `ok`, `bad` or `could not judge`, never `ok` for a step it could not judge. The
   steps: the extension active and its log free of errors; the layer and the grid (each asked again for up
@@ -1196,7 +1217,29 @@ refuses the run before either service starts.
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
   must count with every card still frozen and no watch held; a source made stale and put back; the layout taken away (an unreadable
   `cockpit.json`, so the card goes back top right) and given back (the grid at its cells again, heard with
-  nothing of the cockpit seen and no dropdown opened); the dropdown; the lock path (disable, then enable); a
+  nothing of the cockpit seen and no dropdown opened); the dropdown (its Sessions tile judged in the request that
+  opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
+  count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
+  tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the sessions its
+  headings count and the menu's max-height less the rest of the menu, the menu's content not squeezed under its
+  max-height and the menu inside the work area, no strip, drawn
+  through its own texture, no label cut but a session's name, no label of its header (which none cuts)
+  squeezed or past its edge, and its title's word and memory shown just where the extension's own header rule
+  shows them; a header too wide to show whole, from a session it does not list made to hold an
+  absurd memory, leaving a part out and the rest whole; a list shorter than the room (the fixture cut to one
+  session of each of three groups) giving a tile as tall as the list, under the room; a text size changed while the
+  menu is closed reaching
+  nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
+  room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor); in
+  that room, with the menu open, the captions' line narrowed to the one row the fixture's own captions take (a
+  padding of the check's own), so that Offline, lit beside them (the fixture's network made offline), takes a
+  second row: the tile judged after the next Sample, the line's rows and the tile's height both changed from
+  before (a line that kept its rows, or a tile left the same room, cannot be judged), and again once the fixture
+  is put back and Offline has gone out; closed, the tile frozen,
+  handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
+  no tile's and no hidden parent of the lengths measurer's among them, no measurer held, and the one it held
+  destroyed; then enable, and the
+  new dropdown's Sessions tile judged again as at the first open); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
   step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may
@@ -1242,6 +1285,12 @@ not. In a 60 s window:
 | the offscreen redirect of each of the cockpit's apps, connections and sessions cards | always |
 | an offscreen redirect of the cockpit's layer, or of the system cell's wrapper around the card | none |
 | a one-shot fallback timeout (the cover check's, the layer's or the dropdown's) found armed at `perf`'s reading, with Samples flowing | none |
+
+The dropdown's Sessions tile adds no state: every state runs with the menu closed, and a closed menu's tile is
+frozen and is handed no update, so it draws nothing until the menu opens. Its measurer reads nothing at `enable()`:
+the tile's build reads once, as the cockpit service first answers, usually with the menu closed. After that nothing is
+read while the menu is closed: a text size, a theme or a monitor changed then only marks its lengths stale, and the
+next open reads them once. An install with no cockpit service never builds the tile, so its measurer never reads.
 
 `scripts/resource-pulse-nested.sh perf` measures both, in the isolated nested shell and never on the live
 desktop:
@@ -1466,11 +1515,11 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1515 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1545 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
-- `scripts/test-resource-pulse-source.sh` (66 checks): what the extension's files say: the Shell glue's parse, the
-  measurer's and the tiles', the pure modules, the blocking-call scans, `metadata.json`, the module closure and the
-  stat-only paths.
+- `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
+  tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
+  the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (18 checks): `resource-pulse-cost.sh`, over a fake `/proc`.
 - `scripts/test-resource-pulse-bus.sh` (66 checks): the D-Bus rows on a private bus: the sampler's test double, the
   cockpit's D-Bus face and entry point, and the clients of both.
@@ -1482,7 +1531,7 @@ CI's steps, to every table.
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (39 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (41 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

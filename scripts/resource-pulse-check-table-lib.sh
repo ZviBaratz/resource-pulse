@@ -185,6 +185,13 @@ check_window_stand_in_source() {
 }
 # The nested shell's monotonic clock, as the stand-in answers it: it never moves.
 CHECK_CLOCK_USEC=1800000000000
+# The text size every text-scaling says it replaced, as the stand-in answers it: not the nested shell's first, so a row
+# tells the factor put back from the harness's own fallback.
+CHECK_PREVIOUS_TEXT_SCALING_FACTOR=1.5
+# The open Sessions tile's height and the captions' line's rows, as every dropdown-tile answers them: the figures the
+# dropdown-captions step hands its next judge to follow from.
+CHECK_TILE_HEIGHT_PX=348
+CHECK_CAPTIONS_ROW_COUNT=1
 # The replay's state as GetState answers it, its snapshot's two rankings two entries each (apps-rows gives their names
 # to the in-shell request); and a state from a replay before the rankings, its winners alone.
 CHECK_REPLAY_CPU_RANKING='[{"groupKey":"app.slice/chromium","name":"Chromium","cpuPercent":30},'
@@ -303,7 +310,8 @@ check_step_verdicts() {
 
 # write_healthy_check_answers writes the answers the busctl stand-in gives when a case names no answer of its own:
 # every request ok, and the requests that answer with a value of their own (the window count, the clock, the first
-# session row's point, the provoked focus lines, the replay's state).
+# session row's point, the text size a text-scaling replaced, the open tile's figures, the provoked focus lines, the
+# replay's state).
 write_healthy_check_answers() {
   printf '%s\n' "$CHECK_OK_ANSWER" >"$CHECK_ANSWERS/default"
   printf '%s\n' '{"verdict":"ok","detail":"0 normal windows","count":0}' \
@@ -312,6 +320,10 @@ write_healthy_check_answers() {
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.monotonic-time"
   printf '%s\n' '{"verdict":"ok","detail":"the first session row","x":1480,"y":132,"sessionId":"w1:p1","name":"alpha-sync","tooltipText":"alpha-sync"}' \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.session-row-point"
+  printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the text size\",\"previousFactor\":$CHECK_PREVIOUS_TEXT_SCALING_FACTOR}" \
+    >"$CHECK_ANSWERS/resourcePulseCockpitCheck.text-scaling"
+  printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the open tile\",\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX,\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT}" \
+    >"$CHECK_ANSWERS/resourcePulseCockpitCheck.dropdown-tile"
   # The focus lines the third click (candidates matching no window) and the fifth (not focused) provoke.
   printf '%s\n' '(gnome-shell:7): Gjs-Console-WARNING **: 10:00:02.000: resource-pulse: cockpit: focus: no window for pids [4194305]' \
     >"$CHECK_ANSWERS/click-3.log"

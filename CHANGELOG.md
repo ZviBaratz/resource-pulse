@@ -7,6 +7,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-29
+
+### Changed
+
+- The dropdown lists the sessions in the cockpit's Sessions tile, by what each needs from you: those waiting on you
+  first, each with how long it has waited, then working, done, idle and unknown, each with its count. The list is as
+  tall as it needs and no taller than the screen leaves the menu: a short list gives a short menu, and a long one
+  takes the height the screen leaves, up to 560 px, a group cut short saying how many more. So a tall screen lists
+  more than the old six, and a short one fewer: of 42 sessions, five of them waiting on you, two at 1280 x 800 and
+  one at 1280 x 720, the rest counted under their groups' headings. A screen too short for the five group headings
+  (at the default text size, one under about 650 px high; at a larger text size, a taller one) still runs the menu
+  past its foot. It follows the text size: a new one with the menu open lays it out again at once, and the lit
+  captions' line above it: a caption that lights with the menu open takes its room from the list at the next Sample,
+  and gives it back when it goes out.
+
 ## [0.2.3] - 2026-11-28
 
 ### Changed
@@ -301,7 +316,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.0...v0.2.1

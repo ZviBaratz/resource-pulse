@@ -391,3 +391,20 @@ export function mostSessionsATileLists(tile) {
     const flowFacts = boundedFlowInputs({columnCount, tileHeightPx, lengths});
     return flowFacts.isListingNothing ? 0 : mostRowsTheColumnsHold(flowFacts);
 }
+
+/**
+ * The height a tile of one column needs to list every session: what stands above the columns, then each group that
+ * holds sessions, its heading and all its rows, with no "+N more" line. Up to MOST_ROWS_IN_A_COLUMN rows, one column
+ * of this height lists every session (sessionsFlow), and one a pixel shorter leaves some unlisted. With no session it
+ * is what stands above the columns alone.
+ *
+ * @param {object} tile - The tile, as sessionsFlow takes it: its `sessionCountByState` and `lengths`, each read
+ *     once and bounded as sessionsFlow bounds them (lengths that cannot be read are the defaults). Its columns and
+ *     height are not read.
+ * @returns {number} The height, in whole px.
+ */
+export function sessionsListHeightPx(tile) {
+    const {sessionCountByState, lengths} = tileObjectOf(tile);
+    const flowFacts = boundedFlowInputs({sessionCountByState, lengths});
+    return flowFacts.lengths.aboveColumnsHeightPx + listedItemsHeightPx(flowFacts, flowFacts.countByState);
+}

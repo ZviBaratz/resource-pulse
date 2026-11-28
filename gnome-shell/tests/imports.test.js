@@ -11,7 +11,8 @@ const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
 const [EXTENSION_DIRECTORY_PATH] = GLib.filename_from_uri(EXTENSION_DIRECTORY_URI);
 const GLUE_FILE_NAMES = [
-    'extension.js', 'indicator.js', 'card.js', 'compactCardLayout.js', 'cockpitTooltip.js', 'cockpitCards.js',
+    'extension.js', 'indicator.js', 'dropdownSessions.js', 'card.js', 'compactCardLayout.js', 'cockpitTooltip.js',
+    'cockpitCards.js',
     'cockpitLayer.js', 'cockpitLengthsMeasurer.js', 'cockpitTileBase.js', 'heaviestTile.js', 'connectionsTile.js',
     'sessionsTile.js', 'sessionsTileColumns.js', 'sessionsTileRow.js', 'sessionsTileStrip.js', 'sessionsTileCells.js',
     'monitorTile.js', 'monitorLayout.js',

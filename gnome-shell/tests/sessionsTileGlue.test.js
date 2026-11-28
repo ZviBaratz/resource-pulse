@@ -102,6 +102,8 @@ const MOVED_ROW_CALL = 'hideTooltipIfHovered: hoverRow => this._hideTooltipIfHov
 const PUBLIC_METHOD_LINE_PATTERN = /^ {4}([a-z]\w*)\(.*\) \{$/;
 /** The base's guard, which a public method opens with: after destroy it does nothing. */
 const DESTROYED_GUARD_STATEMENTS = ['if (this._isDestroyed)', 'return;'];
+/** The same guard in a method that answers: after destroy it answers null. */
+const DESTROYED_ANSWER_GUARD_STATEMENTS = ['if (this._isDestroyed)', 'return null;'];
 /** A public method without the guard, which the guard scan must catch. */
 const UNGUARDED_METHOD_SOURCE = '    setLayout({widthPx}) {\n        this.setTileSize(widthPx, widthPx);\n    }\n';
 /** A placement that takes a side padding, which the tile takes once, at construction. */
@@ -230,9 +232,9 @@ function publicMethodNames(sourceText) {
  * @returns {string[]} Their names, in order.
  */
 function unguardedPublicMethods(sourceText) {
-    const guardText = JSON.stringify(DESTROYED_GUARD_STATEMENTS);
+    const guardTexts = [DESTROYED_GUARD_STATEMENTS, DESTROYED_ANSWER_GUARD_STATEMENTS].map(JSON.stringify);
     return publicMethodNames(sourceText).filter(name =>
-        JSON.stringify(statementsOf(methodBody(sourceText, `${name}(`)).slice(1, 3)) !== guardText);
+        !guardTexts.includes(JSON.stringify(statementsOf(methodBody(sourceText, `${name}(`)).slice(1, 3))));
 }
 
 /**
@@ -279,7 +281,8 @@ test('the Sessions tile: built once: every actor is made and put in the tree in 
     }));
 
 test('sessionsTile.js: a placement builds the rows the flow can list with the same figures the flow is handed at ' +
-    'every render, and draws the latest again; the tile builds its first rows with itself', () => {
+    'every render, and draws the latest again; the tile builds its first rows with itself, the cockpit\'s 48 unless ' +
+    'its caller asks for fewer, bounded as the flow bounds a count', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     const setLayoutBody = methodBody(tileSource, 'setLayout({');
     assertEqual({
@@ -289,9 +292,15 @@ test('sessionsTile.js: a placement builds the rows the flow can list with the sa
         redraws: statementsOf(setLayoutBody).at(-2),
         flowsWithIt: occurrenceCount(methodBody(tileSource, '_placeColumns('),
             'const flow = sessionsFlow({...flowTile, sessionCountByState});'),
-        firstRows: occurrenceCount(methodBody(tileSource, '_init({'),
-            'this._columns.ensureSlotsFor({columnCount: 1, rowCount: SESSIONS_TILE_FIRST_ROW_COUNT});'),
-    }, {flowTile: 1, grows: 1, redraws: 'this._redrawLatestRender();', flowsWithIt: 1, firstRows: 1});
+        firstRowsDefault: occurrenceCount(methodBody(tileSource, '_init({'),
+            'firstRowCount = SESSIONS_TILE_FIRST_ROW_COUNT,'),
+        firstRows: statementsOf(methodBody(tileSource, '_init({')).filter(statement =>
+            statement.includes('firstBuiltRowCount')),
+    }, {
+        flowTile: 1, grows: 1, redraws: 'this._redrawLatestRender();', flowsWithIt: 1, firstRowsDefault: 1,
+        firstRows: ['const firstBuiltRowCount = boundedCount(firstRowCount, SESSIONS_TILE_FIRST_ROW_COUNT);',
+            'this._columns.ensureSlotsFor({columnCount: 1, rowCount: firstBuiltRowCount});'],
+    });
 });
 
 test('sessionsTileStrip.js: a strip asks for a repaint only when its history changed or as it comes back from ' +
@@ -424,22 +433,26 @@ test('the Sessions tile: rows are hover rows of the tile, built non-reactive wit
 });
 
 test('sessionsTile.js: an update, a stale line and a placement go through the base\'s recorded render, so a covered ' +
-    'tile only records them', () => {
+    'tile only records them; an update and a stale line first record what the tile draws (its sessions, or none), ' +
+    'whose counts a caller that sizes the tile to its list reads', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     assertEqual({
         update: statementsOf(methodBody(tileSource, 'update(sessions) {')).slice(3, -1),
         showNoData: statementsOf(methodBody(tileSource, 'showNoData(text) {')).slice(3, -1),
         placementRecorded: occurrenceCount(methodBody(tileSource, 'setLayout({'), 'this._redrawLatestRender();'),
     }, {
-        update: ['this._renderUnlessFrozen(() => this._renderSessions(sessions));'],
-        showNoData: ['this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false}));'],
+        update: ['this._drawnSessions = sessions;', 'this._renderUnlessFrozen(() => this._renderSessions(sessions));'],
+        showNoData: [
+            'this._drawnSessions = null;',
+            'this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false}));',
+        ],
         placementRecorded: 1,
     });
 });
 
 test('sessionsTile.js: after destroy every public call does nothing: each public method opens with the base\'s ' +
-    'guard; and the tile records "no data" as it is built, so a tile covered before its first update draws it as ' +
-    'it is first mapped', () => {
+    'guard (one that answers, answering null); and the tile records "no data" as it is built, so a tile covered ' +
+    'before its first update draws it as it is first mapped', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     assertEqual({
         publicNames: publicMethodNames(tileSource),
@@ -447,7 +460,7 @@ test('sessionsTile.js: after destroy every public call does nothing: each public
         recordedAtConstruction: statementsOf(methodBody(tileSource, '_init({')).at(-2),
         scanSeesOne: unguardedPublicMethods(UNGUARDED_METHOD_SOURCE),
     }, {
-        publicNames: ['setLayout', 'update', 'showNoData'], unguarded: [],
+        publicNames: ['setLayout', 'update', 'drawnSessionCountByState', 'showNoData'], unguarded: [],
         recordedAtConstruction: 'this.update(null);', scanSeesOne: ['setLayout'],
     });
 });
@@ -480,8 +493,8 @@ test('the Sessions tile: every length is an inline style built by pixelLengthSty
         placing: SOURCE_FILES.map(fileName => functionNamesWithLine(codeOf(fileName), GEOMETRY_CALL_PATTERN)),
         rootRestyles: occurrenceCount(tileCode, 'setActorStyle(this,'),
         setLayoutTakesSidePadding: SET_LAYOUT_SIDE_PADDING_PATTERN.test(tileCode),
-        sidePaddingAtConstruction: occurrenceCount(tileCode,
-            '_init({tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX}) {'),
+        sidePaddingAtConstruction: occurrenceCount(methodBody(readExtensionFile(TILE_SOURCE_FILE), '_init({'),
+            'tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX,'),
         defaultFromTheSheet: occurrenceCount(tileCode,
             'const DEFAULT_SIDE_PADDING_PX = DEFAULT_COCKPIT_SIZES.sessions.sidePaddingPx;'),
         movedRowCall: occurrenceCount(methodBody(readExtensionFile(TILE_SOURCE_FILE), '_init({'), MOVED_ROW_CALL),

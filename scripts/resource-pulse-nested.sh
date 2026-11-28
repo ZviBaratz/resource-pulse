@@ -688,12 +688,46 @@ readonly COCKPIT_KNOWN_CARD_IDS_JSON='["system","apps","connections","sessions"]
 readonly GRID_OPTIONS_JQ='{expectedCaptions: [.state.layout.groups[].caption],
     expectedCardIds: ([.state.layout.groups[].cards[] | select(IN($known[]))] | unique),
     unknownCardIds: ([.state.layout.groups[].cards[] | select(IN($known[]) | not)] | unique)}'
-# lib/constants.js SESSIONS_CARD_ROW_LIMIT: the most session rows the card draws, the rest a "+N more" line.
-readonly SESSIONS_CARD_ROW_LIMIT=6
-# The session names the card shows, by urgency: the fixture's first SESSIONS_CARD_ROW_LIMIT in that order.
-# shellcheck disable=SC2016  # A jq program: jq binds $limit.
-readonly SHOWN_SESSION_NAMES_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' [sessions_by_urgency[].name][:$limit]'
+# The fixture's sessions as the dropdown's Sessions tile groups them: each group in lib/sessionOrder.js's order, with
+# its sessions' names by urgency, against which dropdown-open judges the tile's headings, rows and "+N more" lines.
+# shellcheck disable=SC2016  # A jq program: jq binds $session.
+readonly DROPDOWN_GROUPS_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' reduce sessions_by_urgency[] as $session ([];
+    if length > 0 and .[-1].state == $session.state then .[-1].names += [$session.name]
+    else . + [{state: $session.state, names: [$session.name]}] end)'
 readonly FIRST_SESSION_NAME_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' first(sessions_by_urgency[]).name'
+# The dropdown-header step's rewrite: the last session, by urgency, of the fixture's largest group (which the tile cuts
+# short, so it never lists that session) holds memory enough to make the header's total too wide to show with the
+# rest, so the header's rule must leave a part out.
+readonly OVERFULL_HEADER_MEMORY_BYTES=100000000000000000000
+# shellcheck disable=SC2016  # A jq program: jq binds $memory_bytes.
+readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
+    | max_by(length) | last.key) as $index | .state.sources.sessions.rows[$index].memoryBytes = $memory_bytes
+    | .state.sources.sessions.totalMemoryBytes = ([.state.sources.sessions.rows[].memoryBytes | numbers] | add)'
+# The dropdown-short-list step's rewrite: the fixture keeps the first session by urgency of each of three groups (the
+# waiting, working and idle ones), and its counts and total memory follow, so the dropdown's tile lists them in less
+# than its room and more than its floor: 241 px at the default lengths, between the floor's 200 and the 384 the menu
+# leaves it in the isolated nested shell at 1280 x 800.
+readonly SHORT_LIST_STATES_JSON='["blocked","working","idle"]'
+# shellcheck disable=SC2016  # A jq program: jq binds $states and $kept.
+readonly SHORT_LIST_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
+    | map(first | select(.value.state | IN($states[]))) | map(.key)) as $kept
+    | .state.sources.sessions.rows |= [to_entries[] | select(.key | IN($kept[])) | .value]
+    | .state.sources.sessions.counts |= with_entries(.value = 0)
+    | reduce .state.sources.sessions.rows[].state as $state (.; .state.sources.sessions.counts[$state] += 1)
+    | .state.sources.sessions.totalMemoryBytes = ([.state.sources.sessions.rows[].memoryBytes | numbers] | add)'
+# The text size the dropdown-text-size step sets while the dropdown is closed, and the one it puts back where the
+# shell did not say which it replaced: the nested shell's first, its own dconf's default.
+readonly CLOSED_CHANGE_TEXT_SCALING_FACTOR=1.25
+readonly NESTED_FIRST_TEXT_SCALING_FACTOR=1
+# The dropdown-captions step's rewrite: the fixture's network has no connectivity, so Offline lights beside the
+# fixture's own captions (lib/cockpitCaptions.js: the waiting caption and Mount); and what dropdown-tile then waits
+# for, by the caption's id (CockpitCaption.OFFLINE), lit and then gone out once the fixture is put back.
+readonly OFFLINE_NETWORK_JQ='.state.sources.network.uplink.connectivity = "none"'
+readonly OFFLINE_LIT_OPTIONS='{"litCaptions": ["Offline"]}'
+readonly OFFLINE_OUT_OPTIONS='{"unlitCaptions": ["Offline"]}'
+# Why a part of the dropdown-captions step could not be judged: an ok dropdown-tile gave no figures to follow from.
+readonly FOLLOWED_FIGURES_MISSING_NOTE="dropdown-tile was ok and gave no captionsRowCount and tileHeightPx to follow \
+from"
 # Each pass of check cockpit in a run keeps its own screenshot: shots/cockpit-<pass number>.png.
 readonly CHECK_SCREENSHOT_NAME_PREFIX='cockpit-'
 # check cockpit's passes in a run, counted in state/run.values (the last value is the latest pass's number).
@@ -776,6 +810,24 @@ readonly STOP_GRACE_SECONDS=15
 readonly SWEEP_GRACE_SECONDS=3
 readonly POLL_INTERVAL_SECONDS=0.2
 readonly EVAL_TIMEOUT_SECONDS=60
+# The longest code an Eval can carry: busctl takes it as one argument, and Linux passes no argument longer than
+# MAX_ARG_STRLEN (32 pages of 4 KiB) with its closing NUL, failing the exec with "Argument list too long".
+readonly EVAL_CODE_MAX_BYTES=131071
+# Prints an in-shell file without its whole-line comments: a line that is a `//` comment, a `/* … */` on one line, and
+# every line of one over several. A comment after code, or code after a comment, is kept with its line. The in-shell
+# files hold no string over several lines (a template literal, or a string continued with a backslash), so no such
+# line is a string's: scripts/test-resource-pulse-nested-check.sh holds every file ask_nested hands Eval to that.
+# shellcheck disable=SC2016  # An awk program: awk binds $0.
+readonly WHOLE_LINE_COMMENTS_STRIPPER_AWK='
+    is_in_block_comment { if (index($0, "*/")) is_in_block_comment = 0; next }
+    /^[[:space:]]*\/\// { next }
+    /^[[:space:]]*\/\*/ {
+        rest_of_line = substr($0, index($0, "/*") + 2)
+        if (!index(rest_of_line, "*/")) { is_in_block_comment = 1; next }
+        if (rest_of_line ~ /\*\/[[:space:]]*$/) next
+    }
+    { print }
+'
 readonly SCREENSHOT_NAME_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 readonly WHOLE_NUMBER_PATTERN='^[0-9]+$'
 readonly POSITIVE_WHOLE_NUMBER_PATTERN='^[1-9][0-9]*$'
@@ -1806,13 +1858,20 @@ live_run_session_address() {
 
 #######################################
 # Run JavaScript in the nested shell over its private bus and print the JSON
-# result. Returns 0 on success, 1 when the code threw, 2 when the call failed.
+# result. Returns 0 on success, 1 when the code threw, 2 when the call failed,
+# or when the code is longer than one Eval carries (EVAL_CODE_MAX_BYTES), which
+# is said in a note, with no call made.
 # Arguments:
 #   $1 - verified private bus address
 #   $2 - JavaScript
 #######################################
 eval_in_nested_shell() {
-    local address="$1" code="$2" reply has_succeeded result
+    local address="$1" code="$2" reply has_succeeded result code_byte_count
+    code_byte_count="$(LC_ALL=C; printf '%s' "${#code}")"
+    if (( code_byte_count > EVAL_CODE_MAX_BYTES )); then
+        note "the Eval's code is $code_byte_count bytes, over the $EVAL_CODE_MAX_BYTES one argument may be"
+        return "$EXIT_REFUSED"
+    fi
     reply="$(busctl --address="$address" --json=short --timeout="$EVAL_TIMEOUT_SECONDS" \
         call org.gnome.Shell /org/gnome/Shell org.gnome.Shell Eval s "$code" 2>&1)" \
         || { note "the Eval call failed: $reply"; return "$EXIT_REFUSED"; }
@@ -3869,8 +3928,10 @@ check_shell_log_offset() {
 
 #######################################
 # Run one request of an in-shell file in the nested shell and print its JSON
-# answer: the file's text, then one call of its function with the request and
-# its options, through Eval.
+# answer: the file's code, then one call of its function with the request and
+# its options, through Eval. The code is sent without its whole-line comments
+# (WHOLE_LINE_COMMENTS_STRIPPER_AWK), so the check's file, mostly its own
+# documentation, stays well inside what one Eval carries (EVAL_CODE_MAX_BYTES).
 # Arguments:
 #   $1 - verified private bus address
 #   $2 - the file (COCKPIT_CHECK_PATH or POINTER_SCRIPT_PATH)
@@ -3879,9 +3940,10 @@ check_shell_log_offset() {
 #   $5 - options, as one JSON object
 #######################################
 run_nested_request() {
-    local address="$1" script_path="$2" function_name="$3" request="$4" options_json="$5" script_text
-    script_text="$(<"$script_path")" || return "$EXIT_REFUSED"
-    eval_in_nested_shell "$address" "$script_text"$'\n'"$function_name('$request', $options_json);"
+    local address="$1" script_path="$2" function_name="$3" request="$4" options_json="$5" script_code
+    script_code="$(awk "$WHOLE_LINE_COMMENTS_STRIPPER_AWK" "$script_path")" \
+        || { note "cannot read $script_path"; return "$EXIT_REFUSED"; }
+    eval_in_nested_shell "$address" "$script_code"$'\n'"$function_name('$request', $options_json);"
 }
 
 #######################################
@@ -4323,8 +4385,8 @@ drive_nested_pointer() {
 
 #######################################
 # Point at, and click a number of times on, the first session row of a surface
-# (the layer's sessions card, or the dropdown's). Keeps the last answer, and
-# the row's tooltip text in CHECK_ROW_TOOLTIP_TEXT.
+# (the layer's sessions card, or the dropdown's Sessions tile). Keeps the last
+# answer, and the row's tooltip text in CHECK_ROW_TOOLTIP_TEXT.
 # Arguments:
 #   $1 - LAYER_SURFACE or DROPDOWN_SURFACE
 #   $2 - click count (0 to point only)
@@ -4899,25 +4961,28 @@ judge_layout_given_back() {
 }
 
 #######################################
-# Step 8: the dropdown's sessions item, its card open and closed, its tooltip
-# above the menu and gone when it closes, a change drawn on the next Sample
+# Step 8: the dropdown's sessions item, its Sessions tile open (each group's
+# first sessions by urgency at once, then its size in the menu) and closed, its
+# tooltip above the menu and gone when it closes, a header too wide to show
+# whole, a short list giving a tile as tall as the list, a text size changed
+# while it is closed, the lit captions' line, a change drawn on the next Sample
 # while open, and a row's click closing the menu and focusing the probe.
 #######################################
 check_cockpit_dropdown_steps() {
-    local names_json names_options first_name dropdown_name
-    names_json="$(jq -c --argjson limit "$SESSIONS_CARD_ROW_LIMIT" "$SHOWN_SESSION_NAMES_JQ" \
-        "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"
+    local groups_json groups_options first_name dropdown_name
+    groups_json="$(jq -c "$DROPDOWN_GROUPS_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"
     first_name="$(jq -r "$FIRST_SESSION_NAME_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"
     dropdown_name="$first_name$DROPDOWN_NAME_SUFFIX"
-    names_options="$(jq -cn --argjson names "$names_json" '{names: $names}')"
+    groups_options="$(jq -cn --argjson groups "$groups_json" '{groups: $groups}')"
     check_step_of_request dropdown-order 1 dropdown-order
     begin_check_step
-    # The rows at once: judged by the request that opens the menu; the widths, which need an allocation, are polled.
-    ask_check dropdown-open "$names_options"
+    # The rows at once: judged by the request that opens the menu; the size, which needs an allocation, is polled.
+    ask_check dropdown-open "$groups_options"
     note_answer
-    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-card "$names_options"
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile
     note_answer
-    end_check_step dropdown-open "open, the card showed the first rows by urgency at once, as wide as the system card"
+    end_check_step dropdown-open "open, the tile showed each group's first sessions by urgency at once, at the system \
+card's width and the room the menu leaves"
     begin_check_step
     point_at_session_row "$DROPDOWN_SURFACE" 0
     note_answer
@@ -4932,9 +4997,13 @@ check_cockpit_dropdown_steps() {
     note_answer
     poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-closed
     note_answer
-    end_check_step dropdown-closed "closed, the card froze and its tooltip went"
+    end_check_step dropdown-closed "closed, the tile froze and its tooltip went"
+    check_dropdown_header_step
+    check_dropdown_short_list_step
+    check_dropdown_text_size_step
+    check_dropdown_captions_step
     begin_check_step
-    # The dropdown's card draws only while its menu is open: the watch is armed only once the open is ok.
+    # The dropdown's tile draws only while its menu is open: the watch is armed only once the open is ok.
     ask_check dropdown-open
     note_answer
     if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
@@ -4968,16 +5037,227 @@ check_cockpit_dropdown_steps() {
 }
 
 #######################################
-# Steps 9 and 10: the lock path (disable, then enable again), then, with the
-# check's windows closed and the pointer off the grid, a screenshot of the
-# stage.
+# Close the dropdown a step opened; one that could not be closed is a part of
+# the step that could not be judged.
+#######################################
+close_dropdown_in_step() {
+    ask_check dropdown-close
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || note_unjudged "could not close the dropdown: $CHECK_DETAIL"
+}
+
+#######################################
+# The dropdown-header step: a header too wide to show whole (the fixture's
+# OVERFULL_HEADER_JQ rewrite, made while the menu is closed) leaves a part out
+# by the extension's own rule, and every label it still shows is given its
+# natural width inside it; dropdown-tile is pending until the tile draws the
+# rewritten fixture. The dropdown is closed and the fixture put back.
+#######################################
+check_dropdown_header_step() {
+    begin_check_step
+    if rewrite_check_fixture "$OVERFULL_HEADER_JQ" --argjson memory_bytes "$OVERFULL_HEADER_MEMORY_BYTES"; then
+        ask_check dropdown-open
+        note_answer
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile '{"isHeaderOverfull": true}'
+            note_answer
+        fi
+        close_dropdown_in_step
+    fi
+    restore_check_fixture
+    end_check_step dropdown-header "a header too wide to show whole left a part out and showed the rest whole \
+inside it"
+}
+
+#######################################
+# The dropdown-short-list step: a list shorter than the room the menu leaves
+# (the fixture's SHORT_LIST_JQ rewrite, made while the menu is closed) gives a
+# tile no taller than it, and so a short menu; dropdown-tile is pending until
+# the tile draws the rewritten fixture. The dropdown is closed and the fixture
+# put back.
+#######################################
+check_dropdown_short_list_step() {
+    begin_check_step
+    if rewrite_check_fixture "$SHORT_LIST_JQ" --argjson states "$SHORT_LIST_STATES_JSON"; then
+        ask_check dropdown-open
+        note_answer
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile '{"isListShort": true}'
+            note_answer
+        fi
+        close_dropdown_in_step
+    fi
+    restore_check_fixture
+    end_check_step dropdown-short-list "a list shorter than the room gave a tile as tall as the list, under the room"
+}
+
+#######################################
+# The dropdown-text-size step: a text size changed while the menu is closed
+# reaches the Sessions tile only at the next open: nothing handed to it while
+# closed (dropdown-closed), and at the open's first frame the tile at the new
+# size's height in the menu (a placement whose height never reached the menu
+# is seen there, before anything after the open lays the menu out again).
+# On a tall monitor the tile stands at its cap at either size, so no height
+# would change: the check's own spacer in the menu (dropdown-spacer) leaves it
+# a short screen's room first, and an open and close at the first size places
+# it there, so the judged open differs from the last by the text size alone.
+# The dropdown is closed, the text size put back and the spacer taken out on
+# every path.
+#######################################
+check_dropdown_text_size_step() {
+    local text_scaling_options previous_factor="" first_frame_detail=""
+    begin_check_step
+    ask_check dropdown-spacer '{"isAdded": true}'
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        check_dropdown_placed_in_room
+        text_scaling_options="$(jq -cn --argjson factor "$CLOSED_CHANGE_TEXT_SCALING_FACTOR" '{factor: $factor}')"
+        ask_check text-scaling "$text_scaling_options"
+        note_setup_answer
+    fi
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        previous_factor="$(check_answer_field previousFactor)"
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-closed
+        note_answer
+        ask_check dropdown-open '{"isJudgedAtFirstFrame": true}'
+        note_answer
+        first_frame_detail="$CHECK_DETAIL"
+        close_dropdown_in_step
+    fi
+    text_scaling_options="$(jq -cn --argjson factor "${previous_factor:-$NESTED_FIRST_TEXT_SCALING_FACTOR}" \
+        '{factor: $factor}')"
+    ask_check text-scaling "$text_scaling_options"
+    note_setup_answer
+    ask_check dropdown-spacer '{"isAdded": false}'
+    note_setup_answer
+    end_check_step dropdown-text-size "a text size changed while the menu was closed reached nothing until the \
+open: $first_frame_detail"
+}
+
+#######################################
+# The dropdown-captions step: the lit captions' line is part of the rest of
+# the menu, so the Sessions tile follows it at the next Sample. In a short
+# screen's room (dropdown-spacer, as dropdown-text-size gives it), with the
+# menu open, the line's room is narrowed to the one row the fixture's own
+# captions take (captions-room), so a caption more takes a second row, and the
+# tile is judged there (dropdown-tile). Then Offline lights beside them (the
+# fixture's network made offline): once the line shows it, the tile is judged
+# after the next Sample, and must have followed the line, its rows and the
+# tile's height both changed from what the answer before gave
+# (dropdown-tile {litCaptions, followsFrom}); then the fixture is put back,
+# and the tile judged again once Offline has gone out, from the lit figures.
+# The line's room is given back, the dropdown closed, the fixture put back and
+# the spacer taken out on every path.
+#######################################
+check_dropdown_captions_step() {
+    local lit_options="" out_options="" lit_detail="" out_detail=""
+    begin_check_step
+    ask_check dropdown-spacer '{"isAdded": true}'
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        ask_check dropdown-open
+        note_answer
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            ask_check captions-room '{"isNarrowed": true}'
+            note_setup_answer
+        fi
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            ask_check dropdown-tile
+            note_answer
+            note_followed_figures lit_options "$OFFLINE_LIT_OPTIONS"
+        fi
+        if [[ -n "$lit_options" ]] && rewrite_check_fixture "$OFFLINE_NETWORK_JQ"; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$lit_options"
+            note_answer
+            lit_detail="$CHECK_DETAIL"
+            note_followed_figures out_options "$OFFLINE_OUT_OPTIONS"
+            restore_check_fixture
+            if [[ -n "$out_options" ]]; then
+                poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile "$out_options"
+                note_answer
+                out_detail="$CHECK_DETAIL"
+            fi
+        fi
+        ask_check captions-room '{"isNarrowed": false}'
+        note_setup_answer
+        close_dropdown_in_step
+    fi
+    ask_check dropdown-spacer '{"isAdded": false}'
+    note_setup_answer
+    end_check_step dropdown-captions "the tile followed the captions' line as Offline lit and went out: \
+$lit_detail; then $out_detail"
+}
+
+#######################################
+# Within the dropdown-captions step: when the last answer was ok, set a
+# variable to dropdown-tile's options that follow from it: the captions'
+# options given, and followsFrom, the line's rows and the tile's height that
+# answer gave. Leaves the variable empty when the last answer was not ok, and
+# notes the step unjudged when it was ok and gave no such figures.
+# Arguments:
+#   $1 - the variable's name
+#   $2 - the captions' options, as one JSON object
+#######################################
+# shellcheck disable=SC2034  # followed_options is a nameref: each write sets the caller's variable.
+note_followed_figures() {
+    local -n followed_options="$1"
+    local captions_options="$2" row_count tile_height_px
+    followed_options=""
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    row_count="$(check_answer_field captionsRowCount)"
+    tile_height_px="$(check_answer_field tileHeightPx)"
+    if ! followed_options="$(jq -cn --argjson captions_options "$captions_options" \
+        --argjson row_count "${row_count:-null}" --argjson tile_height_px "${tile_height_px:-null}" \
+        '$captions_options + {followsFrom: {captionsRowCount: $row_count, tileHeightPx: $tile_height_px}}
+            | if (.followsFrom | map(numbers) | length) == 2 then . else error("no figures") end' 2>/dev/null)"; then
+        followed_options=""
+        note_unjudged "$FOLLOWED_FIGURES_MISSING_NOTE"
+    fi
+}
+
+#######################################
+# Within the dropdown-text-size step: opens the dropdown once at the first
+# text size, judges the tile placed in the room the spacer leaves it
+# (dropdown-tile), and closes it, so the step's judged open is the first after
+# the text size changes. Leaves CHECK_VERDICT ok only when all three were ok.
+#######################################
+check_dropdown_placed_in_room() {
+    ask_check dropdown-open
+    note_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile
+        note_answer
+    fi
+    local placed_verdict="$CHECK_VERDICT"
+    close_dropdown_in_step
+    [[ "$placed_verdict" == "$CHECK_OK_VERDICT" ]] || CHECK_VERDICT="$placed_verdict"
+}
+
+#######################################
+# Steps 9 and 10: the lock path (disable, then enable again; then the second
+# enable's dropdown opened, its Sessions tile built again at the cockpit's
+# first answer and drawn at its own lengths measurer's first read, and closed),
+# then, with the check's windows closed and the pointer off the grid, a
+# screenshot of the stage.
 #######################################
 check_cockpit_lock_and_screenshot_steps() {
-    local shot_path shot_status
+    local shot_path shot_status lock_path_detail
     if [[ -n "$CHECK_GRID_NOT_BACK_NOTE" ]]; then
         print_unjudged_steps "$CHECK_GRID_NOT_BACK_NOTE" lock-path
     else
-        check_step_of_request lock-path 1 lock-path "{\"timeoutMs\": $LOCK_PATH_TIMEOUT_MS}"
+        begin_check_step
+        ask_check lock-path "{\"timeoutMs\": $LOCK_PATH_TIMEOUT_MS}"
+        note_answer
+        lock_path_detail="$CHECK_DETAIL"
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            ask_check dropdown-open
+            note_answer
+            if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+                poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile
+                note_answer
+            fi
+            close_dropdown_in_step
+        fi
+        end_check_step lock-path "$lock_path_detail; the second enable's dropdown drew its tile as the first did"
     fi
     close_check_windows
     begin_check_step

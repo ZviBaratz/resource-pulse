@@ -12,6 +12,7 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {ERROR_LOG_REPEAT_INTERVAL_USEC} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 import {LineKind, TILE_TEXT_CLASS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
+import {wrappedRowPlacements} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wrappedRows.js';
 import {
     COCKPIT_FOCUS_SESSION_METHOD_NAME, COCKPIT_GET_STATE_METHOD_NAME, COCKPIT_UNWATCH_METHOD_NAME,
     COCKPIT_WATCH_METHOD_NAME,
@@ -107,6 +108,8 @@ const PULSE_CARD_SOURCE_FILE = 'card.js';
 const COMPACT_CARD_LAYOUT_SOURCE_FILE = 'compactCardLayout.js';
 const CARD_REPAINT_SOURCE_FILE = 'lib/cardRepaint.js';
 const INDICATOR_SOURCE_FILE = 'indicator.js';
+/** The dropdown's cockpit part: its Sessions tile, built when the cockpit first answers. */
+const DROPDOWN_SESSIONS_SOURCE_FILE = 'dropdownSessions.js';
 /** The cards the cockpit ships with, each a CockpitCardBase. */
 const CARD_CLASS_NAMES = ['SystemCockpitCard', 'AppsCockpitCard', 'ConnectionsCockpitCard', 'SessionsCockpitCard'];
 /** The three cards that draw rows of their own (the system card wraps the v2 card). */
@@ -1844,10 +1847,10 @@ test('extension.js: while a layer is shown its hold and its placement, so the co
 
 test('extension.js: the layer goes on the monitor cockpitMonitorIndexFor chooses from the shell\'s monitors, ' +
     'DisplayConfig\'s last answer and the layout\'s rule, at its work area (getWorkAreaForMonitor); a monitors ' +
-    'change forgets that answer and that it was asked for, and places the cards in the coalesced later, which asks ' +
-    'again, as a work-area change places them; an answer that comes before that ask (one to the old monitors) is ' +
-    'dropped, and any other is kept (a null one marked as a read that failed) and places the cards, whether or not ' +
-    'a layer is shown; the later never throws out of its callback', () => {
+    'change forgets that answer and that it was asked for, measures the cockpit\'s text again, and places the cards ' +
+    'in the coalesced later, which asks again, as a work-area change places them; an answer that comes before that ' +
+    'ask (one to the old monitors) is dropped, and any other is kept (a null one marked as a read that failed) and ' +
+    'places the cards, whether or not a layer is shown; the later never throws out of its callback', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     const queueStatements = extensionMethodStatements('_queueCardPlacement() {');
     const placeIndex = queueStatements.indexOf('this._placeCardsAgain();');
@@ -1873,7 +1876,8 @@ test('extension.js: the layer goes on the monitor cockpitMonitorIndexFor chooses
             'this._layer.placeOnMonitor(monitorIndex, workArea);',
         ],
         onMonitorsChanged: [
-            'this._displayConfigState = null;', 'this._isDisplayConfigAsked = false;', 'this._queueCardPlacement();',
+            'this._displayConfigState = null;', 'this._isDisplayConfigAsked = false;',
+            'this._measureLengthsAgain();', 'this._queueCardPlacement();',
         ],
         onAnswer: [
             'if (!this._isDisplayConfigAsked)', 'return;', 'this._displayConfigState = displayConfigState;',
@@ -1977,16 +1981,17 @@ test('extension.js: DisplayConfig is asked in one place, which marks it asked fo
 });
 
 /**
- * One method of extension.js compiled from its own text, comments removed, to run on a stand-in for the extension:
- * its body as a function whose free names are the scope's.
+ * One method of one of the extension's files compiled from its own text, comments removed, to run on a stand-in for
+ * its object: its body as a function whose free names are the scope's.
  *
+ * @param {string} sourceFile - The file, under the extension's directory.
  * @param {string} declarationLine - The method's declaration as it starts its line, for example '_addCockpitLayer() {'.
  * @param {string[]} parameterNames - Its parameters, in order.
  * @param {Object<string, *>} [scope] - The names its body reads from the module (its imports), by name.
  * @returns {Function} The method, to be called with the stand-in as this; a method not found does nothing.
  */
-function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
-    const bodyText = methodBody(readExtensionFile(EXTENSION_SOURCE_FILE), declarationLine)
+function compiledMethodOf(sourceFile, declarationLine, parameterNames, scope = {}) {
+    const bodyText = methodBody(readExtensionFile(sourceFile), declarationLine)
         .split('\n').slice(1, -1).join('\n');
     const scopeNames = Object.keys(scope);
     const methodSource = `return function (${parameterNames.join(', ')}) {\n${bodyText}\n};`;
@@ -1995,6 +2000,53 @@ function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
     const makeMethod = new Function(...scopeNames, methodSource);
     return makeMethod(...scopeNames.map(name => scope[name]));
 }
+
+/**
+ * One method of extension.js compiled from its own text, to run on a stand-in for the extension (compiledMethodOf).
+ *
+ * @param {string} declarationLine - The method's declaration as it starts its line.
+ * @param {string[]} parameterNames - Its parameters, in order.
+ * @param {Object<string, *>} [scope] - The names its body reads from the module, by name.
+ * @returns {Function} The method, to be called with the stand-in as this.
+ */
+function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
+    return compiledMethodOf(EXTENSION_SOURCE_FILE, declarationLine, parameterNames, scope);
+}
+
+test('extension.js, its own methods on a stand-in: a monitors change whose read of the cockpit\'s text throws is one ' +
+    'journal line under the measurer\'s key, and the cards are still placed; with no measurer, or a read that ' +
+    'throws nothing, no line', () => {
+    const failureScope = {
+        describeErrorWithStack: error => error.message,
+        LENGTHS_MEASURER_FAILURE_LOG_KEY: 'the measurer\'s key', LENGTHS_REMEASURE_FAILURE_CONSEQUENCE: 'the lengths kept',
+    };
+    const onMonitorsChanged = compiledExtensionMethod('_onMonitorsChanged() {', []);
+    const measureLengthsAgain = compiledExtensionMethod('_measureLengthsAgain() {', [], failureScope);
+    const monitorsChangeWith = lengthsMeasurer => {
+        const loggedLines = [];
+        let placementCount = 0;
+        const standIn = {
+            _displayConfigState: [1], _isDisplayConfigAsked: true, _lengthsMeasurer: lengthsMeasurer,
+            _errorLog: {log: (line, logKey) => loggedLines.push([line, logKey])},
+            _queueCardPlacement: () => placementCount++,
+        };
+        standIn._measureLengthsAgain = measureLengthsAgain;
+        onMonitorsChanged.call(standIn);
+        return {loggedLines, placementCount};
+    };
+    assertEqual({
+        throws: monitorsChangeWith({measureAgain: () => {
+            throw new Error('no label');
+        }}),
+        reads: monitorsChangeWith({measureAgain: () => {}}),
+        noMeasurer: monitorsChangeWith(null),
+    }, {
+        throws: {loggedLines: [['the measurer\'s key, the lengths kept: no label', 'the measurer\'s key']],
+            placementCount: 1},
+        reads: {loggedLines: [], placementCount: 1},
+        noMeasurer: {loggedLines: [], placementCount: 1},
+    });
+});
 
 test('extension.js, its own methods on a stand-in: a read that failed is asked again at the next layer add, once, ' +
     'and never at a decision; one asked again and not yet answered is not asked a third time; after an answer an ' +
@@ -2009,7 +2061,7 @@ test('extension.js, its own methods on a stand-in: a read that failed is asked a
         _displayConfigReader: {requestState: () => requestCount++},
         _layer: null, _isCockpitSeen: false, _card: {disconnectObject() {}},
         _cockpitClient: {}, _client: {}, _errorLog: {},
-        _activateSession() {}, _queueCardPlacement() {},
+        _activateSession() {}, _queueCardPlacement() {}, _measureLengthsAgain() {},
     };
     standIn._askDisplayConfig = compiledExtensionMethod('_askDisplayConfig() {', []);
     standIn._askDisplayConfigForTheseMonitors = compiledExtensionMethod('_askDisplayConfigForTheseMonitors() {', []);
@@ -2189,21 +2241,84 @@ test('extension.js: each tick, after the cover and the frozen repaint, hands the
     ]));
 
 test('extension.js: a session row\'s click, on the layer\'s card or the dropdown\'s, reaches _activateSession; the ' +
-    'indicator is made with the cockpit client and the shared error log', () => {
+    'indicator is made with the cockpit client, the shared error log and the lengths measurer', () => {
     const enableStatements = extensionMethodStatements('enable() {');
     const indicatorIndex = enableStatements.indexOf('this._indicator = new PulseIndicator(this._client, {');
     assertEqual({
         handedToTheLayer: extensionMethodStatements('_addCockpitLayer() {')
             .includes('errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),'),
-        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 4),
+        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 5),
     }, {
         handedToTheLayer: true,
         handedToTheIndicator: [
             'this._indicator = new PulseIndicator(this._client, {',
             'cockpitClient: this._cockpitClient, errorLog: this._errorLog,',
             'onSessionActivated: sessionId => this._activateSession(sessionId),',
+            'lengthsMeasurer: this._lengthsMeasurer,',
             '});',
         ],
+    });
+});
+
+test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\'s: made in enable() after the ' +
+    'clients, the overview\'s watch and the agents track\'s follow, and before the indicator; its construction ' +
+    'the one statement of a narrow try, a failure one journal line under its own key and null, so enable() goes ' +
+    'on; under the Shell\'s uiGroup, ' +
+    'against the composition\'s default sizes and the tile\'s default lengths; its changes forwarded to the ' +
+    'indicator; destroyed in _tearDown right after the indicator, which reads it, its field cleared first', () => {
+    const enableStatements = extensionMethodStatements('enable() {');
+    const tearDownStatements = extensionMethodStatements('_tearDown() {');
+    const measurerIndex = enableStatements.indexOf('this._lengthsMeasurer = this._newLengthsMeasurer();');
+    const indicatorDestroyIndex =
+        tearDownStatements.indexOf("{name: 'destroy the indicator', run: () => indicator?.destroy()},");
+    const clearedIndex = tearDownStatements.indexOf('this._lengthsMeasurer = null;');
+    const madeCounts = shellSideFileNames()
+        .map(fileName => occurrenceCount(codeOf(fileName), 'new CockpitLengthsMeasurer('));
+    assertEqual({
+        madeOnce: madeCounts.reduce((total, madeCount) => total + madeCount, 0),
+        madeBetween: measurerIndex < 1 ? [] : enableStatements.slice(measurerIndex - 1, measurerIndex + 2),
+        make: extensionMethodStatements('_newLengthsMeasurer() {'),
+        measureAgain: extensionMethodStatements('_measureLengthsAgain() {'),
+        forwarded: extensionMethodStatements('_onCockpitLengthsChanged() {'),
+        logKey: occurrenceCount(codeOf(EXTENSION_SOURCE_FILE),
+            "const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\\'s text';"),
+        clearedFirst: clearedIndex >= 0 && clearedIndex < tearDownStatements.indexOf('runEveryStep(['),
+        destroyedAfterTheIndicator: tearDownStatements[indicatorDestroyIndex + 1],
+    }, {
+        madeOnce: 1,
+        madeBetween: [
+            'this._followHistoriesForAgentsTrack();', 'this._lengthsMeasurer = this._newLengthsMeasurer();',
+            'this._indicator = new PulseIndicator(this._client, {',
+        ],
+        make: [
+            'try {',
+            'return new CockpitLengthsMeasurer({',
+            'St, parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),',
+            'defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,',
+            'onLengthsChanged: () => this._onCockpitLengthsChanged(),',
+            '});',
+            '} catch (error) {',
+            'const errorText = describeErrorWithStack(error);',
+            'const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_MEASURER_FAILURE_CONSEQUENCE}: ' +
+                '${errorText}`;',
+            'this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);',
+            'return null;',
+            '}',
+        ],
+        measureAgain: [
+            'try {',
+            'this._lengthsMeasurer?.measureAgain();',
+            '} catch (error) {',
+            'const errorText = describeErrorWithStack(error);',
+            'const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_REMEASURE_FAILURE_CONSEQUENCE}: ' +
+                '${errorText}`;',
+            'this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);',
+            '}',
+        ],
+        forwarded: ['this._indicator?.onLengthsChanged();'],
+        logKey: 1,
+        clearedFirst: true,
+        destroyedAfterTheIndicator: "{name: 'destroy the lengths measurer', run: () => lengthsMeasurer?.destroy()},",
     });
 });
 
@@ -2481,7 +2596,8 @@ test('extension.js: teardown keeps the layout to cache before anything is destro
     });
 });
 
-// indicator.js: the sessions card in the top-bar dropdown (a second copy, live while the menu is open).
+// dropdownSessions.js and indicator.js: the Sessions tile in the top-bar dropdown (live while the menu is open, at the
+// room the menu leaves).
 
 /**
  * The statements of a method of indicator.js between its declaration and its closing brace, comments removed.
@@ -2493,16 +2609,36 @@ function indicatorMethodStatements(declarationLine) {
     return statementsOf(methodBody(readExtensionFile(INDICATOR_SOURCE_FILE), declarationLine)).slice(1, -1);
 }
 
-/** The open step's statement that gives the sessions card the system card's width. */
-const SIZE_TO_SYSTEM_CARD_STATEMENT = 'this._sizeSessionsCardToSystemCard();';
-/** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's sessions card). */
-const INDICATOR_INIT_DECLARATION = '_init(client, {cockpitClient, errorLog, onSessionActivated}) {';
-/** A statement that puts an item into the indicator's menu: an add method of the menu, or a child of its box. */
-const MENU_ADDITION_PATTERN = /\bthis\.menu\.(?:add\w*|box\.(?:add|insert)\w*)\(/;
+/**
+ * The statements of a method of dropdownSessions.js between its declaration and its closing brace, comments removed.
+ *
+ * @param {string} declarationLine - The method's declaration as it starts its line.
+ * @returns {string[]} Its statements, trimmed.
+ */
+function dropdownSessionsMethodStatements(declarationLine) {
+    return statementsOf(methodBody(readExtensionFile(DROPDOWN_SESSIONS_SOURCE_FILE), declarationLine)).slice(1, -1);
+}
+
+/** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's Sessions tile). */
+const INDICATOR_INIT_DECLARATION = '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {';
+/**
+ * A statement that puts an item into the indicator's menu: an add method of the menu, or a child of its box, the menu
+ * the indicator's own (this.menu) or the one it hands its cockpit part (this._menu).
+ */
+const MENU_ADDITION_PATTERN = /\bthis\._?menu\.(?:add\w*|box\.(?:add|insert)\w*)\(/;
 /** The series colours' names, CPU's then memory's (lib/drawingConstants.js). */
 const SERIES_COLOUR_NAMES = ['CPU_GRAPH_RGBA', 'MEMORY_GRAPH_RGBA'];
 /** The card's builder, which connects each trace's paint with its series colour. */
 const CARD_PARTS_DECLARATION = '_buildParts(client) {';
+/** The one statement that builds the dropdown's sessions item, guarded (_addSessionsItem). */
+const ADD_SESSIONS_ITEM_STATEMENT = 'this._addSessionsItem();';
+/** The one statement that places the dropdown's Sessions tile. */
+const LAY_OUT_SESSIONS_TILE_STATEMENT = 'this._layOutSessionsTile();';
+/**
+ * What may size an actor whatever its content: neither the indicator nor its cockpit part calls one, the tile sizes
+ * itself (setLayout).
+ */
+const SIZE_SETTER_NEEDLES = ['setCardWidth(', 'set_height(', 'set_size(', 'setCellSize(', 'setTileSize('];
 
 test('card.js and indicator.js: the series colours fill the top bar\'s CPU and memory graphs and the card\'s CPU ' +
     'and memory traces, and each file names each colour only there and in its import', () => {
@@ -2526,105 +2662,146 @@ test('card.js and indicator.js: the series colours fill the top bar\'s CPU and m
     });
 });
 
-test('indicator.js: takes the pulse client, then one options object (the cockpit client, the shared error log and ' +
-    'the session activation), and sets every new field _onDestroy reads before anything can throw', () => {
+test('indicator.js and dropdownSessions.js: the indicator takes the pulse client, then one options object (the ' +
+    'cockpit client, the shared error log, the session activation and the extension\'s lengths measurer), and sets ' +
+    'its cockpit part\'s field, which _onDestroy reads, before anything can throw; the cockpit part\'s constructor ' +
+    'holds what it is handed and sets every field its teardown reads, and nothing else, so it cannot throw', () => {
     const initStatements = indicatorMethodStatements(INDICATOR_INIT_DECLARATION);
     const firstThrowingIndex = initStatements.indexOf('const graphBox = new St.BoxLayout({style_class: ' +
         'GRAPH_BOX_STYLE_CLASS});');
-    const earlyFields = [
-        'this._cockpitClient = cockpitClient;', 'this._errorLog = errorLog;',
-        'this._activateSessionInExtension = onSessionActivated;', 'this._sessionsItem = null;',
-        'this._sessionsCard = null;', 'this._sessionsTooltip = null;', 'this._sessionsPacing = null;',
-        'this._cockpitListenerId = null;',
-    ];
-    assertEqual(earlyFields.map(field => {
-        const fieldIndex = initStatements.indexOf(field);
-        return fieldIndex >= 0 && fieldIndex < firstThrowingIndex;
-    }), earlyFields.map(() => true));
+    const fieldIndex = initStatements.indexOf('this._dropdownSessions = null;');
+    assertEqual({
+        setEarly: fieldIndex >= 0 && fieldIndex < firstThrowingIndex,
+        constructor: dropdownSessionsMethodStatements(
+            'constructor({menu, dropdownCard, cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {'),
+    }, {
+        setEarly: true,
+        constructor: [
+            'this._menu = menu;', 'this._dropdownCard = dropdownCard;', 'this._cockpitClient = cockpitClient;',
+            'this._errorLog = errorLog;', 'this._activateSessionInExtension = onSessionActivated;',
+            'this._lengthsMeasurer = lengthsMeasurer;',
+            'this._sessionsItem = null;', 'this._sessionsTile = null;', 'this._sessionsTooltip = null;',
+            'this._sessionsPacing = null;', 'this._cockpitListenerId = null;', 'this._sessionsTileLayoutText = null;',
+        ],
+    });
 });
 
-test('indicator.js: the sessions item is added last in _init, after every step that can throw (it adds its tooltip ' +
-    'to the chrome), and goes into the menu right under the system card\'s item, which is the menu\'s first (the ' +
-    'menu\'s only additions: the system card\'s item, "Open Resources", then the sessions item at position 1); it is ' +
-    'built under a guard: a failure first destroys whatever was half-built, then is logged, and the ' +
-    'item is left out, so the dropdown is v2\'s', () =>
+test('indicator.js and dropdownSessions.js: the indicator makes its cockpit part last in _init, after every step ' +
+    'that can throw, and has it follow the cockpit\'s state (the client listener, then the item synced); the ' +
+    'sessions item is built only there, when the cockpit first answers, not with the indicator, and goes into the ' +
+    'menu right under the system card\'s item, which is the menu\'s first (the menu\'s only additions: the system ' +
+    'card\'s item, "Open Resources", then the sessions item at position 1); it is built under a guard: a failure ' +
+    'first destroys whatever was half-built, with the listener, then is logged, and the item is left out, so the ' +
+    'dropdown is v2\'s', () => {
+    const code = codeOf(DROPDOWN_SESSIONS_SOURCE_FILE);
+    const syncStatements = dropdownSessionsMethodStatements('_syncSessionsItem() {');
+    const menuCode = [codeOf(INDICATOR_SOURCE_FILE), code].join('\n');
     assertEqual({
-        lastInInit: indicatorMethodStatements(INDICATOR_INIT_DECLARATION).at(-1),
-        menuAdditions: statementsOf(codeOf(INDICATOR_SOURCE_FILE))
-            .filter(statement => MENU_ADDITION_PATTERN.test(statement)),
-        positionUnderTheCardItem: occurrenceCount(codeOf(INDICATOR_SOURCE_FILE),
-            'const SESSIONS_ITEM_MENU_POSITION = 1;'),
-        guard: indicatorMethodStatements('_addSessionsItem() {'),
+        lastInInit: indicatorMethodStatements(INDICATOR_INIT_DECLARATION).slice(-5),
+        follow: dropdownSessionsMethodStatements('followCockpitState() {'),
+        addedOnce: occurrenceCount(code, ADD_SESSIONS_ITEM_STATEMENT),
+        addedOnFirstAnswer: syncStatements.slice(syncStatements.indexOf(ADD_SESSIONS_ITEM_STATEMENT) - 1,
+            syncStatements.indexOf(ADD_SESSIONS_ITEM_STATEMENT) + 1),
+        menuAdditions: statementsOf(menuCode).filter(statement => MENU_ADDITION_PATTERN.test(statement)),
+        positionUnderTheCardItem: occurrenceCount(code, 'const SESSIONS_ITEM_MENU_POSITION = 1;'),
+        guard: dropdownSessionsMethodStatements('_addSessionsItem() {'),
     }, {
-        lastInInit: 'this._addSessionsItem();',
+        lastInInit: [
+            'this._dropdownSessions = new DropdownSessions({',
+            'menu: this.menu, dropdownCard: this._dropdownCard, cockpitClient, errorLog, onSessionActivated,',
+            'lengthsMeasurer,',
+            '});',
+            'this._dropdownSessions.followCockpitState();',
+        ],
+        follow: [
+            'this._cockpitListenerId = this._cockpitClient.addListener(event => this._onCockpitEvent(event));',
+            'this._syncSessionsItem();',
+        ],
+        addedOnce: 1,
+        addedOnFirstAnswer: ['if (isShown && this._sessionsItem === null)', ADD_SESSIONS_ITEM_STATEMENT],
         menuAdditions: [
             'this.menu.addMenuItem(cardItem);',
             'this.menu.addMenuItem(this._openResourcesItem);',
-            'this.menu.addMenuItem(this._sessionsItem, SESSIONS_ITEM_MENU_POSITION);',
+            'this._menu.addMenuItem(this._sessionsItem, SESSIONS_ITEM_MENU_POSITION);',
         ],
         positionUnderTheCardItem: 1,
         guard: [
             'try {',
             'this._buildSessionsItem();',
             '} catch (error) {',
-            'this._destroySessionsItem();',
+            'this.destroy();',
             "this._logCockpitFailure('be built, so the dropdown shows the system card alone', error);",
             '}',
         ],
-    }));
+    });
+});
 
-test('indicator.js: the sessions item is a non-reactive, unfocusable PopupBaseMenuItem of class ' +
-    'rp-cockpit-menu-sessions-item holding a SessionsCockpitCard with its own CockpitTooltip, whose row click ' +
-    'reaches _onSessionActivated; the card is interactive (the menu is above every window) and frozen at build, ' +
-    'paced by its own CockpitSourcePacing of the one sessions card, the item\'s visibility synced, and the client ' +
-    'listener added last', () => {
-    const code = codeOf(INDICATOR_SOURCE_FILE);
+test('dropdownSessions.js: the sessions item is a non-reactive, unfocusable PopupBaseMenuItem of class ' +
+    'rp-cockpit-menu-sessions-item holding a SessionsTile with its own CockpitTooltip, whose row click reaches ' +
+    '_onSessionActivated, built with the rows one column at the tile\'s cap lists at the lengths of now ' +
+    '(dropdownSessionsFirstRowCount); the tile is interactive (the menu is above every window) and frozen at build, ' +
+    'paced by its own CockpitSourcePacing of the one sessions card id, and placed only when shown', () => {
+    const code = codeOf(DROPDOWN_SESSIONS_SOURCE_FILE);
+    const buildStatements = dropdownSessionsMethodStatements('_buildSessionsItem() {');
     assertEqual({
-        build: indicatorMethodStatements('_buildSessionsItem() {'),
+        build: buildStatements,
+        placedWhenShown: buildStatements.filter(statement => statement.includes('setLayout(') ||
+            statement === LAY_OUT_SESSIONS_TILE_STATEMENT),
         constants: [
             "const SESSIONS_ITEM_STYLE_CLASS = 'rp-cockpit-menu-sessions-item';",
             'const SESSIONS_ITEM_PROPERTIES = {reactive: false, can_focus: false, style_class: ' +
                 'SESSIONS_ITEM_STYLE_CLASS};',
             'const DROPDOWN_COCKPIT_CARD_IDS = Object.freeze([COCKPIT_SESSIONS_CARD_ID]);',
-            "const PACING_SURFACE_NAME = 'the dropdown';",
+            "const DROPDOWN_SURFACE_NAME = 'the dropdown';",
         ].map(needle => occurrenceCount(code, needle)),
     }, {
         build: [
             'this._sessionsTooltip = new CockpitTooltip();',
-            'this._sessionsCard = new SessionsCockpitCard({',
-            'tooltip: this._sessionsTooltip, onRowActivated: sessionId => this._onSessionActivated(sessionId),',
+            'this._sessionsTile = new SessionsTile({',
+            'tooltip: this._sessionsTooltip, onSessionActivated: sessionId => this._onSessionActivated(sessionId),',
+            'firstRowCount: dropdownSessionsFirstRowCount(this._sessionsTileLengths().lengths),',
             '});',
-            'this._sessionsCard.setInteractive(true);',
-            'this._sessionsCard.setFrozen(true);',
+            'this._sessionsTile.setInteractive(true);',
+            'this._sessionsTile.setFrozen(true);',
             'this._sessionsItem = new PopupMenu.PopupBaseMenuItem(SESSIONS_ITEM_PROPERTIES);',
-            'this._sessionsItem.add_child(this._sessionsCard);',
-            'this.menu.addMenuItem(this._sessionsItem, SESSIONS_ITEM_MENU_POSITION);',
+            'this._sessionsItem.add_child(this._sessionsTile);',
+            'this._menu.addMenuItem(this._sessionsItem, SESSIONS_ITEM_MENU_POSITION);',
             'this._sessionsPacing = new CockpitSourcePacing({',
             'cockpitClient: this._cockpitClient, drawnCardIds: () => DROPDOWN_COCKPIT_CARD_IDS,',
-            'drawCard: () => this._drawSessionsCard(), errorLog: this._errorLog, surfaceName: PACING_SURFACE_NAME,',
+            'drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: DROPDOWN_SURFACE_NAME,',
             '});',
-            'this._syncSessionsItemVisibility();',
-            'this._cockpitListenerId = this._cockpitClient.addListener(event => this._onCockpitEvent(event));',
         ],
+        placedWhenShown: [],
         constants: [1, 1, 1, 1],
     });
 });
 
-test('indicator.js: the item is shown only once the cockpit has answered (isDropdownSessionsItemShown of ' +
-    'the client\'s state), synced at build and on each state event; while the menu is open every event goes to the ' +
-    'pacing (a read drawn at once, a Changed on the next Sample), while it is closed none, and nothing else (the ' +
-    'captions follow the cockpit through a listener of their own); never thrown into the client\'s listener ' +
-    'loop', () =>
+test('dropdownSessions.js: the item is shown only once the cockpit has answered (isDropdownSessionsItemShown of ' +
+    'the client\'s state), synced at _init and on each state event; an item that comes to be shown while the menu ' +
+    'is open shows the latest at once, as an open does; nothing once its build failed; while the menu is open every ' +
+    'event goes to the pacing (a read drawn at once, a Changed on the next Sample), while it is closed none, nor ' +
+    'once the build failed, and nothing else (the captions follow the cockpit through a listener of their own); ' +
+    'never thrown into the client\'s listener loop', () =>
     assertEqual({
-        visibility: indicatorMethodStatements('_syncSessionsItemVisibility() {'),
-        onEvent: indicatorMethodStatements('_onCockpitEvent(event) {'),
+        sync: dropdownSessionsMethodStatements('_syncSessionsItem() {'),
+        onEvent: dropdownSessionsMethodStatements('_onCockpitEvent(event) {'),
     }, {
-        visibility: ['this._sessionsItem.visible = isDropdownSessionsItemShown(this._cockpitClient.state);'],
+        sync: [
+            'const isShown = isDropdownSessionsItemShown(this._cockpitClient.state);',
+            'const wasShown = this._sessionsItem?.visible === true;',
+            'if (isShown && this._sessionsItem === null)',
+            ADD_SESSIONS_ITEM_STATEMENT,
+            'if (this._sessionsItem === null)',
+            'return;',
+            'this._sessionsItem.visible = isShown;',
+            'if (isShown && !wasShown && this._menu.isOpen)',
+            'this._showLatestSessions();',
+        ],
         onEvent: [
             "this._runCockpitStep('follow a cockpit event', () => {",
             'if (event.type === CockpitClientEventType.STATE)',
-            'this._syncSessionsItemVisibility();',
-            'if (this.menu.isOpen)',
+            'this._syncSessionsItem();',
+            'if (this._sessionsPacing !== null && this._menu.isOpen)',
             'this._sessionsPacing.onCockpitEvent(event);',
             '});',
         ],
@@ -2634,11 +2811,19 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
     'first judged under its guard before the first show, and removed at destroy; a state or sources event judges it ' +
     'again and shows the captions, a layout event nothing; each Sample first follows it for the clock, under the ' +
     'same guard, only once the follower says its client is live (no closure made otherwise); the guard logs a ' +
-    'failure under the captions\' own context and never throws', () => {
-    const initCode = indicatorMethodStatements('_init(client, {cockpitClient, errorLog, onSessionActivated}) {')
-        .join('\n');
+    'failure under the captions\' own context and never throws; and the indicator holds what they read itself, ' +
+    'the dropdown\'s cockpit part being handed its own: the cockpit client and the error log set in _init (the ' +
+    'client let go at destroy), the client\'s event types imported', () => {
+    const initCode = indicatorMethodStatements(INDICATOR_INIT_DECLARATION).join('\n');
     const destroyCode = indicatorMethodStatements('_onDestroy() {').join('\n');
+    const indicatorConstants = importedNames(readExtensionFile(INDICATOR_SOURCE_FILE), './lib/constants.js');
     assertEqual({
+        heldForThem: [
+            occurrenceCount(initCode, 'this._cockpitClient = cockpitClient;'),
+            occurrenceCount(initCode, 'this._errorLog = errorLog;'),
+            occurrenceCount(destroyCode, 'this._cockpitClient = null;'),
+            indicatorConstants.includes('CockpitClientEventType'),
+        ],
         follower: occurrenceCount(initCode,
             'this._cockpitCaptionsFollower = new CockpitCaptionsFollower(cockpitClient);'),
         listenedAndJudgedBeforeTheFirstShow: occurrenceCount(initCode, [
@@ -2659,6 +2844,7 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
         firstOfTheTick: indicatorMethodStatements('_onHistoriesChanged() {').slice(0, 3),
         guard: indicatorMethodStatements('_followCockpitCaptions(step) {'),
     }, {
+        heldForThem: [1, 1, 1, true],
         follower: 1,
         listenedAndJudgedBeforeTheFirstShow: 1,
         removedAtDestroy: 1,
@@ -2687,76 +2873,258 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
     });
 });
 
-test('indicator.js: opening the menu draws the sessions card from what the cockpit client holds, then unfreezes it ' +
-    '(the latest at once, drawn once, waiting for no event); closing forgets what its pacing holds (the pending ' +
-    'sources, the fallback), freezes it and hides its tooltip; each guarded, and nothing without the card', () => {
-    const openStateStatements = indicatorMethodStatements('_onMenuOpenStateChanged(isOpen) {');
+test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resources" before the Sessions tile (the ' +
+    'tile takes no more than the room the rest of the menu leaves), then tells the measurer the dropdown shows its ' +
+    'lengths, draws the tile from what the cockpit client holds, which lays it out for what it drew (every draw ' +
+    'does, so the tile is as tall as its list), and unfreezes it (the latest at once, at its list\'s height in the ' +
+    'menu\'s room, drawn once, waiting for no event); closing first tells the measurer it no longer shows them, then ' +
+    'forgets what its pacing holds (the pending sources, the fallback), freezes it and hides its tooltip; each ' +
+    'guarded, the close\'s two steps each its own, and nothing without the tile', () =>
     assertEqual({
-        followsTheSystemCard: openStateStatements.slice(0, 2),
-        follow: indicatorMethodStatements('_followMenuWithSessionsCard(isOpen) {'),
-        // The card's width (SIZE_TO_SYSTEM_CARD_STATEMENT) is the next row's.
-        open: indicatorMethodStatements('_showLatestSessions() {')
-            .filter(statement => statement !== SIZE_TO_SYSTEM_CARD_STATEMENT),
-        close: indicatorMethodStatements('_freezeSessionsCard() {'),
-        draw: indicatorMethodStatements('_drawSessionsCard() {'),
+        openState: indicatorMethodStatements('_onMenuOpenStateChanged(isOpen) {'),
+        follow: dropdownSessionsMethodStatements('followMenu(isOpen) {'),
+        open: dropdownSessionsMethodStatements('_showLatestSessions() {'),
+        close: dropdownSessionsMethodStatements('_freezeSessionsTile() {'),
+        draw: dropdownSessionsMethodStatements('_drawSessionsTile() {'),
+        showing: dropdownSessionsMethodStatements('_setShowingLengths(isShowing) {'),
     }, {
-        followsTheSystemCard: ['this._dropdownCard.setFrozen(!isOpen);', 'this._followMenuWithSessionsCard(isOpen);'],
-        follow: [
-            'if (this._sessionsCard === null)',
-            'return;',
-            'if (isOpen)',
-            "this._runCockpitStep('be drawn as the menu opens', () => this._showLatestSessions());",
-            'else',
-            "this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsCard());",
+        openState: [
+            'this._dropdownCard.setFrozen(!isOpen);', 'this._syncOpenResourcesVisibility();',
+            'this._dropdownSessions?.followMenu(isOpen);', 'this._syncHoverLabel();',
         ],
-        open: ['this._drawSessionsCard();', 'this._sessionsCard.setFrozen(false);'],
+        follow: [
+            'if (this._sessionsTile === null)',
+            'return;',
+            'if (isOpen) {',
+            "this._runCockpitStep('be drawn as the menu opens', () => this._showLatestSessions());",
+            'return;',
+            '}',
+            "this._runCockpitStep('stop showing the lengths', () => this._setShowingLengths(false));",
+            "this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsTile());",
+        ],
+        open: ['this._setShowingLengths(true);', 'this._drawSessionsTile();', 'this._sessionsTile.setFrozen(false);'],
         close: [
-            'this._sessionsPacing.reset();', 'this._sessionsCard.setFrozen(true);', 'this._sessionsTooltip.hide();',
+            'this._sessionsPacing.reset();', 'this._sessionsTile.setFrozen(true);', 'this._sessionsTooltip.hide();',
         ],
         draw: [
             'drawCockpitDataCard({',
-            'cardId: COCKPIT_SESSIONS_CARD_ID, card: this._sessionsCard, cockpitClient: this._cockpitClient,',
+            'cardId: COCKPIT_SESSIONS_CARD_ID, card: this._sessionsTile, cockpitClient: this._cockpitClient,',
             '});',
+            LAY_OUT_SESSIONS_TILE_STATEMENT,
         ],
-    });
-});
+        showing: ['this._lengthsMeasurer?.setReaderShowing(DROPDOWN_SURFACE_NAME, isShowing);'],
+    }));
 
-test('indicator.js: as the menu opens, before the sessions card is drawn, it takes the system card\'s preferred ' +
-    '(natural) width, which the stylesheet gives it (the cards line up, a long name ellipsizes at that ' +
-    'width, the rows\' bars get a track), not its allocated width, which the opening menu has not laid out yet; a ' +
-    'width only (setCardWidth): nothing in the indicator sets a cockpit card\'s height or size', () => {
-    const indicatorCode = codeOf(INDICATOR_SOURCE_FILE);
-    const openStatements = indicatorMethodStatements('_showLatestSessions() {');
-    const sizeIndex = openStatements.indexOf(SIZE_TO_SYSTEM_CARD_STATEMENT);
+test('dropdownSessions.js, its own methods on a stand-in: a close whose freeze throws still tells the measurer the ' +
+    'dropdown no longer shows its lengths, so a change while the menu is closed is read at the next open; the ' +
+    'freeze\'s failure is logged under its own step', () => {
+    const dropdownSurfaceName = 'the dropdown';
+    const closeWith = freezeSessionsTile => {
+        const showingCalls = [];
+        const failedStepNames = [];
+        const standIn = {
+            _sessionsTile: {}, _freezeSessionsTile: freezeSessionsTile,
+            _lengthsMeasurer: {setReaderShowing: (surfaceName, isShowing) => showingCalls.push([surfaceName, isShowing])},
+            _logCockpitFailure: stepName => failedStepNames.push(stepName),
+        };
+        standIn._runCockpitStep = compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE, '_runCockpitStep(stepName, step) {',
+            ['stepName', 'step']);
+        standIn._setShowingLengths = compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE,
+            '_setShowingLengths(isShowing) {', ['isShowing'], {DROPDOWN_SURFACE_NAME: dropdownSurfaceName});
+        compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE, 'followMenu(isOpen) {', ['isOpen']).call(standIn, false);
+        return {showingCalls, failedStepNames};
+    };
     assertEqual({
-        sizedBeforeTheDraw: sizeIndex >= 0 && sizeIndex < openStatements.indexOf('this._drawSessionsCard();'),
-        size: indicatorMethodStatements('_sizeSessionsCardToSystemCard() {'),
-        unconstrainedHeight: occurrenceCount(indicatorCode, 'const UNCONSTRAINED_HEIGHT = -1;'),
-        heightOrSizeSet: ['set_height(', 'set_size(', 'setCellSize('].filter(needle => indicatorCode.includes(needle)),
+        freezeThrows: closeWith(() => {
+            throw new Error('no tile');
+        }),
+        freezes: closeWith(() => {}),
     }, {
-        sizedBeforeTheDraw: true,
-        size: [
-            'const [, systemCardNaturalWidthPx] = this._dropdownCard.get_preferred_width(UNCONSTRAINED_HEIGHT);',
-            'this._sessionsCard.setCardWidth(systemCardNaturalWidthPx);',
-        ],
-        unconstrainedHeight: 1,
-        heightOrSizeSet: [],
+        freezeThrows: {showingCalls: [[dropdownSurfaceName, false]], failedStepNames: ['be frozen as the menu closes']},
+        freezes: {showingCalls: [[dropdownSurfaceName, false]], failedStepNames: []},
     });
 });
 
-test('indicator.js: each Sample (the indicator\'s history listener) ends, after the graphs and the hover label, with ' +
-    'the dropdown\'s share: while the menu is open, its pacing\'s onSample (what waits drawn, the sessions source ' +
-    'pulled on suspicion); nothing while it is closed; guarded; the pacing is never told it is unseen, since it is ' +
-    'told anything only while the menu is open', () =>
+test('dropdownSessions.js: the Sessions tile is placed (lib/dropdownSessionsLayout.js) at the system card\'s ' +
+    'preferred (natural) width, which the stylesheet gives it, not its allocated width, which the opening menu has ' +
+    'not laid out yet; at the height of the list it last drew or recorded (its drawnSessionCountByState), no more ' +
+    'than the menu\'s max-height leaves, read back from the menu\'s theme node (the shell\'s own figure, set as the ' +
+    'menu opens), less the rest of the menu; at the lengths, line boxes and text ' +
+    'widths of the measurer\'s one read, or the defaults; a placement the same as the last is not handed again; one ' +
+    'handed queues its item\'s relayout, so the menu\'s sizes take the tile\'s new height even while the tile, a ' +
+    'fixed size, still has a relayout pending from a text-size change made while closed; nothing while the tile is ' +
+    'not built or its item hidden; and nothing in the indicator or its cockpit part sizes an actor itself', () => {
+    const code = codeOf(DROPDOWN_SESSIONS_SOURCE_FILE);
+    const menuCode = [codeOf(INDICATOR_SOURCE_FILE), code].join('\n');
+    assertEqual({
+        layOut: dropdownSessionsMethodStatements('_layOutSessionsTile() {'),
+        lengths: dropdownSessionsMethodStatements('_sessionsTileLengths() {'),
+        unconstrained: ['const UNCONSTRAINED_HEIGHT = -1;', 'const UNCONSTRAINED_WIDTH = -1;']
+            .map(needle => occurrenceCount(code, needle)),
+        sizeSetters: SIZE_SETTER_NEEDLES.filter(needle => menuCode.includes(needle)),
+    }, {
+        layOut: [
+            'if (this._sessionsTile === null || !this._sessionsItem.visible)',
+            'return;',
+            'const {lengths, lineBoxesPx, textWidthsPx} = this._sessionsTileLengths();',
+            'const [, cardWidthPx] = this._dropdownCard.get_preferred_width(UNCONSTRAINED_HEIGHT);',
+            'const heightPx = dropdownSessionsHeightPx({',
+            'menuMostHeightPx: this._menu.actor.get_theme_node().get_max_height(),',
+            'restOfMenuHeightPx: this._restOfMenuHeightPx(cardWidthPx), lengths,',
+            'sessionCountByState: this._sessionsTile.drawnSessionCountByState(),',
+            '});',
+            'const layout = dropdownSessionsLayout({cardWidthPx, heightPx, lengths, lineBoxesPx, textWidthsPx});',
+            'const layoutText = JSON.stringify(layout);',
+            'if (layoutText === this._sessionsTileLayoutText)',
+            'return;',
+            'this._sessionsTileLayoutText = layoutText;',
+            'this._sessionsTile.setLayout(layout);',
+            'this._sessionsItem.queue_relayout();',
+        ],
+        lengths: [
+            'const lengthsMeasurer = this._lengthsMeasurer;',
+            'if (lengthsMeasurer === null)',
+            'return {lengths: DEFAULT_SESSIONS_TILE_LENGTHS, lineBoxesPx: null, textWidthsPx: null};',
+            'return {',
+            'lengths: lengthsMeasurer.sessionsLengths, lineBoxesPx: lengthsMeasurer.lineBoxesPx,',
+            'textWidthsPx: lengthsMeasurer.textWidthsPx.sessions,',
+            '};',
+        ],
+        unconstrained: [1, 1],
+        sizeSetters: [],
+    });
+});
+
+test('dropdownSessions.js: the rest of the menu is its content\'s natural height less the tile\'s, with the ' +
+    'menu\'s frame taken from least heights, which the menu\'s max-height does not hold (St holds a natural height ' +
+    'to it, so a tile left too tall would hide its own overflow), less the box pointer\'s margins, which Clutter ' +
+    'counts in a preferred height and the shell takes off the work area before it sets the max-height; the ' +
+    'content\'s natural height asked at its natural width, the width it is laid out at, since the captions\' line ' +
+    'asked at no width counts a row for each cell; every figure a preferred size or a margin, read outside any ' +
+    'allocation', () =>
+    assertEqual(dropdownSessionsMethodStatements('_restOfMenuHeightPx(cardWidthPx) {'), [
+        'const boxPointer = this._menu.actor;',
+        'const [boxPointerLeastPx] = boxPointer.get_preferred_height(UNCONSTRAINED_WIDTH);',
+        'const boxPointerMarginsPx = boxPointer.margin_top + boxPointer.margin_bottom;',
+        'const [contentLeastPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);',
+        'const [, contentNaturalWidthPx] = boxPointer.bin.get_preferred_width(UNCONSTRAINED_HEIGHT);',
+        'const [, tileNaturalWidthPx] = this._sessionsTile.get_preferred_width(UNCONSTRAINED_HEIGHT);',
+        'const contentWidthPx = contentNaturalWidthPx - Math.max(0, tileNaturalWidthPx - cardWidthPx);',
+        'const [, contentNaturalPx] = boxPointer.bin.get_preferred_height(contentWidthPx);',
+        'const [, tileNaturalPx] = this._sessionsTile.get_preferred_height(UNCONSTRAINED_WIDTH);',
+        'const menuFramePx = boxPointerLeastPx - boxPointerMarginsPx - contentLeastPx;',
+        'return menuFramePx + contentNaturalPx - tileNaturalPx;',
+    ]));
+
+/**
+ * A stand-in for the open menu the part reads the rest of: the system card's item, holding the captions' line over the
+ * card, and the tile's item, each padded 6 px a side as the stylesheet pads them; its box pointer's frame and margins.
+ * The content asks its widest item's width, and its height at a width is the card's, the tile's, and the line's rows
+ * as its own layout packs them (lib/wrappedRows.js) at that width less the padding; at no width, at its widest
+ * cell's. Three captions that take two rows at the card's 416 px, and one at a 461 px card's.
+ */
+const STAND_IN_MENU_ITEM_SIDES_PX = 12;
+const STAND_IN_MENU_FRAME_PX = 30;
+const STAND_IN_MENU_MARGINS_PX = 39;
+const STAND_IN_CARD_HEIGHT_PX = 300;
+const STAND_IN_TILE_HEIGHT_PX = 348;
+const STAND_IN_CAPTION_WIDTHS_PX = [180, 120, 120];
+const STAND_IN_CAPTION_HEIGHT_PX = 22;
+const STAND_IN_CAPTION_GAP_PX = 6;
+const NO_SIZE_GIVEN_PX = -1;
+
+/**
+ * The stand-in menu's content, as the part reads it: its natural width and its height at a width.
+ *
+ * @param {{cardWidthPx: number, tileWidthPx: number}} widths - The system card's natural width, and the tile's.
+ * @returns {object} A stand-in for the box pointer's bin.
+ */
+function standInMenuContent({cardWidthPx, tileWidthPx}) {
+    const widestCaptionPx = Math.max(...STAND_IN_CAPTION_WIDTHS_PX);
+    const cellSizes = STAND_IN_CAPTION_WIDTHS_PX.map(width => ({width, height: STAND_IN_CAPTION_HEIGHT_PX}));
+    const contentHeightAt = forWidthPx => {
+        const lineWidth = forWidthPx === NO_SIZE_GIVEN_PX ? widestCaptionPx : forWidthPx - STAND_IN_MENU_ITEM_SIDES_PX;
+        const {height: lineHeightPx} = wrappedRowPlacements({cellSizes, lineWidth, gap: STAND_IN_CAPTION_GAP_PX});
+        return STAND_IN_CARD_HEIGHT_PX + STAND_IN_TILE_HEIGHT_PX + lineHeightPx;
+    };
+    const contentWidthPx = Math.max(cardWidthPx, tileWidthPx) + STAND_IN_MENU_ITEM_SIDES_PX;
+    return {
+        get_preferred_width: () => [contentWidthPx, contentWidthPx],
+        get_preferred_height: forWidthPx => [contentHeightAt(forWidthPx), contentHeightAt(forWidthPx)],
+    };
+}
+
+test('dropdownSessions.js, its own method on a stand-in: the rest of the menu is read with the captions\' line at ' +
+    'the width the placed tile leaves, the card\'s, so three captions that take two rows at its 416 px are read ' +
+    'as two; also at the first open after a smaller text size made while the menu was closed, with the tile still ' +
+    'at the 461 px card\'s width and widening the content, where the content\'s own width would read them as one ' +
+    'row', () => {
+    const restOfMenuHeightPx = compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE, '_restOfMenuHeightPx(cardWidthPx) {',
+        ['cardWidthPx'], {UNCONSTRAINED_WIDTH: NO_SIZE_GIVEN_PX, UNCONSTRAINED_HEIGHT: NO_SIZE_GIVEN_PX});
+    const cardWidthPx = 416;
+    const restWithTileAt = tileWidthPx => {
+        const bin = standInMenuContent({cardWidthPx, tileWidthPx});
+        const [contentLeastPx] = bin.get_preferred_height(NO_SIZE_GIVEN_PX);
+        const boxPointerLeastPx = contentLeastPx + STAND_IN_MENU_FRAME_PX + STAND_IN_MENU_MARGINS_PX;
+        const standIn = {
+            _menu: {actor: {
+                bin, margin_top: 0, margin_bottom: STAND_IN_MENU_MARGINS_PX,
+                get_preferred_height: () => [boxPointerLeastPx, boxPointerLeastPx],
+            }},
+            _sessionsTile: {
+                get_preferred_width: () => [tileWidthPx, tileWidthPx],
+                get_preferred_height: () => [STAND_IN_TILE_HEIGHT_PX, STAND_IN_TILE_HEIGHT_PX],
+            },
+        };
+        return restOfMenuHeightPx.call(standIn, cardWidthPx);
+    };
+    // The frame, the card, and two rows of captions: 22 px, a 6 px gap, 22 px.
+    const restWithTwoCaptionRowsPx = STAND_IN_MENU_FRAME_PX + STAND_IN_CARD_HEIGHT_PX + 50;
+    assertEqual({tileAtTheCardsWidth: restWithTileAt(cardWidthPx), tileAtAWiderCardsWidth: restWithTileAt(461)},
+        {tileAtTheCardsWidth: restWithTwoCaptionRowsPx, tileAtAWiderCardsWidth: restWithTwoCaptionRowsPx});
+});
+
+test('indicator.js and dropdownSessions.js: the tile is laid out again at once when the lengths change while the ' +
+    'menu is open (the extension forwards the measurer\'s onLengthsChanged, through the indicator), and not while ' +
+    'it is closed, since every open lays it out; guarded, so nothing is thrown into the theme\'s signal handler; ' +
+    'and the tile is placed from three calls only: a draw (an open, an item shown while open, the pacing\'s), a ' +
+    'lengths change, and a Sample while open', () => {
+    const code = codeOf(DROPDOWN_SESSIONS_SOURCE_FILE);
+    assertEqual({
+        forwarded: indicatorMethodStatements('onLengthsChanged() {'),
+        onLengthsChanged: dropdownSessionsMethodStatements('onLengthsChanged() {'),
+        placedFrom: occurrenceCount(code, '_layOutSessionsTile()') - 1,
+        setLayoutOnce: occurrenceCount(code, '.setLayout('),
+        setLayoutInTheIndicator: occurrenceCount(codeOf(INDICATOR_SOURCE_FILE), '.setLayout('),
+    }, {
+        forwarded: ['this._dropdownSessions?.onLengthsChanged();'],
+        onLengthsChanged: [
+            'if (!this._menu.isOpen)',
+            'return;',
+            "this._runCockpitStep('be laid out again at new lengths', () => this._layOutSessionsTile());",
+        ],
+        placedFrom: 3,
+        setLayoutOnce: 1,
+        setLayoutInTheIndicator: 0,
+    });
+});
+
+test('indicator.js and dropdownSessions.js: each Sample (the indicator\'s history listener) ends, after the ' +
+    'captions, the graphs and the hover label, with the dropdown\'s share: while the menu is open, the tile follows ' +
+    'the rest of the menu (a caption or a line of the system card that came or went changes its room), then its ' +
+    'pacing\'s onSample (what waits drawn, the sessions source pulled on suspicion); nothing while it is closed; each ' +
+    'guarded; the pacing is never told it is unseen, since it is told anything only while the menu is open', () =>
     assertEqual({
         lastOfTheTick: indicatorMethodStatements('_onHistoriesChanged() {').at(-1),
-        sample: indicatorMethodStatements('_onCockpitSample() {'),
-        toldUnseen: occurrenceCount(codeOf(INDICATOR_SOURCE_FILE), 'setSeen('),
+        sample: dropdownSessionsMethodStatements('onSample() {'),
+        toldUnseen: occurrenceCount(codeOf(INDICATOR_SOURCE_FILE), 'setSeen(') +
+            occurrenceCount(codeOf(DROPDOWN_SESSIONS_SOURCE_FILE), 'setSeen('),
     }, {
-        lastOfTheTick: 'this._onCockpitSample();',
+        lastOfTheTick: 'this._dropdownSessions?.onSample();',
         sample: [
-            'if (this._sessionsPacing === null || !this.menu.isOpen)',
+            'if (this._sessionsPacing === null || !this._menu.isOpen)',
             'return;',
+            "this._runCockpitStep('follow the rest of the menu', () => this._layOutSessionsTile());",
             "this._runCockpitStep('take its Sample', () => this._sessionsPacing.onSample());",
         ],
         toldUnseen: 0,
@@ -2778,7 +3146,7 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
     'and the cockpit\'s half as last followed are joined in the one order only when either changed, the answer kept ' +
     'held while unchanged, and handed to the mark (with the waiting count) and the dropdown\'s caption line; the ' +
     'hover label names their words after its summary', () => {
-    const initStatements = indicatorMethodStatements('_init(client, {cockpitClient, errorLog, onSessionActivated}) {');
+    const initStatements = indicatorMethodStatements(INDICATOR_INIT_DECLARATION);
     assertEqual({
         graphBox: initStatements.filter(statement => statement.includes('graphBox')),
         shownOnceBuilt: occurrenceCount(initStatements.join('\n'),
@@ -3147,40 +3515,44 @@ test('indicator.js: destroying the indicator forgets the machine\'s mark and the
     }), [true, true]);
 });
 
-test('indicator.js: a session row\'s click closes the menu first, as an activated menu item does (itemActivated: ' +
-    'the stock fade; the menu\'s state and its grab change at once), then asks the extension to activate ' +
-    'the session (the menu closes whatever the activation does); each step guarded, so neither ' +
+test('dropdownSessions.js: a session row\'s click closes the menu first, as an activated menu item does ' +
+    '(itemActivated: the stock fade; the menu\'s state and its grab change at once), then asks the extension to ' +
+    'activate the session (the menu closes whatever the activation does); each step guarded, so neither ' +
     'throws into the row\'s click handler and a failed close still activates; a failure is logged by its own ' +
     'context', () =>
     assertEqual({
-        activated: indicatorMethodStatements('_onSessionActivated(sessionId) {'),
-        guard: indicatorMethodStatements('_runCockpitStep(stepName, step) {'),
-        log: indicatorMethodStatements('_logCockpitFailure(stepName, error) {'),
+        activated: dropdownSessionsMethodStatements('_onSessionActivated(sessionId) {'),
+        guard: dropdownSessionsMethodStatements('_runCockpitStep(stepName, step) {'),
+        log: dropdownSessionsMethodStatements('_logCockpitFailure(stepName, error) {'),
     }, {
         activated: [
-            "this._runCockpitStep('close the menu for a session', () => this.menu.itemActivated());",
+            "this._runCockpitStep('close the menu for a session', () => this._menu.itemActivated());",
             "this._runCockpitStep('activate a session', () => this._activateSessionInExtension(sessionId));",
         ],
         guard: ['try {', 'step();', '} catch (error) {', 'this._logCockpitFailure(stepName, error);', '}'],
         log: [
-            "const context = `the dropdown's sessions card could not ${stepName}`;",
+            "const context = `the dropdown's Sessions tile could not ${stepName}`;",
             'const errorText = describeErrorWithStack(error);',
             'this._errorLog.log(`${context}: ${errorText}`, context);',
         ],
     }));
 
-test('indicator.js: destroying the indicator removes the dropdown\'s cockpit part after the history listener and ' +
-    'before the system card, its fields cleared first, each step guarded, in an order that never calls into a ' +
-    'destroyed actor: the cockpit listener, the pacing (its fallback), the card, the item, last the tooltip', () => {
+test('indicator.js and dropdownSessions.js: destroying the indicator destroys its cockpit part after the history ' +
+    'listener and before the system card, and lets it go; the part\'s fields are cleared first, each step guarded, ' +
+    'in an order that never calls into a destroyed actor: the cockpit listener, the measurer told the dropdown no ' +
+    'longer shows its lengths, the pacing (its fallback), the tile, the item, last the tooltip; the placement last ' +
+    'handed is forgotten with them; then what the indicator handed in is let go (the cockpit client, the activation ' +
+    'path, the measurer), the listener removed through the client read first, so a second call does nothing', () => {
     const destroyStatements = indicatorMethodStatements('_onDestroy() {');
-    const teardownStatements = indicatorMethodStatements('_destroySessionsItem() {');
+    const teardownStatements = dropdownSessionsMethodStatements('destroy() {');
     const stepsIndex = teardownStatements.indexOf('runEveryStep([');
     const clearedFields = [
-        'this._cockpitListenerId = null;', 'this._sessionsPacing = null;', 'this._sessionsCard = null;',
-        'this._sessionsItem = null;', 'this._sessionsTooltip = null;',
+        'this._cockpitListenerId = null;', 'this._sessionsPacing = null;', 'this._sessionsTile = null;',
+        'this._sessionsItem = null;', 'this._sessionsTooltip = null;', 'this._sessionsTileLayoutText = null;',
     ];
-    const sessionsTeardownIndex = destroyStatements.indexOf('this._destroySessionsItem();');
+    const sessionsTeardownIndex = destroyStatements.indexOf('this._dropdownSessions?.destroy();');
     assertEqual({
+        letGo: destroyStatements[sessionsTeardownIndex + 1],
         afterTheHistoryListener: sessionsTeardownIndex > destroyStatements.indexOf(
             'this._client.removeHistoryListener(this._historyListenerId);'),
         beforeTheSystemCard: sessionsTeardownIndex >= 0 &&
@@ -3189,18 +3561,25 @@ test('indicator.js: destroying the indicator removes the dropdown\'s cockpit par
             const fieldIndex = teardownStatements.indexOf(field);
             return fieldIndex >= 0 && fieldIndex < stepsIndex;
         }),
+        clientReadFirst: teardownStatements[0],
         steps: teardownStatements.filter(statement => statement.startsWith('{name: ')),
-        reported: teardownStatements.at(-1),
+        letGoOfWhatWasHanded: teardownStatements.slice(-4),
     }, {
+        letGo: 'this._dropdownSessions = null;',
         afterTheHistoryListener: true, beforeTheSystemCard: true, clearedFirst: clearedFields.map(() => true),
+        clientReadFirst: 'const cockpitClient = this._cockpitClient;',
         steps: [
-            "{name: 'remove the cockpit listener', run: () => this._cockpitClient.removeListener(cockpitListenerId)},",
+            "{name: 'remove the cockpit listener', run: () => cockpitClient?.removeListener(cockpitListenerId)},",
+            "{name: 'stop showing the lengths', run: () => this._setShowingLengths(false)},",
             "{name: 'destroy the pacing', run: () => sessionsPacing?.destroy()},",
-            "{name: 'destroy the card', run: () => sessionsCard?.destroy()},",
+            "{name: 'destroy the tile', run: () => sessionsTile?.destroy()},",
             "{name: 'destroy the item', run: () => sessionsItem?.destroy()},",
             "{name: 'destroy the tooltip', run: () => sessionsTooltip?.destroy()},",
         ],
-        reported: '], (stepName, error) => this._logCockpitFailure(stepName, error));',
+        letGoOfWhatWasHanded: [
+            '], (stepName, error) => this._logCockpitFailure(stepName, error));', 'this._cockpitClient = null;',
+            'this._activateSessionInExtension = null;', 'this._lengthsMeasurer = null;',
+        ],
     });
 });
 
@@ -3289,9 +3668,10 @@ test('stylesheet.css: every rule of the text block selects one class alone, so a
     assertEqual(selectors, [TILE_TEXT_CLASS, ...Object.values(LineKind)].map(className => `.${className}`));
 });
 
-test('cockpitLengthsMeasurer.js: imports St and pure modules alone, nothing of the Shell\'s', () =>
+test('cockpitLengthsMeasurer.js: imports pure modules alone, nothing of the Shell\'s and not St, which its ' +
+    'caller hands in (so its table runs under plain gjs)', () =>
     assertEqual(importStatementSpecifiers(readExtensionFile(MEASURER_SOURCE_FILE)),
-        ['gi://St', './lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredTextWidths.js',
+        ['./lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredTextWidths.js',
             './lib/plateCaptions.js']));
 
 /**
@@ -3317,52 +3697,66 @@ test('cockpitLengthsMeasurer.js: a read applies the label\'s style first, then a
     ]));
 
 test('cockpitLengthsMeasurer.js: every read builds a hidden parent with the tiles\' text class under the caller\'s ' +
-    'actor, only while that actor is on the stage, adds each label to it in its kind\'s class, and destroys it after ' +
-    'the last read, so no label keeps a scale or a size from an earlier read', () => {
+    'actor, only while the measurer listens and that actor is on the stage, adds each label to it in its kind\'s ' +
+    'class, and destroys it in a finally, however the read ends, so no label keeps a scale or a size from an earlier ' +
+    'read and none is left behind', () => {
     const statements = statementsOf(methodBody(codeOf(MEASURER_SOURCE_FILE), '_readLabels() {'));
     assertEqual({
-        opening: statements.slice(0, 12),
-        closing: statements.slice(-3),
+        opening: statements.slice(0, 13),
+        closing: statements.slice(-4),
     }, {
         opening: [
-            '_readLabels() {', 'const isParentOnStage = this._parentActor.get_stage() !== null;',
-            'const holder = isParentOnStage ? new St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) : null;',
-            'if (holder !== null)', 'this._parentActor.add_child(holder);', 'const measure = (lineKind, text) => {',
-            'if (holder === null)', 'return null;', 'const label = new St.Label({style_class: lineKind, text});',
-            'holder.add_child(label);', 'return naturalSizeOf(label);', '};',
+            '_readLabels() {',
+            'const isStageReadable = this._isListening && this._parentActor.get_stage() !== null;',
+            'const holder = isStageReadable ? new this._St.Widget({style_class: TILE_TEXT_CLASS, visible: false}) ' +
+                ': null;',
+            TRY_OPENING_LINE, 'if (holder !== null)', 'this._parentActor.add_child(holder);',
+            'const measure = (lineKind, text) => {', 'if (holder === null)', 'return null;',
+            'const label = new this._St.Label({style_class: lineKind, text});', 'holder.add_child(label);',
+            'return naturalSizeOf(label);', '};',
         ],
-        closing: ['holder?.destroy();', 'return readings;', '}'],
+        closing: ['} finally {', 'holder?.destroy();', '}', '}'],
     });
 });
 
-test('cockpitLengthsMeasurer.js: the constructor listens to the theme\'s changed, which reads again, and to the ' +
-    'caller\'s actor\'s destroy, which stops it; it builds no label of its own', () => {
+test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter asked reads) and listens to the ' +
+    'theme\'s changed, which it follows as a change, and to the caller\'s actor\'s destroy, which stops it; it ' +
+    'builds no label of its own', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
-    const constructorBody = methodBody(source, 'constructor(');
+    const constructorStatements = statementsOf(methodBody(source, 'constructor('));
     assertEqual({
-        listens: ["this._themeChangedId = themeContext.connect('changed', () => this._readAndTell());",
-            "this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());"]
-            .map(statement => occurrenceCount(constructorBody, statement)),
-        labelsBuiltInConstructor: occurrenceCount(constructorBody, 'new St.'),
-        labelsBuilt: occurrenceCount(source, 'new St.Label('),
-    }, {listens: [1, 1], labelsBuiltInConstructor: 0, labelsBuilt: 1});
+        lastStatements: constructorStatements.slice(-7, -1),
+        readsInConstructor: occurrenceCount(constructorStatements.join(' '), 'this._read()'),
+        labelsBuiltInConstructor: occurrenceCount(constructorStatements.join(' '), 'new this._St.'),
+        labelsBuilt: occurrenceCount(source, 'new this._St.Label('),
+    }, {
+        lastStatements: [
+            'this._lengths = null;', 'this._isStale = false;', 'this._showingReaderNames = new Set();',
+            'this._isListening = true;',
+            "this._themeChangedId = themeContext.connect('changed', () => this._followChange());",
+            "this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());",
+        ],
+        readsInConstructor: 0,
+        labelsBuiltInConstructor: 0,
+        labelsBuilt: 1,
+    });
 });
 
 test('cockpitLengthsMeasurer.js: destroy stops listening to the caller\'s actor and the theme, once; after it, or ' +
-    'after the caller\'s actor is destroyed, a read or a new layout does nothing', () => {
+    'after the caller\'s actor is destroyed, a change or a new layout does nothing', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const guard = ['if (!this._isListening)', 'return;'];
     assertEqual({
         destroy: statementsOf(methodBody(source, 'destroy() {')),
         stopListening: statementsOf(methodBody(source, '_stopListening() {')),
-        readAndTellGuard: statementsOf(methodBody(source, '_readAndTell() {')).slice(1, 3),
+        followChangeGuard: statementsOf(methodBody(source, '_followChange() {')).slice(1, 3),
         setGroupsGuard: statementsOf(methodBody(source, 'setGroups(groups) {')).slice(1, 3),
     }, {
         destroy: ['destroy() {', ...guard, 'this._parentActor.disconnect(this._parentDestroyId);',
             'this._stopListening();', '}'],
         stopListening: ['_stopListening() {', ...guard, 'this._isListening = false;',
             'this._themeContext.disconnect(this._themeChangedId);', '}'],
-        readAndTellGuard: guard,
+        followChangeGuard: guard,
         setGroupsGuard: guard,
     });
 });
@@ -3378,32 +3772,36 @@ test('cockpitLengthsMeasurer.js: the caller is told when anything the getters gi
     }, {comparison: 1, groupsCopied: 1});
 });
 
-test('cockpitLengthsMeasurer.js: a read happens only at construction, on the theme\'s changed, on setGroups and on ' +
-    'measureAgain: the labels are read only by _read, which only the constructor and _readAndTell call', () => {
+test('cockpitLengthsMeasurer.js: a read happens only at a getter\'s asking (_freshLengths: a first read, or a stale ' +
+    'one) and at a change while a reader shows (_followChange, of the theme\'s changed, setGroups and ' +
+    'measureAgain): the labels are read only by _read, which only those two call', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     assertEqual({
         readLabels: occurrenceCount(source, 'this._readLabels()'),
         readLabelsInRead: occurrenceCount(methodBody(source, '_read() {'), 'this._readLabels()'),
         read: occurrenceCount(source, 'this._read()'),
-        readInConstructor: occurrenceCount(methodBody(source, 'constructor('), 'this._lengths = this._read();'),
+        readInFreshLengths: occurrenceCount(methodBody(source, '_freshLengths() {'), 'this._lengths = this._read();'),
         readInReadAndTell: occurrenceCount(methodBody(source, '_readAndTell() {'), 'const lengths = this._read();'),
-        readAndTell: ['constructor(', 'setGroups(groups) {', 'measureAgain() {']
-            .map(declaration => occurrenceCount(methodBody(source, declaration), 'this._readAndTell()')),
         readAndTellCalls: occurrenceCount(source, 'this._readAndTell()'),
+        readAndTellInFollowChange: occurrenceCount(methodBody(source, '_followChange() {'), 'this._readAndTell()'),
+        followChange: ['constructor(', 'setGroups(groups) {', 'measureAgain() {']
+            .map(declaration => occurrenceCount(methodBody(source, declaration), 'this._followChange()')),
+        followChangeCalls: occurrenceCount(source, 'this._followChange()'),
     }, {
-        readLabels: 1, readLabelsInRead: 1, read: 2, readInConstructor: 1, readInReadAndTell: 1,
-        readAndTell: [1, 1, 1], readAndTellCalls: 3,
+        readLabels: 1, readLabelsInRead: 1, read: 2, readInFreshLengths: 1, readInReadAndTell: 1,
+        readAndTellCalls: 1, readAndTellInFollowChange: 1, followChange: [1, 1, 1], followChangeCalls: 3,
     });
 });
 
 test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, through its one label maker, a ' +
     'label each distinct text in a class; the sheet\'s widths are filled on the sheet its heights were filled on, ' +
-    'and both kinds of width fallback are named; every getter answers from the one stored read, and the tiles\' widths are handed out as a copy', () => {
+    'and both kinds of width fallback are named; every getter answers from the one stored read (read again first ' +
+    'where it is stale, _freshLengths), and the tiles\' widths are handed out as a copy', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const getterBodies = [...source.matchAll(/^ {4}get (\w+)\(\) \{$/gm)]
         .map(([, getterName]) => statementsOf(methodBody(source, `get ${getterName}() {`)).slice(1, -1).join(' '));
     assertEqual({
-        samplesRead: occurrenceCount(methodBody(source, '_readLabels() {'),
+        samplesRead: occurrenceCount(statementsOf(methodBody(source, '_readLabels() {')).join(' '),
             'sampleWidthsPx: sampleWidthsOf(SAMPLE_LABELS, (lineKind, text) => measure(lineKind, text)?.widthPx ?? null),'),
         sampleLabels: occurrenceCount(source, 'const SAMPLE_LABELS = sampleLabelsOf(TILE_TEXT_WIDTH_ENTRIES);'),
         widthsOnHeights: ['measuredSheet(this._defaultSheet, lineBoxesPx);',
@@ -3413,14 +3811,14 @@ test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, 
         fallbacksNamed: ['...textWidths.fallbackNames,', '...sheetWidthFallbackNames,']
             .map(spread => occurrenceCount(methodBody(source, '_read() {'), spread)),
         lengthsStored: occurrenceCount(source, 'this._lengths = '),
-        gettersReadTheStoredRead: getterBodies.every(body => body.includes('this._lengths.')),
+        gettersReadTheStoredRead: getterBodies.every(body => body.includes('this._freshLengths().')),
         getterCount: getterBodies.length,
         textWidthsCopied: statementsOf(methodBody(source, 'get textWidthsPx() {')).slice(1, -1),
     }, {
-        samplesRead: 1, sampleLabels: 1, widthsOnHeights: [1, 1, 1], fallbacksNamed: [1, 1], lengthsStored: 2,
+        samplesRead: 1, sampleLabels: 1, widthsOnHeights: [1, 1, 1], fallbacksNamed: [1, 1], lengthsStored: 3,
         gettersReadTheStoredRead: true, getterCount: 7,
         textWidthsCopied: [
-            'return Object.fromEntries(Object.entries(this._lengths.textWidthsPx).map(([tileKey, widthsPx]) =>',
+            'return Object.fromEntries(Object.entries(this._freshLengths().textWidthsPx).map(([tileKey, widthsPx]) =>',
             '[tileKey, {...widthsPx}]));',
         ],
     });
