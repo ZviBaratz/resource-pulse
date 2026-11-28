@@ -1,7 +1,7 @@
 // When and how a surface of the cockpit draws the cockpit service's sources: the one pacing and the one
-// data-card drawing that the cockpit's layer (cockpitLayer.js) and the top-bar dropdown's sessions card (indicator.js)
-// share. GLib and lib/ only (no Shell, St, Clutter or Meta): the cards and the client are reached through the methods
-// they offer, so it runs under plain gjs, with its timeouts injectable.
+// data-card drawing that the cockpit's layer (cockpitLayer.js) and the top-bar dropdown's Sessions tile
+// (dropdownSessions.js) share. GLib and lib/ only (no Shell, St, Clutter or Meta): the cards and the client are reached
+// through the methods they offer, so it runs under plain gjs, with its timeouts injectable.
 //
 // - CockpitSourcePacing acts on each cockpit client event as lib/cockpitWiring.js cockpitEventEffect says:
 //   a read's sources are drawn at once; a Changed's or a pull's wait for the surface's next Sample (onSample), one tick

@@ -39,10 +39,10 @@
 // when the monitors change, and the indicator is told when what it gives has changed. A measurer that cannot be made
 // is one journal line, and the tile draws at the defaults.
 //
-// A click on a session row (the layer's sessions card or the dropdown's) does one safe thing or nothing, one click at
-// a time: it asks the cockpit service to focus the session's herdr pane (FocusSession), and when it answers,
-// activates the window that shows herdr, as a dock click does (Main.activateWindow, the shell's one action). No
-// matching window, no action: one journal line, at most once per 10 minutes for each reason. An answer after
+// A click on a session row (the layer's sessions card or the dropdown's Sessions tile) does one safe thing or nothing,
+// one click at a time: it asks the cockpit service to focus the session's herdr pane (FocusSession), and when it
+// answers, activates the window that shows herdr, as a dock click does (Main.activateWindow, the shell's one action).
+// No matching window, no action: one journal line, at most once per 10 minutes for each reason. An answer after
 // disable() does nothing.
 //
 // This runs inside gnome-shell, the Wayland compositor, so a mistake here destabilises the whole desktop. Without
@@ -393,7 +393,7 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * Follows the indicator's menu opening and closing: the dropdown shows the apps line like the desktop card, so
-     * it wants the detail watch while open, and the cockpit's watch for its sessions card (the subscription is held
+     * it wants the detail watch while open, and the cockpit's watch for its Sessions tile (the subscription is held
      * whatever is seen).
      * Disconnected in _tearDown.
      *
