@@ -328,7 +328,7 @@ function describeDimStep([stepName, repaintPlan]) {
 }
 
 /**
- * The meters a plan redraws (it redraws both traces every time), or null when there is no plan.
+ * The meters a plan redraws (the traces are its isTraceRepainted), or null when there is no plan.
  *
  * @param {object|null} repaintPlan - What CardRepaintPlanner returned.
  * @returns {number[]|null} The meters' indexes.
@@ -689,6 +689,152 @@ test('card repaint: a change of dim redraws all three meters, which paint at the
     const revealPlan = planner.setFrozen(false);
     assertEqual([freezePlan, frozenRepaintPlan, revealPlan].map(redrawnMeters),
         [ALL_METER_INDEXES, [IO_METER_INDEX], ALL_METER_INDEXES]);
+});
+
+/**
+ * One line for a planner step: whether it rendered, with its CPU figure, and whether it repaints the traces.
+ *
+ * @param {[string, object|null]} step - The step's name and the repaint plan it returned.
+ * @returns {string} For example 'sample: 23 traces=false', or 'sample while frozen: nothing'.
+ */
+function describeTraceStep([stepName, repaintPlan]) {
+    if (repaintPlan === null)
+        return `${stepName}: nothing`;
+    return `${stepName}: ${repaintPlan.text.cpuFigure.figure} traces=${repaintPlan.isTraceRepainted}`;
+}
+
+test('card repaint: an unfrozen card renders its words and figures at every Sample, and repaints its traces at its ' +
+    'first render and then every other Sample (lib/traceRaster.js)', () => {
+    const planner = new cardRepaintModule.CardRepaintPlanner();
+    const snapshots = [SNAPSHOT, BUSIER_SNAPSHOT, SNAPSHOT, BUSIER_SNAPSHOT, SNAPSHOT];
+    assertEqual(snapshots.map((snapshot, sampleIndex) =>
+        describeTraceStep([`sample ${sampleIndex + 1}`, planner.show(shownState(snapshot))])), [
+        'sample 1: 23 traces=true',
+        'sample 2: 57 traces=false',
+        'sample 3: 23 traces=true',
+        'sample 4: 57 traces=false',
+        'sample 5: 23 traces=true',
+    ]);
+});
+
+test('card repaint: the freeze, a frozen repaint and the reveal each repaint the traces, and each starts the count ' +
+    'again: the Sample after the reveal leaves them, the next repaints them; a Sample while frozen plans nothing',
+() => {
+    const planner = new cardRepaintModule.CardRepaintPlanner();
+    const steps = [
+        ['live', planner.show(shownState(SNAPSHOT))],
+        ['sample', planner.show(shownState(BUSIER_SNAPSHOT))],
+        ['freeze', planner.setFrozen(true)],
+        ['sample while frozen', planner.show(shownState(SNAPSHOT))],
+        ['frozen repaint', planner.repaintFrozen()],
+        ['reveal', planner.setFrozen(false)],
+        ['first sample after the reveal', planner.show(shownState(BUSIER_SNAPSHOT))],
+        ['second sample after the reveal', planner.show(shownState(SNAPSHOT))],
+    ];
+    assertEqual(steps.map(describeTraceStep), [
+        'live: 23 traces=true',
+        'sample: 57 traces=false',
+        'freeze: 57 traces=true',
+        'sample while frozen: nothing',
+        'frozen repaint: 23 traces=true',
+        'reveal: 23 traces=true',
+        'first sample after the reveal: 57 traces=false',
+        'second sample after the reveal: 23 traces=true',
+    ]);
+});
+
+test('card repaint: a Sample with no data repaints the traces out of turn, so their gap shows with the figures\' ' +
+    '"no data"; and the first render with readings after it repaints them too (a fresh state after the service ' +
+    'restarted, which replaced the histories), from which the count starts again', () => {
+    const planner = new cardRepaintModule.CardRepaintPlanner();
+    const steps = [
+        ['live', planner.show(shownState(SNAPSHOT))],
+        ['no data', planner.show(shownState(NO_DATA_SNAPSHOT))],
+        ['a fresh state', planner.show(shownState(SNAPSHOT))],
+        ['next', planner.show(shownState(BUSIER_SNAPSHOT))],
+        ['the one after', planner.show(shownState(SNAPSHOT))],
+    ];
+    assertEqual(steps.map(describeTraceStep), [
+        'live: 23 traces=true',
+        'no data: — traces=true',
+        'a fresh state: 23 traces=true',
+        'next: 57 traces=false',
+        'the one after: 23 traces=true',
+    ]);
+});
+
+test('card repaint: at enable the card\'s first render has no snapshot (the client has none before its first ' +
+    'state), so the first render with readings, the first state, repaints the traces too, and the count starts ' +
+    'again from it', () => {
+    const planner = new cardRepaintModule.CardRepaintPlanner();
+    const steps = [
+        ['enable', planner.show(shownState(null))],
+        ['the first state', planner.show(shownState(SNAPSHOT))],
+        ['next', planner.show(shownState(BUSIER_SNAPSHOT))],
+        ['the one after', planner.show(shownState(SNAPSHOT))],
+    ];
+    assertEqual(steps.map(describeTraceStep), [
+        'enable: — traces=true',
+        'the first state: 23 traces=true',
+        'next: 57 traces=false',
+        'the one after: 23 traces=true',
+    ]);
+});
+
+test('card repaint: one reading missing is no data for the traces: a Sample with no CPU figure but memory (the ' +
+    'sampler\'s first after a start) repaints them out of turn, and so does one with no memory figure', () => {
+    const planner = new cardRepaintModule.CardRepaintPlanner();
+    const steps = [
+        ['live', planner.show(shownState(SNAPSHOT))],
+        ['no CPU figure', planner.show(shownState({...SNAPSHOT, cpuBusyPercent: null}))],
+        ['both again', planner.show(shownState(SNAPSHOT))],
+        ['no memory figure', planner.show(shownState({...SNAPSHOT, memory: null}))],
+    ];
+    assertEqual(steps.map(describeTraceStep), [
+        'live: 23 traces=true',
+        'no CPU figure: — traces=true',
+        'both again: 23 traces=true',
+        'no memory figure: 23 traces=true',
+    ]);
+});
+
+test('card repaint: a card mapped again (the overview closing, while which the card was told nothing) repaints its ' +
+    'traces at its next render whatever the count, so the latest snapshot told at the close draws them current; ' +
+    'then every other Sample again', () => {
+    const planner = new cardRepaintModule.CardRepaintPlanner();
+    const liveStep = ['live', planner.show(shownState(SNAPSHOT))];
+    planner.noteMapped();
+    const steps = [
+        liveStep,
+        ['the latest told at the close', planner.show(shownState(BUSIER_SNAPSHOT))],
+        ['next', planner.show(shownState(SNAPSHOT))],
+        ['the one after', planner.show(shownState(BUSIER_SNAPSHOT))],
+    ];
+    assertEqual(steps.map(describeTraceStep), [
+        'live: 23 traces=true',
+        'the latest told at the close: 57 traces=true',
+        'next: 23 traces=false',
+        'the one after: 57 traces=true',
+    ]);
+});
+
+test('card repaint: a reveal clears the mapping note, as any redraw does: a card mapped and then frozen and ' +
+    'revealed (the dropdown\'s card, mapped as its menu opens) leaves its traces at the next Sample', () => {
+    const planner = new cardRepaintModule.CardRepaintPlanner();
+    const liveStep = ['live', planner.show(shownState(SNAPSHOT))];
+    planner.noteMapped();
+    const steps = [
+        liveStep,
+        ['freeze', planner.setFrozen(true)],
+        ['reveal', planner.setFrozen(false)],
+        ['next', planner.show(shownState(BUSIER_SNAPSHOT))],
+    ];
+    assertEqual(steps.map(describeTraceStep), [
+        'live: 23 traces=true',
+        'freeze: 23 traces=true',
+        'reveal: 23 traces=true',
+        'next: 57 traces=false',
+    ]);
 });
 
 test('visibility: a frozen card is due a repaint 30 s after it was last painted, and not before; asked on every 2 s ' +
@@ -1052,7 +1198,7 @@ test('card.js: the form follows the client at every render, and a strip redraws 
         drawsTheCells: statementCount(declarationBody(cardSource, '_paintPressureStrip(strip, cellBands) {'),
             'drawPressureStrip(cr, widthPx, heightPx, cellBands, ink);'),
         tracesOverTheSameSamples: statementCount(traceBody,
-            'drawTrace(cr, widthPx, heightPx, history.values(), CARD_HISTORY_SAMPLES, ink);'),
+            'drawTrace(cr, drawingWidthPx, drawingHeightPx, history.values(), CARD_HISTORY_SAMPLES, ink);'),
         stripRepaints: cardSource.split('\n').filter(line => line.includes('strip.queue_repaint(')).length,
     }, {
         afterTheMeters: 'this._showPressureStrips(isDimChanged);',

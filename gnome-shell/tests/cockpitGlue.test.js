@@ -105,6 +105,7 @@ const UNPINNED_BLOCK_TEXT = '\n.rp-unpinned-look {\n  spacing: 1px;\n}\n';
 const CARDS_SOURCE_FILE = 'cockpitCards.js';
 const PULSE_CARD_SOURCE_FILE = 'card.js';
 const COMPACT_CARD_LAYOUT_SOURCE_FILE = 'compactCardLayout.js';
+const CARD_REPAINT_SOURCE_FILE = 'lib/cardRepaint.js';
 const INDICATOR_SOURCE_FILE = 'indicator.js';
 /** The cards the cockpit ships with, each a CockpitCardBase. */
 const CARD_CLASS_NAMES = ['SystemCockpitCard', 'AppsCockpitCard', 'ConnectionsCockpitCard', 'SessionsCockpitCard'];
@@ -1174,6 +1175,140 @@ test('compactCardLayout.js: the meters are placed from "100%" and the meters\' n
         ],
         baselinesOverTheScale: 1,
         unscaledLayoutReads: 1,
+    });
+});
+
+test('compactCardLayout.js: each trace is allocated and scaled as lib/halfResolutionTrace.js traceAllocation says, ' +
+    'half its plot where lib/traceRaster.js says at the trace\'s own resource scale, its scale set only when it ' +
+    'changes; and its plot and resolution are recorded for its painter before it is allocated, since a new size ' +
+    'repaints it inside the allocation', () => {
+    const layoutSource = readExtensionFile(COMPACT_CARD_LAYOUT_SOURCE_FILE);
+    const layoutCode = codeOf(COMPACT_CARD_LAYOUT_SOURCE_FILE);
+    const sectionBody = methodBody(layoutSource, '_allocateSection(sectionParts, section, geometry, contentBox) {');
+    const recordStatement = 'this._traceLayouts.set(trace, {traceBox: section.trace, isHalfResolution});';
+    const allocateStatement = 'allocateAt(trace, contentBox, traceAllocationBox);';
+    assertEqual({
+        resolution: occurrenceCount(sectionBody,
+            'const isHalfResolution = isTraceHalfResolution(trace.get_resource_scale());'),
+        recorded: occurrenceCount(sectionBody, recordStatement),
+        allocation: occurrenceCount(sectionBody, 'traceAllocation({traceBox: section.trace, isHalfResolution});'),
+        allocatedThere: occurrenceCount(sectionBody, allocateStatement),
+        scaled: occurrenceCount(sectionBody, 'scaleTraceToPlot(trace, scaleX, scaleY);'),
+        isRecordedBeforeAllocated: sectionBody.indexOf(recordStatement) < sectionBody.indexOf(allocateStatement),
+        plotAllocatedAsItIs: occurrenceCount(layoutSource, 'allocateAt(trace, contentBox, section.trace);'),
+        recordWrites: occurrenceCount(layoutCode, 'this._traceLayouts.set('),
+        scaleTraceToPlot: statementsOf(methodBody(layoutSource, 'function scaleTraceToPlot(trace, scaleX, scaleY) {')),
+        scaleWrites: occurrenceCount(layoutCode, '.set_scale('),
+        traceLayout: statementsOf(methodBody(layoutCode, 'traceLayout(trace) {')),
+        unlaid: occurrenceCount(layoutCode,
+            'const UNLAID_TRACE = Object.freeze({traceBox: NO_ROOM, isHalfResolution: false});'),
+    }, {
+        resolution: 1, recorded: 1, allocation: 1, allocatedThere: 1, scaled: 1, isRecordedBeforeAllocated: true,
+        plotAllocatedAsItIs: 0, recordWrites: 1,
+        scaleTraceToPlot: [
+            'function scaleTraceToPlot(trace, scaleX, scaleY) {',
+            'if (trace.scale_x !== scaleX || trace.scale_y !== scaleY)',
+            'trace.set_scale(scaleX, scaleY);',
+            '}',
+        ],
+        scaleWrites: 1,
+        traceLayout: ['traceLayout(trace) {', 'return this._traceLayouts.get(trace) ?? UNLAID_TRACE;', '}'],
+        unlaid: 1,
+    });
+});
+
+test('card.js: a change of either trace\'s resource scale lays the card out again, so the trace takes its ' +
+    'resolution there; each trace is painted as lib/halfResolutionTrace.js traceDrawing says, from where the layout ' +
+    'last laid it out: the whole drawing, mapped onto its surface by one scale; and a mapping is told to the planner',
+() => {
+    const cardSource = readExtensionFile(PULSE_CARD_SOURCE_FILE);
+    const initBody = methodBody(cardSource, '_init(client) {');
+    const traceStatements = statementsOf(methodBody(cardSource, '_paintTrace(trace, history, lineRgba, areaAlpha) {'))
+        .filter(statement => !statement.startsWith('//'));
+    const surfaceSizeStatement = 'const [surfaceWidthPx, surfaceHeightPx] = trace.get_surface_size();';
+    const fromSurfaceSize = traceStatements.indexOf(surfaceSizeStatement);
+    assertEqual({
+        eachTrace: occurrenceCount(initBody, 'for (const {trace} of [this._parts.cpu, this._parts.memory])'),
+        relayoutOnATraceScaleChange: occurrenceCount(initBody,
+            "trace.connect('resource-scale-changed', () => this.queue_relayout());"),
+        scaleConnections: occurrenceCount(codeOf(PULSE_CARD_SOURCE_FILE), "'resource-scale-changed'"),
+        mapping: occurrenceCount(initBody, "this.connect('notify::mapped', () => this._onMappedChanged());"),
+        mappedAgain: statementsOf(methodBody(cardSource, '_onMappedChanged() {')),
+        drawing: fromSurfaceSize === -1 ? null : traceStatements.slice(fromSurfaceSize, fromSurfaceSize + 8),
+    }, {
+        eachTrace: 1, relayoutOnATraceScaleChange: 1, scaleConnections: 1, mapping: 1,
+        mappedAgain: ['_onMappedChanged() {', 'if (this.mapped)', 'this._repaintPlanner.noteMapped();', '}'],
+        drawing: [
+            surfaceSizeStatement,
+            'const {drawingWidthPx, drawingHeightPx, scaleX, scaleY} = traceDrawing({',
+            '...this.layout_manager.traceLayout(trace), surfaceWidthPx, surfaceHeightPx,',
+            '});',
+            'const cr = trace.get_context();',
+            'try {',
+            'cr.scale(scaleX, scaleY);',
+            'drawTrace(cr, drawingWidthPx, drawingHeightPx, history.values(), CARD_HISTORY_SAMPLES, ink);',
+        ],
+    });
+});
+
+test('lib/cardRepaint.js: the card\'s planner asks lib/traceRaster.js TraceRepaintCounter whether a render redraws ' +
+    'the traces, as the monitor tile does, a render that is not a Sample\'s, one with no data and the first since a ' +
+    'mapping each given as the first since a reveal; and neither it nor card.js keeps a count of its own', () => {
+    const plannerCode = codeOf(CARD_REPAINT_SOURCE_FILE);
+    const cardCode = codeOf(PULSE_CARD_SOURCE_FILE);
+    assertEqual({
+        counter: occurrenceCount(plannerCode, 'this._traceRepaintCounter = new TraceRepaintCounter();'),
+        decision: statementsOf(methodBody(plannerCode, '_decideTraceRepaint(isSampleRender, snapshot) {')),
+        countsOfItsOwn: [plannerCode, cardCode].map(code =>
+            occurrenceCount(code, 'doesSampleRepaintTraces(') + occurrenceCount(code, 'SinceTraceRepaint +')),
+    }, {
+        counter: 1,
+        decision: [
+            '_decideTraceRepaint(isSampleRender, snapshot) {',
+            'const hasReading = hasBothTraceReadings(snapshot);',
+            'const isFirstSinceRevealOrLayout = !isSampleRender || !hasReading || this._isMappedSinceTraceRepaint;',
+            'const isTraceRepainted = this._traceRepaintCounter.countRender({hasReading, isFirstSinceRevealOrLayout});',
+            'if (isTraceRepainted)',
+            'this._isMappedSinceTraceRepaint = false;',
+            'return isTraceRepainted;',
+            '}',
+        ],
+        countsOfItsOwn: [0, 0],
+    });
+});
+
+test('card.js: the card redraws its traces only with a plan that says so: after the strips, both traces\' repaints ' +
+    'are queued when isTraceRepainted; the card queues four repaints in all, the two traces\', a meter\'s and a ' +
+    'strip\'s, and its layout none', () => {
+    const cardSource = readExtensionFile(PULSE_CARD_SOURCE_FILE);
+    assertEqual({
+        applyRepaintPlan: statementsOf(methodBody(cardSource, '_applyRepaintPlan(repaintPlan) {')),
+        repaintsInTheCard: occurrenceCount(codeOf(PULSE_CARD_SOURCE_FILE), 'queue_repaint('),
+        repaintsInTheLayout: occurrenceCount(codeOf(COMPACT_CARD_LAYOUT_SOURCE_FILE), 'queue_repaint('),
+    }, {
+        applyRepaintPlan: [
+            '_applyRepaintPlan(repaintPlan) {',
+            'if (repaintPlan === null)',
+            'return;',
+            'const {text, changedMeterIndexes, isDimmed, isDimChanged, isTraceRepainted} = repaintPlan;',
+            'if (isDimChanged)',
+            'this._showDimmed(isDimmed);',
+            'const {cpu, memory, axisStart, axisNow, waitingOn} = this._parts;',
+            'showSectionText(cpu, text.cpuSection, text.cpuFigure, text.cpuDetailLines);',
+            'showSectionText(memory, text.memorySection, text.memoryFigure, text.memoryDetailLines);',
+            'setLabelText(axisStart, text.axisStartLabel);',
+            'setLabelText(axisNow, text.axisNowLabel);',
+            'setLabelText(waitingOn, text.waitingOnLabel);',
+            'this._showPressureMeters(text.meters, changedMeterIndexes);',
+            'this._showPressureStrips(isDimChanged);',
+            'if (!isTraceRepainted)',
+            'return;',
+            'cpu.trace.queue_repaint();',
+            'memory.trace.queue_repaint();',
+            '}',
+        ],
+        repaintsInTheCard: 4,
+        repaintsInTheLayout: 0,
     });
 });
 

@@ -8,8 +8,12 @@
 // resource on the plot and the meters in the now column; without it, the meters in one row and the strips given no
 // room. The two forms are one size, so a change of form moves parts and never the card.
 //
-// It runs only on a relayout, which St queues when a label's text changes or the form does; no part is created or
-// destroyed here.
+// Each trace is allocated as lib/halfResolutionTrace.js traceAllocation says: its plot, or above resource scale 1
+// half of it (lib/traceRaster.js), scaled back up about its top left, Clutter's default pivot. The layout records
+// each trace's plot and resolution (traceLayout), from which card.js _paintTrace draws it.
+//
+// It runs only on a relayout, which St queues when a label's text changes or the form does, and which card.js queues
+// when the card's resource scale changes; no part is created or destroyed here.
 // Shell glue only: every length is the geometry's.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
@@ -21,6 +25,8 @@ import {
     meterPercentLeftOffsetPx,
 } from './lib/compactCardGeometry.js';
 import {formatWholePercent} from './lib/format.js';
+import {traceAllocation} from './lib/halfResolutionTrace.js';
+import {isTraceHalfResolution} from './lib/traceRaster.js';
 
 /** The style property that holds the now column's width, in em of the card's font. */
 const NOW_COLUMN_WIDTH_PROPERTY = '-rp-now-column-width';
@@ -36,6 +42,8 @@ const UNBOUNDED_LAYOUT_WIDTH = -1;
 const WHOLE_TEXT_LENGTH = -1;
 /** Where a strip stands without a pressure history: nowhere, with no size. */
 const NO_ROOM = Object.freeze({x: 0, y: 0, width: 0, height: 0});
+/** A trace not yet laid out: no plot, at full resolution, so its painter draws on its surface as it is. */
+const UNLAID_TRACE = Object.freeze({traceBox: NO_ROOM, isHalfResolution: false});
 
 /**
  * @typedef {object} CompactSectionParts
@@ -120,6 +128,19 @@ function textWidthInLabelPx(label, text) {
 }
 
 /**
+ * Scales a trace back up to its plot about its top left, setting the scale only when it changed.
+ *
+ * @param {St.DrawingArea} trace - The trace's drawing area.
+ * @param {number} scaleX - Its scale across (lib/halfResolutionTrace.js traceAllocation).
+ * @param {number} scaleY - Its scale down.
+ * @returns {void}
+ */
+function scaleTraceToPlot(trace, scaleX, scaleY) {
+    if (trace.scale_x !== scaleX || trace.scale_y !== scaleY)
+        trace.set_scale(scaleX, scaleY);
+}
+
+/**
  * Allocates an actor a rectangle of the content box, in whole pixels.
  *
  * @param {Clutter.Actor} actor - The part.
@@ -162,6 +183,20 @@ class CompactCardLayout extends Clutter.LayoutManager {
         this._parts = parts;
         // The form the card draws before the client's first state (card.js _showPressureStrips).
         this._hasPressureHistory = true;
+        /** @type {Map<St.DrawingArea, {traceBox: object, isHalfResolution: boolean}>} Each trace's last layout. */
+        this._traceLayouts = new Map();
+    }
+
+    /**
+     * Where a trace was last laid out, for its painter (lib/halfResolutionTrace.js traceDrawing): its plot and whether
+     * it is drawn at half resolution; before its first allocation, no plot at full resolution.
+     *
+     * @param {St.DrawingArea} trace - The trace's drawing area.
+     * @returns {{traceBox: {x: number, y: number, width: number, height: number}, isHalfResolution: boolean}} Its
+     *     layout.
+     */
+    traceLayout(trace) {
+        return this._traceLayouts.get(trace) ?? UNLAID_TRACE;
     }
 
     /**
@@ -276,8 +311,9 @@ class CompactCardLayout extends Clutter.LayoutManager {
     }
 
     /**
-     * Allocates one section: its label line (the heaviest app's name given the width the plot leaves it), its trace,
-     * its figure with the unit on the figure's baseline, and the lines under the figure.
+     * Allocates one section: its label line (the heaviest app's name given the width the plot leaves it), its trace
+     * (its layout recorded, then allocated and scaled as traceAllocation says), its figure with the unit on the
+     * figure's baseline, and the lines under the figure.
      *
      * @param {CompactSectionParts} sectionParts - The section's parts.
      * @param {import('./lib/compactCardGeometry.js').CompactSection} section - Where the geometry puts the section.
@@ -297,7 +333,14 @@ class CompactCardLayout extends Clutter.LayoutManager {
         allocateAt(heaviestName, contentBox, {x: labelLine.heaviestNameLeftPx, y: heaviestTopPx,
             width: labelLine.heaviestNameWidthPx, height: naturalSize(heaviestName).heightPx});
         allocateLabelAt(heaviestValue, contentBox, labelLine.heaviestValueLeftPx, heaviestTopPx);
-        allocateAt(trace, contentBox, section.trace);
+        const isHalfResolution = isTraceHalfResolution(trace.get_resource_scale());
+        // Recorded first: a drawing area whose size changes repaints inside its allocation, and card.js _paintTrace
+        // draws from this record.
+        this._traceLayouts.set(trace, {traceBox: section.trace, isHalfResolution});
+        const {box: traceAllocationBox, scaleX, scaleY} =
+            traceAllocation({traceBox: section.trace, isHalfResolution});
+        allocateAt(trace, contentBox, traceAllocationBox);
+        scaleTraceToPlot(trace, scaleX, scaleY);
         allocateLabelAt(figure, contentBox, geometry.nowColumnLeftPx, section.figureTopPx);
         const {unitLeftOffsetPx, unitTopOffsetPx} = figureUnitPlacement(textPart(figure), textPart(unit));
         const unitLeftPx = geometry.nowColumnLeftPx + unitLeftOffsetPx;

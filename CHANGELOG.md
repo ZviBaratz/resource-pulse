@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The card draws its traces with less work. They move on every other Sample, while the figures and words beside
+  them still change every Sample; they move at once at a Sample with no reading and the first with readings after
+  it, and as the card is shown again (when the overview closes, or a covering window goes). On a monitor scaled
+  above 100 % (125 %, 150 %, 200 %) they are drawn at half resolution and scaled up, which is a little softer there;
+  at 100 % they are as sharp as before. The card in the dropdown and the cockpit's system card are the same card,
+  and change with it.
+- At 100 % scaling, a card in view costs no more CPU than before: about the same on its own, and a little less with
+  the cockpit beside it. The guide's "What it costs" has the figures.
+
 ## [0.2.2] - 2026-11-28
 
 ### Added

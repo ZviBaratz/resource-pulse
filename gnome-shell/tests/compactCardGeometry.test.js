@@ -11,6 +11,8 @@ import {
     COMPACT_AXIS_GAP_PX, COMPACT_METER_ROW_CLEARANCE_PX, COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX, COMPACT_PLOT_WIDTH_PX,
     COMPACT_PRESSURE_ROW_GAP_PX, COMPACT_SECTION_GAP_PX, COMPACT_TRACE_HEIGHT_PX,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
+import {traceAllocation} from '../extensions/resource-pulse@zvibaratz.github.io/lib/halfResolutionTrace.js';
+import {isTraceHalfResolution} from '../extensions/resource-pulse@zvibaratz.github.io/lib/traceRaster.js';
 
 /**
  * St's line boxes for the card's text, the now column's 9em, the widths of the meters' names ("cpu", "mem", "io")
@@ -234,6 +236,55 @@ test('compact card geometry: a length read from a label\'s text layout is taken 
     assertEqual([[64, 2], [40, 1.25], [32, 1], [32, 0], [32, -2], [32, Number.NaN], [32, undefined]]
         .map(([layoutLengthPx, resourceScale]) => logicalLayoutLengthPx(layoutLengthPx, resourceScale)),
     [32, 32, 32, 32, 32, 32, 32]));
+
+/** How many decimals a trace's scale back up is read to in the allocation row. */
+const TRACE_SCALE_DECIMALS = 3;
+/** The resource scale of a monitor at 100 %, and the one Clutter draws 125 % and 200 % at. */
+const UNSCALED_RESOURCE_SCALE = 1;
+const DOUBLED_RESOURCE_SCALE = 2;
+
+/**
+ * A trace's allocation as one line: where it stands, its size, and its scale back up to the plot.
+ *
+ * @param {{box: {x: number, y: number, width: number, height: number}, scaleX: number, scaleY: number}} allocation -
+ *     What lib/halfResolutionTrace.js traceAllocation returned.
+ * @returns {string} For example '0,20 104x23 x2 x2'.
+ */
+function describeTraceAllocation({box: {x, y, width, height}, scaleX, scaleY}) {
+    const scalesText = [scaleX, scaleY].map(scale => `x${Number(scale.toFixed(TRACE_SCALE_DECIMALS))}`).join(' ');
+    return `${x},${y} ${width}x${height} ${scalesText}`;
+}
+
+/**
+ * How the card's two traces are allocated at a text scaling, in a form, at a resource scale.
+ *
+ * @param {string} textScaling - '1', '1.25' or '1.5'.
+ * @param {boolean} hasPressureHistory - The form with strips.
+ * @param {number} resourceScale - The trace's resource scale.
+ * @returns {string[]} The CPU trace's allocation and the memory trace's (describeTraceAllocation).
+ */
+function tracesAllocatedAt(textScaling, hasPressureHistory, resourceScale) {
+    const {cpu, memory} = geometryAt(textScaling, hasPressureHistory);
+    const isHalfResolution = isTraceHalfResolution(resourceScale);
+    return [cpu, memory].map(section =>
+        describeTraceAllocation(traceAllocation({traceBox: section.trace, isHalfResolution})));
+}
+
+test('compact card geometry: at resource scale 1 each trace is allocated its plot; above it (125 % is drawn at 2) ' +
+    'half its plot, rounded up (47 to 24), and scaled back up by the exact ratio, at text scaling 1, 1.25 and 1.5, ' +
+    'with a history and without', () =>
+    assertEqual({
+        unscaled: tracesAllocatedAt('1', true, UNSCALED_RESOURCE_SCALE),
+        halved: TEXT_SCALINGS.map(textScaling => [true, false].map(hasPressureHistory =>
+            tracesAllocatedAt(textScaling, hasPressureHistory, DOUBLED_RESOURCE_SCALE))),
+    }, {
+        unscaled: ['0,20 208x46 x1 x1', '0,96 208x47 x1 x1'],
+        halved: [
+            [['0,20 104x23 x2 x2', '0,96 104x24 x2 x1.958'], ['0,20 104x33 x2 x1.97', '0,115 104x33 x2 x1.97']],
+            [['0,25 104x23 x2 x2', '0,106 104x29 x2 x2'], ['0,25 104x38 x2 x1.974', '0,135 104x38 x2 x1.974']],
+            [['0,29 104x23 x2 x2', '0,114 104x35 x2 x2'], ['0,29 104x43 x2 x1.977', '0,153 104x43 x2 x1.977']],
+        ],
+    }));
 
 test('compact card geometry: with a history each resource is a row, its strip on the plot beside its meter in the ' +
     'now column, and the axis under the strips', () => {

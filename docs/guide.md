@@ -129,19 +129,23 @@ narrow equally where they must for the last meter's `100%` to stay inside the ca
 card does not move when the form changes, and until the sampler's first state says whether it publishes the history,
 as after each unlock, the card draws the form with strips, every cell blank: its form changes when that state comes
 only for a sampler that does not. A gap in a trace (a Sample with no reading) is hatched, never bridged,
-and a history shorter than five minutes leaves the trace's left empty. Its text follows GNOME's text size and the
-shell's font, and the card grows with them: the text, the padding at its sides, the column of figures and the
-traces' height where the memory figure's lines need the room (the memory trace's alone with a pressure history,
-both traces' without one). The plots' width, the strips and the gaps between its parts stay fixed. The heaviest
-apps' names ellipsize, and numbers are never cut. A condition the machine is in is drawn amber: a resource waited
-on, and swap growing on disk ([Every number, defined](#every-number-defined)). It counts as covered when one
-normal or dialog window on the primary monitor's active workspace fully contains it, or that monitor
-is fullscreen (ding's desktop window never counts, and partly covered counts as visible). While
-covered it is **dimmed**, repaints only every 30 s (still dimmed, from the latest state) and releases
-its detail watch, so a card wrongly judged covered reads as stale, never as live; on reveal it repaints
-at once, undimmed, and takes the watch again. `Super+D` reveals it without waiting for a sample. With the
-cockpit drawn, the card sits in the grid's system cell and is judged on the cockpit monitor, as each card
-of the grid is ([Drawing the cockpit](#drawing-the-cockpit)).
+and a history shorter than five minutes leaves the trace's left empty. To lighten the card's drawing, the traces move
+on every other Sample, while the figures beside them change every Sample; they move at once at a Sample with no
+reading and the first with readings after it, and as the card is shown again (when the overview closes, or a covering
+window goes). On a monitor scaled above 100 % (125 %, 150 %, 200 %) they are drawn at half resolution and scaled up,
+which is a little softer there; at 100 % they are as sharp as ever. The card in the dropdown and the cockpit's system
+card are this same card. Its text follows GNOME's text size and the shell's font, and the card grows with them: the
+text, the padding at its sides, the column of figures and the traces' height where the memory figure's lines need the
+room (the memory trace's alone with a pressure history, both traces' without one). The plots' width, the strips and
+the gaps between its parts stay fixed. The heaviest apps' names ellipsize, and numbers are never cut. A condition the
+machine is in is drawn amber: a resource waited on, and swap growing on disk
+([Every number, defined](#every-number-defined)). It counts as covered when one normal or dialog window on the
+primary monitor's active workspace fully contains it, or that monitor is fullscreen (ding's desktop window never
+counts, and partly covered counts as visible). While covered it is **dimmed**, repaints only every 30 s (still
+dimmed, from the latest state) and releases its detail watch, so a card wrongly judged covered reads as stale, never
+as live; on reveal it repaints at once, undimmed, and takes the watch again. `Super+D` reveals it without waiting for
+a sample. With the cockpit drawn, the card sits in the grid's system cell and is judged on the cockpit monitor, as
+each card of the grid is ([Drawing the cockpit](#drawing-the-cockpit)).
 
 **Nothing on a timer.** While samples flow the shell side wakes for nothing else: the sample is the tick.
 The top bar's graphs are redrawn only when a column changes by a whole device pixel, and only while the
@@ -1323,11 +1327,12 @@ The card alone, the same with `--no-cockpit`, two runs a side:
 0.014 over the 0.25 the first table gives a visible card. One run read the budget exactly and the other 0.028 over
 it. 0.1.11's card read 0.185 in the same state. Every other state of 0.2.0 is within its budget, with the cockpit
 and without. What lightens the traces is one rule, for the card and the cockpit's monitor alike
-(`lib/traceRaster.js`, which the cockpit's monitor tile follows and the desktop card is to): where they are drawn at a
+(`lib/traceRaster.js`, which the cockpit's monitor tile and the desktop card follow): where they are drawn at a
 resource scale above 1 they are drawn at half resolution, so a monitor at 125 %, which Clutter draws at 2, is among
-them; and at every scale they are repainted every other Sample, and always at the first Sample after a reveal or a
-new layout, so nothing revealed is a Sample old, and at the first render with a reading after one without (an
-enable's first state, or a fresh one after no data), whose histories the state replaced. The words and the big figures still change every Sample.
+them; and at every scale they are repainted every other Sample, and always at a reveal or the first Sample after
+one, or after a new layout, so nothing revealed is a Sample old, and at the first render with a reading after one
+without (an enable's first state, or a fresh one after no data), whose histories the state replaced. The words and
+the big figures still change every Sample.
 
 **Measured in the nested shell, for 0.2.1,** with `perf` on 2026-11-27, at the default size, with the cockpit
 (`start --gc-log --replay`): 0.2.1's change at commit `135ebab`, alternated with the 0.2.0 code it stood on,
@@ -1353,6 +1358,50 @@ alternated two a side, the card covered with idle input, that read adds about 0.
 against 2 µs for the same stretch on 0.2.0): 0.003 % of one core. The pair above cannot resolve less than about
 0.03 %: in those four runs, two runs of the same side differed by 0.3 to 0.5 ms a Sample in the shell's own
 main-thread time. The budget stays 0.08.
+
+**Measured in the nested shell, for 0.2.3,** with `perf` on 2026-11-28, at the default size and resource scale 1:
+0.2.3's change at commit `f0b06c0`, alternated with the `main` it stood on, `b00ecd9`, three runs a side with the
+cockpit (`start --gc-log --replay`) and three with the card alone (the same with `--no-cockpit`). The figures are %
+of one core over the disabled state, lowest to highest and then the median. Each kept run's disabled state read
+between 0.017 and 0.056. Four runs whose disabled state read over 0.1 were set aside and measured again, and one
+stopped partway was set aside unused. Every count, cockpit and fallback budget held in each run. Nothing was
+measured above resource scale 1, where the traces are also drawn at half resolution.
+
+With the cockpit:
+
+| State | 0.2.3, three runs | `main`, three runs | Budget |
+|---|---|---|---|
+| card covered, idle input | 0.060 to 0.082 (0.064) | 0.069 to 0.084 (0.072) | 0.08 |
+| card covered, busy input | 0.105 to 0.161 (0.145) | 0.154 to 0.166 (0.161) | 0.20 |
+| top bar hidden, card covered | 0.053 to 0.081 (0.056) | 0.077 to 0.095 (0.082) | none yet |
+| the cockpit visible, busy input | 0.201 to 0.308 (0.241) | 0.220 to 0.276 (0.275) | 0.5 |
+| the main thread's median per tick: covered and idle, covered and busy, visible | 0.87, 2.06 and 4.73 ms | 0.67, 2.20 and 4.49 ms | 1 and 3 ms covered |
+
+The card alone:
+
+| State | 0.2.3, three runs | `main`, three runs | Budget |
+|---|---|---|---|
+| **card covered, idle input** | **0.044 to 0.116 (0.084), over its budget** | **0.068 to 0.325 (0.098), over its budget** | 0.08 |
+| card covered, busy input | 0.135 to 0.362 (0.170) | 0.113 to 0.180 (0.119) | 0.20 |
+| top bar hidden, card covered | 0.063 to 0.561 (0.108) | 0.042 to 0.330 (0.065) | none yet |
+| **card visible, busy input** | **0.153 to 0.523 (0.253), over its budget** | **0.202 to 0.285 (0.253), over its budget** | 0.25 |
+| the main thread's median per tick: covered and idle, covered and busy, visible | 0.68, 1.99 and 3.28 ms | 0.83, 2.10 and 3.73 ms | 1 and 3 ms covered |
+
+**At the change's reviewed tip,** `1bdfc8e`, against `main` at `8f5eebb`, one run a side with the card alone: visible
+with busy input it read 0.275 against 0.337; covered with idle input, 0.167 against 0.040; covered with busy input,
+0.163 against 0.501; with the top bar hidden, 0.647 against 0.207. The disabled states read 0.029 and 0.034. Its
+count then became the monitor tile's own (`TraceRepaintCounter` in `lib/traceRaster.js`), with the same redraws in
+every case its table holds, and the change was rebased onto `main`; neither step was measured again.
+
+**The card alone, visible and busy, is over its budget:** 0.253 % of one core, the median of three runs, is 0.003
+over the 0.25 the first table gives a visible card. `main` reads the same median, 0.253, so the card alone was over
+its budget before this change and is no dearer after it. In that state the main thread's median per tick is 3.28 ms
+against `main`'s 3.73, and with the cockpit, visible and busy, the extension reads 0.241 against 0.275, within its
+0.5. The card alone covered with idle input is over its budget on both sides too, 0.084 against `main`'s 0.098, in
+a state this change leaves as it was: a covered card is redrawn only at its 30 s repaint, traces and all, as before.
+The evening's runs read high in states this change does not touch: the card alone's third runs read 0.561 with the
+top bar hidden and 0.362 covered with busy input on 0.2.3, and 0.325 covered with idle input on `main`; the runs at
+the reviewed tip read 0.647 with the top bar hidden on 0.2.3, and 0.501 covered with busy input on `main`.
 
 **The services and memory,** at idle:
 
@@ -1417,7 +1466,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1503 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1515 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (66 checks): what the extension's files say: the Shell glue's parse, the
   measurer's and the tiles', the pure modules, the blocking-call scans, `metadata.json`, the module closure and the

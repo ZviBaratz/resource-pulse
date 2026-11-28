@@ -32,8 +32,11 @@
 // card misjudged as covered reads as stale, never as live; freezing costs one repaint, unseen when the card really
 // is covered. The card is drawn through an offscreen texture (set in _init), so a window drawing over it costs one
 // cached rectangle per frame, not a repaint of its actors. Unfrozen, a meter redraws only when what it draws changes
-// (lib/cardRepaint.js decides what to repaint), and a strip only when one of its cells does; the traces redraw on
-// every render, since their histories move on.
+// (lib/cardRepaint.js decides what to repaint), and a strip only when one of its cells does; the traces redraw at
+// every other Sample, at every render that is not a Sample's, at no data and the first readings after it, and at the
+// first render after the card is mapped again (lib/traceRaster.js); above resource scale 1 they are drawn at half
+// resolution: the layout allocates each half its plot and scales it back up (compactCardLayout.js), and _paintTrace
+// maps the whole drawing onto that surface (lib/halfResolutionTrace.js).
 //
 // Shell glue only: every string, band and condition comes from lib/format.js (cardText, through lib/cardRepaint.js),
 // every strip's cells from lib/pressureStrip.js, every shape from traceGraph.js and graph.js, every place from
@@ -59,6 +62,7 @@ import {
     PRESSURE_STRIP_CALM_RGBA, TRACE_GAP_HATCH_RGBA, TRACE_GRID_RGBA,
 } from './lib/drawingConstants.js';
 import {CardRepaintPlanner} from './lib/cardRepaint.js';
+import {traceDrawing} from './lib/halfResolutionTrace.js';
 import {cardPosition} from './lib/layout.js';
 import {areCellBandsEqual, pressureStripsCellBands} from './lib/pressureStrip.js';
 
@@ -238,6 +242,11 @@ class PulseCard extends St.Widget {
         this._stripCellBands = Array.from({length: PRESSURE_RESOURCE_COUNT}, () => []);
 
         this._buildParts(client);
+        // Each trace's resolution follows its own resource scale, read at each layout (compactCardLayout.js): lay the
+        // card out again when one changes, as on a move to a monitor at another scale.
+        for (const {trace} of [this._parts.cpu, this._parts.memory])
+            trace.connect('resource-scale-changed', () => this.queue_relayout());
+        this.connect('notify::mapped', () => this._onMappedChanged());
         this.update(client.latestSnapshot, client.lastGoodClockLabel);
         this._snapshotListenerId = client.addListener(
             snapshot => this.update(snapshot, this._client.lastGoodClockLabel));
@@ -322,11 +331,23 @@ class PulseCard extends St.Widget {
     }
 
     /**
+     * Tells the repaint planner when the card is mapped again, as the overview closes (the desktop card and the
+     * cockpit's layer are in the windows' group, which the overview hides): the snapshot told then redraws the
+     * traces, which were not seen moving on.
+     *
+     * @returns {void}
+     */
+    _onMappedChanged() {
+        if (this.mapped)
+            this._repaintPlanner.noteMapped();
+    }
+
+    /**
      * Renders a repaint plan: the dim first, when it changed (_showDimmed); then every label (one whose text is
      * unchanged is left alone), each meter only when what it draws changed, the form and each strip whose cells
-     * changed (_showPressureStrips), and both traces, whose histories move on with every sample. A part with no
-     * data reads "no data" or a dash and draws as a gap (a hatch, or a meter's no-data dash), never as the last good
-     * number.
+     * changed (_showPressureStrips), and both traces when the repaint plan redraws them (isTraceRepainted). A part
+     * with no data reads "no data" or a dash and draws as a gap (a hatch, or a meter's no-data dash), never as the
+     * last good number.
      *
      * @param {import('./lib/cardRepaint.js').RepaintPlan|null} repaintPlan - What to repaint; null for nothing (the
      *     card is frozen, or already in the state asked for).
@@ -335,7 +356,7 @@ class PulseCard extends St.Widget {
     _applyRepaintPlan(repaintPlan) {
         if (repaintPlan === null)
             return;
-        const {text, changedMeterIndexes, isDimmed, isDimChanged} = repaintPlan;
+        const {text, changedMeterIndexes, isDimmed, isDimChanged, isTraceRepainted} = repaintPlan;
         if (isDimChanged)
             this._showDimmed(isDimmed);
         const {cpu, memory, axisStart, axisNow, waitingOn} = this._parts;
@@ -346,6 +367,8 @@ class PulseCard extends St.Widget {
         setLabelText(waitingOn, text.waitingOnLabel);
         this._showPressureMeters(text.meters, changedMeterIndexes);
         this._showPressureStrips(isDimChanged);
+        if (!isTraceRepainted)
+            return;
         cpu.trace.queue_repaint();
         memory.trace.queue_repaint();
     }
@@ -465,8 +488,9 @@ class PulseCard extends St.Widget {
     }
 
     /**
-     * Draws one trace at the drawings' opacity (_graphOpacity), and frees the context whatever happens (as the shell's
-     * own drawing areas do).
+     * Draws one trace at the drawings' opacity (_graphOpacity), the whole drawing mapped onto its surface by one scale
+     * (lib/halfResolutionTrace.js traceDrawing, from where compactCardLayout.js last laid it out), and frees the
+     * context whatever happens (as the shell's own drawing areas do).
      *
      * @param {St.DrawingArea} trace - The trace's drawing area.
      * @param {import('./lib/history.js').RingBuffer} history - Fractions of the plot's height, oldest first.
@@ -483,10 +507,16 @@ class PulseCard extends St.Widget {
             baselineRgba: withOpacity(BASELINE_RGBA, graphOpacity),
             hatchRgba: withOpacity(TRACE_GAP_HATCH_RGBA, graphOpacity),
         };
-        const [widthPx, heightPx] = trace.get_surface_size();
+        // Above resource scale 1 the layout allocates the trace half its plot and Clutter scales it back up: the whole
+        // drawing is mapped onto the half surface, so every line keeps its width once scaled.
+        const [surfaceWidthPx, surfaceHeightPx] = trace.get_surface_size();
+        const {drawingWidthPx, drawingHeightPx, scaleX, scaleY} = traceDrawing({
+            ...this.layout_manager.traceLayout(trace), surfaceWidthPx, surfaceHeightPx,
+        });
         const cr = trace.get_context();
         try {
-            drawTrace(cr, widthPx, heightPx, history.values(), CARD_HISTORY_SAMPLES, ink);
+            cr.scale(scaleX, scaleY);
+            drawTrace(cr, drawingWidthPx, drawingHeightPx, history.values(), CARD_HISTORY_SAMPLES, ink);
         } finally {
             cr.$dispose();
         }
