@@ -102,6 +102,8 @@ const MOVED_ROW_CALL = 'hideTooltipIfHovered: hoverRow => this._hideTooltipIfHov
 const PUBLIC_METHOD_LINE_PATTERN = /^ {4}([a-z]\w*)\(.*\) \{$/;
 /** The base's guard, which a public method opens with: after destroy it does nothing. */
 const DESTROYED_GUARD_STATEMENTS = ['if (this._isDestroyed)', 'return;'];
+/** The same guard in a method that answers: after destroy it answers null. */
+const DESTROYED_ANSWER_GUARD_STATEMENTS = ['if (this._isDestroyed)', 'return null;'];
 /** A public method without the guard, which the guard scan must catch. */
 const UNGUARDED_METHOD_SOURCE = '    setLayout({widthPx}) {\n        this.setTileSize(widthPx, widthPx);\n    }\n';
 /** A placement that takes a side padding, which the tile takes once, at construction. */
@@ -230,9 +232,9 @@ function publicMethodNames(sourceText) {
  * @returns {string[]} Their names, in order.
  */
 function unguardedPublicMethods(sourceText) {
-    const guardText = JSON.stringify(DESTROYED_GUARD_STATEMENTS);
+    const guardTexts = [DESTROYED_GUARD_STATEMENTS, DESTROYED_ANSWER_GUARD_STATEMENTS].map(JSON.stringify);
     return publicMethodNames(sourceText).filter(name =>
-        JSON.stringify(statementsOf(methodBody(sourceText, `${name}(`)).slice(1, 3)) !== guardText);
+        !guardTexts.includes(JSON.stringify(statementsOf(methodBody(sourceText, `${name}(`)).slice(1, 3))));
 }
 
 /**
@@ -431,22 +433,26 @@ test('the Sessions tile: rows are hover rows of the tile, built non-reactive wit
 });
 
 test('sessionsTile.js: an update, a stale line and a placement go through the base\'s recorded render, so a covered ' +
-    'tile only records them', () => {
+    'tile only records them; an update and a stale line first record what the tile draws (its sessions, or none), ' +
+    'whose counts a caller that sizes the tile to its list reads', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     assertEqual({
         update: statementsOf(methodBody(tileSource, 'update(sessions) {')).slice(3, -1),
         showNoData: statementsOf(methodBody(tileSource, 'showNoData(text) {')).slice(3, -1),
         placementRecorded: occurrenceCount(methodBody(tileSource, 'setLayout({'), 'this._redrawLatestRender();'),
     }, {
-        update: ['this._renderUnlessFrozen(() => this._renderSessions(sessions));'],
-        showNoData: ['this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false}));'],
+        update: ['this._drawnSessions = sessions;', 'this._renderUnlessFrozen(() => this._renderSessions(sessions));'],
+        showNoData: [
+            'this._drawnSessions = null;',
+            'this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false}));',
+        ],
         placementRecorded: 1,
     });
 });
 
 test('sessionsTile.js: after destroy every public call does nothing: each public method opens with the base\'s ' +
-    'guard; and the tile records "no data" as it is built, so a tile covered before its first update draws it as ' +
-    'it is first mapped', () => {
+    'guard (one that answers, answering null); and the tile records "no data" as it is built, so a tile covered ' +
+    'before its first update draws it as it is first mapped', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     assertEqual({
         publicNames: publicMethodNames(tileSource),
@@ -454,7 +460,7 @@ test('sessionsTile.js: after destroy every public call does nothing: each public
         recordedAtConstruction: statementsOf(methodBody(tileSource, '_init({')).at(-2),
         scanSeesOne: unguardedPublicMethods(UNGUARDED_METHOD_SOURCE),
     }, {
-        publicNames: ['setLayout', 'update', 'showNoData'], unguarded: [],
+        publicNames: ['setLayout', 'update', 'drawnSessionCountByState', 'showNoData'], unguarded: [],
         recordedAtConstruction: 'this.update(null);', scanSeesOne: ['setLayout'],
     });
 });

@@ -2,11 +2,12 @@
 // the indicator's menu (indicator.js), right under the system card's item, live exactly while the menu is open, whose
 // row click closes the menu and takes the user to the session.
 //
-// The Sessions tile is one column as wide as the card above it and as tall as the room the panel's monitor leaves the
-// menu, between a floor and a cap (lib/dropdownSessionsLayout.js), drawn at the lengths the extension's measurer reads
-// (cockpitLengthsMeasurer.js), or at the defaults where it has none. It is laid out at every open, and again while the
-// menu is open when those lengths change or the rest of the menu changes height. It is built when the cockpit first
-// answers, not with the indicator: an install with no cockpit service never builds it.
+// The Sessions tile is one column as wide as the card above it, no taller than what it lists and never more than the
+// room the panel's monitor leaves the menu, between a floor and a cap (lib/dropdownSessionsLayout.js), drawn at the
+// lengths the extension's measurer reads (cockpitLengthsMeasurer.js), or at the defaults where it has none. It is laid
+// out at every draw, for what it drew, and again while the menu is open when those lengths change or the rest of the
+// menu changes height. It is built when the cockpit first answers, not with the indicator: an install with no cockpit
+// service never builds it.
 //
 // The tile is paced as the cockpit layer's own tiles are, by the one CockpitSourcePacing and data-card drawing they
 // share (cockpitSourceDrawing.js): opening the menu draws it at once from what the cockpit client holds; while it is
@@ -207,18 +208,17 @@ export class DropdownSessions {
     }
 
     /**
-     * Tells the measurer the dropdown shows its lengths (so a change while the menu is open is read at once), lays the
-     * Sessions tile out (_layOutSessionsTile, whose lengths are read again first where a change came while the menu
-     * was closed), then draws it from what the cockpit client holds now, while it is still frozen (so it only records
-     * it), then unfreezes it, which draws that record: the latest at once, at the menu's room, drawn once, waiting for
-     * no event (the layer's reveal, setCardFrozen, does the same). What the watch, wanted while the menu is open,
-     * brings comes as a Changed, drawn on the next Sample.
+     * Tells the measurer the dropdown shows its lengths (so a change while the menu is open is read at once), then
+     * draws the Sessions tile from what the cockpit client holds now, while it is still frozen (so it only records
+     * it), which lays it out for that record (_drawSessionsTile; the lengths are read again first where a change came
+     * while the menu was closed), then unfreezes it, which draws the record: the latest at once, at its list's height
+     * in the menu's room, drawn once, waiting for no event (the layer's reveal, setCardFrozen, does the same). What
+     * the watch, wanted while the menu is open, brings comes as a Changed, drawn on the next Sample.
      *
      * @returns {void}
      */
     _showLatestSessions() {
         this._setShowingLengths(true);
-        this._layOutSessionsTile();
         this._drawSessionsTile();
         this._sessionsTile.setFrozen(false);
     }
@@ -239,8 +239,9 @@ export class DropdownSessions {
 
     /**
      * Places the Sessions tile in the open menu (lib/dropdownSessionsLayout.js): one column at the system card's
-     * width, as tall as the room the menu's max-height leaves under the rest of the menu, between the tile's floor and
-     * its cap, at the lengths of now (_sessionsTileLengths). The system card's width comes from the stylesheet, so its
+     * width, as tall as the list the tile last drew or recorded (its drawnSessionCountByState) and no taller than the
+     * room the menu's max-height leaves under the rest of the menu, between the tile's floor and its cap, at the
+     * lengths of now (_sessionsTileLengths). The system card's width comes from the stylesheet, so its
      * preferred (natural) width is known as the menu opens; its allocated width is not, until the open menu is laid
      * out on the next frame. The shell sets the menu's max-height as it opens (PanelMenu.Button, whose handler runs
      * before the indicator's), from the panel's monitor's work area, so it is read back from the menu's theme node:
@@ -259,6 +260,7 @@ export class DropdownSessions {
         const heightPx = dropdownSessionsHeightPx({
             menuMostHeightPx: this._menu.actor.get_theme_node().get_max_height(),
             restOfMenuHeightPx: this._restOfMenuHeightPx(cardWidthPx), lengths,
+            sessionCountByState: this._sessionsTile.drawnSessionCountByState(),
         });
         const layout = dropdownSessionsLayout({cardWidthPx, heightPx, lengths, lineBoxesPx, textWidthsPx});
         const layoutText = JSON.stringify(layout);
@@ -354,7 +356,10 @@ export class DropdownSessions {
 
     /**
      * Draws the Sessions tile from the cockpit client (cockpitSourceDrawing.js drawCockpitDataCard: its sessions, or
-     * "no data since HH:MM" while the service is gone or the source is stale). A frozen tile only records it.
+     * "no data since HH:MM" while the service is gone or the source is stale), then lays it out for what it drew
+     * (_layOutSessionsTile), so it is as tall as its list: a list that grows or shrinks takes its height in the same
+     * draw. A frozen tile only records it; a height that changes draws the list again at the new one. It runs only
+     * while the menu is open: from the open, from an item shown while open, and from the pacing.
      *
      * @returns {void}
      */
@@ -362,6 +367,7 @@ export class DropdownSessions {
         drawCockpitDataCard({
             cardId: COCKPIT_SESSIONS_CARD_ID, card: this._sessionsTile, cockpitClient: this._cockpitClient,
         });
+        this._layOutSessionsTile();
     }
 
     /**
@@ -384,11 +390,11 @@ export class DropdownSessions {
      * The dropdown's share of a Sample (the indicator's history listener is the dropdown's tick, as the extension's
      * own is the layer's), while the menu is open. First the tile follows the rest of the menu (_layOutSessionsTile):
      * a caption lit or a line of the system card's that comes or goes changes the room the tile has, and a Sample that
-     * changes nothing hands the tile nothing. Then the pacing draws what a Changed or a pull left pending, then pulls
-     * the Sessions tile's suspect sources (with no layer, or a layout without a Sessions tile, nothing else pulls them;
-     * the client refuses a second ask about the same source within its interval, so the layer's ask in the same Sample
-     * makes no second GetState). Nothing while the menu is closed or the tile was not built; never thrown into the
-     * client's listener loop.
+     * changes nothing hands the tile nothing. Then the pacing draws what a Changed or a pull left pending (each draw
+     * lays the tile out for its list), then pulls the Sessions tile's suspect sources (with no layer, or a layout
+     * without a Sessions tile, nothing else pulls them; the client refuses a second ask about the same source within
+     * its interval, so the layer's ask in the same Sample makes no second GetState). Nothing while the menu is closed
+     * or the tile was not built; never thrown into the client's listener loop.
      *
      * @returns {void}
      */

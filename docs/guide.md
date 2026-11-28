@@ -793,20 +793,22 @@ enable (systemd restarts one that crashed before then).
 **The dropdown** shows the Sessions tile (`sessionsTile.js`, which `dropdownSessions.js` builds, places and paces) under
 its system card once the cockpit service has answered: the sessions by what each needs from you, those waiting on you
 first, each with how long it has waited, then working, done, idle and unknown, each heading with its count, and a group
-cut short ends with "+N more". It is one column as wide as the system card, so it shows no strips, and as tall as the
-menu's room leaves it (`lib/dropdownSessionsLayout.js`): the menu's max-height, which the shell sets at each open from
-the panel's monitor's work area, less everything else the menu draws, at most 560 px, and never less than the tile's
-title, column labels and five headings. On a work area too short for that floor (at text scaling 1, one under about 600
-px) the menu runs past the screen's foot, as any menu taller than its screen does. It is live while the menu is open: it
-opens on the sessions the extension holds, laid out and drawn before the menu's first frame, and those sampled as it
-opens follow within a few seconds. A new text size with the menu open lays it out again at once; a new work area is
-followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that
-lights with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample,
-and the tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session.
-Its lengths come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first
-built, as the cockpit service first answers, and then reads once, usually with the menu closed; a text size changed
-while the menu is closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in
-the shell's journal says so and the tile draws at its default lengths.
+cut short ends with "+N more". It is one column as wide as the system card, so it shows no strips, no taller than what
+it lists and never more than the room the menu leaves it (`lib/dropdownSessionsLayout.js`): a short list gives a short
+tile, and so a short menu, and a longer one fills the room, the menu's max-height, which the shell sets at each open
+from the panel's monitor's work area, less everything else the menu draws. It is at most 560 px, and never less than the
+tile's title, column labels and five headings, so a list of none or one stands at that floor. On a work area too short
+for the floor (at text scaling 1, one under about 600 px) the menu runs past the screen's foot, as any menu taller than
+its screen does. It is live while the menu is open: it opens on the sessions the extension holds, laid out and drawn
+before the menu's first frame, and those sampled as it opens follow within a few seconds; a list that grows or shrinks
+takes its new height as it is drawn. A new text size with the menu open lays it out again at once; a new work area is
+followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that lights
+with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample, and the
+tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
+come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first built, as the
+cockpit service first answers, and then reads once, usually with the menu closed; a text size changed while the menu is
+closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in the shell's journal
+says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1218,9 +1220,9 @@ refuses the run before either service starts.
   nothing of the cockpit seen and no dropdown opened); the dropdown (its Sessions tile judged in the request that
   opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
   count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
-  tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the menu's
-  max-height less the rest of the menu, the menu's content not squeezed under its max-height and the menu inside
-  the work area, no strip, drawn
+  tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the sessions its
+  headings count and the menu's max-height less the rest of the menu, the menu's content not squeezed under its
+  max-height and the menu inside the work area, no strip, drawn
   through its own texture, no label cut but a session's name, no label of its header (which none cuts)
   squeezed or past its edge, and its title's word and memory shown just where the extension's own header rule
   shows them; a header too wide to show whole, from a session it does not list made to hold an
@@ -1511,7 +1513,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1542 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1545 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

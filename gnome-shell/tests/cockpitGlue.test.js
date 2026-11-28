@@ -2874,11 +2874,12 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
 });
 
 test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resources" before the Sessions tile (the ' +
-    'tile takes the room the rest of the menu leaves), then tells the measurer the dropdown shows its lengths, lays ' +
-    'the tile out, draws it from what the cockpit client holds and unfreezes it (the latest at once, at the menu\'s ' +
-    'room, drawn once, waiting for no event); closing first tells the measurer it no longer shows them, then forgets ' +
-    'what its pacing holds (the pending sources, the fallback), freezes it and hides its tooltip; each guarded, the ' +
-    'close\'s two steps each its own, and nothing without the tile', () =>
+    'tile takes no more than the room the rest of the menu leaves), then tells the measurer the dropdown shows its ' +
+    'lengths, draws the tile from what the cockpit client holds, which lays it out for what it drew (every draw ' +
+    'does, so the tile is as tall as its list), and unfreezes it (the latest at once, at its list\'s height in the ' +
+    'menu\'s room, drawn once, waiting for no event); closing first tells the measurer it no longer shows them, then ' +
+    'forgets what its pacing holds (the pending sources, the fallback), freezes it and hides its tooltip; each ' +
+    'guarded, the close\'s two steps each its own, and nothing without the tile', () =>
     assertEqual({
         openState: indicatorMethodStatements('_onMenuOpenStateChanged(isOpen) {'),
         follow: dropdownSessionsMethodStatements('followMenu(isOpen) {'),
@@ -2901,10 +2902,7 @@ test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resourc
             "this._runCockpitStep('stop showing the lengths', () => this._setShowingLengths(false));",
             "this._runCockpitStep('be frozen as the menu closes', () => this._freezeSessionsTile());",
         ],
-        open: [
-            'this._setShowingLengths(true);', LAY_OUT_SESSIONS_TILE_STATEMENT, 'this._drawSessionsTile();',
-            'this._sessionsTile.setFrozen(false);',
-        ],
+        open: ['this._setShowingLengths(true);', 'this._drawSessionsTile();', 'this._sessionsTile.setFrozen(false);'],
         close: [
             'this._sessionsPacing.reset();', 'this._sessionsTile.setFrozen(true);', 'this._sessionsTooltip.hide();',
         ],
@@ -2912,6 +2910,7 @@ test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resourc
             'drawCockpitDataCard({',
             'cardId: COCKPIT_SESSIONS_CARD_ID, card: this._sessionsTile, cockpitClient: this._cockpitClient,',
             '});',
+            LAY_OUT_SESSIONS_TILE_STATEMENT,
         ],
         showing: ['this._lengthsMeasurer?.setReaderShowing(DROPDOWN_SURFACE_NAME, isShowing);'],
     }));
@@ -2948,8 +2947,9 @@ test('dropdownSessions.js, its own methods on a stand-in: a close whose freeze t
 
 test('dropdownSessions.js: the Sessions tile is placed (lib/dropdownSessionsLayout.js) at the system card\'s ' +
     'preferred (natural) width, which the stylesheet gives it, not its allocated width, which the opening menu has ' +
-    'not laid out yet; at the height the menu\'s max-height leaves, read back from the menu\'s theme node (the ' +
-    'shell\'s own figure, set as the menu opens), less the rest of the menu; at the lengths, line boxes and text ' +
+    'not laid out yet; at the height of the list it last drew or recorded (its drawnSessionCountByState), no more ' +
+    'than the menu\'s max-height leaves, read back from the menu\'s theme node (the shell\'s own figure, set as the ' +
+    'menu opens), less the rest of the menu; at the lengths, line boxes and text ' +
     'widths of the measurer\'s one read, or the defaults; a placement the same as the last is not handed again; one ' +
     'handed queues its item\'s relayout, so the menu\'s sizes take the tile\'s new height even while the tile, a ' +
     'fixed size, still has a relayout pending from a text-size change made while closed; nothing while the tile is ' +
@@ -2971,6 +2971,7 @@ test('dropdownSessions.js: the Sessions tile is placed (lib/dropdownSessionsLayo
             'const heightPx = dropdownSessionsHeightPx({',
             'menuMostHeightPx: this._menu.actor.get_theme_node().get_max_height(),',
             'restOfMenuHeightPx: this._restOfMenuHeightPx(cardWidthPx), lengths,',
+            'sessionCountByState: this._sessionsTile.drawnSessionCountByState(),',
             '});',
             'const layout = dropdownSessionsLayout({cardWidthPx, heightPx, lengths, lineBoxesPx, textWidthsPx});',
             'const layoutText = JSON.stringify(layout);',
@@ -3086,8 +3087,8 @@ test('dropdownSessions.js, its own method on a stand-in: the rest of the menu is
 test('indicator.js and dropdownSessions.js: the tile is laid out again at once when the lengths change while the ' +
     'menu is open (the extension forwards the measurer\'s onLengthsChanged, through the indicator), and not while ' +
     'it is closed, since every open lays it out; guarded, so nothing is thrown into the theme\'s signal handler; ' +
-    'and the tile is placed from three calls only: the latest shown (an open, an item shown while open), a lengths ' +
-    'change, and a Sample while open', () => {
+    'and the tile is placed from three calls only: a draw (an open, an item shown while open, the pacing\'s), a ' +
+    'lengths change, and a Sample while open', () => {
     const code = codeOf(DROPDOWN_SESSIONS_SOURCE_FILE);
     assertEqual({
         forwarded: indicatorMethodStatements('onLengthsChanged() {'),

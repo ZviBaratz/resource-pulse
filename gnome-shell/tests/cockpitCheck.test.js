@@ -75,14 +75,24 @@ const DECOY_PID = 4343;
 const WINDOW_SIZE = Object.freeze({width: 320, height: 200});
 const DROPDOWN_CARD_WIDTH_PX = 400;
 /**
+ * The fake dropdown's idle sessions: a list of 1108 px at the default lengths with the others, past the cap, so the
+ * fake tile fills its room.
+ */
+const DROPDOWN_IDLE_SESSION_COUNT = 40;
+/**
  * What the fake dropdown's Sessions tile shows, from the top: each group's heading with its count, the rows it lists
- * and its "+N more" line; idle lists none of its one, so it shows its heading alone.
+ * and its "+N more" line; idle lists none of its 40, so it shows its heading alone.
  */
 const DROPDOWN_GROUPS = Object.freeze([
     {state: 'blocked', names: ['alpha-sync']},
     {state: 'working', names: ['beta-docs', 'gamma-ci', 'delta-ui']},
-    {state: 'idle', names: ['eta-cli']},
+    {state: 'idle', names: Array.from({length: DROPDOWN_IDLE_SESSION_COUNT}, (_, index) => `eta-cli-${index}`)},
 ]);
+/**
+ * The fake tile's list with one idle session in place of 40: 289 px at the default lengths (80 above the columns,
+ * three headings of 24, a waiting row of 44, three working rows of 24 and an idle one of 21), under its room.
+ */
+const DROPDOWN_SHORT_LIST_HEIGHT_PX = 289;
 /** Each shown item's top in the tile's columns, in the order DROPDOWN_GROUPS gives them. */
 const DROPDOWN_ITEM_TOPS_PX = Object.freeze({
     blockedHeading: 10, alphaSyncRow: 40, workingHeading: 70, betaDocsRow: 100, workingMore: 130, idleHeading: 160,
@@ -659,7 +669,7 @@ function makeSessionsTile(origin) {
         _headingSlotByState: {
             blocked: headingSlot('blocked', tops.blockedHeading, '1'),
             working: headingSlot('working', tops.workingHeading, '3'),
-            idle: headingSlot('idle', tops.idleHeading, '1'),
+            idle: headingSlot('idle', tops.idleHeading, String(DROPDOWN_IDLE_SESSION_COUNT)),
             ...Object.fromEntries(DROPDOWN_HIDDEN_HEADING_STATES.map(state => [state, headingSlot(state, null, '')])),
         },
         _moreSlotByState: {working: moreSlot(tops.workingMore, '+2 more'), blocked: moreSlot(null, '')},
@@ -2118,25 +2128,25 @@ async () => {
     });
 });
 
-test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s width, the height lib/' +
-    'dropdownSessionsLayout.js gives for the menu\'s max-height less the rest of the menu at the measurer\'s ' +
-    'lengths, the menu\'s content not squeezed but at the floor, no strip, its own texture, in its item, nothing cut ' +
-    'but a session\'s name, each label its header shows given its natural width less its margins, inside the ' +
-    'header\'s content box, and each part that may give way shown where the header\'s rule shows it and not where ' +
-    'it leaves it out), bad for each fault (a header label squeezed, past the header\'s edge or into its ' +
-    'padding, but for one hidden, transparent or that may be ellipsized; a part left out with room for it, or shown ' +
-    'without; the memory not judged with no session), ' +
-    'could-not-judge closed or with no measurer field; pending with no tile while the cockpit has not answered, bad ' +
-    'with none once it is live; bad for a menu that ends past the work area\'s foot, its content\'s natural height ' +
-    'asked at its width (at no width the captions\' line counts a row a cell); with litCaptions or unlitCaptions, ' +
-    'pending until the captions\' line shows them lit or out, then judged after the next Sample and naming the ' +
-    'line\'s rows, could-not-judge ' +
-    'with no Sample or with names not in a list; with followsFrom too, a right tile could-not-judge unless the ' +
-    'line\'s rows and the tile\'s height both changed from those, a wrong one still bad, and followsFrom not two ' +
-    'numbers or with no captions could-not-judge; with isHeaderOverfull, pending while the header\'s rule ' +
-    'leaves nothing out, ok once it leaves the memory out, bad for a header that shows it anyway; dropdown-closed is ' +
-    'ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, could-not-judge before an ' +
-    'open or a close watched the tile, or once it is another tile', async () => {
+test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s width, the height ' +
+    'lib/dropdownSessionsLayout.js gives for the sessions its headings count and the menu\'s max-height less the ' +
+    'rest of the menu at the measurer\'s lengths: a list past the room fills it, a short one stands at its own ' +
+    'height, bad for a short one that fills the room or a heading that counts no number; the menu\'s content not ' +
+    'squeezed but at the floor, no strip, its own texture, in its item, nothing cut but a session\'s name, each ' +
+    'label its header shows given its natural width less its margins, inside the header\'s content box, and each ' +
+    'part that may give way shown where the header\'s rule shows it and not where it leaves it out), bad for each ' +
+    'fault (a header label squeezed, past the header\'s edge or into its padding, but for one hidden, transparent or ' +
+    'that may be ellipsized; a part left out with room for it, or shown without; the memory not judged with no ' +
+    'session), could-not-judge closed or with no measurer field; pending with no tile while the cockpit has not ' +
+    'answered, bad with none once it is live; bad for a menu that ends past the work area\'s foot, its content\'s ' +
+    'natural height asked at its width (at no width the captions\' line counts a row a cell); with litCaptions or ' +
+    'unlitCaptions, pending until the captions\' line shows them lit or out, then judged after the next Sample and ' +
+    'naming the line\'s rows, could-not-judge with no Sample or with names not in a list; with followsFrom too, a ' +
+    'right tile could-not-judge unless the line\'s rows and the tile\'s height both changed from those, a wrong one ' +
+    'still bad, and followsFrom not two numbers or with no captions could-not-judge; with isHeaderOverfull, pending ' +
+    'while the header\'s rule leaves nothing out, ok once it leaves the memory out, bad for a header that shows it ' +
+    'anyway; dropdown-closed is ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, ' +
+    'could-not-judge before an open or a close watched the tile, or once it is another tile', async () => {
     const open = shell => check(shell, 'dropdown-open');
     const sessionsTile = shell => shell.stateObj._indicator._dropdownSessions._sessionsTile;
     const menuActor = shell => shell.stateObj._indicator.menu.actor;
@@ -2156,6 +2166,15 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         wrapLastCaptionCell(shell);
         shell.stateObj._client.isNextSampleComing = true;
     };
+    const countOneIdleSession = shell => {
+        sessionsTile(shell)._columns._headingSlotByState.idle.count.text = '1';
+    };
+    const shortListAtItsHeight = shell => {
+        countOneIdleSession(shell);
+        sessionsTile(shell).rect.height = DROPDOWN_SHORT_LIST_HEIGHT_PX;
+        menuActor(shell).rect.height = DROPDOWN_REST_OF_MENU_HEIGHT_PX + DROPDOWN_SHORT_LIST_HEIGHT_PX;
+    };
+    const shortListText = `its list's height, under its ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px of room`;
     assertEqual(await verdictsOfCases('dropdown-tile', {
         healthy: {breakShell: open},
         frozen: {breakShell: openAnd(shell => {
@@ -2173,7 +2192,13 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'little-room': {breakShell: openAnd(shell => {
             menuActor(shell).menuMostHeightPx = DROPDOWN_REST_OF_MENU_HEIGHT_PX + 400;
         }), needle: `is ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px high, not 400 (the menu's max-height 700 px, the rest ` +
-            `of it ${DROPDOWN_REST_OF_MENU_HEIGHT_PX} px)`},
+            `of it ${DROPDOWN_REST_OF_MENU_HEIGHT_PX} px, its list 1108 px)`},
+        'short-list-at-its-height': {breakShell: openAnd(shortListAtItsHeight), needle: shortListText},
+        'short-list-filling-the-room': {breakShell: openAnd(countOneIdleSession),
+            needle: `is ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px high, not ${DROPDOWN_SHORT_LIST_HEIGHT_PX}`},
+        'heading-not-a-count': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._columns._headingSlotByState.working.count.text = 'many';
+        }), needle: 'the tile\'s working heading counts "many", not sessions'},
         squeezed: {breakShell: openAnd(shell => {
             menuActor(shell).contentHeightsPx.natural = squeezedNaturalPx;
         }), needle: `the menu's content needs ${squeezedNaturalPx} px and is given 840`},
@@ -2323,7 +2348,9 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
             needle: 'with litCaptions or unlitCaptions'},
     }), {
         healthy: OK, frozen: `${BAD}+needle`, narrower: `${BAD}+needle`, shorter: `${BAD}+needle`,
-        'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
+        'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, 'short-list-at-its-height': `${OK}+needle`,
+        'short-list-filling-the-room': `${BAD}+needle`, 'heading-not-a-count': `${BAD}+needle`,
+        squeezed: `${BAD}+needle`,
         'squeezed-at-floor': OK, 'row-strip': `${BAD}+needle`, 'strip-axis': `${BAD}+needle`, 'hidden-row-strip': OK,
         'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`, 'cut-heading': `${BAD}+needle`,
         'cut-more-line': `${BAD}+needle`, 'cut-name': OK, 'cut-hidden': OK, closed: COULD_NOT_JUDGE,

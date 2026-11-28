@@ -156,6 +156,8 @@ class SessionsTile extends CockpitTileBase {
         this._dataBox.add_child(this._columns.actor);
         /** @type {object|null} The latest placement, in the figures each render reads. */
         this._placement = null;
+        /** @type {object|null} The sessions source last drawn or recorded; null while the one line is. */
+        this._drawnSessions = null;
         this.update(null);
     }
 
@@ -245,7 +247,25 @@ class SessionsTile extends CockpitTileBase {
     update(sessions) {
         if (this._isDestroyed)
             return;
+        this._drawnSessions = sessions;
         this._renderUnlessFrozen(() => this._renderSessions(sessions));
+    }
+
+    /**
+     * Each state's sessions in the source the tile last drew, or recorded while frozen: the counts its flow is handed
+     * (lib/sessionsTileContent.js sessionsInGroups), which a caller that sizes the tile to its list reads (the
+     * dropdown's, lib/dropdownSessionsLayout.js).
+     *
+     * @returns {Object<string, number>|null} The counts, every group present; null while the tile shows its one line
+     *     in place of a list ("no data since", no source, herdr not running, no session), and after destroy.
+     */
+    drawnSessionCountByState() {
+        if (this._isDestroyed)
+            return null;
+        const sessions = this._drawnSessions;
+        if (sessionsTileShortState(sessions) !== null)
+            return null;
+        return sessionsInGroups(sessions.rows).sessionCountByState;
     }
 
     /**
@@ -258,6 +278,7 @@ class SessionsTile extends CockpitTileBase {
     showNoData(text) {
         if (this._isDestroyed)
             return;
+        this._drawnSessions = null;
         this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false}));
     }
 

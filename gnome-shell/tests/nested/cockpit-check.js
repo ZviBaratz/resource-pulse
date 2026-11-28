@@ -83,10 +83,10 @@
 //                                       judges the tile there as dropdown-tile does, before anything after the open can
 //                                       lay the menu out again; both start watching the tile for dropdown-closed
 //   dropdown-tile {isHeaderOverfull?,   open: the Sessions tile unfrozen, as wide as the system card, as high as
-//     litCaptions?, unlitCaptions?,     lib/dropdownSessionsLayout.js gives for the menu's max-height less the rest of
-//     followsFrom?}
-//                                       the menu, the menu's content given its natural height at its width and the
-//                                       menu inside the work area, no strip shown, drawn
+//     litCaptions?, unlitCaptions?,     lib/dropdownSessionsLayout.js gives for the sessions its headings count and the
+//     followsFrom?}                     menu's max-height less the rest of the menu (as tall as its list, never more
+//                                       than that room), the menu's content given its natural height at its width and
+//                                       the menu inside the work area, no strip shown, drawn
 //                                       through its own texture in its item, no label cut but a session's name, and
 //                                       each label its header shows (never cut, so too wide it would only spill) given
 //                                       its natural width inside the header, the title's word and the memory shown
@@ -170,6 +170,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * isHeaderOverfull asks the rule whether the header must leave a part out.
      */
     const SESSIONS_GEOMETRY_MODULE_PATH_PARTS = ['lib', 'sessionsTileGeometry.js'];
+    /** The Sessions tile's flow, under the extension's directory: dropdown-tile asks it its list's height. */
+    const SESSIONS_FLOW_MODULE_PATH_PARTS = ['lib', 'sessionsFlow.js'];
     const DRAWING_CONSTANTS_MODULE_PATH_PARTS = ['lib', 'drawingConstants.js'];
     /** What the open Sessions tile shows from the top, as dropdown-open reads it. */
     const HEADING_ITEM_KIND = 'heading';
@@ -1652,21 +1654,25 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * Loads what dropdown-tile judges by from the extension's own modules: the dropdown's placement
-     * (lib/dropdownSessionsLayout.js), the header's rule (lib/sessionsTileGeometry.js) and the gaps it counts
-     * (lib/drawingConstants.js).
+     * (lib/dropdownSessionsLayout.js), the flow's list height (lib/sessionsFlow.js), the header's rule
+     * (lib/sessionsTileGeometry.js) and the gaps it counts (lib/drawingConstants.js).
      *
-     * @returns {Promise<object>} dropdownSessionsHeightPx, dropdownSessionsLeastHeightPx, sessionsHeaderPartsShown,
-     *     titleCountGapPx and headerItemGapPx.
+     * @returns {Promise<object>} dropdownSessionsHeightPx, dropdownSessionsLeastHeightPx,
+     *     dropdownSessionsMostHeightPx, sessionsListHeightPx, sessionsHeaderPartsShown, titleCountGapPx and
+     *     headerItemGapPx.
      */
     async function importDropdownTileModules() {
         const modulePathParts = [
-            DROPDOWN_LAYOUT_MODULE_PATH_PARTS, SESSIONS_GEOMETRY_MODULE_PATH_PARTS, DRAWING_CONSTANTS_MODULE_PATH_PARTS,
+            DROPDOWN_LAYOUT_MODULE_PATH_PARTS, SESSIONS_FLOW_MODULE_PATH_PARTS, SESSIONS_GEOMETRY_MODULE_PATH_PARTS,
+            DRAWING_CONSTANTS_MODULE_PATH_PARTS,
         ];
-        const [layoutModule, geometryModule, drawingConstants] =
+        const [layoutModule, flowModule, geometryModule, drawingConstants] =
             await Promise.all(modulePathParts.map(pathParts => import(extensionModuleUrl(pathParts))));
         return {
             dropdownSessionsHeightPx: layoutModule.dropdownSessionsHeightPx,
             dropdownSessionsLeastHeightPx: layoutModule.dropdownSessionsLeastHeightPx,
+            dropdownSessionsMostHeightPx: layoutModule.DROPDOWN_SESSIONS_MOST_HEIGHT_PX,
+            sessionsListHeightPx: flowModule.sessionsListHeightPx,
             sessionsHeaderPartsShown: geometryModule.sessionsHeaderPartsShown,
             titleCountGapPx: drawingConstants.SESSIONS_TITLE_COUNT_GAP_PX,
             headerItemGapPx: drawingConstants.SESSIONS_HEADER_ITEM_GAP_PX,
@@ -1675,12 +1681,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * Judges the open dropdown's Sessions tile once it is allocated: unfrozen; as wide as the system card; as high as
-     * the extension's own lib/dropdownSessionsLayout.js gives for the menu's max-height (read from its theme node, the
-     * shell's figure) less the rest of the menu (the menu's allocated height less the tile's), at the measurer's
-     * lengths; the menu's content given its natural height (none of it squeezed under the max-height), except where
-     * the tile stands at its floor, where the menu cannot fit by design; no strip shown, the rows' nor the labels';
-     * drawn through its own texture, in its item; no label cut but a session's name; and every label its header shows
-     * whole inside it (headerLabelFaults). Every figure is read after the modules are loaded, in one stretch.
+     * the extension's own lib/dropdownSessionsLayout.js gives for the sessions its headings count
+     * (shownSessionCountByState) and the menu's max-height (read from its theme node, the shell's figure) less the
+     * rest of the menu (the menu's allocated height less the tile's), at the measurer's lengths; the menu's content
+     * given its natural height (none of it squeezed under the max-height), except where the tile stands at its floor,
+     * where the menu cannot fit by design; no strip shown, the rows' nor the labels'; drawn through its own texture,
+     * in its item; no label cut but a session's name; and every label its header shows whole inside it
+     * (headerLabelFaults). Every figure is read after the modules are loaded, in one stretch.
      *
      * With captions named, the tile is judged only once the captions' line shows each of litCaptions and none of
      * unlitCaptions, and then at the frame after the next Sample: the line follows the cockpit at once, at a client
@@ -1881,8 +1888,16 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const lengths = lengthsMeasurer?.sessionsLengths ?? null;
         const menuMostHeightPx = menuActor.get_theme_node().get_max_height();
         const restOfMenuHeightPx = menuActor.height - tile.height;
-        const expectedHeightPx = dropdownSessionsHeightPx({menuMostHeightPx, restOfMenuHeightPx, lengths});
-        const isAtFloor = tile.height <= dropdownSessionsLeastHeightPx(lengths) + POSITION_TOLERANCE_PX;
+        const sessionCountByState = shownSessionCountByState(stateObj);
+        const listHeightPx = modules.sessionsListHeightPx({sessionCountByState, lengths});
+        // The room the menu leaves, up to the cap: a menu with no max-height (a theme node's -1) leaves the cap.
+        const menuRoomPx = menuMostHeightPx < 0 ? Infinity : menuMostHeightPx - restOfMenuHeightPx;
+        const roomPx = Math.min(modules.dropdownSessionsMostHeightPx, menuRoomPx);
+        const floorPx = dropdownSessionsLeastHeightPx(lengths);
+        const expectedHeightPx = dropdownSessionsHeightPx({
+            menuMostHeightPx, restOfMenuHeightPx, lengths, sessionCountByState,
+        });
+        const isAtFloor = tile.height <= floorPx + POSITION_TOLERANCE_PX;
         // At the content's own width: at no width the captions' line counts a row for each cell.
         const [, contentNaturalHeightPx] = menuActor.bin.get_preferred_height(menuActor.bin.width);
         const [, menuTopPx] = menuActor.get_transformed_position();
@@ -1896,7 +1911,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
         if (Math.abs(tile.width - systemCardWidthPx) > POSITION_TOLERANCE_PX)
             faults.push(`the Sessions tile is ${tile.width} px wide, the system card ${systemCardWidthPx} px`);
         if (Math.abs(tile.height - expectedHeightPx) > POSITION_TOLERANCE_PX) {
-            const figuresText = `the menu's max-height ${menuMostHeightPx} px, the rest of it ${restOfMenuHeightPx} px`;
+            const figuresText = `the menu's max-height ${menuMostHeightPx} px, the rest of it ${restOfMenuHeightPx} ` +
+                `px, its list ${listHeightPx} px`;
             faults.push(`the Sessions tile is ${tile.height} px high, not ${expectedHeightPx} (${figuresText})`);
         }
         if (!isAtFloor && contentNaturalHeightPx > menuActor.bin.height + POSITION_TOLERANCE_PX) {
@@ -1922,9 +1938,34 @@ function resourcePulseCockpitCheck(request, options = {}) {
         faults.push(...headerPartFaults(tile, headerPartsTheRuleShows(tile, modules)));
         const headerText = isHeaderOverfull ? 'its header leaves a part out, the rest whole inside it'
             : 'its header whole';
+        const heightText = listHeightPx < roomPx ? `its list's height, under its ${roomPx} px of room`
+            : 'the room the menu leaves';
         const followedFigures = {tileHeightPx: tile.height, captionsRowCount: captionsLineRowCount(indicator)};
-        return judged(faults, `the open tile is ${tile.width}x${tile.height} px: the system card's width, the room ` +
-            `the menu leaves; no strip; nothing cut but a name; ${headerText}`, followedFigures);
+        return judged(faults, `the open tile is ${tile.width}x${tile.height} px: the system card's width, ` +
+            `${heightText}; no strip; nothing cut but a name; ${headerText}`, followedFigures);
+    }
+
+    /**
+     * How many sessions each group's heading counts in what the open tile shows (shownTileItems): the list the tile
+     * is to be as tall as, read from its drawing rather than the cockpit client, which may hold a change the tile
+     * draws only at the next Sample. A group with no heading shown counts none, as does a tile that shows its one
+     * line in place of a list.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @returns {Object<string, number>} Each shown group's count, by its state.
+     * @throws {CouldNotJudgeError|MissingPartError} When the tile cannot be read, or a heading counts no whole number.
+     */
+    function shownSessionCountByState(stateObj) {
+        const countByState = {};
+        for (const item of shownTileItems(stateObj)) {
+            if (item.kind !== HEADING_ITEM_KIND)
+                continue;
+            const count = Number(item.text);
+            if (!Number.isInteger(count) || count < 0)
+                throw new MissingPartError(`the tile's ${item.state} heading counts "${item.text}", not sessions`);
+            countByState[item.state] = count;
+        }
+        return countByState;
     }
 
     /**

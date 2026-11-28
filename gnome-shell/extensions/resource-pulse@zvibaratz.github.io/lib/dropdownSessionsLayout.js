@@ -1,11 +1,15 @@
-// The top-bar dropdown's Sessions tile as numbers: one column at the system card's width, as tall as the room the
-// panel's monitor leaves the menu, held between a floor and a cap.
+// The top-bar dropdown's Sessions tile as numbers: one column at the system card's width, no taller than what it lists
+// and never more than the room the panel's monitor leaves the menu, held between a floor and a cap.
 //
+// - What it lists is the height one column needs to list every session it holds (lib/sessionsFlow.js
+//   sessionsListHeightPx): what stands above the columns, then each group's heading and rows. A short list gives a
+//   short tile, and so a short menu.
 // - The room is the menu's own max-height (the shell sets it at each open, from the panel's monitor's work area) less
-//   everything else the menu draws. The tile takes it, up to DROPDOWN_SESSIONS_MOST_HEIGHT_PX.
-// - The floor is what stands above the columns and the five groups' headings, whatever the sessions, so it never
-//   moves with the data. On a room under it the tile still takes it, and the menu runs past the screen's foot as any
-//   menu taller than its screen does.
+//   everything else the menu draws. A list taller than it fills it, cut short as the flow cuts it, up to
+//   DROPDOWN_SESSIONS_MOST_HEIGHT_PX.
+// - The floor is what stands above the columns and the five groups' headings, whatever the sessions, so a list of
+//   none or of one stands at it. On a room under it the tile still takes it, and the menu runs past the screen's foot
+//   as any menu taller than its screen does.
 // - A figure that cannot be read leaves no room, so the tile stands at its floor, never at 0 or NaN; a menu with no
 //   max-height leaves the most.
 // - The tile first builds the rows one column at the cap can list at the lengths it is made with, under the cockpit
@@ -15,7 +19,7 @@
 import {DEFAULT_COCKPIT_SIZES} from './cockpitCompositionSizes.js';
 import {SESSION_GROUP_ORDER} from './sessionOrder.js';
 import {
-    DEFAULT_SESSIONS_TILE_LENGTHS, mostSessionsATileLists, sessionsTileLengthsInWholePixels,
+    DEFAULT_SESSIONS_TILE_LENGTHS, mostSessionsATileLists, sessionsListHeightPx, sessionsTileLengthsInWholePixels,
 } from './sessionsFlow.js';
 
 /** The tallest the dropdown's Sessions tile grows, whatever room the screen leaves. */
@@ -76,19 +80,22 @@ function roomForTilePx(menuMostHeightPx, restOfMenuHeightPx) {
 }
 
 /**
- * The tile's height: the room the menu leaves it, held between its floor and DROPDOWN_SESSIONS_MOST_HEIGHT_PX. The
- * floor wins where the two cross.
+ * The tile's height: the smaller of the room the menu leaves it and the height its list needs, held between its floor
+ * and DROPDOWN_SESSIONS_MOST_HEIGHT_PX. The floor wins where the two cross.
  *
- * @param {object} menu - The menu's figures, read as it opens.
+ * @param {object} menu - The menu's figures, read as it opens, and what the tile lists.
  * @param {*} menu.menuMostHeightPx - The menu's max-height, from its theme node.
  * @param {*} menu.restOfMenuHeightPx - Everything else the menu draws.
  * @param {*} menu.lengths - The tile's lengths.
+ * @param {*} menu.sessionCountByState - How many sessions each state holds in what the tile draws, as
+ *     lib/sessionsFlow.js sessionsFlow takes it; null where the tile says why it lists none, which lists nothing.
  * @returns {number} The height, in whole px.
  */
-export function dropdownSessionsHeightPx({menuMostHeightPx, restOfMenuHeightPx, lengths}) {
+export function dropdownSessionsHeightPx({menuMostHeightPx, restOfMenuHeightPx, lengths, sessionCountByState}) {
     const roomPx = roomForTilePx(menuMostHeightPx, restOfMenuHeightPx);
-    const cappedPx = Math.min(DROPDOWN_SESSIONS_MOST_HEIGHT_PX, roomPx);
-    return Math.max(dropdownSessionsLeastHeightPx(lengths), cappedPx);
+    const listHeightPx = sessionsListHeightPx({sessionCountByState, lengths});
+    const tallestPx = Math.min(DROPDOWN_SESSIONS_MOST_HEIGHT_PX, roomPx, listHeightPx);
+    return Math.max(dropdownSessionsLeastHeightPx(lengths), tallestPx);
 }
 
 /**
