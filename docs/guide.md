@@ -800,10 +800,12 @@ title, column labels and five headings. On a work area too short for that floor 
 px) the menu runs past the screen's foot, as any menu taller than its screen does. It is live while the menu is open: it
 opens on the sessions the extension holds, laid out and drawn before the menu's first frame, and those sampled as it
 opens follow within a few seconds. A new text size with the menu open lays it out again at once; a new work area is
-followed at the next open. A row's click closes the menu, then takes you to the session. Its lengths come from the
-extension's one measurer, made at `enable()`, which reads nothing until the tile is first built; a text size changed
-while the menu is closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in
-the shell's journal says so and the tile draws at its default lengths.
+followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that
+lights with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample,
+and the tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session.
+Its lengths come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first
+built; a text size changed while the menu is closed is read at the next open, before the tile is laid out. Should the
+measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1494,7 +1496,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1537 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1538 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

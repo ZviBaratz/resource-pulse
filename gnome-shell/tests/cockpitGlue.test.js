@@ -2906,13 +2906,17 @@ test('dropdownSessions.js: the Sessions tile is placed (lib/dropdownSessionsLayo
 test('dropdownSessions.js: the rest of the menu is its content\'s natural height less the tile\'s, with the ' +
     'menu\'s frame taken from least heights, which the menu\'s max-height does not hold (St holds a natural height ' +
     'to it, so a tile left too tall would hide its own overflow), less the box pointer\'s margins, which Clutter ' +
-    'counts in a preferred height and the shell takes off the work area before it sets the max-height; every figure ' +
-    'a preferred height or a margin, read outside any allocation', () =>
+    'counts in a preferred height and the shell takes off the work area before it sets the max-height; the ' +
+    'content\'s natural height asked at its natural width, the width it is laid out at, since the captions\' line ' +
+    'asked at no width counts a row for each cell; every figure a preferred size or a margin, read outside any ' +
+    'allocation', () =>
     assertEqual(dropdownSessionsMethodStatements('_restOfMenuHeightPx() {'), [
         'const boxPointer = this._menu.actor;',
         'const [boxPointerLeastPx] = boxPointer.get_preferred_height(UNCONSTRAINED_WIDTH);',
         'const boxPointerMarginsPx = boxPointer.margin_top + boxPointer.margin_bottom;',
-        'const [contentLeastPx, contentNaturalPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);',
+        'const [contentLeastPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);',
+        'const [, contentWidthPx] = boxPointer.bin.get_preferred_width(UNCONSTRAINED_HEIGHT);',
+        'const [, contentNaturalPx] = boxPointer.bin.get_preferred_height(contentWidthPx);',
         'const [, tileNaturalPx] = this._sessionsTile.get_preferred_height(UNCONSTRAINED_WIDTH);',
         'const menuFramePx = boxPointerLeastPx - boxPointerMarginsPx - contentLeastPx;',
         'return menuFramePx + contentNaturalPx - tileNaturalPx;',

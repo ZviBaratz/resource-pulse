@@ -12,7 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The dropdown lists the sessions by what each needs from you: those waiting on you first, each with how long it has
   waited, then working, done, idle and unknown, each with its count. It takes the height the screen leaves the menu,
   up to 560 px, so it lists more than six where there is room, and a list cut short says how many more. It follows
-  the text size: a new one with the menu open lays it out again at once.
+  the text size: a new one with the menu open lays it out again at once, and the lit captions' line above it: a
+  caption that lights with the menu open takes its room from the list at the next Sample, and gives it back when it
+  goes out.
 
 ## [0.2.3] - 2026-11-28
 

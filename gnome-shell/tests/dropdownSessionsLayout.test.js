@@ -37,6 +37,33 @@ test('dropdownSessionsLayout: the tile takes the room the menu leaves, 356 px of
     assertEqual([748, 748.6, 952, 1400].map(menuMostHeightPx => heightForMenuOf(menuMostHeightPx)),
         [356, 356, MOST_HEIGHT_PX, MOST_HEIGHT_PX]));
 
+/**
+ * The rest of a menu 742 px high (the isolated nested shell's at 1280 x 800) with no caption lit, and what the
+ * captions' line adds to it: one row of cells 22 px high, the line's 6 px gap under it, and a second row 6 px below
+ * the first.
+ */
+const MENU_AT_800_MOST_HEIGHT_PX = 742;
+const REST_WITH_NO_CAPTION_PX = 330;
+const CAPTIONS_ONE_LINE_PX = 28;
+const CAPTIONS_TWO_LINES_PX = 56;
+
+test('dropdownSessionsLayout: the captions\' line takes its rows from the tile, which gives the menu back the same ' +
+    'height whatever is lit, 742 px with no caption, one line of them or two, and takes the room back when they go ' +
+    'out', () => {
+    const restsPx = [0, CAPTIONS_ONE_LINE_PX, CAPTIONS_TWO_LINES_PX, 0]
+        .map(captionsHeightPx => REST_WITH_NO_CAPTION_PX + captionsHeightPx);
+    const tileHeightsPx = restsPx.map(restOfMenuHeightPx => dropdownSessionsLayout.dropdownSessionsHeightPx({
+        menuMostHeightPx: MENU_AT_800_MOST_HEIGHT_PX, restOfMenuHeightPx, lengths: DEFAULT_SESSIONS_TILE_LENGTHS,
+    }));
+    assertEqual({
+        tileHeightsPx,
+        menuHeightsPx: tileHeightsPx.map((tileHeightPx, index) => tileHeightPx + restsPx[index]),
+    }, {
+        tileHeightsPx: [412, 384, 356, 412],
+        menuHeightsPx: Array(4).fill(MENU_AT_800_MOST_HEIGHT_PX),
+    });
+});
+
 test('dropdownSessionsLayout: a room under the floor gives the floor, the header and five headings, so the menu ' +
     'runs past the screen\'s foot as any menu taller than its screen', () =>
     assertEqual([591, 500, 392, 0].map(menuMostHeightPx => heightForMenuOf(menuMostHeightPx)),

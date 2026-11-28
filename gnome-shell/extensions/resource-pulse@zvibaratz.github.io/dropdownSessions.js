@@ -44,7 +44,10 @@ const DROPDOWN_COCKPIT_CARD_IDS = Object.freeze([COCKPIT_SESSIONS_CARD_ID]);
  * readers (cockpitLengthsMeasurer.js setReaderShowing).
  */
 const DROPDOWN_SURFACE_NAME = 'the dropdown';
-/** Clutter's for_height of -1: an actor's width for its own height, with no height constraint (the system card's). */
+/**
+ * Clutter's for_height of -1: an actor's width for its own height, with no height constraint (the system card's, and
+ * the menu's content's).
+ */
 const UNCONSTRAINED_HEIGHT = -1;
 /** Clutter's for_width of -1: an actor's height for its own width (the dropdown's menu and its Sessions tile's). */
 const UNCONSTRAINED_WIDTH = -1;
@@ -294,13 +297,20 @@ export class DropdownSessions {
      * not the menu's to fill. Were a theme to give the box pointer padding of its own, it would be counted here though
      * the max-height does not hold it, which only makes the tile that much shorter.
      *
+     * The content's natural height is asked at its natural width, the width it is laid out at (the shell gives the
+     * menu its natural size): asked at no width, the captions' line (wrappedRowsLayout.js) counts its rows at its
+     * widest cell's width, a row for each cell that does not fit beside it, so two captions on one line would be read
+     * as two lines and the tile left that much shorter. The frame takes both its heights at no width, so they agree.
+     *
      * @returns {number} The height, in px.
      */
     _restOfMenuHeightPx() {
         const boxPointer = this._menu.actor;
         const [boxPointerLeastPx] = boxPointer.get_preferred_height(UNCONSTRAINED_WIDTH);
         const boxPointerMarginsPx = boxPointer.margin_top + boxPointer.margin_bottom;
-        const [contentLeastPx, contentNaturalPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);
+        const [contentLeastPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);
+        const [, contentWidthPx] = boxPointer.bin.get_preferred_width(UNCONSTRAINED_HEIGHT);
+        const [, contentNaturalPx] = boxPointer.bin.get_preferred_height(contentWidthPx);
         const [, tileNaturalPx] = this._sessionsTile.get_preferred_height(UNCONSTRAINED_WIDTH);
         const menuFramePx = boxPointerLeastPx - boxPointerMarginsPx - contentLeastPx;
         return menuFramePx + contentNaturalPx - tileNaturalPx;
