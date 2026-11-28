@@ -1455,6 +1455,33 @@ The evening's runs read high in states this change does not touch: the card alon
 top bar hidden and 0.362 covered with busy input on 0.2.3, and 0.325 covered with idle input on `main`; the runs at
 the reviewed tip read 0.647 with the top bar hidden on 0.2.3, and 0.501 covered with busy input on `main`.
 
+**Measured in the nested shell, for windows that hide a card together,** on 2026-11-28 and 29, at the default size
+and resource scale 1: the change at commit `bf12b79`, with two windows tiled side by side over the grid and their
+seam across the system card, alternated with the `main` it stood on, `d87f169`, with one window maximized over the
+grid. Three runs a side, each `start --gc-log --replay`, two windows opened with `window`, the extension disabled,
+then enabled and the windows placed through `eval`, then 40 s of each scenario and 60 s of `resource-pulse-cost.sh`.
+Every card read covered in every run, and nothing else ran meanwhile. Two windows tiled side by side cost the shell
+more than one maximized window, whatever the extension does, so the figures are given both ways: as read, and over
+the disabled state under the same windows. That state was read in two more runs, the extension disabled throughout:
+0.046 idle and 0.022 busy under the two halves, 0.021 and 0.024 under one maximized window.
+
+| State | the change, two halves, three runs | `main`, one maximized, three runs | Budget |
+|---|---|---|---|
+| **card covered, idle input, as read** | **0.082 to 0.213 (0.101), over its budget** | **0.084 to 0.094 (0.087), over its budget** | 0.08 |
+| card covered, idle input, over the same windows disabled | 0.036 to 0.167 (0.055) | 0.063 to 0.073 (0.066) | 0.08 |
+| card covered, busy input, as read | 0.167 to 0.191 (0.185) | 0.120 to 0.201 (0.134) | 0.20 |
+| card covered, busy input, over the same windows disabled | 0.145 to 0.169 (0.163) | 0.097 to 0.178 (0.111) | 0.20 |
+| the main thread's median per tick: covered and idle, covered and busy | 0.88 and 2.57 ms | 0.68 and 1.87 ms | 1 and 3 ms |
+
+**Most of the difference as read is the windows':** with the extension disabled, the two halves read 0.025 % of one
+core more than one maximized window at idle, more than the 0.014 between the two sides as read. Over the same
+windows disabled, the change reads 0.055 covered and idle against `main`'s 0.066, both within the 0.08; as read,
+both are over it, `main` included. A cover check over these four cards costs about 2 µs with two windows and 11 µs
+with twenty. The main thread's median per tick reads 0.00 with the extension disabled under either layout, so the
+windows cannot be taken out of it this way. Under the same two halves, `main` judged the system and connections
+cards visible and kept drawing them: one run read 0.147 idle and 0.224 busy over its disabled state, with 2.90 and
+3.51 ms per tick.
+
 **The services and memory,** at idle:
 
 | What | Budget |
