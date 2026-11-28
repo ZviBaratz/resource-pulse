@@ -13,9 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   first, each with how long it has waited, then working, done, idle and unknown, each with its count. The list is as
   tall as it needs and no taller than the screen leaves the menu: a short list gives a short menu, and a long one
   takes the height the screen leaves, up to 560 px, a group cut short saying how many more. So a tall screen lists
-  more than the old six, and a short one fewer: of 42 sessions, five of them waiting on you, three at 1280 x 800 and
+  more than the old six, and a short one fewer: of 42 sessions, five of them waiting on you, two at 1280 x 800 and
   one at 1280 x 720, the rest counted under their groups' headings. A screen too short for the five group headings
-  (at the default text size, one under about 600 px high; at a larger text size, a taller one) still runs the menu
+  (at the default text size, one under about 650 px high; at a larger text size, a taller one) still runs the menu
   past its foot. It follows the text size: a new one with the menu open lays it out again at once, and the lit
   captions' line above it: a caption that lights with the menu open takes its room from the list at the next Sample,
   and gives it back when it goes out.
