@@ -416,12 +416,15 @@ export class DropdownSessions {
      * calls into a destroyed actor: the cockpit client listener first, so no event reaches what follows; the
      * dropdown no longer one of the measurer's readers; the pacing (its fallback timeout); the tile (which hides the
      * tooltip as it goes, and leaves the item); the item (which leaves the menu); last the tooltip (its label leaves
-     * the chrome). The fields are cleared first, the placement last handed with them. What was never built is
-     * skipped, so it also undoes a build that failed half-way. The indicator calls it as it is destroyed.
+     * the chrome). The fields are cleared first, the placement last handed with them; what the indicator handed in
+     * (the cockpit client, the activation path, the measurer) is let go once the steps have run. What was never built
+     * is skipped, so it also undoes a build that failed half-way, and a second call does nothing. The indicator calls
+     * it as it is destroyed.
      *
      * @returns {void}
      */
     destroy() {
+        const cockpitClient = this._cockpitClient;
         const cockpitListenerId = this._cockpitListenerId;
         const sessionsPacing = this._sessionsPacing;
         const sessionsTile = this._sessionsTile;
@@ -434,12 +437,15 @@ export class DropdownSessions {
         this._sessionsTooltip = null;
         this._sessionsTileLayoutText = null;
         runEveryStep([
-            {name: 'remove the cockpit listener', run: () => this._cockpitClient.removeListener(cockpitListenerId)},
+            {name: 'remove the cockpit listener', run: () => cockpitClient?.removeListener(cockpitListenerId)},
             {name: 'stop showing the lengths', run: () => this._setShowingLengths(false)},
             {name: 'destroy the pacing', run: () => sessionsPacing?.destroy()},
             {name: 'destroy the tile', run: () => sessionsTile?.destroy()},
             {name: 'destroy the item', run: () => sessionsItem?.destroy()},
             {name: 'destroy the tooltip', run: () => sessionsTooltip?.destroy()},
         ], (stepName, error) => this._logCockpitFailure(stepName, error));
+        this._cockpitClient = null;
+        this._activateSessionInExtension = null;
+        this._lengthsMeasurer = null;
     }
 }

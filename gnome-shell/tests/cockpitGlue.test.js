@@ -3375,7 +3375,8 @@ test('indicator.js and dropdownSessions.js: destroying the indicator destroys it
     'listener and before the system card, and lets it go; the part\'s fields are cleared first, each step guarded, ' +
     'in an order that never calls into a destroyed actor: the cockpit listener, the measurer told the dropdown no ' +
     'longer shows its lengths, the pacing (its fallback), the tile, the item, last the tooltip; the placement last ' +
-    'handed is forgotten with them', () => {
+    'handed is forgotten with them; then what the indicator handed in is let go (the cockpit client, the activation ' +
+    'path, the measurer), the listener removed through the client read first, so a second call does nothing', () => {
     const destroyStatements = indicatorMethodStatements('_onDestroy() {');
     const teardownStatements = dropdownSessionsMethodStatements('destroy() {');
     const stepsIndex = teardownStatements.indexOf('runEveryStep([');
@@ -3394,20 +3395,25 @@ test('indicator.js and dropdownSessions.js: destroying the indicator destroys it
             const fieldIndex = teardownStatements.indexOf(field);
             return fieldIndex >= 0 && fieldIndex < stepsIndex;
         }),
+        clientReadFirst: teardownStatements[0],
         steps: teardownStatements.filter(statement => statement.startsWith('{name: ')),
-        reported: teardownStatements.at(-1),
+        letGoOfWhatWasHanded: teardownStatements.slice(-4),
     }, {
         letGo: 'this._dropdownSessions = null;',
         afterTheHistoryListener: true, beforeTheSystemCard: true, clearedFirst: clearedFields.map(() => true),
+        clientReadFirst: 'const cockpitClient = this._cockpitClient;',
         steps: [
-            "{name: 'remove the cockpit listener', run: () => this._cockpitClient.removeListener(cockpitListenerId)},",
+            "{name: 'remove the cockpit listener', run: () => cockpitClient?.removeListener(cockpitListenerId)},",
             "{name: 'stop showing the lengths', run: () => this._setShowingLengths(false)},",
             "{name: 'destroy the pacing', run: () => sessionsPacing?.destroy()},",
             "{name: 'destroy the tile', run: () => sessionsTile?.destroy()},",
             "{name: 'destroy the item', run: () => sessionsItem?.destroy()},",
             "{name: 'destroy the tooltip', run: () => sessionsTooltip?.destroy()},",
         ],
-        reported: '], (stepName, error) => this._logCockpitFailure(stepName, error));',
+        letGoOfWhatWasHanded: [
+            '], (stepName, error) => this._logCockpitFailure(stepName, error));', 'this._cockpitClient = null;',
+            'this._activateSessionInExtension = null;', 'this._lengthsMeasurer = null;',
+        ],
     });
 });
 
