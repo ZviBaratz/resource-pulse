@@ -2145,7 +2145,8 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     'right tile could-not-judge unless the line\'s rows and the tile\'s height both changed from those, a wrong one ' +
     'still bad, and followsFrom not two numbers or with no captions could-not-judge; with isHeaderOverfull, pending ' +
     'while the header\'s rule leaves nothing out, ok once it leaves the memory out, bad for a header that shows it ' +
-    'anyway; dropdown-closed is ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, ' +
+    'anyway; with isListShort, pending while the list the headings count fills the room, then judged; ' +
+    'dropdown-closed is ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, ' +
     'could-not-judge before an open or a close watched the tile, or once it is another tile', async () => {
     const open = shell => check(shell, 'dropdown-open');
     const sessionsTile = shell => shell.stateObj._indicator._dropdownSessions._sessionsTile;
@@ -2199,6 +2200,13 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'heading-not-a-count': {breakShell: openAnd(shell => {
             sessionsTile(shell)._columns._headingSlotByState.working.count.text = 'many';
         }), needle: 'the tile\'s working heading counts "many", not sessions'},
+        'list-short-not-drawn-yet': {breakShell: open, options: {isListShort: true},
+            needle: 'the headings count a list of 1108 px, the floor 200 px and the room 560 px: the fixture\'s ' +
+                'short list is not drawn yet'},
+        'list-short-at-its-height': {breakShell: openAnd(shortListAtItsHeight), options: {isListShort: true},
+            needle: shortListText},
+        'list-short-filling-the-room': {breakShell: openAnd(countOneIdleSession), options: {isListShort: true},
+            needle: `is ${DROPDOWN_SESSIONS_MOST_HEIGHT_PX} px high, not ${DROPDOWN_SHORT_LIST_HEIGHT_PX}`},
         squeezed: {breakShell: openAnd(shell => {
             menuActor(shell).contentHeightsPx.natural = squeezedNaturalPx;
         }), needle: `the menu's content needs ${squeezedNaturalPx} px and is given 840`},
@@ -2350,7 +2358,8 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         healthy: OK, frozen: `${BAD}+needle`, narrower: `${BAD}+needle`, shorter: `${BAD}+needle`,
         'measured-floor': `${BAD}+needle`, 'little-room': `${BAD}+needle`, 'short-list-at-its-height': `${OK}+needle`,
         'short-list-filling-the-room': `${BAD}+needle`, 'heading-not-a-count': `${BAD}+needle`,
-        squeezed: `${BAD}+needle`,
+        'list-short-not-drawn-yet': `${PENDING}+needle`, 'list-short-at-its-height': `${OK}+needle`,
+        'list-short-filling-the-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
         'squeezed-at-floor': OK, 'row-strip': `${BAD}+needle`, 'strip-axis': `${BAD}+needle`, 'hidden-row-strip': OK,
         'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`, 'cut-heading': `${BAD}+needle`,
         'cut-more-line': `${BAD}+needle`, 'cut-name': OK, 'cut-hidden': OK, closed: COULD_NOT_JUDGE,

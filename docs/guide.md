@@ -1226,7 +1226,9 @@ refuses the run before either service starts.
   through its own texture, no label cut but a session's name, no label of its header (which none cuts)
   squeezed or past its edge, and its title's word and memory shown just where the extension's own header rule
   shows them; a header too wide to show whole, from a session it does not list made to hold an
-  absurd memory, leaving a part out and the rest whole; a text size changed while the menu is closed reaching
+  absurd memory, leaving a part out and the rest whole; a list shorter than the room (the fixture cut to one
+  session of each of three groups) giving a tile as tall as the list, under the room; a text size changed while the
+  menu is closed reaching
   nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
   room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor); in
   that room, with the menu open, the captions' line narrowed to the one row the fixture's own captions take (a

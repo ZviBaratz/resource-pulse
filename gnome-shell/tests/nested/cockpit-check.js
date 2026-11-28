@@ -83,8 +83,8 @@
 //                                       judges the tile there as dropdown-tile does, before anything after the open can
 //                                       lay the menu out again; both start watching the tile for dropdown-closed
 //   dropdown-tile {isHeaderOverfull?,   open: the Sessions tile unfrozen, as wide as the system card, as high as
-//     litCaptions?, unlitCaptions?,     lib/dropdownSessionsLayout.js gives for the sessions its headings count and the
-//     followsFrom?}                     menu's max-height less the rest of the menu (as tall as its list, never more
+//     isListShort?, litCaptions?,       lib/dropdownSessionsLayout.js gives for the sessions its headings count and the
+//     unlitCaptions?, followsFrom?}     menu's max-height less the rest of the menu (as tall as its list, never more
 //                                       than that room), the menu's content given its natural height at its width and
 //                                       the menu inside the work area, no strip shown, drawn
 //                                       through its own texture in its item, no label cut but a session's name, and
@@ -93,6 +93,8 @@
 //                                       where the extension's own header rule shows them and not where it leaves them
 //                                       out; with isHeaderOverfull, pending until the
 //                                       extension's own header rule, at the parts' widths now, leaves a part out; with
+//                                       isListShort, pending until the list the headings count is taller than the
+//                                       floor and shorter than the room, so the tile stands at its list's height; with
 //                                       litCaptions or unlitCaptions (caption ids, lib/cockpitCaptions.js), pending
 //                                       until the captions' line shows each lit one and none of the unlit, then
 //                                       judged at the next Sample's frame, as the tile follows the line at a Sample;
@@ -1697,11 +1699,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * that kept its rows, or a tile left the same room (at its floor or its cap), would be right for a tile never
      * laid out again, so either is could-not-judge.
      *
-     * @param {{isHeaderOverfull?: boolean, litCaptions?: string[], unlitCaptions?: string[],
+     * @param {{isHeaderOverfull?: boolean, isListShort?: boolean, litCaptions?: string[], unlitCaptions?: string[],
      *     followsFrom?: {captionsRowCount: number, tileHeightPx: number}}} [expectation] - isHeaderOverfull true where
      *     the fixture makes the header too wide to show whole: pending until the header's rule leaves a part out
-     *     (mustHeaderLeaveAPartOut); litCaptions and unlitCaptions, caption ids (lib/cockpitCaptions.js) the line must
-     *     and must not show; followsFrom, with them, the line's rows and the tile's height before the change.
+     *     (mustHeaderLeaveAPartOut); isListShort true where the fixture's list is short: pending until the list the
+     *     headings count stands between the floor and the room (isListBetweenFloorAndRoom); litCaptions and
+     *     unlitCaptions, caption ids (lib/cockpitCaptions.js) the line must and must not show; followsFrom, with them,
+     *     the line's rows and the tile's height before the change.
      * @returns {Promise<object>} dropdown-tile's answer.
      * @throws {CouldNotJudgeError} When a caption list is not a list of names, followsFrom is not two numbers with
      *     captions named, no Sample or frame comes in time, or the tile had nothing to follow.
@@ -1862,12 +1866,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * in an open menu); a tile missing once the cockpit has answered is a missing part.
      *
      * @param {object} modules - From importDropdownTileModules.
-     * @param {{isHeaderOverfull?: boolean}} expectation - As judgeDropdownTile takes it.
+     * @param {{isHeaderOverfull?: boolean, isListShort?: boolean}} expectation - As judgeDropdownTile takes it.
      * @returns {object} The answer; an ok one with the tile's height as tileHeightPx and the captions' line's rows as
      *     captionsRowCount, the figures a later dropdown-tile's followsFrom takes.
      * @throws {CouldNotJudgeError|MissingPartError} When the dropdown is not open, or a part cannot be read.
      */
-    function dropdownTileAnswer(modules, {isHeaderOverfull = false}) {
+    function dropdownTileAnswer(modules, {isHeaderOverfull = false, isListShort = false}) {
         const {dropdownSessionsHeightPx, dropdownSessionsLeastHeightPx} = modules;
         const stateObj = extensionObject();
         const indicator = topBarIndicator(stateObj);
@@ -1894,6 +1898,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const menuRoomPx = menuMostHeightPx < 0 ? Infinity : menuMostHeightPx - restOfMenuHeightPx;
         const roomPx = Math.min(modules.dropdownSessionsMostHeightPx, menuRoomPx);
         const floorPx = dropdownSessionsLeastHeightPx(lengths);
+        if (isListShort && !isListBetweenFloorAndRoom({listHeightPx, floorPx, roomPx})) {
+            return pendingAnswer(`the headings count a list of ${listHeightPx} px, the floor ${floorPx} px and the ` +
+                `room ${roomPx} px: the fixture's short list is not drawn yet`);
+        }
         const expectedHeightPx = dropdownSessionsHeightPx({
             menuMostHeightPx, restOfMenuHeightPx, lengths, sessionCountByState,
         });
@@ -1966,6 +1974,18 @@ function resourcePulseCockpitCheck(request, options = {}) {
             countByState[item.state] = count;
         }
         return countByState;
+    }
+
+    /**
+     * Whether a list's height stands between the tile's floor and its room (the room the menu leaves, up to the cap),
+     * so that a tile as tall as its list differs from one at its floor and from one that fills its room.
+     *
+     * @param {{listHeightPx: number, floorPx: number, roomPx: number}} figures - The list's height, the floor, the
+     *     room.
+     * @returns {boolean} True when the floor is under the list and the list under the room.
+     */
+    function isListBetweenFloorAndRoom({listHeightPx, floorPx, roomPx}) {
+        return floorPx < listHeightPx && listHeightPx < roomPx;
     }
 
     /**

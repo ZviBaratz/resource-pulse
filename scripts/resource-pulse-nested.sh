@@ -703,6 +703,18 @@ readonly OVERFULL_HEADER_MEMORY_BYTES=100000000000000000000
 readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
     | max_by(length) | last.key) as $index | .state.sources.sessions.rows[$index].memoryBytes = $memory_bytes
     | .state.sources.sessions.totalMemoryBytes = ([.state.sources.sessions.rows[].memoryBytes | numbers] | add)'
+# The dropdown-short-list step's rewrite: the fixture keeps the first session by urgency of each of three groups (the
+# waiting, working and idle ones), and its counts and total memory follow, so the dropdown's tile lists them in less
+# than its room and more than its floor: 241 px at the default lengths, between the floor's 200 and the 384 the menu
+# leaves it in the isolated nested shell at 1280 x 800.
+readonly SHORT_LIST_STATES_JSON='["blocked","working","idle"]'
+# shellcheck disable=SC2016  # A jq program: jq binds $states and $kept.
+readonly SHORT_LIST_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
+    | map(first | select(.value.state | IN($states[]))) | map(.key)) as $kept
+    | .state.sources.sessions.rows |= [to_entries[] | select(.key | IN($kept[])) | .value]
+    | .state.sources.sessions.counts |= with_entries(.value = 0)
+    | reduce .state.sources.sessions.rows[].state as $state (.; .state.sources.sessions.counts[$state] += 1)
+    | .state.sources.sessions.totalMemoryBytes = ([.state.sources.sessions.rows[].memoryBytes | numbers] | add)'
 # The text size the dropdown-text-size step sets while the dropdown is closed, and the one it puts back where the
 # shell did not say which it replaced: the nested shell's first, its own dconf's default.
 readonly CLOSED_CHANGE_TEXT_SCALING_FACTOR=1.25
@@ -4952,8 +4964,9 @@ judge_layout_given_back() {
 # Step 8: the dropdown's sessions item, its Sessions tile open (each group's
 # first sessions by urgency at once, then its size in the menu) and closed, its
 # tooltip above the menu and gone when it closes, a header too wide to show
-# whole, a text size changed while it is closed, a change drawn on the next
-# Sample while open, and a row's click closing the menu and focusing the probe.
+# whole, a short list giving a tile as tall as the list, a text size changed
+# while it is closed, the lit captions' line, a change drawn on the next Sample
+# while open, and a row's click closing the menu and focusing the probe.
 #######################################
 check_cockpit_dropdown_steps() {
     local groups_json groups_options first_name dropdown_name
@@ -4986,6 +4999,7 @@ card's width and the room the menu leaves"
     note_answer
     end_check_step dropdown-closed "closed, the tile froze and its tooltip went"
     check_dropdown_header_step
+    check_dropdown_short_list_step
     check_dropdown_text_size_step
     check_dropdown_captions_step
     begin_check_step
@@ -5052,6 +5066,28 @@ check_dropdown_header_step() {
     restore_check_fixture
     end_check_step dropdown-header "a header too wide to show whole left a part out and showed the rest whole \
 inside it"
+}
+
+#######################################
+# The dropdown-short-list step: a list shorter than the room the menu leaves
+# (the fixture's SHORT_LIST_JQ rewrite, made while the menu is closed) gives a
+# tile no taller than it, and so a short menu; dropdown-tile is pending until
+# the tile draws the rewritten fixture. The dropdown is closed and the fixture
+# put back.
+#######################################
+check_dropdown_short_list_step() {
+    begin_check_step
+    if rewrite_check_fixture "$SHORT_LIST_JQ" --argjson states "$SHORT_LIST_STATES_JSON"; then
+        ask_check dropdown-open
+        note_answer
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-tile '{"isListShort": true}'
+            note_answer
+        fi
+        close_dropdown_in_step
+    fi
+    restore_check_fixture
+    end_check_step dropdown-short-list "a list shorter than the room gave a tile as tall as the list, under the room"
 }
 
 #######################################
