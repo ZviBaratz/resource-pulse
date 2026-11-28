@@ -972,27 +972,27 @@ check "nested: a window whose pid record cannot be written is ended at once, sin
 
 # A fixture that could not be put back makes the step that ran on it could not
 # judge: the step after the cover's put-back (stale), the stale step whose own
-# put-back failed (stale-recovers, layer-readd), and the step after the dropdown's
-# (dropdown-click); layer-readd then judges no second half, and the later steps
+# put-back failed (stale-recovers, layer-readd, dropdown-header), and the step after
+# the dropdown's (dropdown-click); layer-readd then judges no second half, and the later steps
 # that need the grid (lock-path, count-budgets) could not be judged either,
 # since the layout may not be back. Every put-back fails here.
 CHECK_FIXTURE_NOT_RESTORED_DETAIL="the run's fixture could not be put back as start wrote it, so this step ran on a"
 CHECK_FIXTURE_NOT_RESTORED_DETAIL+=" rewritten one"
 CHECK_GRID_NOT_BACK_DETAIL='layer-readd could not put the layout back, so the grid this step needs may not be drawn'
 CHECK_STUB_RESTORE_FAILS=1 check_cockpit_stubbed "$CHECK_ANSWERS"
-restore_failed_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts stale stale-recovers layer-readd dropdown-click \
-  lock-path count-budgets)"
+restore_failed_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts stale stale-recovers layer-readd dropdown-header \
+  dropdown-text-size dropdown-click lock-path count-budgets)"
 restore_failed_summary+=" named=$(grep -c -E \
-  "^could not judge (stale|stale-recovers|layer-readd|dropdown-click): $CHECK_FIXTURE_NOT_RESTORED_DETAIL$" \
+  "^could not judge (stale|stale-recovers|layer-readd|dropdown-header|dropdown-click): $CHECK_FIXTURE_NOT_RESTORED_DETAIL$" \
   <<<"$CHECK_STUB_OUTPUT")"
 restore_failed_summary+=" grid-named=$(grep -c -E "^could not judge (lock-path|count-budgets): $CHECK_GRID_NOT_BACK_DETAIL$" \
   <<<"$CHECK_STUB_OUTPUT")"
 restore_failed_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 restore_failed_summary+=" lock-path-asked=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
-restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 29 ok, 0 bad, 6 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 28 ok, 0 bad, 7 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the grid (lock-path, count-budgets) could not be judged" \
   "$restore_failed_summary" \
-  "exit=2 stale:unjudged stale-recovers:unjudged layer-readd:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=4 grid-named=2 placement-asked=1 lock-path-asked=0 summary=1"
+  "exit=2 stale:unjudged stale-recovers:unjudged layer-readd:unjudged dropdown-header:unjudged dropdown-text-size:ok dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=5 grid-named=2 placement-asked=1 lock-path-asked=0 summary=1"
 
 # The first pass's layer and grid steps ask again while the answer is bad, as layer-readd's do: a shell just started
 # may not have placed its grid for good (DisplayConfig's answer places it again). A first answer that is bad and a

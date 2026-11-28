@@ -108,14 +108,22 @@ const DROPDOWN_HEADER_LEFT_PX = 2610;
 const DROPDOWN_HEADER_WIDTH_PX = 380;
 const DROPDOWN_HEADER_RIGHT_PX = DROPDOWN_HEADER_LEFT_PX + DROPDOWN_HEADER_WIDTH_PX;
 /**
- * The fake header's parts, from its left, each with its text, its width and the gap before it (lib/drawingConstants.js
- * SESSIONS_TITLE_COUNT_GAP_PX after the word, SESSIONS_HEADER_ITEM_GAP_PX before the counts and the memory): 352 px
- * in all, inside the 360 the header's rule leaves of its 380.
+ * The header's own padding at each side (sessionsTile.js HEADER_STYLE, lib/drawingConstants.js
+ * SESSION_ROW_PADDING_INLINE_PX): its parts are laid out in what it leaves, and its rule takes it off the header.
+ */
+const DROPDOWN_HEADER_PADDING_PX = 10;
+const DROPDOWN_HEADER_CONTENT_LEFT_PX = DROPDOWN_HEADER_LEFT_PX + DROPDOWN_HEADER_PADDING_PX;
+const DROPDOWN_HEADER_CONTENT_RIGHT_PX = DROPDOWN_HEADER_RIGHT_PX - DROPDOWN_HEADER_PADDING_PX;
+/**
+ * The fake header's parts, from its content's left, each with its text, its width and the gap before it, a margin
+ * (lib/drawingConstants.js SESSIONS_TITLE_COUNT_GAP_PX after the word, SESSIONS_HEADER_ITEM_GAP_PX before the counts
+ * and the memory), which St counts in a part's natural width and not in its allocation: 352 px in all, inside the 360
+ * of the header's content box, which is also the room its rule leaves of its 380.
  */
 const DROPDOWN_HEADER_PARTS = Object.freeze([
     {field: '_titleLabel', text: 'Sessions', widthPx: 70, gapPx: 0},
     {field: '_countLabel', text: '42', widthPx: 22, gapPx: 9},
-    {field: '_stateCountsBox', text: null, widthPx: 206, gapPx: 12},
+    {field: '_stateCountsBox', text: null, widthPx: 194, gapPx: 12},
     {field: '_totalMemoryLabel', text: '17.9G', widthPx: 33, gapPx: 12},
 ]);
 /** A memory too wide to show with the header's other parts: the header's rule leaves it out. */
@@ -521,15 +529,22 @@ class FakeSessionsTile extends FakeActor {
 }
 
 /**
- * A label of the tile's header (sessionsTile.js newWholeLabel): never ellipsized, its natural width its text's.
+ * A label of the tile's header (sessionsTile.js newWholeLabel): never ellipsized, its text's natural width its
+ * allocated width (naturalWidthPx, which a row may change). Its natural width as an actor counts its margin, its gap
+ * before it, as St's does; its allocation does not.
  *
  * @param {string} text - Its text.
  * @param {{x: number, y: number, width: number, height: number}} rect - Where it is, in stage pixels.
+ * @param {number} [marginLeftPx] - Its gap before it, as a margin.
  * @returns {FakeActor} The label.
  */
-function makeWholeLabel(text, rect) {
+function makeWholeLabel(text, rect, marginLeftPx = 0) {
     const label = new FakeActor({text, rect});
-    label.naturalWidthPx = rect.width;
+    Object.assign(label, {naturalWidthPx: rect.width, margin_left: marginLeftPx, margin_right: 0});
+    label.get_preferred_width = _forHeight => {
+        const actorNaturalWidthPx = label.naturalWidthPx + label.margin_left + label.margin_right;
+        return [actorNaturalWidthPx, actorNaturalWidthPx];
+    };
     label.clutter_text = {
         ellipsize: PANGO_ELLIPSIZE_MODE.NONE,
         get_preferred_width: _forHeight => [label.naturalWidthPx, label.naturalWidthPx],
@@ -548,13 +563,23 @@ function makeWholeLabel(text, rect) {
  */
 function addTileHeader(tile, topPx) {
     const partHeightPx = 24;
-    tile._header = tile.add_child(new FakeActor({rect: {x: DROPDOWN_HEADER_LEFT_PX, y: topPx,
+    const header = tile.add_child(new FakeActor({rect: {x: DROPDOWN_HEADER_LEFT_PX, y: topPx,
         width: DROPDOWN_HEADER_WIDTH_PX, height: partHeightPx}}));
-    let partLeftPx = DROPDOWN_HEADER_LEFT_PX;
+    // St's content box, from the allocation's size alone, in the header's own coordinates.
+    Object.assign(header, {
+        get_allocation_box: () => ({x1: header.rect.x, y1: header.rect.y, x2: header.rect.x + header.rect.width,
+            y2: header.rect.y + header.rect.height}),
+        get_theme_node: () => ({get_content_box: box => ({x1: DROPDOWN_HEADER_PADDING_PX, y1: 0,
+            x2: box.x2 - box.x1 - DROPDOWN_HEADER_PADDING_PX, y2: box.y2 - box.y1})}),
+    });
+    tile._header = header;
+    let partLeftPx = DROPDOWN_HEADER_CONTENT_LEFT_PX;
     for (const {field, text, widthPx, gapPx} of DROPDOWN_HEADER_PARTS) {
         partLeftPx += gapPx;
         const rect = {x: partLeftPx, y: topPx, width: widthPx, height: partHeightPx};
-        const part = text === null ? new FakeActor({rect}) : makeWholeLabel(text, rect);
+        const part = text === null ? new FakeActor({rect}) : makeWholeLabel(text, rect, gapPx);
+        if (text === null)
+            Object.assign(part, {naturalWidthPx: widthPx + gapPx, margin_left: gapPx, margin_right: 0});
         tile[field] = tile._header.add_child(part);
         partLeftPx += widthPx;
     }
@@ -2009,8 +2034,9 @@ async () => {
 test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s width, the height lib/' +
     'dropdownSessionsLayout.js gives for the menu\'s max-height less the rest of the menu at the measurer\'s ' +
     'lengths, the menu\'s content not squeezed but at the floor, no strip, its own texture, in its item, nothing cut ' +
-    'but a session\'s name, each label its header shows given its natural width inside it), bad for each fault (a ' +
-    'header label squeezed, or past the header\'s edge, but for one hidden, transparent or that may be ellipsized), ' +
+    'but a session\'s name, each label its header shows given its natural width less its margins, inside the ' +
+    'header\'s content box), bad for each fault (a header label squeezed, past the header\'s edge or into its ' +
+    'padding, but for one hidden, transparent or that may be ellipsized), ' +
     'could-not-judge closed or with no measurer field; pending with no tile while the cockpit has not answered, bad ' +
     'with none once it is live; with isHeaderOverfull, pending while the header\'s rule ' +
     'leaves nothing out, ok once it leaves the memory out, bad for a header that shows it anyway; dropdown-closed is ' +
@@ -2094,7 +2120,11 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'header-spilled': {breakShell: openAnd(shell => {
             sessionsTile(shell)._totalMemoryLabel.rect.x = DROPDOWN_HEADER_RIGHT_PX - 10;
         }), needle: `the header's "17.9G" ends at ${DROPDOWN_HEADER_RIGHT_PX + 23} px, past the header's edge at ` +
-            `${DROPDOWN_HEADER_RIGHT_PX}`},
+            `${DROPDOWN_HEADER_CONTENT_RIGHT_PX}`},
+        'header-in-its-padding': {breakShell: openAnd(shell => {
+            sessionsTile(shell)._totalMemoryLabel.rect.x = DROPDOWN_HEADER_CONTENT_RIGHT_PX - 30;
+        }), needle: `the header's "17.9G" ends at ${DROPDOWN_HEADER_CONTENT_RIGHT_PX + 3} px, past the header's edge ` +
+            `at ${DROPDOWN_HEADER_CONTENT_RIGHT_PX}`},
         'header-spill-hidden': {breakShell: openAnd(shell => {
             const memoryLabel = sessionsTile(shell)._totalMemoryLabel;
             memoryLabel.rect.x = DROPDOWN_HEADER_RIGHT_PX;
@@ -2137,7 +2167,8 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`, 'cut-heading': `${BAD}+needle`,
         'cut-more-line': `${BAD}+needle`, 'cut-name': OK, 'cut-hidden': OK, closed: COULD_NOT_JUDGE,
         'no-measurer-field': COULD_NOT_JUDGE, 'header-squeezed': `${BAD}+needle`, 'header-spilled': `${BAD}+needle`,
-        'header-spill-hidden': OK, 'header-count-transparent': OK, 'header-label-may-be-cut': OK,
+        'header-in-its-padding': `${BAD}+needle`, 'header-spill-hidden': OK, 'header-count-transparent': OK,
+        'header-label-may-be-cut': OK,
         'overfull-not-drawn-yet': `${PENDING}+needle`, 'overfull-memory-left-out': `${OK}+needle`,
         'overfull-every-part-shown': `${BAD}+needle`, 'no-tile-before-the-answer': `${PENDING}+needle`,
         'no-tile-once-live': `${BAD}+needle`,

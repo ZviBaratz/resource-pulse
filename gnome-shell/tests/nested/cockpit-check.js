@@ -1487,29 +1487,43 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
+     * The right edge of the header's content box, in stage pixels: its allocation less its padding (and border), the
+     * room its parts are laid out in.
+     *
+     * @param {object} header - The tile's header.
+     * @returns {number} The content box's right edge.
+     */
+    function headerContentRightPx(header) {
+        const [headerLeftPx] = header.get_transformed_position();
+        const contentBox = header.get_theme_node().get_content_box(header.get_allocation_box());
+        return headerLeftPx + contentBox.x2;
+    }
+
+    /**
      * Judges the Sessions tile's header by its allocation. Its labels are never cut (their text is never ellipsized),
      * so one too wide for the header would not show as cut: it would be squeezed, or spill past the header's edge. So
-     * each such label it shows is to be given at least its natural width, and to end inside the header.
+     * each such label it shows is to be given at least its natural width, and to end inside the header's content box.
+     * A label's natural width counts its margins (its gap before it, sessionsTileCells.js cellGapStyle) and its
+     * allocation does not, so they are taken off what it needs.
      *
      * @param {object} tile - The tile.
      * @returns {string[]} The faults; none when every label the header shows is whole inside it.
      */
     function headerLabelFaults(tile) {
         const header = readField(tile, '_header', "the Sessions tile's header");
-        const [headerLeftPx] = header.get_transformed_position();
-        const [headerWidthPx] = header.get_transformed_size();
-        const headerRightPx = headerLeftPx + headerWidthPx;
+        const headerRightPx = headerContentRightPx(header);
         const wholeLabels = shownLabelsUnder(header)
             .filter(label => label.clutter_text.ellipsize === Pango.EllipsizeMode.NONE);
         const faults = [];
         for (const label of wholeLabels) {
             const [, naturalWidthPx] = label.get_preferred_width(UNCONSTRAINED_HEIGHT);
+            const neededWidthPx = naturalWidthPx - label.margin_left - label.margin_right;
             const [labelLeftPx] = label.get_transformed_position();
             const [labelWidthPx] = label.get_transformed_size();
             const labelRightPx = labelLeftPx + labelWidthPx;
-            if (labelWidthPx + POSITION_TOLERANCE_PX < naturalWidthPx) {
+            if (labelWidthPx + POSITION_TOLERANCE_PX < neededWidthPx) {
                 faults.push(`the header's "${label.text}" is given ${Math.round(labelWidthPx)} px of the ` +
-                    `${Math.round(naturalWidthPx)} it needs`);
+                    `${Math.round(neededWidthPx)} it needs`);
             }
             if (labelRightPx > headerRightPx + POSITION_TOLERANCE_PX) {
                 faults.push(`the header's "${label.text}" ends at ${Math.round(labelRightPx)} px, past the header's ` +
@@ -1521,9 +1535,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * Whether the Sessions tile's header must leave a part out: the extension's own rule (lib/sessionsTileGeometry.js
-     * sessionsHeaderPartsShown) asked here, at the header's allocated width and the widths St gives its parts' texts
-     * now, as sessionsTile.js _showHeaderParts asks it, so a tile that shows every part whatever the rule says is
-     * still found to need one left out.
+     * sessionsHeaderPartsShown) asked here, at the header's allocated width (the rule takes its padding off itself)
+     * and the widths St gives its parts' texts now, as sessionsTile.js _showHeaderParts asks it, so a tile that shows
+     * every part whatever the rule says is still found to need one left out. The state counts' box is given at its
+     * natural width, its gap (a margin) in it, as the tile gives it.
      *
      * @param {object} tile - The tile.
      * @param {object} modules - From importDropdownTileModules.

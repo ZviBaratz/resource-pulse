@@ -701,7 +701,8 @@ readonly FIRST_SESSION_NAME_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' first(sessions_by
 readonly OVERFULL_HEADER_MEMORY_BYTES=100000000000000000000
 # shellcheck disable=SC2016  # A jq program: jq binds $memory_bytes.
 readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
-    | max_by(length) | last.key) as $index | .state.sources.sessions.rows[$index].memoryBytes = $memory_bytes'
+    | max_by(length) | last.key) as $index | .state.sources.sessions.rows[$index].memoryBytes = $memory_bytes
+    | .state.sources.sessions.totalMemoryBytes = ([.state.sources.sessions.rows[].memoryBytes | numbers] | add)'
 # The text size the dropdown-text-size step sets while the dropdown is closed, and the one it puts back where the
 # shell did not say which it replaced: the nested shell's first, its own dconf's default.
 readonly CLOSED_CHANGE_TEXT_SCALING_FACTOR=1.25
