@@ -258,7 +258,7 @@ export class DropdownSessions {
         const [, cardWidthPx] = this._dropdownCard.get_preferred_width(UNCONSTRAINED_HEIGHT);
         const heightPx = dropdownSessionsHeightPx({
             menuMostHeightPx: this._menu.actor.get_theme_node().get_max_height(),
-            restOfMenuHeightPx: this._restOfMenuHeightPx(), lengths,
+            restOfMenuHeightPx: this._restOfMenuHeightPx(cardWidthPx), lengths,
         });
         const layout = dropdownSessionsLayout({cardWidthPx, heightPx, lengths, lineBoxesPx, textWidthsPx});
         const layoutText = JSON.stringify(layout);
@@ -301,19 +301,26 @@ export class DropdownSessions {
      * not the menu's to fill. Were a theme to give the box pointer padding of its own, it would be counted here though
      * the max-height does not hold it, which only makes the tile that much shorter.
      *
-     * The content's natural height is asked at its natural width, the width it is laid out at (the shell gives the
-     * menu its natural size): asked at no width, the captions' line (wrappedRowsLayout.js) counts its rows at its
+     * The content's natural height is asked at the width it is laid out at once the tile is placed (the shell gives
+     * the menu its natural size): asked at no width, the captions' line (wrappedRowsLayout.js) counts its rows at its
      * widest cell's width, a row for each cell that does not fit beside it, so two captions on one line would be read
-     * as two lines and the tile left that much shorter. The frame takes both its heights at no width, so they agree.
+     * as two lines and the tile left that much shorter. That width is the content's natural width less what the tile
+     * still stands past the card's width: at the first open after a smaller text size made while the menu was closed,
+     * the tile keeps the wider card's width until this placement, and would widen the content the line is read at.
+     * The card's item and the tile's have the same padding, so this is the width the placed tile leaves. The frame
+     * takes both its heights at no width, so they agree.
      *
+     * @param {number} cardWidthPx - The system card's natural width, which the tile is placed at.
      * @returns {number} The height, in px.
      */
-    _restOfMenuHeightPx() {
+    _restOfMenuHeightPx(cardWidthPx) {
         const boxPointer = this._menu.actor;
         const [boxPointerLeastPx] = boxPointer.get_preferred_height(UNCONSTRAINED_WIDTH);
         const boxPointerMarginsPx = boxPointer.margin_top + boxPointer.margin_bottom;
         const [contentLeastPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);
-        const [, contentWidthPx] = boxPointer.bin.get_preferred_width(UNCONSTRAINED_HEIGHT);
+        const [, contentNaturalWidthPx] = boxPointer.bin.get_preferred_width(UNCONSTRAINED_HEIGHT);
+        const [, tileNaturalWidthPx] = this._sessionsTile.get_preferred_width(UNCONSTRAINED_HEIGHT);
+        const contentWidthPx = contentNaturalWidthPx - Math.max(0, tileNaturalWidthPx - cardWidthPx);
         const [, contentNaturalPx] = boxPointer.bin.get_preferred_height(contentWidthPx);
         const [, tileNaturalPx] = this._sessionsTile.get_preferred_height(UNCONSTRAINED_WIDTH);
         const menuFramePx = boxPointerLeastPx - boxPointerMarginsPx - contentLeastPx;

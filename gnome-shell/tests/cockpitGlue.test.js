@@ -12,6 +12,7 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {ERROR_LOG_REPEAT_INTERVAL_USEC} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 import {LineKind, TILE_TEXT_CLASS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
+import {wrappedRowPlacements} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wrappedRows.js';
 import {
     COCKPIT_FOCUS_SESSION_METHOD_NAME, COCKPIT_GET_STATE_METHOD_NAME, COCKPIT_UNWATCH_METHOD_NAME,
     COCKPIT_WATCH_METHOD_NAME,
@@ -2969,7 +2970,7 @@ test('dropdownSessions.js: the Sessions tile is placed (lib/dropdownSessionsLayo
             'const [, cardWidthPx] = this._dropdownCard.get_preferred_width(UNCONSTRAINED_HEIGHT);',
             'const heightPx = dropdownSessionsHeightPx({',
             'menuMostHeightPx: this._menu.actor.get_theme_node().get_max_height(),',
-            'restOfMenuHeightPx: this._restOfMenuHeightPx(), lengths,',
+            'restOfMenuHeightPx: this._restOfMenuHeightPx(cardWidthPx), lengths,',
             '});',
             'const layout = dropdownSessionsLayout({cardWidthPx, heightPx, lengths, lineBoxesPx, textWidthsPx});',
             'const layoutText = JSON.stringify(layout);',
@@ -3000,17 +3001,87 @@ test('dropdownSessions.js: the rest of the menu is its content\'s natural height
     'content\'s natural height asked at its natural width, the width it is laid out at, since the captions\' line ' +
     'asked at no width counts a row for each cell; every figure a preferred size or a margin, read outside any ' +
     'allocation', () =>
-    assertEqual(dropdownSessionsMethodStatements('_restOfMenuHeightPx() {'), [
+    assertEqual(dropdownSessionsMethodStatements('_restOfMenuHeightPx(cardWidthPx) {'), [
         'const boxPointer = this._menu.actor;',
         'const [boxPointerLeastPx] = boxPointer.get_preferred_height(UNCONSTRAINED_WIDTH);',
         'const boxPointerMarginsPx = boxPointer.margin_top + boxPointer.margin_bottom;',
         'const [contentLeastPx] = boxPointer.bin.get_preferred_height(UNCONSTRAINED_WIDTH);',
-        'const [, contentWidthPx] = boxPointer.bin.get_preferred_width(UNCONSTRAINED_HEIGHT);',
+        'const [, contentNaturalWidthPx] = boxPointer.bin.get_preferred_width(UNCONSTRAINED_HEIGHT);',
+        'const [, tileNaturalWidthPx] = this._sessionsTile.get_preferred_width(UNCONSTRAINED_HEIGHT);',
+        'const contentWidthPx = contentNaturalWidthPx - Math.max(0, tileNaturalWidthPx - cardWidthPx);',
         'const [, contentNaturalPx] = boxPointer.bin.get_preferred_height(contentWidthPx);',
         'const [, tileNaturalPx] = this._sessionsTile.get_preferred_height(UNCONSTRAINED_WIDTH);',
         'const menuFramePx = boxPointerLeastPx - boxPointerMarginsPx - contentLeastPx;',
         'return menuFramePx + contentNaturalPx - tileNaturalPx;',
     ]));
+
+/**
+ * A stand-in for the open menu the part reads the rest of: the system card's item, holding the captions' line over the
+ * card, and the tile's item, each padded 6 px a side as the stylesheet pads them; its box pointer's frame and margins.
+ * The content asks its widest item's width, and its height at a width is the card's, the tile's, and the line's rows
+ * as its own layout packs them (lib/wrappedRows.js) at that width less the padding; at no width, at its widest
+ * cell's. Three captions that take two rows at the card's 416 px, and one at a 461 px card's.
+ */
+const STAND_IN_MENU_ITEM_SIDES_PX = 12;
+const STAND_IN_MENU_FRAME_PX = 30;
+const STAND_IN_MENU_MARGINS_PX = 39;
+const STAND_IN_CARD_HEIGHT_PX = 300;
+const STAND_IN_TILE_HEIGHT_PX = 348;
+const STAND_IN_CAPTION_WIDTHS_PX = [180, 120, 120];
+const STAND_IN_CAPTION_HEIGHT_PX = 22;
+const STAND_IN_CAPTION_GAP_PX = 6;
+const NO_SIZE_GIVEN_PX = -1;
+
+/**
+ * The stand-in menu's content, as the part reads it: its natural width and its height at a width.
+ *
+ * @param {{cardWidthPx: number, tileWidthPx: number}} widths - The system card's natural width, and the tile's.
+ * @returns {object} A stand-in for the box pointer's bin.
+ */
+function standInMenuContent({cardWidthPx, tileWidthPx}) {
+    const widestCaptionPx = Math.max(...STAND_IN_CAPTION_WIDTHS_PX);
+    const cellSizes = STAND_IN_CAPTION_WIDTHS_PX.map(width => ({width, height: STAND_IN_CAPTION_HEIGHT_PX}));
+    const contentHeightAt = forWidthPx => {
+        const lineWidth = forWidthPx === NO_SIZE_GIVEN_PX ? widestCaptionPx : forWidthPx - STAND_IN_MENU_ITEM_SIDES_PX;
+        const {height: lineHeightPx} = wrappedRowPlacements({cellSizes, lineWidth, gap: STAND_IN_CAPTION_GAP_PX});
+        return STAND_IN_CARD_HEIGHT_PX + STAND_IN_TILE_HEIGHT_PX + lineHeightPx;
+    };
+    const contentWidthPx = Math.max(cardWidthPx, tileWidthPx) + STAND_IN_MENU_ITEM_SIDES_PX;
+    return {
+        get_preferred_width: () => [contentWidthPx, contentWidthPx],
+        get_preferred_height: forWidthPx => [contentHeightAt(forWidthPx), contentHeightAt(forWidthPx)],
+    };
+}
+
+test('dropdownSessions.js, its own method on a stand-in: the rest of the menu is read with the captions\' line at ' +
+    'the width the placed tile leaves, the card\'s, so three captions that take two rows at its 416 px are read ' +
+    'as two; also at the first open after a smaller text size made while the menu was closed, with the tile still ' +
+    'at the 461 px card\'s width and widening the content, where the content\'s own width would read them as one ' +
+    'row', () => {
+    const restOfMenuHeightPx = compiledMethodOf(DROPDOWN_SESSIONS_SOURCE_FILE, '_restOfMenuHeightPx(cardWidthPx) {',
+        ['cardWidthPx'], {UNCONSTRAINED_WIDTH: NO_SIZE_GIVEN_PX, UNCONSTRAINED_HEIGHT: NO_SIZE_GIVEN_PX});
+    const cardWidthPx = 416;
+    const restWithTileAt = tileWidthPx => {
+        const bin = standInMenuContent({cardWidthPx, tileWidthPx});
+        const [contentLeastPx] = bin.get_preferred_height(NO_SIZE_GIVEN_PX);
+        const boxPointerLeastPx = contentLeastPx + STAND_IN_MENU_FRAME_PX + STAND_IN_MENU_MARGINS_PX;
+        const standIn = {
+            _menu: {actor: {
+                bin, margin_top: 0, margin_bottom: STAND_IN_MENU_MARGINS_PX,
+                get_preferred_height: () => [boxPointerLeastPx, boxPointerLeastPx],
+            }},
+            _sessionsTile: {
+                get_preferred_width: () => [tileWidthPx, tileWidthPx],
+                get_preferred_height: () => [STAND_IN_TILE_HEIGHT_PX, STAND_IN_TILE_HEIGHT_PX],
+            },
+        };
+        return restOfMenuHeightPx.call(standIn, cardWidthPx);
+    };
+    // The frame, the card, and two rows of captions: 22 px, a 6 px gap, 22 px.
+    const restWithTwoCaptionRowsPx = STAND_IN_MENU_FRAME_PX + STAND_IN_CARD_HEIGHT_PX + 50;
+    assertEqual({tileAtTheCardsWidth: restWithTileAt(cardWidthPx), tileAtAWiderCardsWidth: restWithTileAt(461)},
+        {tileAtTheCardsWidth: restWithTwoCaptionRowsPx, tileAtAWiderCardsWidth: restWithTwoCaptionRowsPx});
+});
 
 test('indicator.js and dropdownSessions.js: the tile is laid out again at once when the lengths change while the ' +
     'menu is open (the extension forwards the measurer\'s onLengthsChanged, through the indicator), and not while ' +
