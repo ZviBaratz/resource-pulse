@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- A card counts as covered when the windows over it together hide all of it, not only when one window does: two
+  windows tiled side by side over the cockpit now freeze and dim the cards between them, and release the watches
+  nothing seen needs. Any part of a card left open, however thin, still counts as seen.
+
 ## [0.2.4] - 2026-11-29
 
 ### Changed

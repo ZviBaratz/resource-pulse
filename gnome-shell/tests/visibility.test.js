@@ -32,6 +32,19 @@ const NINETY_NINE_PERCENT = 0.99;
 const ONE_PIXEL = 1;
 /** How wide (or tall) a window beside the card is, in the rows where it only touches an edge. */
 const NEIGHBOUR_WINDOW_SIZE_PX = 100;
+/** The union rows' card: 100 × 60 at (10, 20), so its edges are x 10 and 110, y 20 and 80. */
+const UNION_CARD_RECT = {x: 10, y: 20, width: 100, height: 60};
+/** The union rows' card grown by one pixel on every side: a window that hides it with a pixel to spare. */
+const UNION_CARD_GROWN_RECT = {x: 9, y: 19, width: 102, height: 62};
+/** Where the seam rows' two windows meet over the union card: x 60 (vertical seam) and y 50 (horizontal). */
+const UNION_SEAM_X = 60;
+const UNION_SEAM_Y = 50;
+/** The twenty-window row's grid: four columns and five rows of 100 px windows tiling a 400 × 500 card. */
+const TILING_COLUMN_COUNT = 4;
+const TILING_ROW_COUNT = 5;
+const TILING_WINDOW_SIZE_PX = 100;
+/** The window taken out of the tiling grid, in its order: the second row's fourth. */
+const TILING_WINDOW_TAKEN_OUT_INDEX = 7;
 
 // The repaint rows' snapshots, in the shape the client publishes. The pressure percents band as [1, 0, 0]; raising
 // io to 30 bands it 2 (lib/pressure.js).
@@ -401,11 +414,186 @@ test('visibility: edges count as inside: a window exactly the card covers it, on
     });
 });
 
-test('visibility: only one window covers the card: two that cover it only together leave it visible', () => {
-    const halfWidth = CARD_RECT.width / 2;
-    const leftHalfRect = {...CARD_RECT, width: halfWidth};
-    const rightHalfRect = {...CARD_RECT, x: CARD_RECT.x + halfWidth, width: halfWidth};
-    assertEqual(visibilityModule.isRectFullyCovered(CARD_RECT, [leftHalfRect, rightHalfRect]), false);
+test('visibility: windows that together hide the card cover it: two half windows over a card that straddles ' +
+    'the work area\'s middle, though neither contains it alone', () => {
+    const monitorMiddleX = PRIMARY_MONITOR_RECT.width / 2;
+    const straddlingCardRect = {x: monitorMiddleX - 100, y: 100, width: 200, height: 120};
+    const leftHalfRect = {...MAXIMIZED_WINDOW_RECT, width: monitorMiddleX};
+    const rightHalfRect = {...MAXIMIZED_WINDOW_RECT, x: monitorMiddleX, width: monitorMiddleX};
+    assertEqual({
+        together: visibilityModule.isRectFullyCovered(straddlingCardRect, [leftHalfRect, rightHalfRect]),
+        leftAlone: visibilityModule.isRectFullyCovered(straddlingCardRect, [leftHalfRect]),
+        rightAlone: visibilityModule.isRectFullyCovered(straddlingCardRect, [rightHalfRect]),
+        smallCardTogether: visibilityModule.isRectFullyCovered(CARD_RECT, [
+            {...CARD_RECT, width: CARD_RECT.width / 2},
+            {...CARD_RECT, x: CARD_RECT.x + CARD_RECT.width / 2, width: CARD_RECT.width / 2},
+        ]),
+    }, {together: true, leftAlone: false, rightAlone: false, smallCardTogether: true});
+});
+
+/**
+ * The parts of a rectangle no window hides, sorted top to bottom and left to right, so a row reads them in one order
+ * whatever order the cuts leave them in.
+ *
+ * @param {object} rect - The card.
+ * @param {object[]} windowRects - The windows over it.
+ * @returns {object[]} The parts left open.
+ */
+function sortedUncoveredParts(rect, windowRects) {
+    return visibilityModule.uncoveredPartsOfRect(rect, windowRects)
+        .slice().sort((firstPart, secondPart) => firstPart.y - secondPart.y || firstPart.x - secondPart.x);
+}
+
+/**
+ * Whether the windows hide the whole rectangle, and the parts they leave open.
+ *
+ * @param {object} rect - The card.
+ * @param {object[]} windowRects - The windows over it.
+ * @returns {{isCovered: boolean, openParts: object[]}} The cover and the parts left.
+ */
+function unionCover(rect, windowRects) {
+    return {
+        isCovered: visibilityModule.isRectFullyCovered(rect, windowRects),
+        openParts: sortedUncoveredParts(rect, windowRects),
+    };
+}
+
+const UNION_COVERED = {isCovered: true, openParts: []};
+
+test('visibility: each outer edge one pixel either side: a window a pixel beyond the card\'s edge or exactly on ' +
+    'it covers the card; one a pixel short leaves that pixel\'s strip open, above, below, left or right', () => {
+    const card = UNION_CARD_RECT;
+    const grown = UNION_CARD_GROWN_RECT;
+    const cardRight = card.x + card.width;
+    const cardBottom = card.y + card.height;
+    const grownRight = grown.x + grown.width;
+    const grownBottom = grown.y + grown.height;
+    // Each edge of the grown window moved to the card's own edge, then one pixel inside it.
+    const withLeftAt = x => ({...grown, x, width: grownRight - x});
+    const withRightAt = right => ({...grown, width: right - grown.x});
+    const withTopAt = y => ({...grown, y, height: grownBottom - y});
+    const withBottomAt = bottom => ({...grown, height: bottom - grown.y});
+    const coverBy = windowRect => unionCover(card, [windowRect]);
+    assertEqual({
+        beyond: coverBy(grown),
+        left: [coverBy(withLeftAt(card.x)), coverBy(withLeftAt(card.x + ONE_PIXEL))],
+        right: [coverBy(withRightAt(cardRight)), coverBy(withRightAt(cardRight - ONE_PIXEL))],
+        top: [coverBy(withTopAt(card.y)), coverBy(withTopAt(card.y + ONE_PIXEL))],
+        bottom: [coverBy(withBottomAt(cardBottom)), coverBy(withBottomAt(cardBottom - ONE_PIXEL))],
+    }, {
+        beyond: UNION_COVERED,
+        left: [UNION_COVERED, {isCovered: false, openParts: [{x: 10, y: 20, width: 1, height: 60}]}],
+        right: [UNION_COVERED, {isCovered: false, openParts: [{x: 109, y: 20, width: 1, height: 60}]}],
+        top: [UNION_COVERED, {isCovered: false, openParts: [{x: 10, y: 20, width: 100, height: 1}]}],
+        bottom: [UNION_COVERED, {isCovered: false, openParts: [{x: 10, y: 79, width: 100, height: 1}]}],
+    });
+});
+
+test('visibility: the seam between two windows, one pixel either side, across the card and down it: a pixel\'s ' +
+    'gap leaves that strip open; edge to edge, or overlapping by a pixel, the two cover the card', () => {
+    const card = UNION_CARD_RECT;
+    const grown = UNION_CARD_GROWN_RECT;
+    const grownRight = grown.x + grown.width;
+    const grownBottom = grown.y + grown.height;
+    const leftWindow = {...grown, width: UNION_SEAM_X - grown.x};
+    const rightWindowFrom = x => ({...grown, x, width: grownRight - x});
+    const topWindow = {...grown, height: UNION_SEAM_Y - grown.y};
+    const bottomWindowFrom = y => ({...grown, y, height: grownBottom - y});
+    const verticalSeam = rightX => unionCover(card, [leftWindow, rightWindowFrom(rightX)]);
+    const horizontalSeam = bottomY => unionCover(card, [topWindow, bottomWindowFrom(bottomY)]);
+    assertEqual({
+        vertical: [
+            verticalSeam(UNION_SEAM_X + ONE_PIXEL), verticalSeam(UNION_SEAM_X), verticalSeam(UNION_SEAM_X - ONE_PIXEL),
+        ],
+        horizontal: [
+            horizontalSeam(UNION_SEAM_Y + ONE_PIXEL), horizontalSeam(UNION_SEAM_Y),
+            horizontalSeam(UNION_SEAM_Y - ONE_PIXEL),
+        ],
+    }, {
+        vertical: [
+            {isCovered: false, openParts: [{x: 60, y: 20, width: 1, height: 60}]}, UNION_COVERED, UNION_COVERED,
+        ],
+        horizontal: [
+            {isCovered: false, openParts: [{x: 10, y: 50, width: 100, height: 1}]}, UNION_COVERED, UNION_COVERED,
+        ],
+    });
+});
+
+test('visibility: three and four windows: a left half and two right quarters cover the card, and a pixel\'s gap ' +
+    'between the quarters leaves that strip open; a pinwheel of four leaves the one-pixel square in its middle ' +
+    'open, and closed it covers the card', () => {
+    const card = UNION_CARD_RECT;
+    const leftHalf = {x: 9, y: 19, width: 51, height: 62};
+    const rightTopQuarter = {x: 60, y: 19, width: 51, height: 31};
+    const rightBottomQuarterFrom = y => ({x: 60, y, width: 51, height: 81 - y});
+    // Each arm reaches one pixel past the middle point (60, 50), turning the same way, so the square at (60, 50) is
+    // left between them.
+    const pinwheelTop = {x: 9, y: 19, width: 52, height: 31};
+    const pinwheelRight = {x: 61, y: 19, width: 50, height: 32};
+    const pinwheelBottom = {x: 60, y: 51, width: 51, height: 30};
+    const pinwheelLeftTo = right => ({x: 9, y: 50, width: right - 9, height: 31});
+    assertEqual({
+        threeMeeting: unionCover(card, [leftHalf, rightTopQuarter, rightBottomQuarterFrom(50)]),
+        threeWithAGap: unionCover(card, [leftHalf, rightTopQuarter, rightBottomQuarterFrom(51)]),
+        pinwheelOpen: unionCover(card, [pinwheelTop, pinwheelRight, pinwheelBottom, pinwheelLeftTo(60)]),
+        pinwheelClosed: unionCover(card, [pinwheelTop, pinwheelRight, pinwheelBottom, pinwheelLeftTo(61)]),
+    }, {
+        threeMeeting: UNION_COVERED,
+        threeWithAGap: {isCovered: false, openParts: [{x: 60, y: 50, width: 50, height: 1}]},
+        pinwheelOpen: {isCovered: false, openParts: [{x: 60, y: 50, width: 1, height: 1}]},
+        pinwheelClosed: UNION_COVERED,
+    });
+});
+
+test('visibility: a window that only touches the card, or has no area, cuts nothing from it; a card with no area ' +
+    'has no part to leave open', () => {
+    const card = UNION_CARD_RECT;
+    const touchingRight = {x: card.x + card.width, y: card.y, width: NEIGHBOUR_WINDOW_SIZE_PX, height: card.height};
+    const touchingCorner = {x: card.x + card.width, y: card.y + card.height, width: 10, height: 10};
+    const withNoArea = {...UNION_CARD_GROWN_RECT, width: 0};
+    assertEqual({
+        touching: unionCover(card, [touchingRight, touchingCorner]),
+        noArea: unionCover(card, [withNoArea]),
+        cardWithNoArea: visibilityModule.uncoveredPartsOfRect({...card, height: 0}, [touchingRight]),
+    }, {
+        touching: {isCovered: false, openParts: [card]},
+        noArea: {isCovered: false, openParts: [card]},
+        cardWithNoArea: [],
+    });
+});
+
+test('visibility: a card at fractional stage pixels (fractional scaling) under two windows at whole pixels: meeting ' +
+    'over it they cover it, a pixel apart they leave that strip open, no tolerance either way', () => {
+    const card = {x: 10.5, y: 20.25, width: 100, height: 60};
+    const leftWindow = {x: 0, y: 0, width: 60, height: 100};
+    const rightWindowFrom = x => ({x, y: 0, width: 160 - x, height: 100});
+    assertEqual({
+        meeting: unionCover(card, [leftWindow, rightWindowFrom(60)]),
+        aPixelApart: unionCover(card, [leftWindow, rightWindowFrom(61)]),
+    }, {
+        meeting: UNION_COVERED,
+        aPixelApart: {isCovered: false, openParts: [{x: 60, y: 20.25, width: 1, height: 60}]},
+    });
+});
+
+test('visibility: twenty windows tiling the card exactly, four by five, cover it; with one taken out, its square ' +
+    'is the one part left open', () => {
+    const card = {x: 0, y: 0, width: TILING_COLUMN_COUNT * TILING_WINDOW_SIZE_PX,
+        height: TILING_ROW_COUNT * TILING_WINDOW_SIZE_PX};
+    const tilingWindows = Array.from({length: TILING_COLUMN_COUNT * TILING_ROW_COUNT}, (_, windowIndex) => ({
+        x: (windowIndex % TILING_COLUMN_COUNT) * TILING_WINDOW_SIZE_PX,
+        y: Math.floor(windowIndex / TILING_COLUMN_COUNT) * TILING_WINDOW_SIZE_PX,
+        width: TILING_WINDOW_SIZE_PX,
+        height: TILING_WINDOW_SIZE_PX,
+    }));
+    const withOneTakenOut = tilingWindows.filter((_, windowIndex) => windowIndex !== TILING_WINDOW_TAKEN_OUT_INDEX);
+    assertEqual({
+        allTwenty: unionCover(card, tilingWindows),
+        oneTakenOut: unionCover(card, withOneTakenOut),
+    }, {
+        allTwenty: UNION_COVERED,
+        oneTakenOut: {isCovered: false, openParts: [tilingWindows[TILING_WINDOW_TAKEN_OUT_INDEX]]},
+    });
 });
 
 test('visibility: a card with no area yet is never covered, even under a maximized window', () =>
@@ -430,17 +618,18 @@ test('visibility: a window can cover the card only when it is a normal or dialog
     ]);
 });
 
-test('visibility: the windows covering the card are the ones whose rectangle contains all of it, the rule ' +
-    'isCardCovered applies; a card with no area has none', () => {
+test('visibility: the windows over a card are the ones that share area with it, whether or not they contain it; ' +
+    'one that only touches it, or has no area, is not; a card with no area has none', () => {
     const ninetyNinePercentRect = {...CARD_RECT, width: CARD_RECT.width * NINETY_NINE_PERCENT};
     const touchingRect = {...CARD_RECT, x: CARD_RECT.x + CARD_RECT.width, width: NEIGHBOUR_WINDOW_SIZE_PX};
-    const windowRects = [MAXIMIZED_WINDOW_RECT, ninetyNinePercentRect, {...CARD_RECT}, touchingRect];
-    const coveringIndexes = cardRect => visibilityModule.indexesOfRectsCoveringCard({cardRect, windowRects});
+    const withNoAreaRect = {...CARD_RECT, height: 0};
+    const windowRects = [MAXIMIZED_WINDOW_RECT, ninetyNinePercentRect, {...CARD_RECT}, touchingRect, withNoAreaRect];
+    const overlappingIndexes = rect => visibilityModule.indexesOfRectsOverlappingRect({rect, windowRects});
     assertEqual({
-        covering: coveringIndexes(CARD_RECT),
-        withNoArea: coveringIndexes({...CARD_RECT, width: 0}),
-        withNoWindows: visibilityModule.indexesOfRectsCoveringCard({cardRect: CARD_RECT, windowRects: []}),
-    }, {covering: [0, 2], withNoArea: [], withNoWindows: []});
+        over: overlappingIndexes(CARD_RECT),
+        withNoArea: overlappingIndexes({...CARD_RECT, width: 0}),
+        withNoWindows: visibilityModule.indexesOfRectsOverlappingRect({rect: CARD_RECT, windowRects: []}),
+    }, {over: [0, 1, 2], withNoArea: [], withNoWindows: []});
 });
 
 test('visibility: the covering windows are followed by difference: one that starts covering the card is followed, ' +
@@ -519,7 +708,7 @@ test('visibility: a fullscreen monitor covers the card on it even with no window
 });
 
 test('visibility: every drawn card is checked on its own (cardsCover): a card one window contains is covered, one ' +
-    'only partly under a window is visible; the windows followed are those containing any card, once each, in ' +
+    'only partly under a window is visible; the windows followed are those over any covered card, once each, in ' +
     'order; a fullscreen monitor covers every card', () => {
     const neighbourCardRect = {...CARD_RECT, y: CARD_RECT.y + CARD_RECT.height + NEIGHBOUR_WINDOW_SIZE_PX};
     const overFirstCardRect = {...CARD_RECT};
@@ -543,6 +732,29 @@ test('visibility: every drawn card is checked on its own (cardsCover): a card on
             coveringWindowIndexes: []},
         fullscreen: {isEveryCardCovered: true, coveredCardIds: ['system', 'apps'], visibleCardIds: [],
             coveringWindowIndexes: [0]},
+    });
+});
+
+test('visibility: the windows followed (cardsCover) are every window over a covered card: both halves over a card ' +
+    'they cover together, one that contains a card, and one over two covered cards, each once; never one over a ' +
+    'visible card only', () => {
+    const cards = [
+        {cardId: 'straddling', rect: {x: 860, y: 100, width: 200, height: 120}},
+        {cardId: 'partlyUnder', rect: {x: 100, y: 600, width: 200, height: 120}},
+        {cardId: 'contained', rect: {x: 1500, y: 600, width: 200, height: 120}},
+    ];
+    const windowRects = [
+        {x: 760, y: 80, width: 200, height: 160},
+        {x: 960, y: 80, width: 200, height: 160},
+        {x: 150, y: 580, width: 100, height: 100},
+        {x: 1450, y: 550, width: 300, height: 300},
+        {x: 1000, y: 150, width: 600, height: 500},
+    ];
+    assertEqual(visibilityModule.cardsCover({cards, isMonitorInFullscreen: false, windowRects}), {
+        isEveryCardCovered: false,
+        coveredCardIds: ['straddling', 'contained'],
+        visibleCardIds: ['partlyUnder'],
+        coveringWindowIndexes: [0, 1, 3, 4],
     });
 });
 

@@ -139,19 +139,20 @@ text, the padding at its sides, the column of figures and the traces' height whe
 room (the memory trace's alone with a pressure history, both traces' without one). The plots' width, the strips and
 the gaps between its parts stay fixed. The heaviest apps' names ellipsize, and numbers are never cut. A condition the
 machine is in is drawn amber: a resource waited on, and swap growing on disk
-([Every number, defined](#every-number-defined)). It counts as covered when one normal or dialog window on the
-primary monitor's active workspace fully contains it, or that monitor is fullscreen (ding's desktop window never
-counts, and partly covered counts as visible). While covered it is **dimmed**, repaints only every 30 s (still
-dimmed, from the latest state) and releases its detail watch, so a card wrongly judged covered reads as stale, never
-as live; on reveal it repaints at once, undimmed, and takes the watch again. `Super+D` reveals it without waiting for
-a sample. With the cockpit drawn, the card sits in the grid's system cell and is judged on the cockpit monitor, as
-each card of the grid is ([Drawing the cockpit](#drawing-the-cockpit)).
+([Every number, defined](#every-number-defined)). It counts as covered when the normal and dialog windows on the
+primary monitor's active workspace together hide all of it (one window, or two tiled side by side), or that monitor
+is fullscreen (ding's desktop window never counts, and any part of it left open, however thin, counts as visible).
+While covered it is **dimmed**, repaints only every 30 s (still dimmed, from the latest state) and releases its
+detail watch, so a card wrongly judged covered reads as stale, never as live; on reveal it repaints at once,
+undimmed, and takes the watch again. `Super+D` reveals it without waiting for a sample. With the cockpit drawn, the
+card sits in the grid's system cell and is judged on the cockpit monitor, as each card of the grid is
+([Drawing the cockpit](#drawing-the-cockpit)).
 
 **Nothing on a timer.** While samples flow the shell side wakes for nothing else: the sample is the tick.
 The top bar's graphs are redrawn only when a column changes by a whole device pixel, and only while the
 top bar is shown. The card is drawn through an offscreen texture, so a window drawing over it does not
-repaint it. Whether the card is covered is checked again on window changes, on the covering window's own
-moves, and on a sample: every one while the card is visible, every fifteenth while it is covered. Only
+repaint it. Whether the card is covered is checked again on window changes, on the own moves of every
+window over it, and on a sample: every one while the card is visible, every fifteenth while it is covered. Only
 while the service is silent and the card covered (with the cockpit, every card of the grid) does a
 10-second check run. The cockpit adds no repeating timer; "Freshness" in
 [Drawing the cockpit](#drawing-the-cockpit) says when a change is drawn. The budgets, and the request that
@@ -1515,7 +1516,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1545 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1552 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
