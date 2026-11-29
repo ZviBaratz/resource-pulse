@@ -222,7 +222,7 @@ export function sessionCountByStateOf(sessionsSource) {
  * rule (lib/sessionsColumnCount.js sessionsColumnCountToHold): each count it weighs is asked of a composition of the
  * cockpit as it is placed, with that count held. A handful of compositions at the most.
  *
- * @param {object} [situation] - The count, the sessions and the cockpit. With none, the count is 1.
+ * @param {object} [situation] - The count, the sessions and the cockpit. With none, nothing is held.
  * @param {number|null} [situation.heldColumnCount] - The count held; null or undefined where none is.
  * @param {Object<string, number>|null} [situation.sessionCountByState] - The sessions (sessionCountByStateOf); null
  *     where they are not known.
@@ -231,13 +231,18 @@ export function sessionCountByStateOf(sessionsSource) {
  * @param {object} [situation.sessionsLengths] - The Sessions tile's lengths, from the same read as the sizes; its
  *     default lengths where left out.
  * @param {function(object): object} [situation.compose] - Computes a composition: cockpitComposition unless given.
- * @returns {number} The count to hold, a whole number from 1. It is the count held, or 1 where none is held, where
- *     the sessions are not known, where the composition draws no Sessions tile or draws nothing, and with no
- *     placement inputs.
+ * @returns {number|null} The count to hold, a whole number from 1, or null for none. Decided with the sessions not
+ *     known, it is the count held, and nothing where none is held: the first decision with the sessions known is
+ *     then the fresh one, the fewest columns that list every session, where a single column held would gain one
+ *     only by the rule for a count that wavers. With the sessions known it is the count held, or 1 where none is
+ *     held, where the composition draws no Sessions tile or draws nothing, and with no placement inputs.
  */
 export function sessionsColumnCountAtMoment(situation) {
     const {heldColumnCount, sessionCountByState, placementInputs, sessionsLengths, compose = cockpitComposition} =
         isObject(situation) ? situation : {};
+    const isCountHeld = heldColumnCount !== null && heldColumnCount !== undefined;
+    if (!isObject(sessionCountByState) && !isCountHeld)
+        return null;
     const sessionsBoxFor = isObject(placementInputs)
         ? sessionsColumnCount => compose({...placementInputs, sessionsColumnCount}).sessions ?? null
         : null;

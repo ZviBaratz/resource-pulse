@@ -288,10 +288,10 @@ test('sessionsColumnCountAtMoment: a count held keeps its columns while the sess
     }, {oneHeld: [1, 2], twoHeld: [2, 1]});
 });
 
-test('sessionsColumnCountAtMoment: sessions that are not known keep the count held, which is 1 where none is ' +
-    'held', () => {
+test('sessionsColumnCountAtMoment: sessions that are not known keep the count held, and hold nothing where none ' +
+    'is held', () => {
     assertEqual({twoHeld: countAfterMoment(2, null), noneHeld: countAfterMoment(null, null)},
-        {twoHeld: 2, noneHeld: 1});
+        {twoHeld: 2, noneHeld: null});
 });
 
 test('sessionsColumnCountAtMoment: with herdr not running the sessions are known and none, so two columns held ' +
@@ -302,15 +302,31 @@ test('sessionsColumnCountAtMoment: with herdr not running the sessions are known
     });
 });
 
-test('sessionsColumnCountAtMoment: a composition with no Sessions tile, and one that draws nothing, keep the count ' +
-    'held, which is 1 where none is held', () => {
+test('sessionsColumnCountAtMoment: with the sessions known, a composition with no Sessions tile, and one that ' +
+    'draws nothing, keep the count held, which is 1 where none is held; with no situation at all nothing is ' +
+    'held', () => {
     const everydayDesk = {blocked: 2, working: 7, done: 1, idle: 32, unknown: 0};
     assertEqual({
         noSessionsTile: [2, null].map(held => countAfterMoment(held, everydayDesk, {groups: LAYOUTS.noSessionsCard})),
         notDrawn: [2, null].map(held => countAfterMoment(held, everydayDesk, {workArea: SMALL_WORK_AREA})),
         noPlacementInputs: sessionsColumnCountAtMoment({heldColumnCount: 2, sessionCountByState: everydayDesk}),
         noSituation: sessionsColumnCountAtMoment(null),
-    }, {noSessionsTile: [2, 1], notDrawn: [2, 1], noPlacementInputs: 2, noSituation: 1});
+    }, {noSessionsTile: [2, 1], notDrawn: [2, 1], noPlacementInputs: 2, noSituation: null});
+});
+
+test('sessionsColumnCountAtMoment: decided with the sessions not known, the count held stays, and where none is ' +
+    'held nothing is held, so that the first decision with the sessions known is the fresh one, the fewest ' +
+    'columns that list every session: 34 idle sessions then take two columns, where a single column held would ' +
+    'stay, by the rule that adds a column only for three sessions or more unlisted', () => {
+    const thirtyFourIdle = {...NO_SESSION, idle: 34};
+    const heldAfterNotKnown = [null, 1, 2].map(held => countAfterMoment(held, null));
+    assertEqual({
+        heldAfterNotKnown,
+        firstWithTheSessionsKnown: countAfterMoment(heldAfterNotKnown[0], thirtyFourIdle),
+        fromASingleColumnHeld: countAfterMoment(1, thirtyFourIdle),
+        withNoPlacementInputs: sessionsColumnCountAtMoment({heldColumnCount: null, sessionCountByState: null}),
+    }, {heldAfterNotKnown: [null, 1, 2], firstWithTheSessionsKnown: 2, fromASingleColumnHeld: 1,
+        withNoPlacementInputs: null});
 });
 
 test('sessionsColumnCountAtMoment: each count is asked of a composition of the placement inputs given, with that ' +

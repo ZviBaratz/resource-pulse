@@ -278,14 +278,15 @@ export function isPlateFrozenWithItsGroup({groupCardIds, frozenCardIds}) {
 }
 
 /**
- * Whether the sessions' first answer after an enable is a moment now, and whether it is still awaited
- * (lib/keptCockpitComposition.js SessionsColumnCountMoment.UNLOCK). An enable that draws the layer from the layout
- * kept across enables draws it before any answer of the service, with the count of Sessions' columns it had; the
- * first time the sessions are known after it, the count may change, once.
+ * Whether the sessions' first answer after a decision made without them is a moment now, and whether it is still
+ * awaited (lib/keptCockpitComposition.js SessionsColumnCountMoment.UNLOCK). An enable that draws the layer from the
+ * layout kept across enables lays it out before any answer of the service, with the count of Sessions' columns it
+ * had, and a login's first state can come before herdr was read; the first time the sessions are known after such
+ * a decision, the count may change, once.
  *
- * @param {object} situation - The enable, the layer and the sessions.
- * @param {boolean} situation.isFirstAnswerAwaited - The enable drew the layer before any answer, and the sessions
- *     have not been known since.
+ * @param {object} situation - The last decision, the layer and the sessions.
+ * @param {boolean} situation.isFirstAnswerAwaited - The count was last decided with the sessions not known, and
+ *     they have not been known since.
  * @param {boolean} situation.isCockpitLayerShown - The layer exists now.
  * @param {boolean} situation.areSessionsKnown - The sessions are known now.
  * @returns {{isMoment: boolean, isFirstAnswerAwaited: boolean}} Whether the count is to be decided now, and whether

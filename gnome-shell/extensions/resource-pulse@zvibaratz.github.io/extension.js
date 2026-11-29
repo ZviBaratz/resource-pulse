@@ -310,8 +310,9 @@ export default class ResourcePulseExtension extends Extension {
         this._lastCockpitSeen = NOTHING_OF_THE_COCKPIT_SEEN;
         // The cockpit's composition, kept with what it was composed from, for this enable.
         this._keptCockpitComposition = new KeptCockpitComposition();
-        // True from an enable that drew the layer before any answer of the service until the sessions are first
-        // known: that first answer is a moment the count of the Sessions tile's columns may change at.
+        // True from a decision of the Sessions tile's columns made with the sessions not known (an enable that drew
+        // the layer before any answer of the service, a login's first state before herdr was read) until they are
+        // first known: that first answer is a moment the count may change at.
         this._isSessionsFirstAnswerAwaited = false;
         // The placements still owed after the shell's startup-complete (PLACEMENTS_OWED_AFTER_STARTUP, counted
         // down as each runs): while any is, the cockpit is not decided, as while the shell is starting up.
@@ -338,9 +339,9 @@ export default class ResourcePulseExtension extends Extension {
         // that began, so it is written once, and not again at each unlock or blank while it lasts.
         this._isCockpitHeldBackLineWritten = false;
         // Kept the same way, beside the layout and dropped with it: the count of columns the Sessions tile holds,
-        // null before the first decision. It is the one input of the composition that follows the sessions, so it
-        // changes only at a moment (lib/keptCockpitComposition.js SessionsColumnCountMoment), and an unlock draws
-        // the composition it had.
+        // null before the first decision made with the sessions known (the composition then draws one column). It is
+        // the one input of the composition that follows the sessions, so it changes only at a moment
+        // (lib/keptCockpitComposition.js SessionsColumnCountMoment), and an unlock draws the composition it had.
         this._heldSessionsColumnCount = null;
         // Kept the same way: how many times that count was decided, and at which moment last. The count only
         // grows, so a check reads it before and after a step. _decideHeldSessionsColumnCount alone writes it.
@@ -1342,8 +1343,9 @@ export default class ResourcePulseExtension extends Extension {
      * cached layout says so (a login's first enable has none, so the v2 card sits top right until the service's
      * layout comes; a layer that cannot be built from it or placed leaves the v2 card top right too, and
      * so does a cockpit monitor whose work area the cockpit's composition draws nothing on). A layer drawn here is
-     * drawn before any answer of the service, with the count of the Sessions tile's columns it had, so the sessions'
-     * first answer is then awaited as a moment that count may change at (_decideColumnCountAtFirstSessionsAnswer).
+     * laid out before any answer of the service, with the count of the Sessions tile's columns it had; laid out
+     * without the sessions, it awaits their first answer as a moment that count may change at, as any laying out
+     * without them does (_decideHeldSessionsColumnCount, _decideColumnCountAtFirstSessionsAnswer).
      *
      * @returns {void}
      */
@@ -1353,7 +1355,6 @@ export default class ResourcePulseExtension extends Extension {
         });
         this._cockpitListenerId = this._cockpitClient.addListener(event => this._onCockpitClientEvent(event));
         this._syncCockpitLayer(false);
-        this._isSessionsFirstAnswerAwaited = this._layer !== null;
     }
 
     /**
@@ -1391,10 +1392,11 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * The sessions' first answer after an enable that drew the layer before any (lib/cockpitWiring.js
-     * sessionsFirstAnswerStep): the count of the Sessions tile's columns is decided once, as at an unlock, and where
-     * it changed the cockpit is placed again before the next frame. Asked at every cockpit client event, and nothing
-     * once the answer is no longer awaited.
+     * The sessions' first answer after the count was decided without them (lib/cockpitWiring.js
+     * sessionsFirstAnswerStep): after an enable that drew the layer before any answer, a login whose first state
+     * came before herdr was read, a layer added later while they were still not known. The count of the Sessions
+     * tile's columns is decided once, as at an unlock, and where it changed the cockpit is placed again before the
+     * next frame. Asked at every cockpit client event, and nothing once the answer is no longer awaited.
      *
      * @returns {void}
      */
@@ -1501,13 +1503,15 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * Forgets what was kept for a layout that is no longer to be drawn: the composition, so the next layout is
-     * composed afresh, and the layer's decision as the measurer's reader, so a change of text size reads nothing
-     * for a cockpit nobody draws.
+     * composed afresh; the count of the Sessions tile's columns held beside that layout, so the next layout's is
+     * decided afresh too, as after a teardown that keeps no layout; and the layer's decision as the measurer's
+     * reader, so a change of text size reads nothing for a cockpit nobody draws.
      *
      * @returns {void}
      */
     _forgetCockpitPlacement() {
         this._keptCockpitComposition.drop();
+        this._heldSessionsColumnCount = null;
         this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, false);
     }
 
@@ -1587,8 +1591,9 @@ export default class ResourcePulseExtension extends Extension {
      * (lib/keptCockpitComposition.js sessionsColumnCountAtMoment): from the count held, the sessions the cockpit
      * client holds while they can be read (the rows', as the tile lists them; not known before the first answer,
      * while stale or with the service gone), and the cockpit as it is placed. Sessions that are not known keep the
-     * count. The one place that holds a new count, and the only writer of the decisions' record, whose count grows
-     * by one at every call.
+     * count, nothing where none is held, and their first answer is then awaited as a moment
+     * (_decideColumnCountAtFirstSessionsAnswer). The one place that holds a new count, and the only writer of the
+     * decisions' record, whose count grows by one at every call.
      *
      * @param {string} momentName - A SessionsColumnCountMoment value.
      * @param {object} placement - The cockpit as it is placed.
@@ -1597,11 +1602,13 @@ export default class ResourcePulseExtension extends Extension {
      * @returns {void}
      */
     _decideHeldSessionsColumnCount(momentName, {placementInputs, lengths}) {
-        const sessionsSource = cockpitClientSessionsSource(this._cockpitClient);
+        const sessionCountByState = sessionCountByStateOf(cockpitClientSessionsSource(this._cockpitClient));
         this._heldSessionsColumnCount = sessionsColumnCountAtMoment({
-            heldColumnCount: this._heldSessionsColumnCount, sessionCountByState: sessionCountByStateOf(sessionsSource),
-            placementInputs, sessionsLengths: lengths.sessionsLengths,
+            heldColumnCount: this._heldSessionsColumnCount, sessionCountByState, placementInputs,
+            sessionsLengths: lengths.sessionsLengths,
         });
+        // Decided without the sessions, the count is decided again at their first answer.
+        this._isSessionsFirstAnswerAwaited = sessionCountByState === null;
         this._sessionsColumnCountDecisions = {
             count: this._sessionsColumnCountDecisions.count + 1, lastMomentName: momentName,
         };

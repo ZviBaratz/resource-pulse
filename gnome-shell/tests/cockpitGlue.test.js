@@ -1715,7 +1715,6 @@ test('extension.js: enable() makes the cockpit client right after the pulse clie
             '});',
             'this._cockpitListenerId = this._cockpitClient.addListener(event => this._onCockpitClientEvent(event));',
             'this._syncCockpitLayer(false);',
-            'this._isSessionsFirstAnswerAwaited = this._layer !== null;',
         ],
     });
 });
@@ -1944,6 +1943,7 @@ test('extension.js: the layer is decided from the one composition of the cockpit
         ],
         forget: [
             'this._keptCockpitComposition.drop();',
+            'this._heldSessionsColumnCount = null;',
             'this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, false);',
         ],
         placement: [
@@ -2297,7 +2297,7 @@ test('extension.js, its own methods on a stand-in: a moment other than a laying 
 test('extension.js, its own methods on a stand-in: the count is decided from the sessions the Sessions tile lists, ' +
     'the rows the cockpit client holds, never the source\'s own counts; with herdr not running they are known and ' +
     'none, so two columns come down to one; sessions that are not known (no source yet, a stale one, the service ' +
-    'gone) keep the count held, 1 where none is held, and are a decision all the same', () => {
+    'gone) keep the count held, hold nothing where none is held, and are a decision all the same', () => {
     const afterLayingOut = options => {
         const {standIn} = extensionPlacementStandIn(options);
         standIn._cockpitPlacement(TEMPLATE_LAYOUT);
@@ -2320,9 +2320,102 @@ test('extension.js, its own methods on a stand-in: the count is decided from the
         twentyRows: {heldCount: 1, decisionCount: 1},
         sixtyRows: {heldCount: 2, decisionCount: 1},
         herdrNotRunning: {heldCount: 1, decisionCount: 1},
-        noSourceYet: [{heldCount: 2, decisionCount: 1}, {heldCount: 1, decisionCount: 1}],
+        noSourceYet: [{heldCount: 2, decisionCount: 1}, {heldCount: null, decisionCount: 1}],
         stale: {heldCount: 1, decisionCount: 1},
         serviceGone: {heldCount: 1, decisionCount: 1},
+    });
+});
+
+/**
+ * A stand-in for the extension whose layer is laid out later than the enable: the placement's stand-in
+ * (extensionPlacementStandIn) with the extension's own decision at the sessions' first answer, compiled from
+ * extension.js, and placements counted as they are queued.
+ *
+ * @param {object} [options] - What the stand-in starts with (extensionPlacementStandIn).
+ * @returns {{standIn: object, queuedPlacements: {count: number}, factsNow: function(): object}} The stand-in, how
+ *     many placements it has queued, and what a row reads of it at a point.
+ */
+function extensionStandInAwaitingSessions(options) {
+    const {standIn} = extensionPlacementStandIn(options);
+    const queuedPlacements = {count: 0};
+    standIn._isSessionsFirstAnswerAwaited = false;
+    standIn._queueCardPlacement = () => queuedPlacements.count++;
+    standIn._decideColumnCountAtFirstSessionsAnswer =
+        compiledExtensionMethod('_decideColumnCountAtFirstSessionsAnswer() {', [],
+            {sessionCountByStateOf, cockpitClientSessionsSource, sessionsFirstAnswerStep, SessionsColumnCountMoment});
+    const factsNow = () => ({
+        isAwaited: standIn._isSessionsFirstAnswerAwaited, decisions: standIn._sessionsColumnCountDecisions,
+        heldCount: standIn._heldSessionsColumnCount, queuedPlacementCount: queuedPlacements.count,
+    });
+    return {standIn, queuedPlacements, factsNow};
+}
+
+test('extension.js, its own methods on a stand-in: a cockpit first laid out before the sessions are known holds ' +
+    'no count and awaits their first answer, wherever the laying out comes from. At a login the service\'s first ' +
+    'state can come before herdr was read: the layer is laid out with one column and nothing held, and the ' +
+    'Changed that brings 34 sessions decides afresh, as an unlock, two columns, and queues a placement; a single ' +
+    'column held from the laying out would have stayed. Once answered, a later event decides nothing', () => {
+    const {standIn, factsNow} = extensionStandInAwaitingSessions({sessionsSource: null});
+    standIn._layer = {layout: TEMPLATE_LAYOUT};
+    const laidOutPlacement = standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+    const laidOutWithoutTheSessions =
+        {...factsNow(), composedColumnCount: laidOutPlacement.composition.sessions.columnCount};
+    standIn._decideColumnCountAtFirstSessionsAnswer();
+    const anEventBeforeTheyAreKnown = factsNow();
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(34);
+    standIn._decideColumnCountAtFirstSessionsAnswer();
+    const theirFirstAnswer = factsNow();
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(80);
+    standIn._decideColumnCountAtFirstSessionsAnswer();
+    const laidOut = {count: 1, lastMomentName: 'laid-out'};
+    const answered = {
+        isAwaited: false, decisions: {count: 2, lastMomentName: 'unlock'}, heldCount: 2, queuedPlacementCount: 1,
+    };
+    assertEqual({laidOutWithoutTheSessions, anEventBeforeTheyAreKnown, theirFirstAnswer, aLaterEvent: factsNow()}, {
+        laidOutWithoutTheSessions: {
+            isAwaited: true, decisions: laidOut, heldCount: null, queuedPlacementCount: 0, composedColumnCount: 1,
+        },
+        anEventBeforeTheyAreKnown: {isAwaited: true, decisions: laidOut, heldCount: null, queuedPlacementCount: 0},
+        theirFirstAnswer: answered,
+        aLaterEvent: answered,
+    });
+});
+
+test('extension.js, its own methods on a stand-in: a layer added after the enable (DisplayConfig\'s answer moving ' +
+    'the cockpit onto a monitor it fits) is laid out then. With the sessions still not known it awaits their ' +
+    'first answer, which decides from the count kept across the lock; with the sessions already known the laying ' +
+    'out decides with them, and nothing is awaited', () => {
+    const addedLater = ({sessionsSourceAtTheAdd, heldSessionsColumnCount}) => {
+        const {standIn, factsNow} = extensionStandInAwaitingSessions(
+            {sessionsSource: sessionsSourceAtTheAdd, heldSessionsColumnCount});
+        const atTheEnable = factsNow();
+        standIn._layer = {layout: TEMPLATE_LAYOUT};
+        standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+        const atTheAdd = factsNow();
+        standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(60);
+        standIn._decideColumnCountAtFirstSessionsAnswer();
+        return {atTheEnable, atTheAdd, atTheNextEvent: factsNow()};
+    };
+    const nothingDecided = {count: 0, lastMomentName: null};
+    const laidOut = {count: 1, lastMomentName: 'laid-out'};
+    assertEqual({
+        sessionsNotKnownAtTheAdd: addedLater({sessionsSourceAtTheAdd: null, heldSessionsColumnCount: 1}),
+        sessionsKnownAtTheAdd: addedLater(
+            {sessionsSourceAtTheAdd: idleSessionsSource(60), heldSessionsColumnCount: 1}),
+    }, {
+        sessionsNotKnownAtTheAdd: {
+            atTheEnable: {isAwaited: false, decisions: nothingDecided, heldCount: 1, queuedPlacementCount: 0},
+            atTheAdd: {isAwaited: true, decisions: laidOut, heldCount: 1, queuedPlacementCount: 0},
+            atTheNextEvent: {
+                isAwaited: false, decisions: {count: 2, lastMomentName: 'unlock'}, heldCount: 2,
+                queuedPlacementCount: 1,
+            },
+        },
+        sessionsKnownAtTheAdd: {
+            atTheEnable: {isAwaited: false, decisions: nothingDecided, heldCount: 1, queuedPlacementCount: 0},
+            atTheAdd: {isAwaited: false, decisions: laidOut, heldCount: 2, queuedPlacementCount: 0},
+            atTheNextEvent: {isAwaited: false, decisions: laidOut, heldCount: 2, queuedPlacementCount: 0},
+        },
     });
 });
 
@@ -2531,12 +2624,12 @@ test('extension.js: the count of the Sessions tile\'s columns has one place that
         overview: extensionMethodStatements('_onOverviewVisibilityChanged(isOverviewVisible) {'),
     }, {
         decide: [
-            'const sessionsSource = cockpitClientSessionsSource(this._cockpitClient);',
+            'const sessionCountByState = sessionCountByStateOf(cockpitClientSessionsSource(this._cockpitClient));',
             'this._heldSessionsColumnCount = sessionsColumnCountAtMoment({',
-            'heldColumnCount: this._heldSessionsColumnCount, sessionCountByState: ' +
-                'sessionCountByStateOf(sessionsSource),',
-            'placementInputs, sessionsLengths: lengths.sessionsLengths,',
+            'heldColumnCount: this._heldSessionsColumnCount, sessionCountByState, placementInputs,',
+            'sessionsLengths: lengths.sessionsLengths,',
             '});',
+            'this._isSessionsFirstAnswerAwaited = sessionCountByState === null;',
             'this._sessionsColumnCountDecisions = {',
             'count: this._sessionsColumnCountDecisions.count + 1, lastMomentName: momentName,',
             '};',
@@ -2600,7 +2693,8 @@ test('extension.js: the count of the Sessions tile\'s columns has one place that
 
 test('extension.js: the count of the Sessions tile\'s columns and the record of its decisions are kept across ' +
     'enables, as the layout is: each set in the constructor and by the one method that decides, the count ' +
-    'dropped in teardown only where no layout is kept and the record never; teardown forgets what belongs to one ' +
+    'dropped with a layout that is no longer to be drawn, and in teardown only where no layout is kept, and the ' +
+    'record never; teardown forgets what belongs to one ' +
     'enable: the kept composition, the last cover\'s record, the awaited answer, the groups measured for and the ' +
     'placements owed after the shell\'s startup', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
@@ -2630,7 +2724,8 @@ test('extension.js: the count of the Sessions tile\'s columns and the record of 
             tearDownStatements.filter(candidate => candidate === statement).length),
     }, {
         // The constructor, the one method that decides, and teardown's drop.
-        countAssignments: 3,
+        // The constructor, the one method that decides, a layout no longer to be drawn, and the teardown.
+        countAssignments: 4,
         recordAssignments: 2,
         inTheConstructor: [1, 1, 1],
         noDecisionYet: 1,
