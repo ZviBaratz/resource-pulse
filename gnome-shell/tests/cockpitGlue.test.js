@@ -6593,7 +6593,8 @@ test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_
             'setFrozen(isFrozen) {', 'if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;',
             'if (isFrozen)', 'this._hideTooltipIfAnyRowHovered();',
             'this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;',
-            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._latestRender();', '}',
+            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._latestRender();',
+            'if (!isFrozen)', 'this._showHoveredRowTooltip();', '}',
         ],
         repaintFrozen: [
             'repaintFrozen() {',
@@ -6605,7 +6606,8 @@ test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_
             'if (this._renderGate.recorded({isMapped: this.mapped}))', 'render();', '}',
         ],
         onMappedChanged: [
-            '_onMappedChanged() {', 'if (!this._isDestroyed && this._renderGate.mapped({isMapped: this.mapped}))',
+            '_onMappedChanged() {', 'if (this._isDestroyed)', 'return;', 'if (!this.mapped)',
+            'this._hideTooltipIfAnyRowHovered();', 'if (this._renderGate.mapped({isMapped: this.mapped}))',
             'this._latestRender();', '}',
         ],
         redrawLatestRender: [
@@ -6618,18 +6620,24 @@ test('cockpitTileBase.js: the tooltip\'s life: a row entered shows its lines, bu
     'a builder, and none while the tile is frozen; left, hidden, hidden with the data (a row of the data box), ' +
     'moved, moved by a layout or destroyed while hovered hides it; a hovered row given new lines shows them', () =>
     assertEqual(Object.fromEntries([
-        '_onHoverRowEntered(hoverRow) {', '_onHoverRowLeft() {', '_hideHoverRow(hoverRow) {',
+        '_onHoverRowEntered(hoverRow) {', '_showRowTooltip(hoverRow) {', '_showHoveredRowTooltip() {',
+        '_onHoverRowLeft() {', '_hideHoverRow(hoverRow) {',
         '_hideTooltipIfHovered(hoverRow) {', '_hideTooltipIfAnyRowHovered() {', '_hasHoveredDataRow() {',
         '_setDataShown(isDataShown) {',
         '_onHoverRowDestroyed(hoverRow) {', '_showHoverRow(hoverRow, tooltipLines, rowId = null) {',
     ].map(declarationLine => [declarationLine, tileMethodStatements(TILE_BASE_SOURCE_FILE, declarationLine)
         .slice(1, -1)])), {
-        '_onHoverRowEntered(hoverRow) {': [
-            'if (this._renderGate.isFrozen)', 'return Clutter.EVENT_PROPAGATE;',
+        '_onHoverRowEntered(hoverRow) {': ['this._showRowTooltip(hoverRow);', 'return Clutter.EVENT_PROPAGATE;'],
+        '_showRowTooltip(hoverRow) {': [
+            'if (this._renderGate.isFrozen)', 'return;',
             'if (hoverRow.tooltipLinesWhenHovered !== null)',
             'hoverRow.tooltipLines = hoverRow.tooltipLinesWhenHovered();',
             'if (hoverRow.tooltipLines.length > 0)', 'this._tooltip.showFor(hoverRow.actor, hoverRow.tooltipLines);',
-            'return Clutter.EVENT_PROPAGATE;',
+        ],
+        '_showHoveredRowTooltip() {': [
+            'if (!this._isInteractive)', 'return;',
+            'const hoveredRow = this._hoverRows.find(hoverRow => hoverRow.actor.visible && hoverRow.actor.hover);',
+            'if (hoveredRow !== undefined)', 'this._showRowTooltip(hoveredRow);',
         ],
         '_onHoverRowLeft() {': ['this._tooltip.hide();', 'return Clutter.EVENT_PROPAGATE;'],
         '_hideHoverRow(hoverRow) {': [
@@ -6738,7 +6746,7 @@ test('the tiles: after destroy every call does nothing: destroying lets go of th
                 'this._latestRender();'],
             RETURN_IF_DESTROYED,
             ['if (!this._isDestroyed)', 'this._renderUnlessFrozen(() => this._renderNoData(text));'],
-            ['if (!this._isDestroyed && this._renderGate.mapped({isMapped: this.mapped}))', 'this._latestRender();'],
+            RETURN_IF_DESTROYED,
             ['if (!this._isDestroyed && this._latestRender !== null)', 'this._renderUnlessFrozen(this._latestRender);'],
             RETURN_IF_DESTROYED, RETURN_IF_DESTROYED, RETURN_IF_DESTROYED, RETURN_IF_DESTROYED,
         ],
@@ -7671,7 +7679,8 @@ test('cockpitCaptionPlate.js: frozen, the plate dims its content box by FROZEN_C
             'setFrozen(isFrozen) {', 'if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;',
             'if (isFrozen)', 'this._captionHover.hide();',
             'this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;',
-            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._drawCells();', '}',
+            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._drawCells();',
+            'if (!isFrozen)', 'this.refreshHoveredCaption();', '}',
         ],
         repaintFrozen: [
             'repaintFrozen() {',
@@ -7682,7 +7691,8 @@ test('cockpitCaptionPlate.js: frozen, the plate dims its content box by FROZEN_C
             '_recordRender() {', 'if (this._renderGate.recorded({isMapped: this.mapped}))', 'this._drawCells();', '}',
         ],
         onMappedChanged: [
-            '_onMappedChanged() {', 'if (!this._isDestroyed && this._renderGate.mapped({isMapped: this.mapped}))',
+            '_onMappedChanged() {', 'if (this._isDestroyed)', 'return;', 'if (!this.mapped)',
+            'this._captionHover.forget();', 'if (this._renderGate.mapped({isMapped: this.mapped}))',
             'this._drawCells();', '}',
         ],
         recordedBy: ['this._recordRender();', 'this._recordRender();'],

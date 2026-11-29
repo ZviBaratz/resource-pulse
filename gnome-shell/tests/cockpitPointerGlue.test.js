@@ -153,6 +153,8 @@ function tileBaseStandIn({isFrozen = false, isInteractive = true} = {}) {
     };
     for (const [declarationLine, parameterNames] of [
         ['_onHoverRowEntered(hoverRow) {', ['hoverRow']],
+        ['_showRowTooltip(hoverRow) {', ['hoverRow']],
+        ['_showHoveredRowTooltip() {', []],
         ['_showHoverRow(hoverRow, tooltipLines, rowId = null) {', ['hoverRow', 'tooltipLines', 'rowId = null']],
         ['_setTooltipLinesWhenHovered(hoverRow, tooltipLinesWhenHovered) {', ['hoverRow', 'tooltipLinesWhenHovered']],
         ['_refreshHoveredRow(hoverRow) {', ['hoverRow']],
@@ -195,6 +197,54 @@ function recordingLinesBuilder(linesByCall) {
         callCount: () => callCount,
     };
 }
+
+test('cockpitTileBase.js: a tile revealed under a still pointer shows the hovered row\'s tooltip again, as an enter ' +
+    'would, since no enter-event comes for a pointer that rested there while it was covered: a builder row\'s lines ' +
+    'built anew, another row\'s as last drawn; revealed with no row hovered, or while it takes no pointer, it shows ' +
+    'nothing', () => {
+    const revealedCalls = (hoverRow, state = {}) => {
+        const tile = tileBaseStandIn(state);
+        tile._hoverRows.push(hoverRow);
+        tile.setFrozen(true);
+        tile.setFrozen(false);
+        return tile._tooltip.calls;
+    };
+    const lane = hoverRowStandIn('lane', {isHovered: true});
+    const {builder, callCount} = recordingLinesBuilder([['CPU: peak 43%, now']]);
+    lane.tooltipLinesWhenHovered = builder;
+    const sessionRowLines = ['resource-pulse · pane p2'];
+    assertEqual({
+        builderRow: revealedCalls(lane), builds: callCount(),
+        drawnRow: revealedCalls(hoverRowStandIn('row', {isHovered: true, tooltipLines: sessionRowLines})),
+        noneHovered: revealedCalls(hoverRowStandIn('row', {tooltipLines: sessionRowLines})),
+        notInteractive: revealedCalls(hoverRowStandIn('row', {isHovered: true, tooltipLines: sessionRowLines}),
+            {isInteractive: false}),
+    }, {
+        builderRow: ['hide', 'show lane: CPU: peak 43%, now'], builds: 1,
+        drawnRow: ['hide', 'show row: resource-pulse · pane p2'], noneHovered: [], notInteractive: ['hide'],
+    });
+});
+
+test('cockpitTileBase.js: a tile unmapped with a shown row under the pointer (the overview opening over the ' +
+    'cockpit) hides the tooltip, since no leave-event is promised there; unmapped with none hovered, or mapped, it ' +
+    'hides nothing, and the gate still decides the draw', () => {
+    const unmappedCalls = (hoverRow, isMapped) => {
+        const tile = tileBaseStandIn();
+        const draws = [];
+        tile._renderGate.mapped = ({isMapped: isNowMapped}) => isNowMapped;
+        tile._latestRender = () => draws.push('draw');
+        tile._onMappedChanged = compiledMethodOf(TILE_BASE_SOURCE_FILE, '_onMappedChanged() {', []);
+        tile._hoverRows.push(hoverRow);
+        tile.mapped = isMapped;
+        tile._onMappedChanged();
+        return [...tile._tooltip.calls, ...draws];
+    };
+    assertEqual({
+        unmappedHovered: unmappedCalls(hoverRowStandIn('row', {isHovered: true}), false),
+        unmappedNoneHovered: unmappedCalls(hoverRowStandIn('row'), false),
+        mappedHovered: unmappedCalls(hoverRowStandIn('row', {isHovered: true}), true),
+    }, {unmappedHovered: ['hide'], unmappedNoneHovered: [], mappedHovered: ['draw']});
+});
 
 test('cockpitTileBase.js: an enter while the tile is frozen shows no tooltip, since a recorded render is not drawn ' +
     'and its lines could be old; unfrozen, an enter shows the row\'s lines', () => {
@@ -716,6 +766,35 @@ test('cockpitCaptionPlate.js: a plate that freezes hides the tooltip while a cel
     }, {
         frozenHovered: ['hide'], frozenNotHovered: [], reactiveWhileNot: [false, false], tooltipWhileNot: ['hide'],
         hoveredCaptionWhileNot: null, reactiveAgain: [true, true], tooltipAgain: ['hide'],
+    });
+});
+
+test('cockpitCaptionPlate.js: a plate revealed under a still pointer shows the hovered cell\'s lines again at once, ' +
+    'as an enter would; revealed with no cell hovered it shows nothing; unmapped (the overview opening over the ' +
+    'cockpit), it forgets the hovered cell and hides the tooltip, since no leave-event is promised there', () => {
+    const {plate} = plateStandIn();
+    const cell = plate._cells[0].cell;
+    cell.hover = false;
+    plate._onCellEntered(PlateCaption.CPU_WAIT, cell);
+    cell.hover = true;
+    plate.setFrozen(true);
+    plate.setFrozen(false);
+    const revealed = plate._tooltip.calls.splice(0);
+    const idle = plateStandIn();
+    idle.plate.setFrozen(true);
+    idle.plate.setFrozen(false);
+    const draws = [];
+    plate._renderGate.mapped = ({isMapped}) => isMapped;
+    plate._drawCells = () => draws.push('draw');
+    plate._onMappedChanged = compiledMethodOf(PLATE_SOURCE_FILE, '_onMappedChanged() {', []);
+    plate.mapped = false;
+    plate._onMappedChanged();
+    const unmapped = {tooltip: plate._tooltip.calls.splice(0), hoveredCaption: plate._captionHover.hoveredCaption};
+    plate.mapped = true;
+    plate._onMappedChanged();
+    assertEqual({revealed, idleRevealed: idle.plate._tooltip.calls, unmapped, mappedAgain: draws}, {
+        revealed: ['show CPU wait cell: CPU wait: one', 'hide', 'show CPU wait cell: CPU wait: one'],
+        idleRevealed: [], unmapped: {tooltip: ['hide'], hoveredCaption: null}, mappedAgain: ['draw'],
     });
 });
 

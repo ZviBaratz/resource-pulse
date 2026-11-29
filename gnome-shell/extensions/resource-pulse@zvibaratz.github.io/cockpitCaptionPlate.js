@@ -296,8 +296,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
 
     /**
      * Freezes the plate while a window covers it, or unfreezes it on the reveal. Freezing hides the tooltip of a cell
-     * hovered and dims its content; unfreezing undims it and draws an update recorded meanwhile. Setting the state it
-     * has does nothing.
+     * hovered and dims its content; unfreezing undims it, draws an update recorded meanwhile, and shows the hovered
+     * cell's lines again at once, as the tiles do. Setting the state it has does nothing.
      *
      * @param {boolean} isFrozen - True while covered.
      * @returns {void}
@@ -310,6 +310,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;
         if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))
             this._drawCells();
+        if (!isFrozen)
+            this.refreshHoveredCaption();
     }
 
     /**
@@ -334,12 +336,18 @@ class CockpitCaptionPlate extends St.BoxLayout {
     }
 
     /**
-     * Draws the latest as the plate is mapped, if the gate says.
+     * Draws the latest as the plate is mapped, if the gate says. Unmapped (the overview opening over the cockpit), it
+     * forgets the hovered cell and hides its tooltip, since no leave-event is promised for a cell unmapped under the
+     * pointer.
      *
      * @returns {void}
      */
     _onMappedChanged() {
-        if (!this._isDestroyed && this._renderGate.mapped({isMapped: this.mapped}))
+        if (this._isDestroyed)
+            return;
+        if (!this.mapped)
+            this._captionHover.forget();
+        if (this._renderGate.mapped({isMapped: this.mapped}))
             this._drawCells();
     }
 
