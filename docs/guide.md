@@ -124,7 +124,7 @@ than five minutes leaves the strip's left empty, and a gap blanks only the cells
 meter, name and percentage stand beside it in the column, and the time axis runs under the strips. Without that
 history, from a sampler that does not publish it, the axis closes the traces and the meters stand in a row at the
 bottom: each at its third of the card, or as far right as the meter before it needs to show `100%` with 10 pixels
-clear, so no meter moves when a reading gains a digit. In a cockpit cell narrower than the card, the two gaps
+clear, so no meter moves when a reading gains a digit. With text wider than the default font's, the two gaps
 narrow equally where they must for the last meter's `100%` to stay inside the card. Both forms are one size, so the
 card does not move when the form changes, and until the sampler's first state says whether it publishes the history,
 as after each unlock, the card draws the form with strips, every cell blank: its form changes when that state comes
@@ -219,7 +219,7 @@ sends whatever is seen, and at a Sample only where the clock alone moved a sourc
 back). So each lights at its source's next sample, seen or not, and while nothing of the cockpit is seen the
 sources keep their unwatched pace: **Offline** within seconds, since the network source samples at once on
 NetworkManager's change of connectivity; **Mount** at the mounts' next sample, at once when a mount comes or goes,
-else up to 120 s later; the waiting count at the sessions' next sample, up to 60 s later (10 s while a card is
+else up to 120 s later; the waiting count at the sessions' next sample, up to 60 s later (10 s while a tile is
 seen). On battery the unwatched paces are three times as long. A source that never answered lights nothing. A
 source's own caption goes out while it is stale, and with the service gone only the two Stale captions are lit,
 since what the sources last said is no longer known.
@@ -541,7 +541,8 @@ bash scripts/resource-pulse-status.sh   # cockpit: active, protocol 1, last publ
 The file may name the monitor the cockpit is drawn on (`monitor`, by `vendor` and `product`; the template
 names none, see [Where](#drawing-the-cockpit)), and names its card groups (`groups`). Each group has an `id`, a
 `caption`, 1 or 2 `columns` and its `cards`, from `system`, `apps`, `connections` and `sessions`; any other card
-id is a config error (`groups[0].cards[0]: unknown card id 'weather'`). The groups' columns add up to at most 4.
+id is a config error (`groups[0].cards[0]: unknown card id 'weather'`). The groups' columns add up to at most 4:
+`columns` is still read and checked so, and arranges nothing ([The composition](#drawing-the-cockpit)).
 `version` must be 1. Keys it does not know, such as the template's `_comment`, are ignored.
 
 The service watches the file. An edit, a save that renames into place, a move or a delete is read again
@@ -561,7 +562,7 @@ publishes the `configError` `missing`. The sources are served either way.
   samples every source at once, so a cockpit that appears draws fresh data (for `sessions`, a watch taken again
   within 25 s of a full sample gets a snapshot tick: fresh states, with idle ages and memory up to 25 s old).
   A source whose first watched sample
-  fails keeps its last object, stamped with the unwatched interval it ran under, so its card goes stale only
+  fails keeps its last object, stamped with the unwatched interval it ran under, so its tile goes stale only
   after three of those (3 minutes for `network`, 6 for `mounts`).
 - `network` reads the route table and lists the SSH control sockets together, on each sample: one cadence
   for both, so the listing costs one directory read per sample.
@@ -695,8 +696,9 @@ left. The cockpit is drawn where one of its arrangements fits that monitor's wor
 For the template, at GNOME's default text size, that is a work area of at least 1229 × 664 with the two groups side
 by side, or 619 × 984 with them stacked: so a 1536 × 960 laptop panel draws it, under its top bar too, a 1280 × 720
 one does, and so does a monitor turned upright. Where no arrangement fits, the desktop card is drawn top right
-instead, as with no layout, and the journal says so once, naming the least work area of each arrangement that
-draws the layout (`the cockpit needs a work area at least 1229x664, or 619x984 with its groups stacked, for this
+instead, as with no layout, and the journal says so once, naming the least work area with the groups side by side
+and the least with them stacked, each where that arrangement draws the layout; the one-row arrangement is never
+named (`the cockpit needs a work area at least 1229x664, or 619x984 with its groups stacked, for this
 layout`). The remedy is fewer cards in `cockpit.json`, a smaller text size, or a larger monitor, and not fewer
 columns: a group's `columns` is read and arranges nothing. The cockpit comes back when it fits again, at a dock. An
 edit to the layout made while the cockpit is held back draws it as soon as the service hears it, if the new layout
@@ -749,17 +751,23 @@ as the group beside it.
 
 - **A group's `columns` arranges nothing.** The config's reader still takes it, so every `cockpit.json` that loaded
   before loads now. Every known card a layout names is drawn, once, at the first place the layout names it.
-- **A card id this release does not know takes no room,** and a group of such cards alone has no plate.
-- **The Sessions tile's columns** are the one thing that follows the sessions. With the template side by side it
-  holds one column up to 1593 px of width, two from 1594 and three from 1979; stacked, two from 826. The count is
-  held, and changes only when nobody is looking: as the cockpit is laid out (its layout, its work area or its
-  text's lengths changed), as it comes back from being wholly unseen (a covering window gone, or the overview
-  closed), and at the sessions' first answer after it was decided without them (an unlock, which draws the
-  cockpit before the service answers; a login whose first state came before herdr was read). It takes the fewest
-  columns that list every session; once one is held, it gains a column only while three sessions or more go
-  unlisted, and gives one up only when the sessions and three more would all be listed without it, so a desk whose
-  count wavers keeps its columns (`lib/sessionsColumnCount.js`). While the sessions are not known (no answer yet,
-  a stale source, the service gone) it keeps the count it holds; where it holds none, the tile stands at one
+- **A card id this release does not know takes no room,** and a group of such cards alone has no plate. Such an
+  id reaches the extension only from a cockpit service that knows it, so from a service newer than the code the
+  shell has loaded, as between an update and the next login: the service still refuses a `cockpit.json` that names
+  an id it does not know itself ([Enabling it](#enabling-it)).
+- **The Sessions tile's columns** are the one thing that follows the sessions. With the template side by side it has
+  room for one column up to 1593 px of width, for two from 1594 and for three from 1979; stacked, for two from 826.
+  That is the room, not the count held: the nested run's 42 sessions hold two on a work area 3072 px wide, where there
+  is room for five. The count is held, and changes only at three moments, never as a session comes or goes under the
+  eye: as the cockpit is laid out (its layout, its work area or its text's lengths changed), as it comes back from
+  being wholly unseen (a covering window gone, or the overview closed), and at the sessions' first answer after it was
+  decided without them (an unlock, which draws the cockpit before the service answers; a login whose first state came
+  before herdr was read). Only the second is always out of view: a text size, a dock or a layout changed with the
+  cockpit in view lays it out in view, and the sessions' first answer comes just after an unlock has drawn it. It
+  takes the fewest columns that list every session; once one is held, it gains a column only while three sessions or
+  more go unlisted, and gives one up only when the sessions and three more would all be listed without it, so a desk
+  whose count wavers keeps its columns (`lib/sessionsColumnCount.js`). While the sessions are not known (no answer
+  yet, a stale source, the service gone) it keeps the count it holds; where it holds none, the tile stands at one
   column and nothing is held, so that their first answer decides afresh. While the tile is seen, sessions that no
   longer fit are counted on a "+N more" line.
 - **The sizes follow the text size.** Every length that holds text is measured in its own style
@@ -781,7 +789,7 @@ for 300 ms.
 
 - **The monitor** stands for the desktop card: CPU and memory over five minutes, the pressure under them and the
   agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor), as a click on the
-  desktop card does.
+  grid's system card did; the desktop card itself takes no click.
 - **Heaviest** (`heaviestTile.js`) puts the sampler's two rankings side by side, "by CPU" and "by memory"
   ([Every number, defined](#every-number-defined)): a name, a bar against the largest of its own ranking (teal for
   CPU, purple for memory; an idle machine's rows read 0 %, each bar its 1 px mark) and the value. By CPU the value
@@ -1047,8 +1055,8 @@ another, nor kept for the next enable.
 | SSH masters | The number of entries in `~/.ssh/sockets`, a common `ControlPath` directory for SSH's connection sharing, listed and never opened: 0 when the directory is missing, null when it cannot be listed. | the directory's names |
 | Mounts | Network shares (a filesystem type of `cifs`, `smb3`, `nfs`, `nfs4`, `fuse.sshfs`, `fuse.rclone`, `davfs` or `afp`), the local disks (`kind` `local`: the root filesystem, and `/home` unless it is beside a `/` row on the same device, as a btrfs subvolume or a bind mount of a directory of `/` is; neither while mounted read-only, as an image-based system's root is, since nothing on it can fill, nor an automount point, type `autofs`) and removable disks (mounted under `/media/`, `/run/media/` or `/mnt/`); a network type wins, so a share mounted at `/home` is a share. A mount point the mount table lists twice, as an automount point and the filesystem mounted on it, is judged by its last entry, the mount seen there, and gives at most one row. The local disks first, then the rest sorted by mount point. An extension older than the `local` kind drops those rows and lists the rest in the same order. The label is GIO's guess at the mount's name, else the mount point's last segment, through the name guard. Free and total are the filesystem's own. The total is published exact, and on a filesystem of 10 GiB or more the free space to the tenth of a GiB the card draws, 0 included, so free space moving within a tenth sends no `Changed`; a smaller filesystem's free space is exact, so its bar stays true. They come from a query given up after 2 s, as on a hung share: that row's sizes are then null, and the row stays. One query per mount point runs at a time. A local disk is queried the same way, so not even a stalled one can hold the sample longer than that. Where a size is null, `noSizesReason` says why: `query-failed` (the query failed), `no-answer` (no answer within those 2 s, or the mount point's last query still runs), `not-reported` (the filesystem gives no size: it answered without one, or does not support the query) or `not-permitted` (the query is refused with permission denied, as where a directory above the mount point is closed to this user, like another user's `/run/media/<user>/<disk>`). It is null where both sizes are known. With it a client can tell a share that is down or hung (`query-failed`, `no-answer`) from a filesystem with no size to report. The other two are no fault, but they do not mean healthy, only not known to be down: GIO reports no size for a FUSE filesystem with no free blocks, so a completely full FUSE disk reads `not-reported`, and a share may read `not-permitted` once this user's credentials for it lapse. A row of type `autofs`, an automount point with nothing mounted on it, is no fault whatever its reason: while its server is out of reach, its query reads `no-answer` or `query-failed` at every sample. From a service older than the field it reads as null, not said, which is no fault. The cards do not draw it. | the mount table (`GioUnix`), `filesystem::free` and `filesystem::size` |
 
-The rows from Session state on are the cockpit service's, in `GetState`; the cockpit's sessions and
-connections cards draw them ([Drawing the cockpit](#drawing-the-cockpit)).
+The rows from Session state on are the cockpit service's, in `GetState`; the cockpit's Sessions and
+Connections tiles draw them ([Drawing the cockpit](#drawing-the-cockpit)).
 
 ## Enabling it
 
@@ -1152,7 +1160,9 @@ shell's journal:
   ([Drawing the cockpit](#drawing-the-cockpit)).
 - `resource-pulse: the cockpit needs a work area at least 1229x664, or 619x984 with its groups stacked, for this
   layout (it is <width>x<height>), so the card is drawn top right`: no arrangement of the layout fits the cockpit
-  monitor's work area. It is written once as that begins, and only once Mutter has said which monitor is which.
+  monitor's work area. It is written once as that begins. Where the layout names its monitor and there is more
+  than one, it waits until Mutter has said which monitor is which (an answer that fails counts); otherwise it
+  waits for nothing.
   Each size is the least work area one arrangement is drawn in, at the text size in use (those above are the
   template's at the default one); a layout drawn in one arrangement only names one size. Its two rarer wordings:
   `the cockpit's layout names no card this release draws, so the card is drawn top right`, and `the cockpit cannot
@@ -1267,7 +1277,7 @@ refuses the run before either service starts.
   `screenshot`'s area, `check cockpit`'s points) is on the stage.
 - Before its screenshot `check cockpit` rests the pointer 4 px in from the stage's left edge at half its height,
   inside the margin the cockpit keeps at any size. `perf`'s header names the run's size and scale: the figures under
-  [What it costs](#what-it-costs) are for the default size at scale 1.
+  [What it costs](#what-it-costs) are for the default size at scale 1 unless they name another.
 - `perf` and `check cockpit` judge the cockpit, so they need a stage whose work area holds the fixture's layout (the
   template's: at the default text size, at least 1229 × 664 with its groups side by side or 619 × 984 stacked,
   [Drawing the cockpit](#drawing-the-cockpit)); on a smaller one the cockpit is held back, `perf` stops with exit 2

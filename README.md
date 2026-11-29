@@ -26,7 +26,7 @@ It has three parts. The extension only draws; the services do all the reading.
 
 The extension starts both units on demand, each time it is enabled. Neither unit is ever enabled in systemd.
 
-## The sessions card needs herdr
+## The Sessions tile needs herdr
 
 The cockpit's Sessions tile, the layout's `sessions` card, lists the Claude Code sessions in
 [herdr](https://github.com/herdrdev/herdr), a terminal workspace manager for coding agents. It reads herdr's socket,
