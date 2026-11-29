@@ -32,8 +32,8 @@ const MICROSECONDS_PER_SECOND = 1_000_000;
 const FALLBACK_TIMEOUT_NAME = '[resource-pulse] draw the pending cockpit sources';
 /** GLib.SOURCE_REMOVE, written out: a one-shot callback's answer. */
 const SOURCE_REMOVE = false;
-/** The cards the grid draws (every one this release knows) and the one the dropdown draws. */
-const GRID_CARD_IDS = ['system', 'apps', 'connections', 'sessions'];
+/** The cards the layer draws (every one this release knows) and the one the dropdown draws. */
+const LAYER_CARD_IDS = ['system', 'apps', 'connections', 'sessions'];
 const DROPDOWN_CARD_IDS = ['sessions'];
 const SURFACE_NAME = 'the cockpit layer';
 /** LOG_PREFIX, written out. */
@@ -147,7 +147,7 @@ class FakeTimeouts {
  * @param {boolean} [options.isPullRecorded] - Records each pull too (the rows about drawing alone leave it out).
  * @returns {{pacing: object, timeouts: FakeTimeouts, calls: string[], loggedLines: string[]}} The fixture.
  */
-function makePacingFixture({drawnCardIds = GRID_CARD_IDS, drawCard = null, isPullRecorded = false} = {}) {
+function makePacingFixture({drawnCardIds = LAYER_CARD_IDS, drawCard = null, isPullRecorded = false} = {}) {
     const timeouts = new FakeTimeouts();
     const calls = [];
     const loggedLines = [];
@@ -266,16 +266,16 @@ test('cockpitSourceDrawing: reset() forgets what waits and removes the fallback,
 test('cockpitSourceDrawing: a Sample first draws what waits, then pulls on suspicion each source its cards draw, in ' +
     'COCKPIT_SOURCE_NAMES order, while the surface is seen, and draws and pulls nothing while it is not; the ' +
     'dropdown\'s one card pulls sessions only', () => {
-    const grid = makePacingFixture({isPullRecorded: true});
-    grid.pacing.onCockpitEvent(sourcesEvent(['sessions'], CHANGED));
-    grid.pacing.onSample();
-    const whileSeen = [...grid.calls];
-    grid.pacing.setSeen(false);
-    grid.pacing.onCockpitEvent(sourcesEvent(['network'], CHANGED));
-    grid.pacing.onSample();
+    const layer = makePacingFixture({isPullRecorded: true});
+    layer.pacing.onCockpitEvent(sourcesEvent(['sessions'], CHANGED));
+    layer.pacing.onSample();
+    const whileSeen = [...layer.calls];
+    layer.pacing.setSeen(false);
+    layer.pacing.onCockpitEvent(sourcesEvent(['network'], CHANGED));
+    layer.pacing.onSample();
     const dropdown = makePacingFixture({drawnCardIds: DROPDOWN_CARD_IDS, isPullRecorded: true});
     dropdown.pacing.onSample();
-    assertEqual({whileSeen, whileUnseen: grid.calls.slice(whileSeen.length), dropdown: dropdown.calls}, {
+    assertEqual({whileSeen, whileUnseen: layer.calls.slice(whileSeen.length), dropdown: dropdown.calls}, {
         whileSeen: ['draw sessions', 'pull sessions', 'pull network', 'pull mounts'], whileUnseen: [],
         dropdown: ['pull sessions'],
     });
@@ -326,12 +326,12 @@ test('cockpitSourceDrawing: going unseen removes a fallback armed while seen and
     });
 });
 
-/** The grid's data cards, which draw the cockpit's sources, in drawn order. */
+/** The layer's data cards, which draw the cockpit's sources, in drawn order. */
 const DATA_CARD_IDS = ['connections', 'sessions'];
 
 /**
- * A data card as cockpitCards.js freezes and renders it: each update keeps its render as the latest, rendered at once
- * unless the card is frozen; unfreezing renders the latest.
+ * A data card as cockpitTileBase.js freezes and renders it: each update keeps its render as the latest, rendered at
+ * once unless the card is frozen; unfreezing renders the latest.
  */
 class FreezingCard {
     /**
@@ -373,7 +373,7 @@ test('cockpitSourceDrawing: a reveal in the cover check\'s order (the covered ca
     const cardsById = new Map(DATA_CARD_IDS.map(cardId => [cardId, new FreezingCard(cardId, renderedCardIds)]));
     const frozenCardIds = new Set();
     const drawCard = cardId => cardsById.get(cardId).update();
-    // cockpitLayer.js setCardFrozen: a revealed card is first drawn from the latest, still frozen, then unfrozen.
+    // cockpitLayer.js setPartFrozen: a revealed card is first drawn from the latest, still frozen, then unfrozen.
     const setCardFrozen = (cardId, isFrozen) => {
         const isRevealed = !isFrozen && frozenCardIds.has(cardId);
         if (isFrozen)
@@ -410,22 +410,22 @@ test('cockpitSourceDrawing: a reveal in the cover check\'s order (the covered ca
     }, {whileCovered: [], atTheReveal: DATA_CARD_IDS, onTheNextSample: [], atTheOverviewsEnd: ['sessions']});
 });
 
-test('cockpitSourceDrawing: one Changed of sessions with both the grid and the open dropdown drawing it: ' +
-    'neither draws at the event, each draws its own sessions card exactly once on its Sample (the grid\'s ' +
+test('cockpitSourceDrawing: one Changed of sessions with both the layer and the open dropdown drawing it: ' +
+    'neither draws at the event, each draws its own sessions card exactly once on its Sample (the layer\'s ' +
     'copy, frozen under a window, only records it: the card\'s rule), a second Sample of either draws nothing, and ' +
     'no fallback is left armed', () => {
-    const grid = makePacingFixture();
+    const layer = makePacingFixture();
     const dropdown = makePacingFixture({drawnCardIds: DROPDOWN_CARD_IDS});
     const changed = sourcesEvent(['sessions'], CHANGED);
-    grid.pacing.onCockpitEvent(changed);
+    layer.pacing.onCockpitEvent(changed);
     dropdown.pacing.onCockpitEvent(changed);
-    const drawnAtTheEvent = [...grid.calls, ...dropdown.calls];
-    for (const surface of [dropdown, grid, dropdown, grid])
+    const drawnAtTheEvent = [...layer.calls, ...dropdown.calls];
+    for (const surface of [dropdown, layer, dropdown, layer])
         surface.pacing.onSample();
     assertEqual({
-        drawnAtTheEvent, grid: grid.calls, dropdown: dropdown.calls,
-        armed: [grid.timeouts.armedIds, dropdown.timeouts.armedIds],
-    }, {drawnAtTheEvent: [], grid: ['draw sessions'], dropdown: ['draw sessions'], armed: [[], []]});
+        drawnAtTheEvent, layer: layer.calls, dropdown: dropdown.calls,
+        armed: [layer.timeouts.armedIds, dropdown.timeouts.armedIds],
+    }, {drawnAtTheEvent: [], layer: ['draw sessions'], dropdown: ['draw sessions'], armed: [[], []]});
 });
 
 test('cockpitSourceDrawing: a fallback whose draw throws never throws out of its callback: it answers SOURCE_REMOVE ' +
@@ -456,7 +456,7 @@ test('cockpitSourceDrawing: the default timeouts are GLib\'s: a Changed arms a r
     'named, ready in the fallback\'s 3 s (more than 2 s and at most 4 s from now: GLib coalesces a seconds timeout ' +
     'to the second), and destroy() removes it from the main context', () => {
     const pacing = new sourceDrawingModule.CockpitSourcePacing({
-        cockpitClient: {pullIfSuspicious: () => Promise.resolve({pulled: false})}, drawnCardIds: () => GRID_CARD_IDS,
+        cockpitClient: {pullIfSuspicious: () => Promise.resolve({pulled: false})}, drawnCardIds: () => LAYER_CARD_IDS,
         drawCard: () => {}, errorLog: new RateLimitedLogger({nowUsec: () => START_USEC, write: () => {}}),
         surfaceName: SURFACE_NAME,
     });

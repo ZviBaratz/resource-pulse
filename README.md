@@ -2,8 +2,9 @@
 
 Resource Pulse is a GNOME Shell extension that answers "why is this machine slow right now". It draws two small
 CPU and memory graphs in the top bar, and a card on the desktop with swap, pressure and the heaviest apps. An
-optional cockpit turns the desktop of one monitor into a grid of cards: the system card, the heaviest apps, the
-network connections and mounts, and the Claude Code sessions running in herdr.
+optional cockpit covers the desktop of one monitor with tiles: the machine over the last five minutes, the
+heaviest apps, the network connections and mounts, and the Claude Code sessions running in herdr, by what each
+needs from you.
 
 **Status: early.** It supports GNOME Shell 50 on Wayland only. Its names, paths and interfaces may change before
 1.0.
@@ -25,15 +26,15 @@ It has three parts. The extension only draws; the services do all the reading.
 
 The extension starts both units on demand, each time it is enabled. Neither unit is ever enabled in systemd.
 
-## The sessions card needs herdr
+## The Sessions tile needs herdr
 
-The cockpit's sessions card lists the Claude Code sessions in [herdr](https://github.com/herdrdev/herdr), a
-terminal workspace manager for coding agents. It reads herdr's socket, `~/.config/herdr/herdr.sock`. Without herdr
-the card says `herdr not running`, and the rest of the cockpit works.
+The cockpit's Sessions tile, the layout's `sessions` card, lists the Claude Code sessions in
+[herdr](https://github.com/herdrdev/herdr), a terminal workspace manager for coding agents. It reads herdr's socket,
+`~/.config/herdr/herdr.sock`. Without herdr the tile says `herdr not running`, and the rest of the cockpit works.
 
 A session's name is its herdr workspace's label, else the last part of its directory. Its idle time is the age of
 its transcript, found under `~/.claude/projects`, and also under [clauth](https://github.com/uwuclxdy/clauth)'s
-profiles (`~/.clauth/profiles`) for those who use it. Without a transcript the card shows the age of the
+profiles (`~/.clauth/profiles`) for those who use it. Without a transcript the tile shows the age of the
 session's Claude process instead.
 
 Two herdr sidebar tokens on a session's agent add a line each to its row's tooltip, when something publishes
@@ -106,7 +107,7 @@ Keep the checkout where it is afterwards, since the links point into it. Run the
    systemctl --user start resource-pulse-cockpit.service
    ```
 
-   The cards take hovers and clicks only while no desktop-icons window covers the cockpit's monitor. On Ubuntu,
+   The tiles take hovers and clicks only while no desktop-icons window covers the cockpit's monitor. On Ubuntu,
    turn its desktop icons off with `gnome-extensions disable ding@rastersoft.com`.
 
 [The guide](docs/guide.md#adopting-it-step-by-step) says what each step prints, and what to do when one fails.

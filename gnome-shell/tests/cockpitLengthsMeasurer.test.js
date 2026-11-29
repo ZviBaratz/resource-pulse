@@ -5,6 +5,10 @@
 import {test, assertEqual} from './harness.js';
 import {CockpitLengthsMeasurer} from '../extensions/resource-pulse@zvibaratz.github.io/cockpitLengthsMeasurer.js';
 import {DEFAULT_COCKPIT_SIZES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
+import {LineKind, measuredSheet} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
+import {
+    monitorHeightNeedPx, monitorNowColumnWidthPx, monitorWidthsPx,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorGeometry.js';
 import {DEFAULT_SESSIONS_TILE_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsFlow.js';
 
 /** Every fake label's natural height. */
@@ -21,6 +25,15 @@ const LARGER_TEXT_SCALING = 1.25;
 const DROPDOWN_READER_NAME = 'the dropdown';
 /** A second reader, as the cockpit layer would name itself. */
 const LAYER_READER_NAME = 'the cockpit layer';
+/**
+ * The line boxes St gives the monitor's lines at text scaling 1.5, by class: the figures are then taller than their
+ * tracks, so each form needs more height than the sum of its lines.
+ */
+const LINE_HEIGHTS_AT_LARGER_TEXT_PX = Object.freeze({
+    [LineKind.ROW]: 27, [LineKind.DETAIL]: 25, [LineKind.LABEL]: 22, [LineKind.SCALE]: 21, [LineKind.FIGURE]: 95,
+    [LineKind.FIGURE_SMALL]: 81,
+});
+const MONITOR_FORMS = ['wide', 'medium', 'small'];
 
 /** A GObject's connect, disconnect and emit, with the handlers it holds counted. */
 class FakeSignalSource {
@@ -73,12 +86,14 @@ class FakeParentActor extends FakeSignalSource {
  * text and the fake's text scaling, the making of one of which may throw. It counts the labels made, so a row can
  * tell whether a read happened.
  *
- * @param {object} [options] - The fake's faults.
+ * @param {object} [options] - The fake's faults and its lines.
  * @param {number|null} [options.failingLabelNumber] - The label, by the order of making, whose making throws.
+ * @param {Object<string, number>} [options.lineHeightPxByClass] - The natural height of a label of each class named;
+ *     FAKE_LINE_HEIGHT_PX for any other.
  * @returns {{Widget: Function, Label: Function, labelsMade: number, textScaling: number}} The namespace, its count
  *     and its text scaling, which a row may change.
  */
-function fakeSt({failingLabelNumber = null} = {}) {
+function fakeSt({failingLabelNumber = null, lineHeightPxByClass = {}} = {}) {
     const namespace = {labelsMade: 0, textScaling: 1};
     class Widget {
         constructor(properties) {
@@ -110,7 +125,8 @@ function fakeSt({failingLabelNumber = null} = {}) {
         ensure_style() {}
 
         get_preferred_height() {
-            const heightPx = FAKE_LINE_HEIGHT_PX * namespace.textScaling;
+            const lineHeightPx = lineHeightPxByClass[this.styleClass] ?? FAKE_LINE_HEIGHT_PX;
+            const heightPx = lineHeightPx * namespace.textScaling;
             return [heightPx, heightPx];
         }
 
@@ -142,14 +158,67 @@ function measurerParameters(St) {
 /**
  * A measurer made against a fake St and fake shell parts.
  *
- * @param {object} [faults] - The fake St's faults (fakeSt).
+ * @param {object} [fakeOptions] - The fake St's faults and lines (fakeSt).
  * @returns {{measurer: CockpitLengthsMeasurer, St: object, parameters: object}} The measurer, its St and its
  *     parameters.
  */
-function newMeasurer(faults) {
-    const St = fakeSt(faults);
+function newMeasurer(fakeOptions) {
+    const St = fakeSt(fakeOptions);
     const parameters = measurerParameters(St);
     return {measurer: new CockpitLengthsMeasurer(parameters), St, parameters};
+}
+
+/**
+ * A stand-in for what queues a call before the next frame (the shell's laters, in the extension): it keeps each call
+ * queued under a handle, counts them, records each handle removed, and runs what is queued when a row says a frame
+ * comes.
+ *
+ * @returns {{queue: function(function(): void): number, remove: function(number): void, runFrame: function(): void,
+ *     queuedCount: number, queuedInAll: number, removedHandles: number[], lastQueuedCall: (function(): void)|null}}
+ *     The stand-in; `lastQueuedCall` is kept though its handle was removed, so a row can run it all the same.
+ */
+function fakeFrameQueue() {
+    const callsByHandle = new Map();
+    const frameQueue = {queuedInAll: 0, removedHandles: [], lastQueuedCall: null};
+    frameQueue.queue = queuedCall => {
+        frameQueue.queuedInAll++;
+        frameQueue.lastQueuedCall = queuedCall;
+        callsByHandle.set(frameQueue.queuedInAll, queuedCall);
+        return frameQueue.queuedInAll;
+    };
+    frameQueue.remove = handle => {
+        frameQueue.removedHandles.push(handle);
+        callsByHandle.delete(handle);
+    };
+    frameQueue.runFrame = () => {
+        const queuedCalls = [...callsByHandle.values()];
+        callsByHandle.clear();
+        queuedCalls.forEach(queuedCall => queuedCall());
+    };
+    Object.defineProperty(frameQueue, 'queuedCount', {get: () => callsByHandle.size});
+    return frameQueue;
+}
+
+/**
+ * A measurer made as the extension makes it: the cockpit layer's reads of a theme change may wait for the next
+ * frame, through a stand-in for the shell's laters, and the dropdown's may not. The layer shows, and the measurer
+ * has read once, as after the layer's first decision.
+ *
+ * @returns {{measurer: CockpitLengthsMeasurer, St: object, parameters: object, frameQueue: object,
+ *     labelsOfOneRead: number}} The measurer, its St, its parameters, the stand-in and how many labels one read makes.
+ */
+function newMeasurerOfAShownLayer() {
+    const St = fakeSt();
+    const frameQueue = fakeFrameQueue();
+    const parameters = {
+        ...measurerParameters(St),
+        frameReads: {readerNames: [LAYER_READER_NAME], queue: frameQueue.queue, remove: frameQueue.remove},
+    };
+    parameters.onLengthsChanged = () => parameters.toldCount++;
+    const measurer = new CockpitLengthsMeasurer(parameters);
+    measurer.setReaderShowing(LAYER_READER_NAME, true);
+    askForSessionsLengths(measurer);
+    return {measurer, St, parameters, frameQueue, labelsOfOneRead: St.labelsMade};
 }
 
 /**
@@ -241,6 +310,130 @@ test('cockpitLengthsMeasurer.js: while a reader shows, a theme\'s changed reads 
     });
 });
 
+test('cockpitLengthsMeasurer.js: while the cockpit layer alone shows, a burst of the theme\'s changed reads nothing ' +
+    'at once and queues one call before the next frame, however many came; that call reads once, and tells the ' +
+    'caller once when the lengths moved and not when they did not; a frame with nothing queued reads nothing', () => {
+    const made = newMeasurerOfAShownLayer();
+    const {frameQueue} = made;
+    const burstOf = signalCount => () => {
+        for (let signalIndex = 0; signalIndex < signalCount; signalIndex++)
+            made.parameters.themeContext.emit('changed');
+    };
+    made.St.textScaling = LARGER_TEXT_SCALING;
+    const movedBurst = readingsOfStep(made, burstOf(5));
+    const queuedAfterTheBurst = frameQueue.queuedCount;
+    const labelsBeforeTheFrame = made.St.labelsMade;
+    const movedFrame = readingsOfStep(made, () => frameQueue.runFrame());
+    const readsInTheFrame = (made.St.labelsMade - labelsBeforeTheFrame) / made.labelsOfOneRead;
+    const unmovedBurst = readingsOfStep(made, burstOf(3));
+    const unmovedFrame = readingsOfStep(made, () => frameQueue.runFrame());
+    assertEqual({
+        movedBurst, queuedAfterTheBurst, movedFrame, readsInTheFrame, unmovedBurst, unmovedFrame,
+        queuedInAll: frameQueue.queuedInAll,
+        emptyFrame: readingsOfStep(made, () => frameQueue.runFrame()),
+    }, {
+        movedBurst: {read: false, told: 0}, queuedAfterTheBurst: 1, movedFrame: {read: true, told: 1},
+        readsInTheFrame: 1, unmovedBurst: {read: false, told: 0}, unmovedFrame: {read: true, told: 0},
+        queuedInAll: 2, emptyFrame: {read: false, told: 0},
+    });
+});
+
+test('cockpitLengthsMeasurer.js: a getter asked between the theme\'s changed and the frame gives the new lengths ' +
+    'at once, so a placement made meanwhile uses them, telling nobody; the queued call then reads nothing more, ' +
+    'and still tells the caller once, since what the getters give has changed since it was last told', () => {
+    const made = newMeasurerOfAShownLayer();
+    const lineBoxesBefore = made.measurer.lineBoxesPx;
+    made.St.textScaling = LARGER_TEXT_SCALING;
+    made.parameters.themeContext.emit('changed');
+    let lineBoxesAtThePlacement = null;
+    const placementMeanwhile = readingsOfStep(made, () => {
+        lineBoxesAtThePlacement = made.measurer.lineBoxesPx;
+    });
+    const frame = readingsOfStep(made, () => made.frameQueue.runFrame());
+    assertEqual({
+        placementMeanwhile, frame,
+        hasThePlacementTheNewLengths: JSON.stringify(lineBoxesAtThePlacement) !== JSON.stringify(lineBoxesBefore),
+        areTheyTheLengthsAfterTheFrame:
+            JSON.stringify(lineBoxesAtThePlacement) === JSON.stringify(made.measurer.lineBoxesPx),
+    }, {
+        placementMeanwhile: {read: true, told: 0}, frame: {read: false, told: 1},
+        hasThePlacementTheNewLengths: true, areTheyTheLengthsAfterTheFrame: true,
+    });
+});
+
+test('cockpitLengthsMeasurer.js: a call queued for the next frame is removed when the measurer is destroyed, and ' +
+    'when its actor is; had it run all the same, it would read nothing and tell nobody', () => {
+    const queuedThenStoppedBy = stop => {
+        const made = newMeasurerOfAShownLayer();
+        made.St.textScaling = LARGER_TEXT_SCALING;
+        made.parameters.themeContext.emit('changed');
+        const queuedBeforeTheStop = made.frameQueue.queuedCount;
+        stop(made);
+        return {
+            queuedBeforeTheStop, queuedAfterTheStop: made.frameQueue.queuedCount,
+            removedHandles: made.frameQueue.removedHandles,
+            hadItRunAllTheSame: readingsOfStep(made, () => made.frameQueue.lastQueuedCall()),
+        };
+    };
+    const stoppedState = {
+        queuedBeforeTheStop: 1, queuedAfterTheStop: 0, removedHandles: [1],
+        hadItRunAllTheSame: {read: false, told: 0},
+    };
+    assertEqual({
+        destroyed: queuedThenStoppedBy(made => made.measurer.destroy()),
+        actorDestroyed: queuedThenStoppedBy(made => made.parameters.parentActor.emit('destroy')),
+    }, {destroyed: stoppedState, actorDestroyed: stoppedState});
+});
+
+test('cockpitLengthsMeasurer.js: with the dropdown showing (its menu open), alone or beside the layer, a theme\'s ' +
+    'changed reads at once and queues nothing; one that comes while a read is queued for the layer removes the ' +
+    'queued call, reads at once and tells the caller once, not once more at the frame', () => {
+    const made = newMeasurerOfAShownLayer();
+    const {frameQueue} = made;
+    made.St.textScaling = LARGER_TEXT_SCALING;
+    made.parameters.themeContext.emit('changed');
+    const queuedForTheLayer = frameQueue.queuedCount;
+    made.measurer.setReaderShowing(DROPDOWN_READER_NAME, true);
+    const withTheMenuOpen = readingsOfStep(made, () => made.parameters.themeContext.emit('changed'));
+    const queuedWithTheMenuOpen = frameQueue.queuedCount;
+    const frameAfter = readingsOfStep(made, () => frameQueue.runFrame());
+    made.measurer.setReaderShowing(LAYER_READER_NAME, false);
+    const dropdownAlone = readingsOfStep(made, () => made.parameters.themeContext.emit('changed'));
+    assertEqual({
+        queuedForTheLayer, withTheMenuOpen, queuedWithTheMenuOpen, removedHandles: frameQueue.removedHandles,
+        frameAfter, dropdownAlone, queuedInAll: frameQueue.queuedInAll,
+    }, {
+        queuedForTheLayer: 1, withTheMenuOpen: {read: true, told: 1}, queuedWithTheMenuOpen: 0, removedHandles: [1],
+        frameAfter: {read: false, told: 0}, dropdownAlone: {read: true, told: 0}, queuedInAll: 1,
+    });
+});
+
+test('cockpitLengthsMeasurer.js: a layer that no longer shows by the frame is read nothing for: the queued call ' +
+    'leaves the read stale for the next getter. A measureAgain and a setGroups are read at once while the layer ' +
+    'shows, as before, and so is a theme\'s changed for a measurer handed nothing to queue with', () => {
+    const hiddenByTheFrame = newMeasurerOfAShownLayer();
+    hiddenByTheFrame.St.textScaling = LARGER_TEXT_SCALING;
+    hiddenByTheFrame.parameters.themeContext.emit('changed');
+    hiddenByTheFrame.measurer.setReaderShowing(LAYER_READER_NAME, false);
+    const frameWithNoReader = readingsOfStep(hiddenByTheFrame, () => hiddenByTheFrame.frameQueue.runFrame());
+    const nextGetter = readingsOfStep(hiddenByTheFrame, () => hiddenByTheFrame.measurer.sessionsLengths);
+    const shown = newMeasurerOfAShownLayer();
+    const withNoQueue = newMeasurer();
+    withNoQueue.measurer.setReaderShowing(LAYER_READER_NAME, true);
+    askForSessionsLengths(withNoQueue.measurer);
+    assertEqual({
+        frameWithNoReader, nextGetter,
+        measureAgain: readingsOfStep(shown, () => shown.measurer.measureAgain()),
+        setGroups: readingsOfStep(shown, () => shown.measurer.setGroups([])),
+        queuedByThose: shown.frameQueue.queuedInAll,
+        changedWithNoQueue: readingsOfStep(withNoQueue, () => withNoQueue.parameters.themeContext.emit('changed')),
+    }, {
+        frameWithNoReader: {read: false, told: 0}, nextGetter: {read: true, told: 0},
+        measureAgain: {read: true, told: 0}, setGroups: {read: true, told: 0}, queuedByThose: 0,
+        changedWithNoQueue: {read: true, told: 0},
+    });
+});
+
 test('cockpitLengthsMeasurer.js: readers are counted by name: while one of two still shows, a measureAgain reads at ' +
     'once; a name shown twice is still one reader', () => {
     const made = newMeasurer();
@@ -303,4 +496,59 @@ test('cockpitLengthsMeasurer.js: a measurer made, read and destroyed lets both h
     askForSessionsLengths(made.measurer);
     made.measurer.destroy();
     assertEqual(leftBehind(made.parameters), {themeHandlers: 0, parentHandlers: 0, childrenLeft: 0});
+});
+
+test('cockpitLengthsMeasurer.js: a read\'s sheet holds each monitor form at what the tile needs at the read\'s own ' +
+    'line boxes: with figures taller than their tracks that is more than the sum of the form\'s lines, and the ' +
+    'lines the tile is handed are the ones the need was counted from', () => {
+    const {measurer} = newMeasurer({lineHeightPxByClass: LINE_HEIGHTS_AT_LARGER_TEXT_PX});
+    const {sheet, lineBoxesPx} = measurer;
+    const sumOfLinesPx = measuredSheet(DEFAULT_COCKPIT_SIZES, lineBoxesPx).sheet.monitor.heightPxByForm;
+    assertEqual({
+        heights: MONITOR_FORMS.map(form => sheet.monitor.heightPxByForm[form]),
+        needs: MONITOR_FORMS.map(form => monitorHeightNeedPx({form, lineBoxesPx})),
+        sumsOfLines: MONITOR_FORMS.map(form => sumOfLinesPx[form]),
+        areTheLinesAsRead: MONITOR_FORMS.length > 0 && Object.entries(LINE_HEIGHTS_AT_LARGER_TEXT_PX)
+            .every(([lineKind, lineHeightPx]) => lineBoxesPx[lineKind] === lineHeightPx),
+    }, {heights: [504, 469, 443], needs: [504, 469, 443], sumsOfLines: [453, 412, 388], areTheLinesAsRead: true});
+});
+
+test('cockpitLengthsMeasurer.js: a read gives the monitor its text widths, and the sheet\'s three monitor widths ' +
+    'are the tile\'s own sums with the now column those widths make, so the composition and the tile hold one ' +
+    'column from one read', () => {
+    const {measurer} = newMeasurer();
+    const {sheet, textWidthsPx} = measurer;
+    const nowColumnWidthPx = monitorNowColumnWidthPx(textWidthsPx.monitor);
+    const {monitor: sheetMonitor} = sheet;
+    assertEqual({
+        // The fake St gives each character 7 px: "888.8", "GiB", "swap 88.8 · 88.8 in RAM", "cpu" and "100%".
+        monitorTextWidthsPx: textWidthsPx.monitor,
+        nowColumnWidthPx,
+        sheetWidths: [
+            sheetMonitor.leastWidthPx, sheetMonitor.leastWidthBesideAnotherColumnPx, sheetMonitor.stopWidthPx,
+        ],
+        tilesOwnSums: Object.values(monitorWidthsPx(nowColumnWidthPx)),
+        isNamedAsFallenBack: measurer.fallbackNames.some(name => name.includes('monitor')),
+    }, {
+        monitorTextWidthsPx: {figure: 35, unit: 21, detail: 161, meterName: 21, meterPercent: 28},
+        nowColumnWidthPx: 161, sheetWidths: [537, 737, 961], tilesOwnSums: [537, 737, 961], isNamedAsFallenBack: false,
+    });
+});
+
+test('cockpitLengthsMeasurer.js: a measurer that never read gives a sheet whose monitor heights hold the tile\'s ' +
+    'need at the default text size\'s lines, 388, 355 and 333, and every other length the default sheet\'s', () => {
+    const {measurer} = newMeasurer();
+    measurer.destroy();
+    const {sheet} = measurer;
+    const jsonWithoutMonitorHeights = sizes =>
+        JSON.stringify({...sizes, monitor: {...sizes.monitor, heightPxByForm: null}});
+    assertEqual({
+        heights: sheet.monitor.heightPxByForm,
+        othersAreTheDefaults: jsonWithoutMonitorHeights(sheet) === jsonWithoutMonitorHeights(DEFAULT_COCKPIT_SIZES),
+        areTheHeightsNamedAsFallenBack: MONITOR_FORMS.every(form =>
+            measurer.fallbackNames.includes(`monitor.heightPxByForm.${form}`)),
+    }, {
+        heights: {wide: 388, medium: 355, small: 333}, othersAreTheDefaults: true,
+        areTheHeightsNamedAsFallenBack: true,
+    });
 });

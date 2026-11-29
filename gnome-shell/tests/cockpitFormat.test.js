@@ -1,4 +1,4 @@
-// lib/cockpitFormat.js: every word and fraction a cockpit card and its tooltip draw, as pure functions.
+// lib/cockpitFormat.js: the words the cockpit's tiles and their tooltips share, as pure functions.
 import {test, assertEqual} from './harness.js';
 import * as cockpitFormat from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitFormat.js';
 
@@ -6,12 +6,6 @@ import * as cockpitFormat from '../extensions/resource-pulse@zvibaratz.github.io
 const BASE_ROW = {
     id: 'w1:p1', name: 'home-sync', state: 'working', idleSeconds: 12, idleFromProcessAge: false,
     memoryBytes: 3_000_000_000, workspaceId: 'w1', paneId: 'p1', account: 'account-a', contextPercent: 42,
-};
-const SESSIONS = {
-    sampledAtUsec: 1_794_000_003_000_000, intervalSeconds: 5, herdrRunning: true, totalMemoryBytes: 4_000_000_000,
-    counts: {working: 1, blocked: 1, idle: 0, done: 0, unknown: 0},
-    rows: [BASE_ROW, {...BASE_ROW, id: 'w2:p3', name: 'user/cockpit', state: 'blocked', idleSeconds: 600,
-        idleFromProcessAge: true, memoryBytes: 1_000_000_000, paneId: 'p3', account: 'account-b', contextPercent: 7.5}],
 };
 const NETWORK = {
     sampledAtUsec: 1, intervalSeconds: 10, uplink: {kind: 'wired', connectivity: 'full', wifiEnabled: false},
@@ -59,78 +53,15 @@ function mountsWithRowCount(count) {
 }
 
 /**
- * Sessions with `count` rows copied from BASE_ROW, each with a distinct id.
- *
- * @param {number} count - Number of rows.
- * @returns {object} A sessions source.
- */
-function sessionsWithRowCount(count) {
-    const rows = Array.from({length: count}, (_, index) => ({...BASE_ROW, id: `w:p${index}`}));
-    return {...SESSIONS, rows};
-}
-
-/**
  * The idle text of a single row.
  *
  * @param {object} overrides - Fields of BASE_ROW to change.
- * @returns {string} The row's idleText.
+ * @returns {string} The row's idle text.
  */
 function idleTextOf(overrides) {
-    return cockpitFormat.sessionRows({...SESSIONS, rows: [{...BASE_ROW, ...overrides}]}).rows[0].idleText;
+    const {idleSeconds, idleFromProcessAge} = {...BASE_ROW, ...overrides};
+    return cockpitFormat.idleText(idleSeconds, idleFromProcessAge);
 }
-
-test('cockpitFormat: header counts in SESSION_STATES order, zeros included, each written as text with whether it ' +
-    'is shown; memory and row count', () => {
-    assertEqual(cockpitFormat.sessionsHeader(SESSIONS), {
-        title: 'SESSIONS', count: '2',
-        counts: [{state: 'working', count: '1', isShown: true}, {state: 'blocked', count: '1', isShown: true},
-            {state: 'idle', count: '0', isShown: true}, {state: 'done', count: '0', isShown: true},
-            {state: 'unknown', count: '0', isShown: false}],
-        totalMemory: '3.7G',
-    });
-    assertEqual(cockpitFormat.sessionsHeader({...SESSIONS, rows: [], totalMemoryBytes: null}).count, '0');
-    assertEqual(cockpitFormat.sessionsHeader({...SESSIONS, totalMemoryBytes: null}).totalMemory, '—');
-});
-
-test('cockpitFormat: the header shows working, blocked, idle and done at every count, 0 included, so they keep ' +
-    'their places, and unknown only above 0', () => {
-    const shownByState = counts => Object.fromEntries(cockpitFormat.sessionsHeader({...SESSIONS, counts}).counts
-        .map(({state, isShown}) => [state, isShown]));
-    const allZero = {working: 0, blocked: 0, idle: 0, done: 0, unknown: 0};
-    const everyStateShown = {working: true, blocked: true, idle: true, done: true, unknown: true};
-    assertEqual({
-        allZero: shownByState(allZero),
-        noneUnknown: shownByState({working: 2, blocked: 1, idle: 4, done: 3, unknown: 0}),
-        oneUnknown: shownByState({...allZero, unknown: 1}),
-        unknownAmongOthers: shownByState({...allZero, working: 2, unknown: 3}),
-        unknownEntry: cockpitFormat.sessionsHeader({...SESSIONS, counts: {...allZero, unknown: 3}}).counts.at(-1),
-    }, {
-        allZero: {...everyStateShown, unknown: false},
-        noneUnknown: {...everyStateShown, unknown: false},
-        oneUnknown: everyStateShown,
-        unknownAmongOthers: everyStateShown,
-        unknownEntry: {state: 'unknown', count: '3', isShown: true},
-    });
-});
-
-test('cockpitFormat: eight rows draw six and say +2 more; six or fewer say nothing', () => {
-    const eight = cockpitFormat.sessionRows(sessionsWithRowCount(8));
-    assertEqual(eight.rows.length, 6);
-    assertEqual(eight.overflowText, '+2 more');
-    assertEqual(eight.rows.map(row => row.id), ['w:p0', 'w:p1', 'w:p2', 'w:p3', 'w:p4', 'w:p5']);
-    assertEqual(cockpitFormat.sessionRows(sessionsWithRowCount(6)).overflowText, null);
-    assertEqual(cockpitFormat.sessionRows(sessionsWithRowCount(0)), {rows: [], overflowText: null});
-});
-
-test('cockpitFormat: the rows drawn are the first six by urgency, not the service\'s first six: a session waiting ' +
-    'on you below six larger working ones is drawn first, and +N more counts the rest', () => {
-    const working = Array.from({length: 6}, (_, index) =>
-        ({...BASE_ROW, id: `w:p${index}`, name: `work-${index}`, memoryBytes: (10 - index) * 1_000_000_000}));
-    const waiting = {...BASE_ROW, id: 'w:p9', name: 'waiting', state: 'blocked', memoryBytes: 1_000, idleSeconds: 90};
-    const drawn = cockpitFormat.sessionRows({...SESSIONS, rows: [...working, waiting]});
-    assertEqual({ids: drawn.rows.map(row => row.id), overflowText: drawn.overflowText},
-        {ids: ['w:p9', 'w:p0', 'w:p1', 'w:p2', 'w:p3', 'w:p4'], overflowText: '+1 more'});
-});
 
 test('cockpitFormat: idle text is one unit rounded down; * only from process age; unknown is a dash', () => {
     assertEqual(idleTextOf({idleSeconds: 59}), '59s');
@@ -147,50 +78,14 @@ test('cockpitFormat: idle text is one unit rounded down; * only from process age
 });
 
 test('cockpitFormat: long idle only for idle or done at or past the dim threshold', () => {
-    const isLongIdleOf = (state, idleSeconds) =>
-        cockpitFormat.sessionRows({...SESSIONS, rows: [{...BASE_ROW, state, idleSeconds}]}).rows[0].isLongIdle;
+    const isLongIdleOf = (state, idleSeconds) => cockpitFormat.isLongIdleSession({...BASE_ROW, state, idleSeconds});
     assertEqual(isLongIdleOf('idle', 1800), true);
     assertEqual(isLongIdleOf('done', 7200), true);
     assertEqual(isLongIdleOf('idle', 1799), false);
     assertEqual(isLongIdleOf('working', 7200), false);
     assertEqual(isLongIdleOf('blocked', 7200), false);
+    assertEqual(isLongIdleOf('unknown', 7200), false);
     assertEqual(isLongIdleOf('idle', null), false);
-});
-
-test('cockpitFormat: isLongIdleSession is the rule the rows dim by, for any row, whatever it is drawn in', () => {
-    const rowsOf = [['idle', 1800], ['done', 7200], ['idle', 1799], ['working', 7200], ['blocked', 7200],
-        ['unknown', 7200], ['idle', null]].map(([state, idleSeconds]) => ({...BASE_ROW, state, idleSeconds}));
-    assertEqual(rowsOf.map(row => cockpitFormat.isLongIdleSession(row)),
-        rowsOf.map(row => cockpitFormat.sessionRows({...SESSIONS, rows: [row]}).rows[0].isLongIdle));
-    assertEqual(rowsOf.map(row => cockpitFormat.isLongIdleSession(row)),
-        [true, true, false, false, false, false, false]);
-});
-
-test('cockpitFormat: idleText is exported as the rows write it, a dash for an unknown age', () =>
-    assertEqual([[45, false], [720, true], [null, true]].map(([seconds, isFromProcessAge]) =>
-        cockpitFormat.idleText(seconds, isFromProcessAge)), ['45s', '12m*', '—']));
-
-test('cockpitFormat: memory text and fraction; the largest row is 1, unknown is 0, waiting is blocked (and first)',
-    () => {
-    const rows = cockpitFormat.sessionRows(SESSIONS).rows;
-    assertEqual(rows.map(row => [row.memoryText, row.memoryFraction, row.isWaiting]),
-        [['954M', 1 / 3, true], ['2.8G', 1, false]]);
-    const mixed = cockpitFormat.sessionRows({...SESSIONS, rows: [
-        {...BASE_ROW, memoryBytes: null}, {...BASE_ROW, memoryBytes: 340 * 1024 * 1024}]}).rows;
-    assertEqual(mixed.map(row => [row.memoryText, row.memoryFraction]), [['340M', 1], ['—', 0]]);
-    const memoryTextOf = memoryBytes =>
-        cockpitFormat.sessionRows({...SESSIONS, rows: [{...BASE_ROW, memoryBytes}]}).rows[0].memoryText;
-    assertEqual(memoryTextOf(1024 ** 3), '1.0G');
-    assertEqual(memoryTextOf(1024 ** 3 - 1), '1.0G');
-    assertEqual(memoryTextOf(1023.5 * 1024 * 1024), '1.0G');
-    assertEqual(memoryTextOf(1023.4 * 1024 * 1024), '1023M');
-    const allZero = cockpitFormat.sessionRows({...SESSIONS, rows: [{...BASE_ROW, memoryBytes: 0}]}).rows;
-    assertEqual(allZero[0].memoryFraction, 0);
-});
-
-test('cockpitFormat: a redacted name passes through unchanged', () => {
-    const rows = cockpitFormat.sessionRows({...SESSIONS, rows: [{...BASE_ROW, name: '—'}]}).rows;
-    assertEqual(rows[0].name, '—');
 });
 
 test('cockpitFormat: tooltip lines with and without account and context', () => {
@@ -208,26 +103,6 @@ test('cockpitFormat: a session whose pane is unknown (an id too long, or none) g
         ['working', 'account account-a', 'context 42%', MEMORY_NOTE],
         ['working', 'account account-a', 'context 42%', MEMORY_NOTE],
     ]));
-
-test('cockpitFormat: each session row carries its state\'s icon and class and the tooltip of its own source row, ' +
-    'whatever order the service publishes them in (both drawn by urgency, the waiting one first), so no row can show ' +
-    'another session\'s details', () => {
-    const ownDetailsOf = sessions => cockpitFormat.sessionRows(sessions).rows
-        .map(row => [row.id, row.iconName, row.iconStyleClass, row.tooltip]);
-    const first = ['w1:p1', 'media-playback-start-symbolic', 'rp-cockpit-state-working',
-        ['working', 'pane p1', 'account account-a', 'context 42%', MEMORY_NOTE]];
-    const second = ['w2:p3', 'dialog-warning-symbolic', 'rp-cockpit-state-blocked',
-        ['waiting on you', 'pane p3', 'account account-b', 'context 8%', MEMORY_NOTE]];
-    assertEqual({
-        asPublished: ownDetailsOf(SESSIONS),
-        reversed: ownDetailsOf({...SESSIONS, rows: [...SESSIONS.rows].reverse()}),
-        paneUnknown: ownDetailsOf({...SESSIONS, rows: [{...BASE_ROW, paneId: null}]})[0][3],
-    }, {
-        asPublished: [second, first],
-        reversed: [second, first],
-        paneUnknown: ['working', 'account account-a', 'context 42%', MEMORY_NOTE],
-    });
-});
 
 test('cockpitFormat: apps rows cap at the limit, scale to the first memory entry, and null lists are empty', () => {
     const cpuRanking = Array.from({length: 8}, (_, i) => ({groupKey: `g${i}`, name: `app${i}`, cpuPercent: 150 - i * 20}));
@@ -266,15 +141,13 @@ test('cockpitFormat: each apps row carries its own ranking entry\'s group key as
 test('cockpitFormat: connections rows for the fixture, in order uplink, vpn, ssh, mounts, with nothing cut', () => {
     assertEqual(cockpitFormat.connectionsRows(NETWORK, MOUNTS), {rows: [
         {kind: 'uplink', icon: 'network-wired-symbolic', text: 'wired · wifi off', tooltip: ['internet: full'],
-            fraction: null, iconStyleClass: null},
-        {kind: 'vpn', icon: 'network-vpn-symbolic', text: 'VPN up (tun0)', tooltip: ['VPN up (tun0)'], fraction: null,
-            iconStyleClass: 'rp-cockpit-state-working'},
+            fraction: null},
+        {kind: 'vpn', icon: 'network-vpn-symbolic', text: 'VPN up (tun0)', tooltip: ['VPN up (tun0)'], fraction: null},
         {kind: 'ssh', icon: 'utilities-terminal-symbolic', text: '2 live ssh masters', tooltip: ['2 live ssh masters'],
-            fraction: null, iconStyleClass: null},
+            fraction: null},
         {kind: 'mount', icon: 'drive-removable-media-symbolic', text: 'DATA · 465.7G free',
-            tooltip: ['/media/user/DATA', 'ext4', '465.7G free of 1862.6G'], fraction: 0.75, iconStyleClass: null},
-        {kind: 'mount', icon: 'folder-remote-symbolic', text: 'share', tooltip: ['/mnt/share', 'cifs'], fraction: null,
-            iconStyleClass: null},
+            tooltip: ['/media/user/DATA', 'ext4', '465.7G free of 1862.6G'], fraction: 0.75},
+        {kind: 'mount', icon: 'folder-remote-symbolic', text: 'share', tooltip: ['/mnt/share', 'cifs'], fraction: null},
     ], overflowText: null});
 });
 
@@ -283,7 +156,7 @@ test('cockpitFormat: a local disk is a mount row like the others, with the disk\
         freeBytes: 128 * 1024 ** 3, totalBytes: 512 * 1024 ** 3};
     assertEqual(cockpitFormat.connectionsRows(NETWORK, {...MOUNTS, rows: [localDisk]}).rows[3], {kind: 'mount',
         icon: 'drive-harddisk-symbolic', text: 'Filesystem root · 128.0G free',
-        tooltip: ['/', 'ext4', '128.0G free of 512.0G'], fraction: 0.75, iconStyleClass: null});
+        tooltip: ['/', 'ext4', '128.0G free of 512.0G'], fraction: 0.75});
 });
 
 test('cockpitFormat: connections rows stop at CONNECTIONS_CARD_ROW_LIMIT (8): at the limit nothing is cut; past it ' +
@@ -300,14 +173,6 @@ test('cockpitFormat: connections rows stop at CONNECTIONS_CARD_ROW_LIMIT (8): at
         onePast: {texts: [...fixedTexts, ...mountTexts(5)], overflowText: '+1 more'},
         fourPastAGivenLimit: {texts: [...fixedTexts, ...mountTexts(1)], overflowText: '+4 more'},
     });
-});
-
-test('cockpitFormat: a row bar is its fraction of the track in whole pixels, clamped to the track; no fraction (or ' +
-    'not a number) is an empty bar', () => {
-    const trackWidthPx = 63;
-    assertEqual([0.5, 1, 0.25, 1.4, -0.2, 0, null, undefined, NaN]
-        .map(fraction => cockpitFormat.rowBarWidthPx(fraction, trackWidthPx)), [32, 63, 16, 63, 0, 0, 0, 0, 0]);
-    assertEqual(cockpitFormat.rowBarWidthPx(0.5, 0), 0);
 });
 
 test('cockpitFormat: uplink kinds, vpn states and ssh counts', () => {
@@ -414,20 +279,6 @@ test('cockpitFormat: an uplink neither wired nor Wi-Fi with no verdict from Netw
         {icon: WIFI_ICON, text: 'wifi', tooltip: ['internet: unknown']},
     ]));
 
-test('cockpitFormat: the VPN row\'s icon carries the working state\'s class while up and the idle state\'s while ' +
-    'down or unknown; the uplink, ssh and mount rows carry none', () => {
-    const vpnClassOf = vpn => cockpitFormat.connectionsRows({...NETWORK, vpn}, MOUNTS).rows[1].iconStyleClass;
-    assertEqual({
-        vpn: [{isUp: true, interfaceName: 'tun0'}, {isUp: false, interfaceName: null},
-            {isUp: null, interfaceName: null}].map(vpnClassOf),
-        others: cockpitFormat.connectionsRows(NETWORK, MOUNTS).rows
-            .filter(row => row.kind !== 'vpn').map(row => row.iconStyleClass),
-    }, {
-        vpn: ['rp-cockpit-state-working', 'rp-cockpit-state-idle', 'rp-cockpit-state-idle'],
-        others: [null, null, null, null],
-    });
-});
-
 test('cockpitFormat: the apps card with no apps says the system card\'s words from the same clock label: no data ' +
     'since HH:MM, or no data before any', () =>
     assertEqual([cockpitFormat.appsNoDataText('14:02'), cockpitFormat.appsNoDataText(null)],
@@ -465,10 +316,6 @@ test('cockpitFormat: noDataText goes through the stub clock; the herdr line is f
     assertEqual(cockpitFormat.herdrNotRunningText, 'herdr not running');
 });
 
-test('cockpitFormat: the card titles, and the sessions header\'s title is the sessions card\'s', () =>
-    assertEqual([cockpitFormat.appsCardTitle, cockpitFormat.connectionsCardTitle, cockpitFormat.sessionsCardTitle,
-        cockpitFormat.sessionsHeader(SESSIONS).title], ['APPS', 'CONNECTIONS', 'SESSIONS', 'SESSIONS']));
-
 test('cockpitFormat: an apps object with neither ranking (a sampler from before the rankings sends only topCpu and ' +
     'topMemory) is no data for the apps card, as a missing one is, never a blank card', () =>
     assertEqual([APPS_WINNERS_ONLY, {}, {cpuRanking: null, memoryRanking: null}, null, undefined]
@@ -492,15 +339,6 @@ test('cockpitFormat: a ranking that is not an array is no ranking: an apps objec
         {...APPS_WINNERS_ONLY, cpuRanking: 31, memoryRanking: APPS_MEMORY_RANKING[0]},
     ].map(cockpitFormat.canDrawApps), [false, false, false]));
 
-test('cockpitFormat: the sessions card draws a source with its rows and a count for every state, empty rows ' +
-    'included; a missing source, rows, counts, or first or last count is no data', () => {
-    const withCounts = countOverrides => ({...SESSIONS, counts: {...SESSIONS.counts, ...countOverrides}});
-    assertEqual([
-        SESSIONS, {...SESSIONS, rows: []}, null, undefined, {...SESSIONS, rows: null}, {...SESSIONS, counts: null},
-        withCounts({working: null}), withCounts({unknown: null}), withCounts({unknown: undefined}),
-    ].map(cockpitFormat.canDrawSessions), [true, true, false, false, false, false, false, false, false]);
-});
-
 test('cockpitFormat: the connections card draws both sources with the uplink, the VPN and the mount rows; an ' +
     'unknown ssh count is still drawn; any missing part is no data', () => {
     const cases = [
@@ -512,9 +350,7 @@ test('cockpitFormat: the connections card draws both sources with the uplink, th
         [true, true, true, false, false, false, false, false, false]);
 });
 
-test('cockpitFormat: state icons and style classes for the five states', () => {
+test('cockpitFormat: state icons for the five states', () =>
     assertEqual(['working', 'blocked', 'idle', 'done', 'unknown'].map(cockpitFormat.stateIconName), [
         'media-playback-start-symbolic', 'dialog-warning-symbolic', 'media-playback-pause-symbolic',
-        'object-select-symbolic', 'dialog-question-symbolic']);
-    assertEqual(cockpitFormat.stateStyleClass('blocked'), 'rp-cockpit-state-blocked');
-});
+        'object-select-symbolic', 'dialog-question-symbolic']));

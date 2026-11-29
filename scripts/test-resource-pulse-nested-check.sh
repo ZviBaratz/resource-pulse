@@ -6,8 +6,8 @@
 # State table for the Resource Pulse nested-shell harness (scripts/resource-pulse-nested.sh), third of four:
 # window, pointer and check cockpit, against stand-ins that answer for the nested shell. Their usage and refusals;
 # window's isolation and records, and stop's end of the windows; pointer; and check cockpit: each of its steps,
-# its passes in one run and the shell log each one reads, its layer-readd and dropdown steps, and every case it
-# could not judge.
+# its passes in one run and the shell log each one reads, its layer-readd, layer-rebuild and dropdown steps, and
+# every case it could not judge.
 #
 # "Could not run" is exit 2, never a pass: a missing find, timeout, setsid or jq, or a stand-in that could not be
 # laid out, is fatal. The table asserts its own row total.
@@ -273,10 +273,11 @@ check "nested: pointer moves (and clicks) through pointer.js, then waits until t
 # opened ended and the run's fixture put back. Then one bad answer (exit 1,
 # naming the step, every other step still run), one that could not be judged
 # (exit 2), both (exit 1), and a log without the provoked focus lines.
-CHECK_STEP_NAMES="extension early-log layer grid apps-rows interactive hover windows click click-log click-show-desktop"
+CHECK_STEP_NAMES="extension early-log layer composition apps-rows composition-kept interactive hover windows click click-log"
+CHECK_STEP_NAMES+=" click-show-desktop"
 CHECK_STEP_NAMES+=" click-no-window click-no-window-again click-not-focused click-twice cover cover-holds-changes"
 CHECK_STEP_NAMES+=" covered-follows reveal visible-change cover-by-two cover-by-two-sliver cover-by-two-closed stale"
-CHECK_STEP_NAMES+=" stale-recovers layer-readd dropdown-order dropdown-open dropdown-tooltip"
+CHECK_STEP_NAMES+=" stale-recovers layer-readd layer-rebuild dropdown-order dropdown-open dropdown-tooltip"
 CHECK_STEP_NAMES+=" dropdown-closed dropdown-header dropdown-short-list dropdown-text-size dropdown-captions"
 CHECK_STEP_NAMES+=" dropdown-change dropdown-click"
 CHECK_STEP_NAMES+=" lock-path screenshot log count-budgets"
@@ -287,7 +288,7 @@ check_steps_seen() {
 check_cockpit_stubbed "$CHECK_ANSWERS"
 healthy_check_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
 healthy_check_summary+=" ok=$(grep -c '^ok ' <<<"$CHECK_STUB_OUTPUT")"
-healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 40 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 42 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 # Each text-scaling's factor, in order: the step's, then the one the shell said it replaced, put back.
 healthy_check_summary+=" text-sizes=[$(sed -n -E 's/^resourcePulseCockpitCheck text-scaling \{"factor":([0-9.]+)\}$/\1/p' \
   "$CHECK_CALL_OPTIONS" | tr '\n' ' ')]"
@@ -307,12 +308,50 @@ healthy_check_summary+=" lock-path=$(check_stub_call_count '^resourcePulseCockpi
 healthy_check_summary+=" clicks=$(check_stub_call_count '^resourcePulseNestedPointer click$')"
 check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
-  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=40 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
-# Before its screenshot the check moves the pointer off the grid, to its rest point (4 px in from the stage's left
-# edge at half its height: inside the margin the grid keeps at any size), and waits for it there, so that no hover or
-# tooltip an earlier step left is in the picture: the two requests right before the Screenshot call are that move and
-# its arrival. The run records no size, so its monitor is the default, 3072x1920. The same row reads the rest point
-# of scratch runs that record a size, and of one whose recorded size is not one.
+  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=42 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
+# The room one Eval keeps: every request sends cockpit-check.js whole, then its call, in one argument of at most
+# EVAL_CODE_MAX_BYTES. The file's code and the longest call of that healthy pass (its options are the checkout's
+# fixture's own) leave at least EVAL_ROOM_FLOOR_BYTES of it, so a step added to the file later still fits; under the
+# floor the file is to be split by step, never stripped further. A call is "<function>('<request>', <options>);": the
+# stand-in's record of it, "<function> <request> <options>", and CALL_PUNCTUATION_BYTES more.
+EVAL_ROOM_FLOOR_BYTES=16384
+CALL_PUNCTUATION_BYTES=5
+check_file_code_bytes="$(awk "$(nested_constant_text WHOLE_LINE_COMMENTS_STRIPPER_AWK)" \
+  "$REPO_ROOT/gnome-shell/tests/nested/cockpit-check.js" | wc -c)"
+longest_call_bytes="$(LC_ALL=C awk -v punctuation_bytes="$CALL_PUNCTUATION_BYTES" '
+  $1 == "resourcePulseCockpitCheck" && length($0) + punctuation_bytes > longest { longest = length($0) + punctuation_bytes }
+  END { print longest + 0 }' "$CHECK_CALL_OPTIONS")"
+# The newline between the file's code and its call is the one byte more.
+eval_room_bytes=$(( eval_code_max_bytes - check_file_code_bytes - 1 - longest_call_bytes ))
+check "nested: check cockpit's file and the longest call of a healthy pass leave at least $EVAL_ROOM_FLOOR_BYTES bytes of the $eval_code_max_bytes one Eval carries (here $check_file_code_bytes of code and a call of $longest_call_bytes leave $eval_room_bytes)" \
+  "code-read=$(( check_file_code_bytes > 0 )) call-read=$(( longest_call_bytes > CALL_PUNCTUATION_BYTES )) room-kept=$(( eval_room_bytes >= EVAL_ROOM_FLOOR_BYTES ))" \
+  "code-read=1 call-read=1 room-kept=1"
+
+# In that same pass, where the check asks of the composition past its own step (the row is at the table's end, with
+# its faulted passes): the kept composition's watch armed and read, for KEPT_WATCH_SAMPLES Samples and one event of
+# the cockpit client, right after apps-rows; composition-geometry after each text-scaling of dropdown-text-size, the
+# first allowing a cockpit held
+# back at the new size, the second, at the size put back, not; and after lock-path, layer-placement and
+# composition-geometry before the second enable's mark is judged and the new dropdown opens.
+KEPT_WATCH_SAMPLES="$(nested_constant KEPT_WATCH_SAMPLES)" || exit 2
+KEPT_WATCH_ATTEMPTS="$(nested_constant KEPT_WATCH_ATTEMPTS)" || exit 2
+composition_asks_summary="after-apps-rows=[$(grep -A 2 -x -F 'resourcePulseCockpitCheck apps-rows' "$CHECK_CALLS" |
+  tail -n 2 | awk '{ printf "%s ", $2 }')]"
+composition_asks_summary+=" samples=$(grep -c -x -F \
+  "resourcePulseCockpitCheck composition-kept-read {\"samples\": $KEPT_WATCH_SAMPLES, \"events\": 1}" \
+  "$CHECK_CALL_OPTIONS")"
+composition_asks_summary+=" after-each-text-size=[$(grep -A 1 '^resourcePulseCockpitCheck text-scaling ' \
+  "$CHECK_CALL_OPTIONS" | grep ' composition-geometry ' |
+  sed -E 's/.*"mayBeHeldBack":true.*/held-back-allowed/; s/^resourcePulseCockpitCheck composition-geometry .*/drawn/' |
+  tr '\n' ' ')]"
+composition_asks_summary+=" after-lock-path=[$(grep -A 3 -x -F 'resourcePulseCockpitCheck lock-path' "$CHECK_CALLS" |
+  tail -n 3 | awk '{ printf "%s ", $2 }')]"
+
+# Before its screenshot the check moves the pointer off the cockpit, to its rest point (4 px in from the stage's left
+# edge at half its height: inside the margin the composition keeps at any size), and waits for it there, so that no
+# hover or tooltip an earlier step left is in the picture: the two requests right before the Screenshot call are that
+# move and its arrival. The run records no size, so its monitor is the default, 3072x1920. The same row reads the rest
+# point of scratch runs that record a size, and of one whose recorded size is not one.
 screenshot_pointer_summary="before-screenshot=[$(grep -B 2 -x -F 'Screenshot cockpit-1.png' "$CHECK_CALLS" | head -n 2 \
   | tr '\n' ' ')]"
 screenshot_pointer_summary+=" last-move=$(grep -F 'resourcePulseNestedPointer move ' "$CHECK_CALL_OPTIONS" | tail -n 1)"
@@ -328,7 +367,7 @@ screenshot_pointer_summary+=" default=[$(rest_point_of)] laptop=[$(rest_point_of
 screenshot_pointer_summary+=" least=[$(rest_point_of monitor-size=640x480)] not-a-size=[$(rest_point_of 'monitor-size=1536x960;id')]"
 screenshot_pointer_summary+=" scale-2=[$(rest_point_of monitor-size=3840x2160 monitor-scale=2)]"
 screenshot_pointer_summary+=" scale-1.5=[$(rest_point_of monitor-scale=1.5)] not-a-scale=[$(rest_point_of 'monitor-scale=2;id')]"
-check "nested: check cockpit moves the pointer off the grid, to its rest point on the run's stage (its monitor size over its scale), and waits for it there before its screenshot, so that no hover an earlier step left is in the picture" \
+check "nested: check cockpit moves the pointer off the cockpit, to its rest point on the run's stage (its monitor size over its scale), and waits for it there before its screenshot, so that no hover an earlier step left is in the picture" \
   "$screenshot_pointer_summary" \
   'before-screenshot=[resourcePulseNestedPointer move resourcePulseNestedPointer at ] last-move=resourcePulseNestedPointer move {"x":4,"y":960,"clickCount":0} default=[4 960] laptop=[4 480] least=[4 240] not-a-size=[exit-1] scale-2=[4 540] scale-1.5=[4 640] not-a-scale=[exit-1]'
 # A new window takes the focus as Mutter maps it, and window-shown sees a window before that map: in a nested
@@ -372,7 +411,7 @@ window_wait_summary+=" decoy=$(window_focus_wait_place decoy) probe=$(window_foc
 check "nested: check cockpit waits until each window it opens has the focus (Mutter's map of it is over) before it activates the decoy, so a late map of the probe cannot take the focus back from the decoy: each window's focused-window comes after its own window-clear and before the decoy's activation" \
   "$window_wait_summary" "distinct=yes decoy=between probe=between"
 
-# apps-rows reads what the replay sent from the replay itself, right after the grid step: GetState of the sampler's
+# apps-rows reads what the replay sent from the replay itself, right after the composition step: GetState of the sampler's
 # name on the run's bus, by the name, object path and interface lib/protocol.js gives the service (read from it here),
 # and gives the names of the snapshot's two rankings to apps-rows; never through the extension, whose reading of them
 # the step judges.
@@ -383,37 +422,112 @@ protocol_interface_line_count="$(grep -c -x -F 'export const RESOURCE_PULSE_INTE
   "$PROTOCOL_MODULE")"
 apps_rows_summary="protocol-read=$([[ -n "$protocol_bus_name" && -n "$protocol_object_path" ]] && printf yes \
   || printf no)/$protocol_interface_line_count"
-apps_rows_summary+=" after-grid=[$(grep -A 2 -x -F 'resourcePulseCockpitCheck grid-geometry' "$CHECK_CALLS" | head -n 3 \
+apps_rows_summary+=" after-composition=[$(grep -A 2 -x -F 'resourcePulseCockpitCheck composition-geometry' "$CHECK_CALLS" | head -n 3 \
   | tr '\n' ' ')]"
 apps_rows_summary+=" options=$(grep -F 'resourcePulseCockpitCheck apps-rows ' "$CHECK_CALL_OPTIONS" | head -n 1 \
   | cut -d ' ' -f 3-)"
-check "nested: check cockpit's apps-rows reads the replay's snapshot from GetState of the sampler's name, path and interface (lib/protocol.js's) right after the grid step, and gives apps-rows the names of its two rankings" \
+check "nested: check cockpit's apps-rows reads the replay's snapshot from GetState of the sampler's name, path and interface (lib/protocol.js's) right after the composition step, and gives apps-rows the names of its two rankings" \
   "$apps_rows_summary" \
-  "protocol-read=yes/1 after-grid=[resourcePulseCockpitCheck grid-geometry GetState $protocol_bus_name $protocol_object_path $protocol_bus_name resourcePulseCockpitCheck apps-rows ] options=$CHECK_REPLAY_APPS_OPTIONS"
+  "protocol-read=yes/1 after-composition=[resourcePulseCockpitCheck composition-geometry GetState $protocol_bus_name $protocol_object_path $protocol_bus_name resourcePulseCockpitCheck apps-rows ] options=$CHECK_REPLAY_APPS_OPTIONS"
 
 # layer-readd, in the same pass: between the stale steps' last request and the dropdown's first, it asks layer-removed;
 # puts the fixture back; and, with no dropdown opened, finds the layer at the first layer-placement (the stand-in's
 # model of the subscription: held whatever is seen, so the layout given back is heard at the next request), then asks
-# grid-geometry. The fixture layer-removed saw served no layout and the configError of a cockpit.json the service
+# composition-geometry. The fixture layer-removed saw served no layout and the configError of a cockpit.json the service
 # cannot read (its sources as start wrote them), and the one the second half saw was start's again; the step's ok line
-# says no dropdown opened; and the dropdown's steps begin with the layer drawn and the dropdown closed.
+# says no dropdown opened; and the dropdown's steps begin with the layer drawn and the dropdown closed. Its requests
+# end where layer-rebuild's begin, at layer-note.
 LAYER_READD_OK_LINE="ok layer-readd: taken away: no layer, the v2 card top right, the dropdown's sessions item shown"
 LAYER_READD_OK_LINE+="; given back with nothing of the cockpit seen (no dropdown opened): one layer,"
-LAYER_READD_OK_LINE+=" the v2 card in the system cell, every card at its cell"
+LAYER_READD_OK_LINE+=" the v2 card drawn nowhere, every tile and plate at its rectangle of the kept composition"
 layer_readd_requests="$(awk '$2 == "stale-card" { is_after_stale = 1; requests = ""; next }
-  is_after_stale && $2 == "dropdown-order" { print requests; exit }
+  is_after_stale && ($2 == "layer-note" || $2 == "dropdown-order") { print requests; exit }
   is_after_stale { requests = requests $2 " " }' "$CHECK_CALLS")"
 layer_readd_summary="requests=[$layer_readd_requests]"
 layer_readd_summary+=" taken-away=$(jq -c '[.state.layout, .state.configError]' "$CHECK_CALLS.fixture.layer-removed" 2>&1)"
 layer_readd_summary+=" sources=$(cmp -s <(jq -S '.state.sources' "$CHECK_CALLS.fixture.layer-removed" 2>&1) \
   <(jq -S '.state.sources' "$CHECK_RUN/state/cockpit-fixture.start.json" 2>&1) && printf as-start || printf changed)"
-layer_readd_summary+=" given-back=$(cmp -s "$CHECK_CALLS.fixture.layer-placement" "$CHECK_RUN/state/cockpit-fixture.start.json" \
-  && printf start || printf other)"
+# The pass's second layer-placement is layer-readd's: the first is the layer step's, and the lock path asks a third.
+LAYER_READD_PLACEMENT_CALL_NUMBER=2
+layer_readd_summary+=" given-back=$(cmp -s "$CHECK_CALLS.fixture.layer-placement.$LAYER_READD_PLACEMENT_CALL_NUMBER" \
+  "$CHECK_RUN/state/cockpit-fixture.start.json" && printf start || printf other)"
 layer_readd_summary+=" ok-line=$(grep -c -x -F "$LAYER_READD_OK_LINE" <<<"$CHECK_STUB_OUTPUT")"
 layer_readd_summary+=" at-dropdown-steps=[$(grep -m 1 '^dropdown-order ' "$CHECK_CALLS.extension-log" | cut -d ' ' -f 2-)]"
-check "nested: check cockpit's layer-readd serves the run's fixture with no layout and the configError of a cockpit.json the service cannot read, asks layer-removed, puts the fixture back as start wrote it, then, with nothing of the cockpit seen and no dropdown opened, finds the layer and asks grid-geometry, leaving the layer drawn and the dropdown closed" \
+check "nested: check cockpit's layer-readd serves the run's fixture with no layout and the configError of a cockpit.json the service cannot read, asks layer-removed, puts the fixture back as start wrote it, then, with nothing of the cockpit seen and no dropdown opened, finds the layer and asks composition-geometry, leaving the layer drawn and the dropdown closed" \
   "$layer_readd_summary" \
-  'requests=[layer-removed layer-placement grid-geometry ] taken-away=[null,"missing"] sources=as-start given-back=start ok-line=1 at-dropdown-steps=[layer=shown dropdown=closed]'
+  'requests=[layer-removed layer-placement composition-geometry ] taken-away=[null,"missing"] sources=as-start given-back=start ok-line=1 at-dropdown-steps=[layer=shown dropdown=closed]'
+
+# composition-kept, in the same pass: between apps-rows and the hover steps' first request it arms its watch, renames
+# the fixture's first session by urgency (the cockpit service tells that as a Changed of the sessions, an event of the
+# extension's cockpit client that changes no input of a placement), reads the watch for its Samples and one such
+# event, puts the fixture back and asks the layer's first row for its own name again. The arm saw the fixture as start
+# wrote it; the read saw that session renamed and nothing else changed; the row-name saw the fixture put back.
+FIXTURE_FIRST_SESSION_BY_URGENCY_NAME='consolidate-logging-config'
+# first_session_name_seen <fixture copy> prints the first session by urgency of a fixture a request saw.
+first_session_name_seen() {
+  jq -r "$(nested_constant_text FIRST_SESSION_NAME_JQ)" "$1" 2>&1
+}
+kept_step_summary="requests=[$(awk '$2 == "apps-rows" { is_after_apps_rows = 1; next }
+  is_after_apps_rows && $2 == "layer-interactive" { print requests; exit }
+  is_after_apps_rows { requests = requests $2 " " }' "$CHECK_CALLS")]"
+kept_step_summary+=" at-arm=$(cmp -s "$CHECK_CALLS.fixture.composition-kept-arm.1" \
+  "$CHECK_RUN/state/cockpit-fixture.start.json" && printf start || printf other)"
+kept_step_summary+=" at-read=$(first_session_name_seen "$CHECK_CALLS.fixture.composition-kept-read.1")"
+kept_step_summary+="/$(cmp -s <(jq -S 'del(.state.sources.sessions.rows[].name)' \
+  "$CHECK_CALLS.fixture.composition-kept-read.1" 2>&1) <(jq -S 'del(.state.sources.sessions.rows[].name)' \
+  "$CHECK_RUN/state/cockpit-fixture.start.json" 2>&1) && printf only-a-name || printf more)"
+kept_step_summary+=" read-options=$(grep -m 1 '^resourcePulseCockpitCheck composition-kept-read ' \
+  "$CHECK_CALL_OPTIONS" | cut -d ' ' -f 3- | jq -c '.' 2>&1)"
+kept_step_summary+=" at-row-name=$(cmp -s "$CHECK_CALLS.fixture.row-name.1" \
+  "$CHECK_RUN/state/cockpit-fixture.start.json" && printf start || printf other)"
+kept_step_summary+="/$(grep -m 1 '^resourcePulseCockpitCheck row-name ' "$CHECK_CALL_OPTIONS" | cut -d ' ' -f 3- |
+  jq -c '.' 2>&1)"
+kept_step_summary+=" at-hover=$(cmp -s "$CHECK_CALLS.fixture.layer-interactive" \
+  "$CHECK_RUN/state/cockpit-fixture.start.json" && printf start || printf other)"
+kept_step_summary+=" ok-line=$(grep -c '^ok composition-kept: ' <<<"$CHECK_STUB_OUTPUT")"
+check "nested: check cockpit's composition-kept arms its watch on the fixture as start wrote it, renames the fixture's first session by urgency so that the cockpit service tells a Changed, reads the watch for its Samples and one event of the cockpit client with that session renamed and nothing else changed, puts the fixture back and asks the layer's first row for its own name again before the hover steps" \
+  "$kept_step_summary" \
+  "requests=[composition-kept-arm composition-kept-read row-name ] at-arm=start at-read=$FIXTURE_FIRST_SESSION_BY_URGENCY_NAME-kept/only-a-name read-options={\"samples\":$KEPT_WATCH_SAMPLES,\"events\":1} at-row-name=start/{\"surface\":\"layer\",\"name\":\"$FIXTURE_FIRST_SESSION_BY_URGENCY_NAME\"} at-hover=start ok-line=1"
+
+# layer-rebuild, in the same pass: between layer-readd's last request and the dropdown's first it notes the layer;
+# serves the run's fixture with its layout edited, the first group's caption a letter shorter and nothing else
+# changed; asks composition-geometry for that layout's captions on the layer it noted; puts the fixture back; and asks
+# composition-geometry again for start's captions on that same layer. The third and fourth composition-geometry calls
+# of the pass are its two: the composition step's and layer-readd's come before them, and layer-readd's asks of no
+# noted layer.
+LAYER_REBUILD_EDITED_CALL_NUMBER=3
+LAYER_REBUILD_PUT_BACK_CALL_NUMBER=4
+# geometry_call_asks <call number> prints what that composition-geometry call of the pass asked of the layer noted
+# and of the captions: [isLayerNoted, expectedCaptions].
+geometry_call_asks() {
+  grep '^resourcePulseCockpitCheck composition-geometry ' "$CHECK_CALL_OPTIONS" | sed -n "${1}p" | cut -d ' ' -f 3- |
+    jq -c '[.isLayerNoted, .expectedCaptions]' 2>&1
+}
+START_CAPTIONS_JSON="$(jq -c '[.state.layout.groups[].caption]' "$CHECK_RUN/state/cockpit-fixture.start.json")"
+EDITED_CAPTIONS_JSON="$(jq -c '[.state.layout.groups[].caption] | .[0] |= .[:-1]' \
+  "$CHECK_RUN/state/cockpit-fixture.start.json")"
+layer_rebuild_summary="captions=$START_CAPTIONS_JSON/$EDITED_CAPTIONS_JSON"
+layer_rebuild_summary+=" requests=[$(awk '$2 == "layer-note" { is_rebuilding = 1 }
+  is_rebuilding && $2 == "dropdown-order" { print requests; exit }
+  is_rebuilding { requests = requests $2 " " }' "$CHECK_CALLS")]"
+layer_rebuild_summary+=" edited=$(jq -c '[.state.layout.groups[].caption]' \
+  "$CHECK_CALLS.fixture.composition-geometry.$LAYER_REBUILD_EDITED_CALL_NUMBER" 2>&1)"
+layer_rebuild_summary+="/$(cmp -s <(jq -S 'del(.state.layout.groups[0].caption)' \
+  "$CHECK_CALLS.fixture.composition-geometry.$LAYER_REBUILD_EDITED_CALL_NUMBER" 2>&1) \
+  <(jq -S 'del(.state.layout.groups[0].caption)' "$CHECK_RUN/state/cockpit-fixture.start.json" 2>&1) &&
+  printf only-a-caption || printf more)"
+layer_rebuild_summary+=" asks=$(geometry_call_asks "$((LAYER_REBUILD_EDITED_CALL_NUMBER - 1))")"
+layer_rebuild_summary+="/$(geometry_call_asks "$LAYER_REBUILD_EDITED_CALL_NUMBER")"
+layer_rebuild_summary+="/$(geometry_call_asks "$LAYER_REBUILD_PUT_BACK_CALL_NUMBER")"
+layer_rebuild_summary+=" put-back=$(cmp -s \
+  "$CHECK_CALLS.fixture.composition-geometry.$LAYER_REBUILD_PUT_BACK_CALL_NUMBER" \
+  "$CHECK_RUN/state/cockpit-fixture.start.json" && printf start || printf other)"
+LAYER_REBUILD_OK_LINE_START='ok layer-rebuild: a layout edited (its first caption a letter shorter) and put back'
+LAYER_REBUILD_OK_LINE_START+=' rebuilt the layer it found, both times: the same layer,'
+layer_rebuild_summary+=" ok-line=$(grep -c -F "$LAYER_REBUILD_OK_LINE_START" <<<"$CHECK_STUB_OUTPUT")"
+check "nested: check cockpit's layer-rebuild notes the layer, serves the run's fixture with its first group's caption a letter shorter and nothing else changed, asks composition-geometry for the edited captions on the layer it noted, puts the fixture back as start wrote it and asks again for start's captions on that layer, where layer-readd's ask names no noted layer" \
+  "$layer_rebuild_summary" \
+  "captions=[\"MACHINE\",\"AGENTS\"]/[\"MACHIN\",\"AGENTS\"] requests=[layer-note composition-geometry composition-geometry ] edited=[\"MACHIN\",\"AGENTS\"]/only-a-caption asks=[null,[\"MACHINE\",\"AGENTS\"]]/[true,[\"MACHIN\",\"AGENTS\"]]/[true,[\"MACHINE\",\"AGENTS\"]] put-back=start ok-line=1"
 
 # covered-follows, in the same pass: after the cover's cover-state and cover-holds-changes' row-name, and before the
 # reveal's minimize-window, it asks top-bar-mark for one more than the fixture's blocked count (the stand-in answers ok
@@ -430,7 +544,7 @@ covered_follows_mark_asks() {
     END { print asks + 0 }' "$CHECK_CALLS"
 }
 COVERED_FOLLOWS_OK_LINE="ok covered-follows: covered, one session more blocked in the fixture lit the disc's count"
-COVERED_FOLLOWS_OK_LINE+=" and led the dropdown's line, every card still frozen and no watch held"
+COVERED_FOLLOWS_OK_LINE+=" and led the dropdown's line, every tile and plate still frozen and no watch held"
 covered_follows_requests="$(awk '$2 == "cover-state" && !is_covered { is_covered = 1; next }
   is_covered && $2 == "minimize-window" { print requests; exit }
   is_covered { requests = requests $2 " " }' "$CHECK_CALLS")"
@@ -506,7 +620,8 @@ check "nested: check cockpit's covered-follows could not judge a fixture with no
   "$covered_follows_unjudged_summary" \
   "no-count=covered-follows:unjudged/0/the run's fixture holds no count of blocked sessions/0 no-idle=covered-follows:unjudged/0/the run's fixture holds no idle session to block/0 rewrite-fails=covered-follows:unjudged/0/could not rewrite the run's fixture/0 keep-fails=covered-follows:unjudged/0/could not keep the run's fixture as the step found it/0"
 
-# The lock path, once its lock-path answer is ok, asks top-bar-mark for the run's start fixture's count of blocked
+# The lock path, once its lock-path answer is ok and the layer and the composition are judged again, asks
+# top-bar-mark for the run's start fixture's count of blocked
 # sessions lit at once, as the mark is first drawn after an enable, again while bad, before the dropdown opens. A disc
 # that is never lit at once (each of the lock path's asks bad) is bad; a start fixture with no count of blocked
 # sessions asks it nothing and leaves the step not judged, naming why.
@@ -540,9 +655,9 @@ check_cockpit_stubbed "$CHECK_ANSWERS" again
 lock_path_mark_summary+=" no-count=$(check_step_verdicts lock-path)/[$(lock_path_mark_requests)]"
 lock_path_mark_summary+="/$(grep -c -F "$(nested_constant_text CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE)" \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit's lock path asks top-bar-mark, after its lock-path answer, for the run's fixture's count lit at once (as the mark is first drawn after an enable), again while bad; a disc never lit at once is bad, and a fixture with no count of blocked sessions leaves the step not judged, asking nothing" \
+check "nested: check cockpit's lock path asks top-bar-mark, after its lock-path answer and the layer and the composition judged again, for the run's fixture's count lit at once (as the mark is first drawn after an enable), again while bad; a disc never lit at once is bad, and a fixture with no count of blocked sessions leaves the step not judged, asking nothing" \
   "$lock_path_mark_summary" \
-  "requests=[top-bar-mark ] asked=1 healthy=lock-path:ok faded=1/covered-follows:ok lock-path:bad/$(nested_constant STATE_SETTLE_ATTEMPTS)/1 no-count=lock-path:unjudged/[]/1"
+  "requests=[layer-placement composition-geometry top-bar-mark ] asked=1 healthy=lock-path:ok faded=1/covered-follows:ok lock-path:bad/$(nested_constant STATE_SETTLE_ATTEMPTS)/1 no-count=lock-path:unjudged/[layer-placement composition-geometry ]/1"
 
 # covered-follows whose put-back fails (a stand-in jq refuses the put-back's program alone, after the block and the
 # step's asks): the step says so in its own words, could not judge, and its kept copy stays in the run; the reveal,
@@ -566,28 +681,29 @@ check "nested: check cockpit's covered-follows that cannot put the run's fixture
   "$(covered_follows_put_back_fails_case)" \
   "covered-follows=covered-follows:unjudged/1/could not put the run's fixture back as the step found it, so the copy it kept stays in the run (state/cockpit-fixture.covered-follows.json)/1 reveal=reveal:unjudged/covered-follows could not put the run's fixture back as it found it, so this step ran on one with a session more blocked at-reveal=6"
 
-BAD_GRID_DETAIL='the apps card is at 600x500+685+80, not its cell 600x500+680+80'
-UNJUDGED_STALE_DETAIL="cannot read the card's no-data line (_noDataLabel)"
-# The first pass asks grid-geometry again while it is bad, so a grid bad in that pass is bad at every one of its asks.
+BAD_COMPOSITION_DETAIL='the apps tile is at 984x328+485+995, not at 984x328+480+995'
+UNJUDGED_STALE_DETAIL="cannot read the tile's no-data line (_noDataLabel)"
+# The first pass asks composition-geometry again while it is bad, so one bad in that pass is bad at every one of its
+# asks.
 CHECK_STATE_SETTLE_ATTEMPTS="$(nested_constant STATE_SETTLE_ATTEMPTS)" || exit 2
-first_pass_bad_grid_pairs=()
+first_pass_bad_composition_pairs=()
 for (( attempt = 1; attempt <= CHECK_STATE_SETTLE_ATTEMPTS; attempt++ )); do
-  first_pass_bad_grid_pairs+=("resourcePulseCockpitCheck.grid-geometry.$attempt"
-    "{\"verdict\":\"bad\",\"detail\":\"$BAD_GRID_DETAIL\"}")
+  first_pass_bad_composition_pairs+=("resourcePulseCockpitCheck.composition-geometry.$attempt"
+    "{\"verdict\":\"bad\",\"detail\":\"$BAD_COMPOSITION_DETAIL\"}")
 done
-bad_grid_answers="$(answers_with bad-grid "${first_pass_bad_grid_pairs[@]}")"
+bad_composition_answers="$(answers_with bad-composition "${first_pass_bad_composition_pairs[@]}")"
 unjudged_stale_answers="$(answers_with unjudged-stale resourcePulseCockpitCheck.stale-card \
   "{\"verdict\":\"could-not-judge\",\"detail\":\"$UNJUDGED_STALE_DETAIL\"}")"
-both_answers="$(answers_with both "${first_pass_bad_grid_pairs[@]}" resourcePulseCockpitCheck.stale-card \
+both_answers="$(answers_with both "${first_pass_bad_composition_pairs[@]}" resourcePulseCockpitCheck.stale-card \
   "{\"verdict\":\"could-not-judge\",\"detail\":\"$UNJUDGED_STALE_DETAIL\"}")"
-check_cockpit_stubbed "$bad_grid_answers"
-faulted_check_summary="bad-grid=$CHECK_STUB_EXIT/$(grep -c -x -F "bad grid: $BAD_GRID_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 39 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+check_cockpit_stubbed "$bad_composition_answers"
+faulted_check_summary="bad-composition=$CHECK_STUB_EXIT/$(grep -c -x -F "bad composition: $BAD_COMPOSITION_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
+faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 41 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$unjudged_stale_answers"
 faulted_check_summary+=" unjudged-stale=$CHECK_STUB_EXIT/$(grep -c -x -F "could not judge stale: $UNJUDGED_STALE_DETAIL" \
-  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 38 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 40 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$both_answers"
-faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 37 ok, 1 bad, 2 could not judge' \
+faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 39 ok, 1 bad, 2 could not judge' \
   <<<"$CHECK_STUB_OUTPUT")"
 silent_log_answers="$(answers_with silent-log)"
 rm -f "$silent_log_answers"/click-*.log
@@ -612,7 +728,7 @@ check_cockpit_stubbed "$CHECK_ANSWERS" again
 faulted_check_summary+=" perf-unwritable=$CHECK_STUB_EXIT/$(check_step_verdicts count-budgets)"
 check "nested: check cockpit runs every step whatever one answers: a bad step is exit 1 naming it, one that could not be judged exit 2, both exit 1, a step with a bad part bad whatever else in it could not be judged; a log without the provoked focus lines fails the clicks and cannot judge the log, a Mutter warning after a click is bad, and perf's lines that cannot be written are no breach" \
   "$faulted_check_summary" \
-  "bad-grid=1/1/1 unjudged-stale=2/1/1 both=1/1 silent-log=1/2/1 mixed-step=1/1 mutter-warning=1/2 perf-unwritable=2/count-budgets:unjudged"
+  "bad-composition=1/1/1 unjudged-stale=2/1/1 both=1/1 silent-log=1/2/1 mixed-step=1/1 mutter-warning=1/2 perf-unwritable=2/count-budgets:unjudged"
 # check cockpit opens the dropdown asking for the fixture's sessions as the
 # dropdown's Sessions tile groups them: each group in lib/sessionOrder.js's
 # order with its names by urgency (five waiting on you, the longest wait first;
@@ -628,7 +744,6 @@ check "nested: check cockpit runs every step whatever one answers: a bad step is
 FIXTURE_GROUPS_SUMMARY='blocked:5:consolidate-logging-config,api-v2 working:11:fix-flaky-tests,'
 FIXTURE_GROUPS_SUMMARY+='write-integration-tests-for-api done:5:delta-ui,benchmark-cold-start-latency idle:15:beta-docs,'
 FIXTURE_GROUPS_SUMMARY+='eta-cli unknown:6:investigate-memory-leak-sampler,update-dependency-lockfiles-q4'
-FIXTURE_FIRST_SESSION_BY_URGENCY_NAME='consolidate-logging-config'
 # Each recorded open that carries groups, as each group's state, its count of names and its first two names; two
 # such opens would be joined by " / ".
 GROUPS_SUMMARY_JQ='map(select(has("groups")) | .groups
@@ -649,9 +764,9 @@ check_cockpit_stubbed "$closed_dropdown_answers"
 dropdown_sequencing_summary+=" closed-arms=$(check_stub_call_count '^resourcePulseCockpitCheck draw-watch-arm$')"
 dropdown_sequencing_summary+=" closed-change=$(grep -c -x -F "could not judge dropdown-change: $CLOSED_DROPDOWN_DETAIL" \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit opens the dropdown with the fixture's sessions as the Sessions tile groups them (each group in lib/sessionOrder.js's order, its count and its names by urgency; of the recorded opens exactly one carries them), so the open itself judges the tile's headings, rows and \"+N more\" lines at once, asks the card's first row by urgency in the cover steps, and arms the dropdown's draw watch only once the open is ok (the visible step's watch is the one other arm)" \
+check "nested: check cockpit opens the dropdown with the fixture's sessions as the Sessions tile groups them (each group in lib/sessionOrder.js's order, its count and its names by urgency; of the recorded opens exactly one carries them), so the open itself judges the tile's headings, rows and \"+N more\" lines at once, asks the card's first row by urgency in the cover steps and once before them, as composition-kept waits for the name it changed to be back, and arms the dropdown's draw watch only once the open is ok (the visible step's watch is the one other arm)" \
   "$dropdown_sequencing_summary" \
-  "groups=[$FIXTURE_GROUPS_SUMMARY] first-row-asked=1 closed-arms=1 closed-change=1"
+  "groups=[$FIXTURE_GROUPS_SUMMARY] first-row-asked=2 closed-arms=1 closed-change=1"
 
 # The harness's jq twin of lib/sessionOrder.js: its group list is the module's
 # SESSION_GROUP_ORDER, and over the synthetic rows the gjs table holds the
@@ -707,7 +822,7 @@ unminimized_answers="$(answers_with unminimized resourcePulseCockpitCheck.minimi
 check_cockpit_stubbed "$unminimized_answers"
 unminimized_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts cover)"
 unminimized_summary+=" named=$(grep -c -x -F "could not judge cover: $UNMINIMIZED_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 39 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 41 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 unminimized_summary+=" asked=$(check_stub_call_count '^resourcePulseCockpitCheck minimize-all$')"
 check "nested: check cockpit takes a minimize-all that could not be judged (a window that did not minimize) for its step's own setup: that step could not be judged, never ok" \
   "$unminimized_summary" "exit=2 cover:unjudged named=1 summary=1 asked=5"
@@ -823,7 +938,7 @@ unreadable_state_summary+=" limiter-times=$(grep -c -E '^check-(no-window|not-fo
 unreadable_state_summary+=" named=$(grep -c -F "cannot read the run's state ($CHECK_RUN/state/run.values)" \
   <<<"$CHECK_STUB_OUTPUT")/$(grep -c -F "the run's state ($CHECK_RUN/state/run.values) cannot be read" \
   <<<"$CHECK_STUB_OUTPUT")"
-unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 35 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 37 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 STATE_READER_RUN="$WIRING_TMP/state-reader-run"
 mkdir -p "$STATE_READER_RUN/state/run.values" || fatal "cannot lay out $STATE_READER_RUN"
 # state_reader_case prints read_recorded_run_value's status and what it printed, for the check's pass number.
@@ -902,9 +1017,9 @@ check "nested: check cockpit's log steps take a shell log they could not read pa
 # cover-by-two, in the same pass: after visible-change, the decoy and the probe tiled at the seam card three times
 # (closed, a pixel open, closed), each tiling waited for by windows-placed with tile-at-card's placements, and the
 # cover asked after each: covered with both windows followed, then the cards tile-at-card says the open column crosses
-# visible (the stand-in names the system card and the connections card below it), then covered; then both minimized
+# visible (the stand-in names the system card and the two stacked below it), then covered; then both minimized
 # and every card visible again. A sliver whose card stays frozen is bad on that step alone; a tiling that names no card
-# the open column crosses could not judge the sliver alone; a grid with no card to tile across could not judge all
+# the open column crosses could not judge the sliver alone; a layer with no tile to tile across could not judge all
 # three, asking no cover-state between them.
 check_cockpit_stubbed "$CHECK_ANSWERS"
 cover_by_two_calls="$(awk '$2 == "tile-at-card" { is_tiling = 1 } is_tiling && count < 12 { print; count++ }' \
@@ -947,9 +1062,9 @@ no_open_card_answers="$(answers_with no-open-card resourcePulseCockpitCheck.tile
 check_cockpit_stubbed "$no_open_card_answers"
 cover_by_two_summary+=" no-open=$CHECK_STUB_EXIT/$(check_step_verdicts cover-by-two cover-by-two-sliver \
   cover-by-two-closed | tr ' ' ',')"
-check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the seam card closed, a pixel open and closed, waits for each placement, and asks the cover after each (covered with both followed, the cards the open column crosses visible, covered), then minimizes both and sees every card again; a sliver whose card stays frozen is bad on its step alone, a tiling that names no card the open column crosses could not judge the sliver alone, and a grid with no card to tile across could not judge all three" \
+check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the seam card closed, a pixel open and closed, waits for each placement, and asks the cover after each (covered with both followed, the cards the open column crosses visible, covered), then minimizes both and sees every card again; a sliver whose card stays frozen is bad on its step alone, a tiling that names no card the open column crosses could not judge the sliver alone, and a layer with no tile to tile across could not judge all three" \
   "$cover_by_two_summary" \
-  'requests=[tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state minimize-window minimize-window cover-state ] slivers=0 1 0  tiled=3 placed=3 covers=[{"expect":"covered","followedPids":[decoy,probe]} {"expect":"cards","visible":["system","connections"]} {"expect": "covered"} {"expect": "visible"} ] verdicts=cover-by-two:ok,cover-by-two-sliver:ok,cover-by-two-closed:ok sliver-frozen=1/cover-by-two:ok,cover-by-two-sliver:bad,cover-by-two-closed:ok no-card=2/cover-by-two:unjudged,cover-by-two-sliver:unjudged,cover-by-two-closed:unjudged/1/0 no-open=2/cover-by-two:ok,cover-by-two-sliver:unjudged,cover-by-two-closed:ok'
+  'requests=[tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state minimize-window minimize-window cover-state ] slivers=0 1 0  tiled=3 placed=3 covers=[{"expect":"covered","followedPids":[decoy,probe]} {"expect":"cards","visible":["system","apps","connections"]} {"expect": "covered"} {"expect": "visible"} ] verdicts=cover-by-two:ok,cover-by-two-sliver:ok,cover-by-two-closed:ok sliver-frozen=1/cover-by-two:ok,cover-by-two-sliver:bad,cover-by-two-closed:ok no-card=2/cover-by-two:unjudged,cover-by-two-sliver:unjudged,cover-by-two-closed:unjudged/1/0 no-open=2/cover-by-two:ok,cover-by-two-sliver:unjudged,cover-by-two-closed:ok'
 
 # A step whose precondition is missing prints its own could-not-judge line, so
 # the summary counts every step: with the check's windows never shown, the
@@ -961,15 +1076,15 @@ never_shown_answers="$(answers_with never-shown resourcePulseCockpitCheck.window
   '{"verdict":"bad","detail":"no window of pid 1 yet"}')"
 check_cockpit_stubbed "$never_shown_answers"
 skipped_steps_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
-skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 22 ok, 0 bad, 18 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 24 ok, 0 bad, 18 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" click-lines=$(grep -c -E \
   "^could not judge click[a-z-]*: the check's windows could not be set up \\(see the windows step\\)$" \
   <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" cover-lines=$(grep -c -E \
-  '^could not judge (cover|cover-holds-changes|covered-follows|reveal|visible-change): no probe window to cover the cards with$' \
+  '^could not judge (cover|cover-holds-changes|covered-follows|reveal|visible-change): no probe window to cover the cockpit with$' \
   <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" cover-by-two-lines=$(grep -c -E \
-  '^could not judge cover-by-two(-sliver|-closed)?: no two windows to tile over the cards$' <<<"$CHECK_STUB_OUTPUT")"
+  '^could not judge cover-by-two(-sliver|-closed)?: no two windows to tile over the cockpit$' <<<"$CHECK_STUB_OUTPUT")"
 unfocused_decoy_answers="$(answers_with unfocused-decoy resourcePulseCockpitCheck.focused-window \
   '{"verdict":"bad","detail":"the focus is on pid 7'"'"'s window, not 8'"'"'s"}')"
 check_cockpit_stubbed "$unfocused_decoy_answers"
@@ -997,7 +1112,7 @@ check "nested: check cockpit's windows step could not be judged, and its clicks 
 # again), its fixture put back as start wrote it all the same, and no dropdown opened. One pass gives the first of each
 # pair, a second the other.
 LAYER_REMOVED_BAD_DETAIL='the extension still holds a cockpit layer'
-NO_COCKPIT_LAYER_DETAIL='no cockpit layer: the grid is not drawn (look for "could not draw the cockpit layer")'
+NO_COCKPIT_LAYER_DETAIL='no cockpit layer: the cockpit is not drawn (look for "could not draw the cockpit layer")'
 APPS_ROWS_UNREADABLE_DETAIL="cannot read the two rankings of the replay's snapshot (GetState of $protocol_bus_name)"
 # layer_readd_requests_seen prints the in-shell requests layer-readd asked in the last pass, from CHECK_CALLS: those
 # after the stale steps' last request, up to the first that is none of its own; one asked again at once is written once
@@ -1005,7 +1120,7 @@ APPS_ROWS_UNREADABLE_DETAIL="cannot read the two rankings of the replay's snapsh
 layer_readd_requests_seen() {
   awk 'function write_run() { if (run_request != "") requests = requests run_request (run_count > 1 ? "*" run_count : "") " " }
     $2 == "stale-card" { is_after_stale = 1; requests = ""; run_request = ""; run_count = 0; next }
-    is_after_stale && $2 !~ /^(layer-removed|layer-placement|grid-geometry)$/ {
+    is_after_stale && $2 !~ /^(layer-removed|layer-placement|composition-geometry)$/ {
       write_run(); print requests; is_printed = 1; exit
     }
     is_after_stale { if ($2 == run_request) run_count++; else { write_run(); run_request = $2; run_count = 1 } }
@@ -1040,10 +1155,10 @@ check "nested: check cockpit's apps-rows could not be judged, and is not asked, 
   "replay-unreadable=apps-rows:unjudged/1/asked=0 no-ranking=apps-rows:unjudged/1/asked=0"
 check "nested: check cockpit's layer-readd is bad when the layout taken away leaves the layer, and when the layout given back brings none once the waits ran out; the fixture is put back as start wrote it either way, and no dropdown is opened" \
   "$layer_readd_bad_summary" \
-  "removed-bad=layer-readd:bad/1/placement-asked=2/fixture=restored back-bad=layer-readd:bad/1/requests=[layer-removed layer-placement*20 grid-geometry*20 ]/fixture=restored/at-dropdown-steps=[layer=gone dropdown=closed]"
+  "removed-bad=layer-readd:bad/1/placement-asked=3/fixture=restored back-bad=layer-readd:bad/1/requests=[layer-removed layer-placement*20 composition-geometry*20 ]/fixture=restored/at-dropdown-steps=[layer=gone dropdown=closed]"
 
 # layer-readd needs no dropdown: with every dropdown-open and dropdown-close answered bad, it is judged ok all the
-# same, asks neither, puts the fixture back as start wrote it, and the steps that need the grid are judged; the
+# same, asks neither, puts the fixture back as start wrote it, and the steps that need the layer are judged; the
 # dropdown's own steps are judged on their own answers, none as could not be judged for layer-readd's sake. lock-path
 # is bad here on its own answer: after the enable it opens the new dropdown, answered bad like every open.
 DROPDOWN_NOT_OPEN_DETAIL='the dropdown is not open'
@@ -1058,12 +1173,12 @@ dropdown_unusable_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/s
   && printf restored || printf changed)"
 dropdown_unusable_summary+=" unjudged-for-layer-readd=$(grep -c -E '^could not judge dropdown-[a-z]+: .*layer-readd' \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the grid are judged, and no dropdown step is left unjudged for its sake; lock-path is bad for its own dropdown's open" \
+check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the layer are judged, and no dropdown step is left unjudged for its sake; lock-path is bad for its own dropdown's open" \
   "$dropdown_unusable_summary" \
-  "layer-readd:ok lock-path:bad count-budgets:ok requests=[layer-removed layer-placement grid-geometry ] fixture=restored unjudged-for-layer-readd=0"
+  "layer-readd:ok lock-path:bad count-budgets:ok requests=[layer-removed layer-placement composition-geometry ] fixture=restored unjudged-for-layer-readd=0"
 
 # A fixture layer-readd could not rewrite: the step could not be judged, asks neither half, and leaves the fixture as
-# start wrote it; the later steps that need the grid are judged as ever (the layout never went).
+# start wrote it; the later steps that need the layer are judged as ever (the layout never went).
 # shellcheck disable=SC2016  # Evaluated by the check's own bash.
 CHECK_STUB_OVERRIDES='eval "original_$(declare -f replace_run_cockpit_fixture)"
 replace_run_cockpit_fixture() {
@@ -1079,9 +1194,9 @@ layout_not_rewritten_summary+=" removed-asked=$(check_stub_call_count '^resource
 layout_not_rewritten_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 layout_not_rewritten_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state/cockpit-fixture.start.json" \
   && printf restored || printf changed) $(check_step_verdicts lock-path count-budgets)"
-check "nested: check cockpit's layer-readd could not be judged when it could not rewrite the run's fixture, asks neither half, leaves the fixture as start wrote it, and the steps that need the grid are still judged" \
+check "nested: check cockpit's layer-readd could not be judged when it could not rewrite the run's fixture, asks neither half, leaves the fixture as start wrote it, and the steps that need the layer are still judged" \
   "$layout_not_rewritten_summary" \
-  "layer-readd:unjudged/1 removed-asked=0 placement-asked=1 fixture=restored lock-path:ok count-budgets:ok"
+  "layer-readd:unjudged/1 removed-asked=0 placement-asked=2 fixture=restored lock-path:ok count-budgets:ok"
 
 # The line the extension writes for an unreadable layout (its client log's console.warn: GNOME Shell's WARNING mark,
 # as in a nested run's log) is provoked by layer-readd, and the log steps never read it as a fault of the
@@ -1141,45 +1256,56 @@ check "nested: a window whose pid record cannot be written is ended at once, sin
   "$unrecorded_window_summary" "status=1 started=pid ended=yes noted=1"
 
 # A fixture that could not be put back makes the step that ran on it could not
-# judge: the step after the cover's put-back (cover-by-two), the stale step whose own
-# put-back failed (stale-recovers, layer-readd, dropdown-header, dropdown-short-list, dropdown-captions), and the step
+# judge: the step after the cover's put-back (cover-by-two), the step whose own
+# put-back failed (composition-kept, stale-recovers, layer-readd, dropdown-header, dropdown-short-list,
+# dropdown-captions), and the step
 # after the dropdown's (dropdown-click); layer-readd then judges no second half, and the later steps
-# that need the grid (lock-path, count-budgets) could not be judged either,
-# since the layout may not be back. Every put-back fails here.
+# that need the layer (layer-rebuild, which then edits nothing, dropdown-text-size, for the composition it asks at
+# each text size, lock-path, count-budgets)
+# could not be judged either, since the layout may not be back. Every put-back fails here.
 CHECK_FIXTURE_NOT_RESTORED_DETAIL="the run's fixture could not be put back as start wrote it, so this step ran on a"
 CHECK_FIXTURE_NOT_RESTORED_DETAIL+=" rewritten one"
-CHECK_GRID_NOT_BACK_DETAIL='layer-readd could not put the layout back, so the grid this step needs may not be drawn'
+CHECK_LAYER_NOT_BACK_DETAIL='layer-readd could not put the layout back, so the layer this step needs may not be drawn'
 CHECK_STUB_RESTORE_FAILS=1 check_cockpit_stubbed "$CHECK_ANSWERS"
-restore_failed_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts cover-by-two stale stale-recovers layer-readd \
-  dropdown-header dropdown-short-list dropdown-text-size dropdown-captions dropdown-click lock-path count-budgets)"
+restore_failed_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts composition-kept cover-by-two stale stale-recovers \
+  layer-readd layer-rebuild dropdown-header dropdown-short-list dropdown-text-size dropdown-captions dropdown-click \
+  lock-path count-budgets)"
 restore_failed_summary+=" named=$(grep -c -E \
-  "^could not judge (cover-by-two|stale-recovers|layer-readd|dropdown-header|dropdown-short-list|dropdown-captions|dropdown-click): $CHECK_FIXTURE_NOT_RESTORED_DETAIL$" \
+  "^could not judge (composition-kept|cover-by-two|stale-recovers|layer-readd|dropdown-header|dropdown-short-list|dropdown-captions|dropdown-click): $CHECK_FIXTURE_NOT_RESTORED_DETAIL$" \
   <<<"$CHECK_STUB_OUTPUT")"
-restore_failed_summary+=" grid-named=$(grep -c -E "^could not judge (lock-path|count-budgets): $CHECK_GRID_NOT_BACK_DETAIL$" \
+restore_failed_summary+=" layer-named=$(grep -c -E \
+  "^could not judge (layer-rebuild|dropdown-text-size|lock-path|count-budgets): $CHECK_LAYER_NOT_BACK_DETAIL(; $CHECK_LAYER_NOT_BACK_DETAIL)?$" \
   <<<"$CHECK_STUB_OUTPUT")"
 restore_failed_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 restore_failed_summary+=" lock-path-asked=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
-restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 31 ok, 0 bad, 9 could not judge' <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the grid (lock-path, count-budgets) could not be judged" \
+restore_failed_summary+=" edits-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-note$')"
+restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 30 ok, 0 bad, 12 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the layer (layer-rebuild, which edits nothing, dropdown-text-size, lock-path, count-budgets) could not be judged" \
   "$restore_failed_summary" \
-  "exit=2 cover-by-two:unjudged stale:ok stale-recovers:unjudged layer-readd:unjudged dropdown-header:unjudged dropdown-short-list:unjudged dropdown-text-size:ok dropdown-captions:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=7 grid-named=2 placement-asked=1 lock-path-asked=0 summary=1"
+  "exit=2 composition-kept:unjudged cover-by-two:unjudged stale:ok stale-recovers:unjudged layer-readd:unjudged layer-rebuild:unjudged dropdown-header:unjudged dropdown-short-list:unjudged dropdown-text-size:unjudged dropdown-captions:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=8 layer-named=4 placement-asked=1 lock-path-asked=0 edits-asked=0 summary=1"
 
-# The first pass's layer and grid steps ask again while the answer is bad, as layer-readd's do: a shell just started
-# may not have placed its grid for good (DisplayConfig's answer places it again). A first answer that is bad and a
+# The first pass's layer and composition steps ask again while the answer is bad, as layer-readd's do: a shell just
+# started may not have placed its layer for good (DisplayConfig's answer places it again). A first answer that is bad and a
 # second that is ok pass both steps; a layer-placement bad every time is still bad once the waits run out, and asked
-# STATE_SETTLE_ATTEMPTS times in that pass (layer-readd asks it once more, as in a healthy run).
+# STATE_SETTLE_ATTEMPTS times in that pass (layer-readd asks it once more, and the lock path once more, as in a healthy
+# run).
 FIRST_PASS_NOT_PLACED_DETAIL='DisplayConfig has not answered, or its read failed'
 FIRST_PASS_NOT_PLACED_ANSWER="{\"verdict\":\"bad\",\"detail\":\"$FIRST_PASS_NOT_PLACED_DETAIL\"}"
 LAYER_READD_PLACEMENT_ASKS=1
+LOCK_PATH_PLACEMENT_ASKS=1
 # The first pass's layer step asks twice: the bad answer, then the ok one.
 FIRST_PASS_SETTLE_PLACEMENT_ASKS=2
+# composition-geometry in such a pass: the composition step's two (bad, then ok), layer-readd's, layer-rebuild's two
+# (the layout edited, and put back), the text size's two (at the size set, and at the size put back) and the lock
+# path's.
+FIRST_PASS_SETTLE_GEOMETRY_ASKS=8
 first_pass_settles_answers="$(answers_with first-pass-settles \
   resourcePulseCockpitCheck.layer-placement.1 "$FIRST_PASS_NOT_PLACED_ANSWER" \
-  resourcePulseCockpitCheck.grid-geometry.1 '{"verdict":"bad","detail":"the system card is not at its cell"}')"
+  resourcePulseCockpitCheck.composition-geometry.1 '{"verdict":"bad","detail":"the system tile is not on screen"}')"
 check_cockpit_stubbed "$first_pass_settles_answers"
-first_pass_summary="settles=$(check_step_verdicts layer grid)"
+first_pass_summary="settles=$(check_step_verdicts layer composition)"
 first_pass_summary+="/placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
-first_pass_summary+="/geometry-asked=$(check_stub_call_count '^resourcePulseCockpitCheck grid-geometry$')"
+first_pass_summary+="/geometry-asked=$(check_stub_call_count '^resourcePulseCockpitCheck composition-geometry$')"
 never_placed_pairs=()
 for (( attempt = 1; attempt <= CHECK_STATE_SETTLE_ATTEMPTS; attempt++ )); do
   never_placed_pairs+=("resourcePulseCockpitCheck.layer-placement.$attempt" "$FIRST_PASS_NOT_PLACED_ANSWER")
@@ -1189,13 +1315,149 @@ check_cockpit_stubbed "$first_pass_never_answers"
 first_pass_summary+=" never=$(check_step_verdicts layer)"
 first_pass_summary+="/$(grep -c -x -F "bad layer: $FIRST_PASS_NOT_PLACED_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
 first_pass_placement_asks="$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
-first_pass_summary+="/first-pass-placement-asked=$((first_pass_placement_asks - LAYER_READD_PLACEMENT_ASKS))"
-check "nested: check cockpit's first layer and grid steps ask again while their answer is bad, so a grid placed again just after start passes, and one never placed is bad once the waits run out" \
+first_pass_summary+="/first-pass-placement-asked=$((first_pass_placement_asks - LAYER_READD_PLACEMENT_ASKS \
+  - LOCK_PATH_PLACEMENT_ASKS))"
+check "nested: check cockpit's first layer and composition steps ask again while their answer is bad, so a layer placed again just after start passes, and one never placed is bad once the waits run out" \
   "$first_pass_summary" \
-  "settles=layer:ok grid:ok/placement-asked=$((FIRST_PASS_SETTLE_PLACEMENT_ASKS + LAYER_READD_PLACEMENT_ASKS))/geometry-asked=3 never=layer:bad/1/first-pass-placement-asked=$CHECK_STATE_SETTLE_ATTEMPTS"
+  "settles=layer:ok composition:ok/placement-asked=$((FIRST_PASS_SETTLE_PLACEMENT_ASKS + LAYER_READD_PLACEMENT_ASKS + LOCK_PATH_PLACEMENT_ASKS))/geometry-asked=$FIRST_PASS_SETTLE_GEOMETRY_ASKS never=layer:bad/1/first-pass-placement-asked=$CHECK_STATE_SETTLE_ATTEMPTS"
+
+# The composition's asks past its own step, whose places in a healthy pass were read above. A watch that cannot be
+# armed is the step's answer, and nothing is read; the composition bad at the new text size at every ask is
+# dropdown-text-size's fault, and a layer not placed after the lock path's enable is lock-path's: three bad steps in
+# one pass, every other step ok. A watch whose Samples never come is asked KEPT_WATCH_ATTEMPTS times and could not be
+# judged.
+COMPOSITION_BAD_DETAIL='the kept composition is for other sizes than the measured ones'
+KEPT_NONE_DETAIL='the extension keeps no composition'
+KEPT_PENDING_DETAIL="0 of $KEPT_WATCH_SAMPLES Samples since the composition was noted"
+# In a pass with these answers: the composition step's ask, layer-readd's and layer-rebuild's two are the first four
+# composition-geometry calls, so the text size's first ask is the fifth; the layer step's and layer-readd's are the
+# first two layer-placement calls, so the lock path's is the third. Each is bad at every one of its asks.
+TEXT_SIZE_FIRST_GEOMETRY_CALL_NUMBER=5
+LOCK_PATH_PLACEMENT_CALL_NUMBER=3
+composition_fault_pairs=(resourcePulseCockpitCheck.composition-kept-arm
+  "{\"verdict\":\"bad\",\"detail\":\"$KEPT_NONE_DETAIL\"}")
+for (( attempt = 0; attempt < CHECK_STATE_SETTLE_ATTEMPTS; attempt++ )); do
+  composition_fault_pairs+=(
+    "resourcePulseCockpitCheck.composition-geometry.$((TEXT_SIZE_FIRST_GEOMETRY_CALL_NUMBER + attempt))"
+    "{\"verdict\":\"bad\",\"detail\":\"$COMPOSITION_BAD_DETAIL\"}"
+    "resourcePulseCockpitCheck.layer-placement.$((LOCK_PATH_PLACEMENT_CALL_NUMBER + attempt))"
+    "$FIRST_PASS_NOT_PLACED_ANSWER")
+done
+check_cockpit_stubbed "$(answers_with composition-faults "${composition_fault_pairs[@]}")"
+composition_asks_summary+=" faults=$CHECK_STUB_EXIT/$(check_step_verdicts composition-kept dropdown-text-size lock-path |
+  tr ' ' ',')"
+composition_asks_summary+="/$(grep -c -x -F "bad composition-kept: $KEPT_NONE_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
+composition_asks_summary+="/$(grep -c -E "^bad dropdown-text-size: $COMPOSITION_BAD_DETAIL$" <<<"$CHECK_STUB_OUTPUT")"
+composition_asks_summary+="/$(grep -c -E "^bad lock-path: $FIRST_PASS_NOT_PLACED_DETAIL$" <<<"$CHECK_STUB_OUTPUT")"
+composition_asks_summary+="/reads=$(check_stub_call_count '^resourcePulseCockpitCheck composition-kept-read$')"
+composition_asks_summary+="/$(grep -c -x -F 'check cockpit: 39 ok, 3 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+check_cockpit_stubbed "$(answers_with kept-watch-pending resourcePulseCockpitCheck.composition-kept-read \
+  "{\"verdict\":\"pending\",\"detail\":\"$KEPT_PENDING_DETAIL\"}")"
+composition_asks_summary+=" never-sampled=$CHECK_STUB_EXIT/$(check_step_verdicts composition-kept)"
+composition_asks_summary+="/$(grep -c -x -F \
+  "could not judge composition-kept: still waiting after $KEPT_WATCH_ATTEMPTS tries: $KEPT_PENDING_DETAIL" \
+  <<<"$CHECK_STUB_OUTPUT")"
+composition_asks_summary+="/reads=$(check_stub_call_count '^resourcePulseCockpitCheck composition-kept-read$')"
+check "nested: check cockpit asks of the composition past its own step: the kept composition's watch armed and read for its Samples right after apps-rows, composition-geometry after each text-scaling (a cockpit held back allowed at the size set, not at the size put back), and layer-placement and composition-geometry after lock-path; a watch that cannot be armed reads nothing and is its step's fault, the composition bad at the new text size dropdown-text-size's, a layer not placed after the enable lock-path's, and a watch whose Samples never come could not be judged" \
+  "$composition_asks_summary" \
+  "after-apps-rows=[composition-kept-arm composition-kept-read ] samples=1 after-each-text-size=[held-back-allowed drawn ] after-lock-path=[layer-placement composition-geometry top-bar-mark ] faults=1/composition-kept:bad,dropdown-text-size:bad,lock-path:bad/1/1/1/reads=0/1 never-sampled=2/composition-kept:unjudged/1/reads=$KEPT_WATCH_ATTEMPTS"
+
+# The two steps' faults, each in a pass of its own.
+# - layer-rebuild, the edited layout's ask bad at every one of its asks (the layer left with its old layout): the step
+#   is bad, the ask was made STATE_SETTLE_ATTEMPTS times, the fixture is put back, the put-back's ask is made and the
+#   later steps are judged. With these answers the pass asks composition-geometry that many times and five more (the
+#   composition step's, layer-readd's, the put-back's, the text size's two and the lock path's make six, less none).
+# - layer-note bad (no layer to note): the step is bad and edits nothing, so no request saw an edited layout.
+# - A fixture the edit could not rewrite: could not be judged, the put-back's ask not made, the later steps judged.
+# - A fixture with no caption to shorten (one letter): could not be judged, and nothing noted or edited.
+# - composition-kept's rename that could not be written: could not be judged, the watch armed and never read, the
+#   first row still waited for.
+LAYER_NOT_REBUILT_DETAIL="the layer's layout is not the one the cockpit client holds"
+layer_not_rebuilt_pairs=()
+for (( attempt = 0; attempt < CHECK_STATE_SETTLE_ATTEMPTS; attempt++ )); do
+  layer_not_rebuilt_pairs+=(
+    "resourcePulseCockpitCheck.composition-geometry.$((LAYER_REBUILD_EDITED_CALL_NUMBER + attempt))"
+    "{\"verdict\":\"bad\",\"detail\":\"$LAYER_NOT_REBUILT_DETAIL\"}")
+done
+# The other composition-geometry asks of a pass: the composition step's, layer-readd's, layer-rebuild's put-back, the
+# text size's two and the lock path's.
+OTHER_GEOMETRY_ASKS_IN_A_PASS=6
+# edited_layouts_seen prints how many composition-geometry calls of the last pass saw a fixture whose first caption
+# is not start's: the copies an earlier pass left under a higher call number are not this pass's.
+edited_layouts_seen() {
+  local call_number call_count start_caption edited_count=0
+  call_count="$(check_stub_call_count '^resourcePulseCockpitCheck composition-geometry$')"
+  start_caption="$(jq -r '.state.layout.groups[0].caption' "$CHECK_RUN/state/cockpit-fixture.start.json")"
+  for (( call_number = 1; call_number <= call_count; call_number++ )); do
+    [[ "$(jq -r '.state.layout.groups[0].caption' "$CHECK_CALLS.fixture.composition-geometry.$call_number" 2>&1)" \
+      == "$start_caption" ]] || edited_count=$((edited_count + 1))
+  done
+  printf '%s' "$edited_count"
+}
+# fixture_as_start prints whether the run's fixture is as start wrote it.
+fixture_as_start() {
+  cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state/cockpit-fixture.start.json" && printf restored || printf changed
+}
+check_cockpit_stubbed "$(answers_with layer-not-rebuilt "${layer_not_rebuilt_pairs[@]}")"
+step_faults_summary="not-rebuilt=$CHECK_STUB_EXIT/$(check_step_verdicts layer-rebuild dropdown-text-size lock-path |
+  tr ' ' ',')"
+step_faults_summary+="/$(grep -c -x -F "bad layer-rebuild: $LAYER_NOT_REBUILT_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
+step_faults_summary+="/geometry-asked=$(( $(check_stub_call_count '^resourcePulseCockpitCheck composition-geometry$') \
+  - OTHER_GEOMETRY_ASKS_IN_A_PASS ))/fixture=$(fixture_as_start)"
+NO_LAYER_TO_NOTE_DETAIL='no cockpit layer: the cockpit is not drawn'
+check_cockpit_stubbed "$(answers_with no-layer-to-note resourcePulseCockpitCheck.layer-note \
+  "{\"verdict\":\"bad\",\"detail\":\"$NO_LAYER_TO_NOTE_DETAIL\"}")"
+step_faults_summary+=" not-noted=$CHECK_STUB_EXIT/$(check_step_verdicts layer-rebuild)"
+step_faults_summary+="/$(grep -c -x -F "bad layer-rebuild: $NO_LAYER_TO_NOTE_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
+step_faults_summary+="/edited-seen=$(edited_layouts_seen)/fixture=$(fixture_as_start)"
+# shellcheck disable=SC2016  # Evaluated by the check's own bash.
+CHECK_STUB_OVERRIDES='eval "original_$(declare -f replace_run_cockpit_fixture)"
+replace_run_cockpit_fixture() {
+  [[ "$2" == *"groups[0].caption |="* ]] && return 1
+  original_replace_run_cockpit_fixture "$@"
+}'
+check_cockpit_stubbed "$CHECK_ANSWERS"
+CHECK_STUB_OVERRIDES=""
+step_faults_summary+=" edit-not-written=$CHECK_STUB_EXIT/$(check_step_verdicts layer-rebuild lock-path count-budgets |
+  tr ' ' ',')"
+step_faults_summary+="/$(grep -c -x -F "could not judge layer-rebuild: could not rewrite the run's fixture" \
+  <<<"$CHECK_STUB_OUTPUT")"
+step_faults_summary+="/noted=$(check_stub_call_count '^resourcePulseCockpitCheck layer-note$')"
+step_faults_summary+="/edited-seen=$(edited_layouts_seen)/fixture=$(fixture_as_start)"
+make_check_run yes gc-log=1 replay=1
+for fixture_path in "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state/cockpit-fixture.start.json"; do
+  if ! jq '.state.layout.groups[0].caption = "M"' "$fixture_path" >"$fixture_path.one-letter" ||
+    ! mv "$fixture_path.one-letter" "$fixture_path"; then
+    fatal "cannot shorten the caption in $fixture_path"
+  fi
+done
+check_cockpit_stubbed "$CHECK_ANSWERS" again
+step_faults_summary+=" one-letter-caption=$CHECK_STUB_EXIT/$(check_step_verdicts layer-rebuild)"
+step_faults_summary+="/$(grep -c -F \
+  "could not judge layer-rebuild: cannot read from the run's fixture a layout to edit: " <<<"$CHECK_STUB_OUTPUT")"
+step_faults_summary+="/noted=$(check_stub_call_count '^resourcePulseCockpitCheck layer-note$')"
+# shellcheck disable=SC2016  # Evaluated by the check's own bash.
+CHECK_STUB_OVERRIDES='eval "original_$(declare -f replace_run_cockpit_fixture)"
+replace_run_cockpit_fixture() {
+  [[ "$*" == *-kept ]] && return 1
+  original_replace_run_cockpit_fixture "$@"
+}'
+check_cockpit_stubbed "$CHECK_ANSWERS"
+CHECK_STUB_OVERRIDES=""
+step_faults_summary+=" rename-not-written=$CHECK_STUB_EXIT/$(check_step_verdicts composition-kept hover | tr ' ' ',')"
+step_faults_summary+="/$(grep -c -x -F "could not judge composition-kept: could not rewrite the run's fixture" \
+  <<<"$CHECK_STUB_OUTPUT")"
+step_faults_summary+="/armed=$(check_stub_call_count '^resourcePulseCockpitCheck composition-kept-arm$')"
+step_faults_summary+="/reads=$(check_stub_call_count '^resourcePulseCockpitCheck composition-kept-read$')"
+step_faults_summary+="/first-row-asked=$(grep -c -x -F \
+  "resourcePulseCockpitCheck row-name {\"surface\":\"layer\",\"name\":\"$FIXTURE_FIRST_SESSION_BY_URGENCY_NAME\"}" \
+  "$CHECK_CALL_OPTIONS")/fixture=$(fixture_as_start)"
+check "nested: check cockpit's layer-rebuild is bad for a layer left with its old layout at every ask of the edited one (asked while bad, the fixture put back, its put-back asked and the later steps judged) and for no layer to note (nothing edited); could not be judged for an edit it could not write or a first caption too short to shorten (nothing noted); and composition-kept could not be judged for a rename it could not write, its watch armed and never read, the first row still waited for" \
+  "$step_faults_summary" \
+  "not-rebuilt=1/layer-rebuild:bad,dropdown-text-size:ok,lock-path:ok/1/geometry-asked=$CHECK_STATE_SETTLE_ATTEMPTS/fixture=restored not-noted=1/layer-rebuild:bad/1/edited-seen=0/fixture=restored edit-not-written=2/layer-rebuild:unjudged,lock-path:ok,count-budgets:ok/1/noted=1/edited-seen=0/fixture=restored one-letter-caption=2/layer-rebuild:unjudged/1/noted=0 rename-not-written=2/composition-kept:unjudged,hover:ok/1/armed=1/reads=0/first-row-asked=2/fixture=restored"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=43
+EXPECTED_ROWS=48
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

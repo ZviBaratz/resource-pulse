@@ -1,8 +1,7 @@
 // The desktop card's layout manager: it reads St's own line boxes of the card's text, the meters' text widths, the
 // side padding and the now column's width from the card's style (-rp-now-column-width, in em), asks
 // lib/compactCardGeometry.js where each part stands, and allocates every part there. The card's size is its
-// content's natural size, unless a cell sizes it (card.js setCellSize): then a narrower content box takes its width
-// from the plot, down to the least, and a larger one leaves the content at the top left at its one size.
+// content's one size; in a larger box the content stands at the top left at that size.
 //
 // The card says which form to lay out (setHasPressureHistory): with the sampler's pressure history, a strip for each
 // resource on the plot and the meters in the now column; without it, the meters in one row and the strips given no
@@ -21,7 +20,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {
-    compactCardContentWidths, compactCardGeometry, figureUnitPlacement, logicalLayoutLengthPx, sectionLabelLine,
+    compactCardContentWidthPx, compactCardGeometry, figureUnitPlacement, logicalLayoutLengthPx, sectionLabelLine,
     meterPercentLeftOffsetPx,
 } from './lib/compactCardGeometry.js';
 import {formatWholePercent} from './lib/format.js';
@@ -257,19 +256,19 @@ class CompactCardLayout extends Clutter.LayoutManager {
     }
 
     /**
-     * The content's least and natural width: the plot at its least or at full width, beside the now column.
+     * The content's width: the plot beside the gaps and the now column.
      *
      * @param {St.Widget} container - The card.
      * @param {number} _forHeightPx - The height offered; the width does not depend on it.
-     * @returns {[number, number]} The least and the natural width.
+     * @returns {[number, number]} The content's width, as both the least and the natural one.
      */
     vfunc_get_preferred_width(container, _forHeightPx) {
-        const {leastWidthPx, naturalWidthPx} = compactCardContentWidths(this._measures(container).nowColumnWidthPx);
-        return [leastWidthPx, naturalWidthPx];
+        const contentWidthPx = compactCardContentWidthPx(this._measures(container).nowColumnWidthPx);
+        return [contentWidthPx, contentWidthPx];
     }
 
     /**
-     * The content's height, the same at every width the card can take.
+     * The content's height.
      *
      * @param {St.Widget} container - The card.
      * @param {number} _forWidthPx - The width offered; the height does not depend on it.
@@ -291,7 +290,7 @@ class CompactCardLayout extends Clutter.LayoutManager {
     vfunc_allocate(container, contentBox) {
         const meterRowMeasures = this._hasPressureHistory ? {} : this._meterRowMeasures(container);
         const measures = {...this._measures(container), ...meterRowMeasures};
-        const geometry = compactCardGeometry(measures, contentBox.get_width());
+        const geometry = compactCardGeometry(measures);
         const {cpu, memory, nowRule, axisStart, axisNow, waitingOn, meters} = this._parts;
         this._allocateSection(cpu, geometry.cpu, geometry, contentBox);
         this._allocateSection(memory, geometry.memory, geometry, contentBox);

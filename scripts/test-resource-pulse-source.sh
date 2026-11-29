@@ -6,8 +6,8 @@
 # State table for the SOURCE of the Resource Pulse GNOME Shell extension
 # (gnome-shell/extensions/resource-pulse@zvibaratz.github.io): rows that read the files, or run
 # a small helper over them, and need no bus, no stub of the live session and no
-# service. The Shell glue (extension.js, indicator.js, dropdownSessions.js, card.js
-# and the cockpit's three Shell modules) must parse and get as far as its first
+# service. The Shell glue (extension.js, indicator.js, dropdownSessions.js, card.js,
+# resourcesApp.js and the cockpit's two Shell modules) must parse and get as far as its first
 # `resource:///org/gnome/shell` import, and the measurer of the cockpit's lengths
 # load whole, with no St import; the pure modules must import no Shell
 # module, nothing may block the shell's main loop, and metadata.json must say what
@@ -50,8 +50,8 @@ printf '\nShell glue and packaging (%s)\n' "$EXT_DIR"
 # from: resource:///…", a parse error says "SyntaxError" and never gets there.
 SHELL_IMPORT_NEEDLE='resource:///org/gnome/shell'
 SYNTAX_ERROR_NEEDLE='SyntaxError'
-for glue_file in extension.js indicator.js dropdownSessions.js card.js cockpitTooltip.js cockpitCards.js \
-  cockpitLayer.js; do
+for glue_file in extension.js indicator.js dropdownSessions.js card.js cockpitTooltip.js cockpitLayer.js \
+  resourcesApp.js; do
   glue_path="$EXT_DIR/$glue_file"
   row_name="$glue_file parses and gets as far as its Shell imports"
   if [[ ! -r "$glue_path" ]]; then
@@ -552,16 +552,17 @@ check "no shell-side file overrides vfunc_paint or vfunc_paint_node: a planted o
 # rows read extension.js for the order of its destroy steps, every one of them
 # (any part a step destroys, so a new one cannot slip in unpinned): the
 # DisplayConfig read is cancelled first, then the cockpit layer goes, the most
-# visible part (it gives the v2 card back as it goes), then the card, because a
+# visible part, then the card, because a
 # card left behind would show frozen numbers as live, the indicator, then the
-# lengths measurer the indicator's Sessions tile was handed, and last the two
-# clients.
+# lengths measurer the indicator's Sessions tile was handed, the anchor that
+# measurer builds its hidden labels under (after it, since the measurer follows
+# the anchor's destroy), and last the two clients.
 EXTENSION_JS="$EXT_DIR/extension.js"
 teardown_destroy_order="$(grep -E "run: \(\) => [A-Za-z]+\?\.destroy\(\)" "$EXTENSION_JS" 2>/dev/null \
   | sed -E 's/.*=> ([A-Za-z]+)\?\.destroy.*/\1/' | tr '\n' ' ')"
-check "extension.js tears down in guarded steps (runEveryStep): the DisplayConfig read, the layer, the card, the indicator, the lengths measurer, the cockpit client, then the client" \
+check "extension.js tears down in guarded steps (runEveryStep): the DisplayConfig read, the layer, the card, the indicator, the lengths measurer, its anchor, the cockpit client, then the client" \
   "$teardown_destroy_order|$(grep -c -F 'runEveryStep([' "$EXTENSION_JS" 2>/dev/null)" \
-  "displayConfigReader layer card indicator lengthsMeasurer cockpitClient client |1"
+  "displayConfigReader layer card indicator lengthsMeasurer lengthsAnchor cockpitClient client |1"
 # The client's own failures (a StartUnit refused, a call timed out) heal by
 # themselves, so they stay warnings; the extension's teardown failures are
 # errors. Each kind has one limiter that outlives every enable.
@@ -589,7 +590,7 @@ fi
 check "extension.js keeps the last good clock label across enables: set once, saved from the client before teardown destroys it, never reset there, and seeded into each new client" \
   "set=$(method_body_lines 'constructor(metadata)' | grep -c -x -F 'this._lastGoodClockLabel = null;') saved-before-destroy=$label_saved_before_destroy reset-in-teardown=$(grep -c -E '^this\._lastGoodClockLabel = null;' <<<"$teardown_lines") seeded=$(method_body_lines 'enable()' | grep -c -F 'lastGoodClockLabel: this._lastGoodClockLabel')" \
   "set=1 saved-before-destroy=yes reset-in-teardown=0 seeded=1"
-# The cockpit's layout is kept the same way, so the grid is drawn
+# The cockpit's layout is kept the same way, so the cockpit is drawn
 # at once after an unlock or a blank: set once, saved from the cockpit client
 # before teardown destroys it (the layout lib/cockpitWiring.js
 # cockpitLayoutToKeep keeps: none once the cockpit is SKIPPED, nor one that
@@ -634,7 +635,10 @@ check "indicator.js re-places a shown hover label when its width or the display 
 # the extension in a guarded step of _tearDown (the step itself is counted,
 # not just the remove() it calls), the indicator inside _onDestroy. extension.js
 # has a second later, the coalesced cover check, pinned by its own row in
-# gnome-shell/tests/visibility.test.js. cockpitLayer.js queues no later and
+# gnome-shell/tests/visibility.test.js, and a third, the text measurer's read of
+# a theme change, which the measurer removes when it is destroyed or reads at
+# once (gnome-shell/tests/cockpitLengthsMeasurer.test.js, and cockpitGlue's row
+# on _queueLengthsRead). cockpitLayer.js queues no later and
 # follows no width: the extension places it, in its own later (0/0/0).
 deferred_placement_summary=""
 for glue_file in extension.js indicator.js cockpitLayer.js; do
@@ -647,7 +651,7 @@ teardown_cancels_placement="$(grep -c -F "{name: 'cancel the pending card placem
 on_destroy_removes_later="$(sed -n '/^    _onDestroy() {/,/^    }/p' "$EXT_DIR/indicator.js" 2>/dev/null | grep -c -F 'get_laters().remove(')"
 check "a width change moves the card and the hover label in a BEFORE_REDRAW later, never during allocation" \
   "$deferred_placement_summary| teardown-step=$teardown_cancels_placement on-destroy=$on_destroy_removes_later" \
-  "extension.js:2/2/1 indicator.js:1/1/1 cockpitLayer.js:0/0/0 | teardown-step=1 on-destroy=1"
+  "extension.js:3/3/1 indicator.js:1/1/1 cockpitLayer.js:0/0/0 | teardown-step=1 on-destroy=1"
 
 # The top bar asks for a frame only when a graph's columns change by a whole
 # device pixel, and only while the indicator is mapped. The arithmetic is
@@ -857,15 +861,13 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# seventy-seven modules and the cockpit service's twenty-one (below), five of them
-# (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both. The
-# shell side reaches cockpitCards.js and its three lib modules (cockpitFormat,
-# cockpitProtocol, cockpitStaleness) through indicator.js (the Resources helpers)
-# and through the layer. The shell's nine cockpit modules are its client
+# ninety-five modules and the cockpit service's twenty-one (below), five of them
+# (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
+# The shell's eight cockpit modules are its client
 # (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
 # and data-card drawing (cockpitSourceDrawing.js), the DisplayConfig reader
-# (displayConfig.js), and lib/'s cockpitGrid, cockpitInteraction, cockpitMonitor
-# and cockpitWiring. extension.js reaches all nine; the dropdown's cockpit part
+# (displayConfig.js), and lib/'s cockpitInteraction, cockpitMonitor
+# and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
 # (dropdownSessions.js, which indicator.js imports) imports three of them, for
 # its Sessions tile (cockpitSourceDrawing.js, cockpitTooltip.js and
 # lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share.
@@ -878,31 +880,47 @@ sorted_closure() {
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
 # sessionsTileContent, sessionsTileGeometry, sessionsTileSlots, tileLineBoxes,
 # tileRenderGate), with lib/dropdownSessionsLayout.js; the extension's
-# cockpitLengthsMeasurer.js brings three more of lib/ (connectionsFit,
-# heaviestRankings, measuredTextWidths).
+# cockpitLengthsMeasurer.js brings five more of lib/ (connectionsFit,
+# heaviestRankings, measuredMonitorHeights, measuredTextWidths and
+# monitorGeometry, whose widths and height need it measures the monitor with).
+# The layer brings the other three tiles and the caption plate: monitorTile.js
+# with monitorLayout.js, monitorGraph.js and lib/monitorText.js, heaviestTile.js,
+# connectionsTile.js with lib/connectionsLinks.js, and cockpitCaptionPlate.js
+# with lib/plateCells.js; and lib/cockpitLayerParts.js, which says what each is
+# handed. The extension brings what composes the cockpit: lib/cockpitComposition.js
+# with its arrangements and column modules, lib/keptCockpitComposition.js with
+# lib/sessionsColumnCount.js, and lib/cockpitHeldBackLine.js with
+# lib/cockpitLeastWorkAreas.js.
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
-EXPECTED_SHELL_CLOSURE='card.js cockpitCards.js cockpitClient.js cockpitLayer.js cockpitLengthsMeasurer.js '
-EXPECTED_SHELL_CLOSURE+='cockpitSourceDrawing.js cockpitTileBase.js cockpitTooltip.js compactCardLayout.js '
-EXPECTED_SHELL_CLOSURE+='displayConfig.js dropdownSessions.js extension.js graph.js indicator.js lib/agentsTrack.js '
-EXPECTED_SHELL_CLOSURE+='lib/cardRepaint.js lib/cockpitCaptions.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionGroups.js lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitGrid.js lib/cockpitInteraction.js lib/cockpitMonitor.js lib/cockpitProtocol.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitWiring.js lib/compactCardGeometry.js lib/connectionsFit.js '
-EXPECTED_SHELL_CLOSURE+='lib/constants.js lib/drawingConstants.js lib/dropdownSessionsLayout.js lib/errorLog.js '
-EXPECTED_SHELL_CLOSURE+='lib/format.js lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js '
-EXPECTED_SHELL_CLOSURE+='lib/jsonFields.js lib/layout.js '
-EXPECTED_SHELL_CLOSURE+='lib/machineCaptions.js lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
-EXPECTED_SHELL_CLOSURE+='lib/measuredTextWidths.js lib/missedTicks.js lib/mountFaults.js lib/plateCaptions.js '
-EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js lib/protocol.js '
-EXPECTED_SHELL_CLOSURE+='lib/pulseSnapshots.js lib/sessionOrder.js lib/sessionsFlow.js lib/sessionsTileContent.js '
-EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js lib/surfaceLuminance.js lib/teardown.js '
-EXPECTED_SHELL_CLOSURE+='lib/tileLineBoxes.js lib/tileRenderGate.js lib/topbarColumns.js lib/traceRaster.js '
-EXPECTED_SHELL_CLOSURE+='lib/visibility.js '
-EXPECTED_SHELL_CLOSURE+='lib/wiring.js lib/wrappedRows.js machineCaptionsRow.js machineMark.js pulseClient.js '
-EXPECTED_SHELL_CLOSURE+='pulseServiceStart.js serviceLink.js sessionsTile.js sessionsTileCells.js '
-EXPECTED_SHELL_CLOSURE+='sessionsTileColumns.js sessionsTileRow.js sessionsTileStrip.js traceGraph.js '
-EXPECTED_SHELL_CLOSURE+='wrappedRowsLayout.js '
+EXPECTED_SHELL_CLOSURE='card.js cockpitCaptionPlate.js cockpitClient.js cockpitLayer.js '
+EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
+EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
+EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js heaviestTile.js indicator.js '
+EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/cardRepaint.js lib/cockpitCaptions.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionGroups.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitHeldBackLine.js lib/cockpitInteraction.js lib/cockpitLayerParts.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitLeastWorkAreas.js lib/cockpitMonitor.js lib/cockpitProtocol.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitWiring.js lib/compactCardGeometry.js '
+EXPECTED_SHELL_CLOSURE+='lib/connectionsFit.js lib/connectionsLinks.js lib/constants.js '
+EXPECTED_SHELL_CLOSURE+='lib/drawingConstants.js lib/dropdownSessionsLayout.js lib/errorLog.js lib/format.js '
+EXPECTED_SHELL_CLOSURE+='lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js lib/jsonFields.js '
+EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machineCaptions.js '
+EXPECTED_SHELL_CLOSURE+='lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
+EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '
+EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/monitorText.js lib/mountFaults.js lib/plateCaptions.js '
+EXPECTED_SHELL_CLOSURE+='lib/plateCells.js lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
+EXPECTED_SHELL_CLOSURE+='lib/protocol.js lib/pulseSnapshots.js lib/sessionOrder.js '
+EXPECTED_SHELL_CLOSURE+='lib/sessionsColumnCount.js lib/sessionsFlow.js lib/sessionsTileContent.js '
+EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js lib/surfaceLuminance.js '
+EXPECTED_SHELL_CLOSURE+='lib/teardown.js lib/tileLineBoxes.js lib/tileRenderGate.js lib/topbarColumns.js '
+EXPECTED_SHELL_CLOSURE+='lib/traceRaster.js lib/visibility.js lib/wiring.js lib/wrappedRows.js '
+EXPECTED_SHELL_CLOSURE+='machineCaptionsRow.js machineMark.js monitorGraph.js monitorLayout.js '
+EXPECTED_SHELL_CLOSURE+='monitorTile.js pulseClient.js pulseServiceStart.js resourcesApp.js serviceLink.js '
+EXPECTED_SHELL_CLOSURE+='sessionsTile.js sessionsTileCells.js sessionsTileColumns.js sessionsTileRow.js '
+EXPECTED_SHELL_CLOSURE+='sessionsTileStrip.js traceGraph.js wrappedRowsLayout.js '
 check "closure: on the real tree, extension.js gives exactly the modules it imports, directly or not" \
   "$(sorted_closure "$EXT_DIR" extension.js)" "${EXPECTED_SHELL_CLOSURE}exit=0"
 # resource-pulse-cockpit.service's closure decides its own restarts: its entry, its

@@ -528,6 +528,45 @@ test('agentsTrack: cockpitSessionsSource: the sessions source only while the coc
     ], [sessionsSource, null, null, null, null, null]);
 });
 
+test('agentsTrack: cockpitClientSessionsSource: the sessions source the cockpit client holds, by its own name ' +
+    'among the client\'s sources and with that source\'s own staleness; none before the first answer, with the ' +
+    'service gone, or stale; cockpitClientSessionsReading reads through it', () => {
+    const sessionsSource = {herdrRunning: true, rows: [{id: 'a', state: 'working'}, {id: 'b', state: 'blocked'}]};
+    const systemSource = {herdrRunning: true, rows: [{id: 'c', state: 'working'}]};
+    const askedFreshnessOf = [];
+    const sourcesAfterAnAnswer = {system: systemSource, sessions: sessionsSource};
+    const clientWith = ({state = 'live', sourcesByName = sourcesAfterAnAnswer, staleSourceNames = []}) => ({
+        state, sourcesByName,
+        sourceFreshness: sourceName => {
+            askedFreshnessOf.push(sourceName);
+            return {isStale: staleSourceNames.includes(sourceName)};
+        },
+    });
+    const sourceAndReadingOf = client =>
+        [agentsTrack.cockpitClientSessionsSource(client), agentsTrack.cockpitClientSessionsReading(client)];
+    const noSourceNoReading = [null, null];
+    assertEqual({
+        live: sourceAndReadingOf(clientWith({})),
+        isTheSourceItself: agentsTrack.cockpitClientSessionsSource(clientWith({})) === sessionsSource,
+        anotherSourceStale: sourceAndReadingOf(clientWith({staleSourceNames: ['system']})),
+        beforeTheFirstAnswer: [
+            sourceAndReadingOf(clientWith({state: 'starting', sourcesByName: {}})),
+            sourceAndReadingOf(clientWith({sourcesByName: {system: systemSource}})),
+        ],
+        serviceGone: sourceAndReadingOf(clientWith({state: 'vanished'})),
+        stale: sourceAndReadingOf(clientWith({staleSourceNames: ['sessions']})),
+        askedFreshnessOf: [...new Set(askedFreshnessOf)],
+    }, {
+        live: [sessionsSource, reading(1, ['b'])],
+        isTheSourceItself: true,
+        anotherSourceStale: [sessionsSource, reading(1, ['b'])],
+        beforeTheFirstAnswer: [noSourceNoReading, noSourceNoReading],
+        serviceGone: noSourceNoReading,
+        stale: noSourceNoReading,
+        askedFreshnessOf: ['sessions'],
+    });
+});
+
 test('agentsTrack: presentWorkingCount: the sessions working, for the present; none while herdr is not running, ' +
     'there is no source or no rows list, though the cells count 0 with herdr not running', () =>
     assertEqual([

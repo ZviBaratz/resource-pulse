@@ -12,10 +12,17 @@
 //   **One read, both ends:** a caller hands Heaviest and Sessions their `textWidthsPx` and places them with the
 //   sheet's widths from the same read, the getters read after the same onLengthsChanged (or the same open), and
 //   hands Heaviest the sheet's `heaviest.stopWidthPx` as its stop. Connections takes no `textWidthsPx`: it lays
-//   itself out from its own texts' widths, and its widths feed the sheet alone. A tile is measured whole or not at
+//   itself out from its own texts' widths, and its widths feed the sheet alone. The monitor is handed its now
+//   column's width, the one its `textWidthsPx` make up (lib/monitorGeometry.js monitorNowColumnWidthPx), which the
+//   sheet's three monitor widths are counted from. A tile is measured whole or not at
 //   all: where any width of it cannot be read, it is handed its defaults and the sheet keeps its defaults, which
 //   hold the defaults' own sums. Then the width the composition gives a tile is the width the tile lays itself out
 //   against, or, fallen back, holds it. Every getter answers from the one stored read.
+// - The sheet's three monitor heights are each at least what the tile needs at the read's own line boxes
+//   (lib/measuredMonitorHeights.js): larger text makes a figure and the lines under it taller than their track, and
+//   the tile handed the same `lineBoxesPx` then fits the height the composition gives it. A line that reads badly
+//   counts at the default text size's box there, as the tile draws it, so a height named in `fallbackNames` is its
+//   default or that need, whichever is more.
 // - Fresh, because a kept label cannot follow a change of scale: Clutter gives an actor that is not mapped the
 //   resource scale it guesses at its first read, from its parent, and keeps it; and it answers a preferred size from
 //   a cache that a change of monitor does not clear.
@@ -33,7 +40,16 @@
 //   getters give (setReaderShowing); with none showing, it only marks the read stale, and the next getter asked reads
 //   again. A change read at once tells the caller, once, when anything the getters give has changed:
 //   onLengthsChanged. A read on a getter's asking tells nobody: its asker reads what it gives.
-// - Readers by name, so more than one can show: the dropdown's Sessions tile while its menu is open.
+// - Readers by name, so more than one can show: the dropdown's Sessions tile while its menu is open, and the
+//   cockpit layer's decision while a layout is to be drawn.
+// - **A theme's `changed` may wait for the next frame** (`frameReads`): while every reader showing is one the caller
+//   named as content with that (the cockpit layer, which is placed before the next frame anyway), the signal only
+//   marks the read stale and queues one call before the next frame, and none while one is queued. So a burst of
+//   signals (every other extension's stylesheet loaded at an unlock, each its own `changed`) costs one read, not
+//   one each. The queued call reads if no getter has read meanwhile, and tells the caller when what the getters give
+//   has changed since the first signal of the burst. A reader that is not so named (the dropdown, its menu open)
+//   still gets the read at once, which takes the queued call's place. setGroups and measureAgain are read at once,
+//   as before: their caller asks a getter in the same turn.
 // - A label's read that throws (its style, its preferred sizes) is logged and read as null, a bad reading
 //   (lib/measuredLengths.js). Building the labels (the hidden parent, a label, an add_child) is not guarded: a throw
 //   there reaches the caller of the read, the last read stays, and the hidden parent is still destroyed (the
@@ -52,6 +68,7 @@ import {
     COUNT_SLOT_SAMPLE_TEXT, LINE_SAMPLE_TEXT, LineKind, TILE_TEXT_CLASS, annunciatorCellWidthPx,
     measuredSessionsLengths, measuredSheet, plateLegendWidthsPx,
 } from './lib/measuredLengths.js';
+import {sheetHoldingMonitorHeightNeeds} from './lib/measuredMonitorHeights.js';
 import {
     TILE_TEXT_WIDTH_ENTRIES, measuredSheetWidths, measuredTextWidths, sampleLabelsOf,
 } from './lib/measuredTextWidths.js';
@@ -165,14 +182,32 @@ export class CockpitLengthsMeasurer {
      * @param {object} params.defaultSessionsLengths - The Sessions tile's default lengths, the same way.
      * @param {function(): void} [params.onLengthsChanged] - Told when a change read while a reader shows changes what
      *     the getters give.
+     * @param {object} [params.frameReads] - How a theme's `changed` is read for readers that need its lengths only by
+     *     the next frame. Left out, every reader showing gets the read at once.
+     * @param {string[]} params.frameReads.readerNames - Those readers, by the names they show under.
+     * @param {function(function(): void): *} params.frameReads.queue - Queues a call to run once before the next
+     *     frame, and gives back what `remove` takes.
+     * @param {function(*): void} params.frameReads.remove - Removes a call queued and not yet run.
      */
-    constructor({St, parentActor, themeContext, defaultSheet, defaultSessionsLengths, onLengthsChanged = () => {}}) {
+    constructor({
+        St, parentActor, themeContext, defaultSheet, defaultSessionsLengths, onLengthsChanged = () => {},
+        frameReads = null,
+    }) {
         this._St = St;
         this._parentActor = parentActor;
         this._themeContext = themeContext;
         this._defaultSheet = defaultSheet;
         this._defaultSessionsLengths = defaultSessionsLengths;
         this._onLengthsChanged = onLengthsChanged;
+        this._frameReads = frameReads;
+        this._frameReaderNames = new Set(frameReads?.readerNames ?? []);
+        /**
+         * The read queued before the next frame, null with none: what `remove` takes, and the lengths' JSON as the
+         * caller last knew them, which the read is compared with.
+         *
+         * @type {{handle: *, lengthsJsonBefore: string}|null}
+         */
+        this._queuedRead = null;
         this._groups = [];
         // The last read, null until the first; stale once a change came with no reader showing.
         this._lengths = null;
@@ -180,7 +215,7 @@ export class CockpitLengthsMeasurer {
         // The readers showing what the getters give now, by name.
         this._showingReaderNames = new Set();
         this._isListening = true;
-        this._themeChangedId = themeContext.connect('changed', () => this._followChange());
+        this._themeChangedId = themeContext.connect('changed', () => this._followThemeChange());
         this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());
     }
 
@@ -195,10 +230,11 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * @returns {object} Each tile's text widths, by its key (`heaviest`, `connections`, `sessions`): a copy, from the
-     *     same read as the sheet's widths, which are each its tile's own sum of these where the tile was measured
-     *     whole; a tile that fell back is at its defaults, and its sheet widths at the sheet's. Heaviest and Sessions
-     *     take theirs; Connections takes none.
+     * @returns {object} Each tile's text widths, by its key (`heaviest`, `connections`, `sessions`, `monitor`): a
+     *     copy, from the same read as the sheet's widths, which are each its tile's own sum of these where the tile
+     *     was measured whole; a tile that fell back is at its defaults, and its sheet widths at the sheet's. Heaviest
+     *     and Sessions take theirs; Connections takes none; the monitor takes its now column's width, made of its
+     *     own (lib/monitorGeometry.js monitorNowColumnWidthPx).
      */
     get textWidthsPx() {
         return Object.fromEntries(Object.entries(this._freshLengths().textWidthsPx).map(([tileKey, widthsPx]) =>
@@ -281,7 +317,8 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * Stops listening to the theme and reading: on destroy, and when the caller's actor is destroyed.
+     * Stops listening to the theme and reading: on destroy, and when the caller's actor is destroyed. A read queued
+     * before the next frame is removed.
      *
      * @returns {void}
      */
@@ -290,6 +327,70 @@ export class CockpitLengthsMeasurer {
             return;
         this._isListening = false;
         this._themeContext.disconnect(this._themeChangedId);
+        this._takeQueuedRead();
+    }
+
+    /**
+     * The theme's `changed`. While every reader showing can wait for the next frame, the read is only marked stale
+     * and one call is queued before that frame, none while one is queued; otherwise it is followed as any change
+     * (_followChange). Nothing once stopped.
+     *
+     * @returns {void}
+     */
+    _followThemeChange() {
+        if (!this._isListening)
+            return;
+        if (!this._canAThemeChangeWaitForTheNextFrame()) {
+            this._followChange();
+            return;
+        }
+        if (this._queuedRead === null) {
+            const lengthsJsonBefore = JSON.stringify(this._lengths);
+            const handle = this._frameReads.queue(() => this._readQueuedBeforeTheFrame());
+            this._queuedRead = {handle, lengthsJsonBefore};
+        }
+        this._isStale = this._lengths !== null;
+    }
+
+    /**
+     * @returns {boolean} Whether a theme's `changed` can be read before the next frame and not at once: the caller
+     *     handed in a way to queue, a reader shows, and every reader showing is one it named for it.
+     */
+    _canAThemeChangeWaitForTheNextFrame() {
+        if (this._frameReads === null || this._showingReaderNames.size === 0)
+            return false;
+        return [...this._showingReaderNames].every(readerName => this._frameReaderNames.has(readerName));
+    }
+
+    /**
+     * The call queued before the next frame: reads where no getter has read since the change, and tells the caller
+     * when what the getters give differs from what it gave at the change. With no reader showing any more, the read
+     * stays stale for the next getter. Nothing once stopped, or with nothing queued.
+     *
+     * @returns {void}
+     */
+    _readQueuedBeforeTheFrame() {
+        const queuedRead = this._queuedRead;
+        this._queuedRead = null;
+        if (queuedRead === null || !this._isListening || this._showingReaderNames.size === 0)
+            return;
+        if (JSON.stringify(this._freshLengths()) !== queuedRead.lengthsJsonBefore)
+            this._onLengthsChanged();
+    }
+
+    /**
+     * Takes the read queued before the next frame, if any, off the queue.
+     *
+     * @returns {string|null} The lengths' JSON as the caller last knew them, which that read was to be compared
+     *     with; null with none queued.
+     */
+    _takeQueuedRead() {
+        const queuedRead = this._queuedRead;
+        if (queuedRead === null)
+            return null;
+        this._queuedRead = null;
+        this._frameReads.remove(queuedRead.handle);
+        return queuedRead.lengthsJsonBefore;
     }
 
     /**
@@ -322,13 +423,16 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * Reads, and tells the caller when what the getters give has changed.
+     * Reads, and tells the caller when what the getters give has changed. It takes the place of a read queued
+     * before the next frame: that one is removed, and the change is told against what the caller knew when it was
+     * queued, so a getter's read in between does not hide it.
      *
      * @returns {void}
      */
     _readAndTell() {
+        const lengthsJsonBefore = this._takeQueuedRead() ?? JSON.stringify(this._lengths);
         const lengths = this._read();
-        const isChanged = JSON.stringify(lengths) !== JSON.stringify(this._lengths);
+        const isChanged = JSON.stringify(lengths) !== lengthsJsonBefore;
         this._lengths = lengths;
         this._isStale = false;
         if (isChanged)
@@ -375,8 +479,8 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * Reads the labels, and from them the lengths, the tiles' widths and the legends: the sheet's heights first, then
-     * its widths on that sheet.
+     * Reads the labels, and from them the lengths, the tiles' widths and the legends: the sheet's heights first, the
+     * monitor's held to what its tile needs at the same line boxes, then its widths on that sheet.
      *
      * @returns {CockpitLengths} What was read.
      */
@@ -384,8 +488,9 @@ export class CockpitLengthsMeasurer {
         const {lineBoxesPx, annunciatorWidthsPx, countSlotTextWidthPx, groupCaptionWidthsPx, sampleWidthsPx} =
             this._readLabels();
         const countSlotWidthPx = annunciatorCellWidthPx(countSlotTextWidthPx);
-        const {sheet: heightsSheet, fallbackNames: sheetFallbackNames} =
+        const {sheet: measuredHeightsSheet, fallbackNames: sheetFallbackNames} =
             measuredSheet(this._defaultSheet, lineBoxesPx);
+        const heightsSheet = sheetHoldingMonitorHeightNeeds(measuredHeightsSheet, lineBoxesPx);
         const textWidths = measuredTextWidths(TILE_TEXT_WIDTH_ENTRIES, sampleWidthsPx);
         const {sheet, fallbackNames: sheetWidthFallbackNames} =
             measuredSheetWidths(heightsSheet, TILE_TEXT_WIDTH_ENTRIES, textWidths);

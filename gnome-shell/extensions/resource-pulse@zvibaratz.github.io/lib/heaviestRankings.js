@@ -3,7 +3,7 @@
 // and its heights from the line boxes St measures. Decided here as pure functions, so the St glue (heaviestTile.js)
 // only assigns finished values.
 //
-// - The words and tooltips are the apps card's (lib/cockpitFormat.js appsRows): a ranking's names, its values
+// - The words and tooltips are lib/cockpitFormat.js appsRows': a ranking's names, its values
 //   ("14%", "11.9G", "640M") and each row's group key. Only the CPU bar differs: here it is against the largest of
 //   its ranking, as the memory bar is, and not the whole machine's share.
 // - A width that holds text is a fixed part (lib/drawingConstants.js) and the width of a sample text in the text's own
@@ -47,7 +47,7 @@ export const DEFAULT_HEAVIEST_TEXT_WIDTHS_PX = Object.freeze({rankingName: 95, r
 /**
  * @typedef {object} RankingRow One row of a ranking.
  * @property {string} name - The app's name.
- * @property {string} valueText - Its CPU share or its memory, in the apps card's words.
+ * @property {string} valueText - Its CPU share or its memory, in appsRows' words.
  * @property {number} barFraction - Its bar's share of the track: its value over the largest of its ranking, 0 to 1.
  * @property {string[]} tooltipLines - The group it was ranked as.
  */

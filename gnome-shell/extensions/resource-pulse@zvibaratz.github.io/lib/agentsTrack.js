@@ -271,11 +271,22 @@ export function sessionsReading(sessionsSource) {
  * @returns {SessionsReading|null} The reading; null where the client holds none that can be read.
  */
 export function cockpitClientSessionsReading(cockpitClient) {
-    const sessionsSource = cockpitSessionsSource({
+    return sessionsReading(cockpitClientSessionsSource(cockpitClient));
+}
+
+/**
+ * The sessions source the cockpit client holds now, while it can be read (cockpitSessionsSource): what the agents
+ * track's present counts from, and what a count of the Sessions tile's columns is decided from.
+ *
+ * @param {{state: string, sourcesByName: object, sourceFreshness: function(string): {isStale: boolean}}} cockpitClient
+ *     - The cockpit client (cockpitClient.js CockpitClient).
+ * @returns {object|null} The source; null before the service's first answer, with the service gone, or stale.
+ */
+export function cockpitClientSessionsSource(cockpitClient) {
+    return cockpitSessionsSource({
         clientState: cockpitClient.state, sessionsSource: cockpitClient.sourcesByName[SESSIONS_SOURCE_NAME],
         isStale: cockpitClient.sourceFreshness(SESSIONS_SOURCE_NAME).isStale,
     });
-    return sessionsReading(sessionsSource);
 }
 
 /**

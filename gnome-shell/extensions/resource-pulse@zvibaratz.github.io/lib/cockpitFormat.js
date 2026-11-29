@@ -1,16 +1,14 @@
-// Every word a cockpit card and its tooltip draw, every icon and state class, which tooltip goes with which row, and
-// how wide a row's bar is, decided here as pure functions so the St glue only assigns finished values. Nothing here
-// imports Gio, GLib or Shell. A source is assumed reader-valid (see cockpitProtocol.js); a source never received is
-// the glue's to draw as "no data".
+// The words the cockpit's tiles and their tooltips share: a session's age, state word, icon and tooltip, the apps'
+// and the connections' rows with each row's own tooltip, a caption's text and the no-data lines, decided here as pure
+// functions so the St glue only assigns finished values. Nothing here imports Gio, GLib or Shell. A source is assumed
+// reader-valid (see cockpitProtocol.js); a source never received is the glue's to draw as "no data".
 import {
     APPS_CARD_ROW_LIMIT, COCKPIT_REDACTED_NAME, CONNECTIONS_CARD_ROW_LIMIT, SECONDS_PER_DAY, SECONDS_PER_HOUR,
-    SECONDS_PER_MINUTE, SESSION_IDLE_DIM_SECONDS, SESSIONS_CARD_ROW_LIMIT,
+    SECONDS_PER_MINUTE, SESSION_IDLE_DIM_SECONDS,
 } from './constants.js';
 import {COCKPIT_ICON_NAMES} from './drawingConstants.js';
-import {SESSION_STATES} from './cockpitProtocol.js';
 import {noDataSinceLabel} from './cockpitStaleness.js';
 import {formatGibibytes, formatMemorySize, formatWholePercent, noDataSince} from './format.js';
-import {sessionsByUrgency} from './sessionOrder.js';
 
 const NO_VALUE_TEXT = COCKPIT_REDACTED_NAME;
 const MEMORY_TOOLTIP_NOTE = 'memory: process only; MCP servers and tool shells not counted';
@@ -18,11 +16,6 @@ const PROCESS_AGE_MARK = '*';
 const STATES_THAT_DIM_WHEN_LONG_IDLE = ['idle', 'done'];
 /** A session state's word where the card's wording differs from herdr's enum word; any other reads as herdr's. */
 const SESSION_STATE_WORD_BY_STATE = Object.freeze({blocked: 'waiting on you'});
-/**
- * The session states the sessions header leaves out while no session is in them. Every other state is shown at 0 too,
- * so it keeps its place.
- */
-const SESSION_STATES_HIDDEN_AT_ZERO = Object.freeze(['unknown']);
 const CONNECTIVITY_UNKNOWN = 'unknown';
 const SEPARATOR = ' · ';
 /** NetworkManager's connectivity verdicts that reach the internet only in part: named after the link's kind. */
@@ -44,14 +37,8 @@ const MOUNT_ICON_NAMES_BY_KIND = Object.freeze({
 const UPLINK_UNKNOWN_TEXT = 'uplink unknown';
 /** The uplink tooltip's line for a primary connection that is neither wired nor Wi-Fi (a VPN, a tethered phone). */
 const OTHER_PRIMARY_CONNECTION_NOTE = 'primary connection: neither wired nor Wi-Fi';
-/** What the sessions card says when herdr is not running. */
+/** What the Sessions tile says when herdr is not running. */
 export const herdrNotRunningText = 'herdr not running';
-/** The apps card's title. */
-export const appsCardTitle = 'APPS';
-/** The connections card's title. */
-export const connectionsCardTitle = 'CONNECTIONS';
-/** The sessions card's title, which leads its header. */
-export const sessionsCardTitle = 'SESSIONS';
 
 /**
  * Writes an idle time in one unit, rounded down.
@@ -109,22 +96,9 @@ function overflowLine(hiddenCount) {
 }
 
 /**
- * How wide a row's faint bar is drawn: its fraction of the bar's track, clamped to the track, in whole pixels.
- *
- * @param {number|null|undefined} fraction - The row's fraction, normally 0–1; null (or anything not a finite number)
- *     for a row with no bar.
- * @param {number} trackWidthPx - The track's width.
- * @returns {number} The bar's width, 0 to trackWidthPx; 0 for no bar.
- */
-export function rowBarWidthPx(fraction, trackWidthPx) {
-    const shownFraction = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
-    return Math.round(shownFraction * trackWidthPx);
-}
-
-/**
- * Whether the apps card can draw a snapshot's apps: it needs at least one of the two rankings (cpuRanking,
+ * Whether a snapshot's apps can be drawn: there must be at least one of the two rankings (cpuRanking,
  * memoryRanking; lib/protocol.js's AppRanking) as an array, an empty one included. An apps object from a sampler before
- * the rankings (topCpu and topMemory alone), or none yet, is no data, never a blank card. The other ranking, null, is
+ * the rankings (topCpu and topMemory alone), or none yet, is no data, never a blank tile. The other ranking, null, is
  * drawn as an empty list (appsRows).
  *
  * @param {object|null|undefined} apps - A pulse snapshot's apps.
@@ -135,20 +109,7 @@ export function canDrawApps(apps) {
 }
 
 /**
- * Whether the sessions card can draw a sessions source: it needs the rows and a count for every state. The reader
- * keeps a source whose part is mistyped, that part null (cockpitProtocol.js); the card draws it as no data, never as a
- * crash or a "null".
- *
- * @param {object|null|undefined} sessions - A sessions source.
- * @returns {boolean} True when sessionsHeader and sessionRows can draw it.
- */
-export function canDrawSessions(sessions) {
-    return isPresent(sessions) && isPresent(sessions.rows) && isPresent(sessions.counts) &&
-        SESSION_STATES.every(state => isPresent(sessions.counts[state]));
-}
-
-/**
- * Whether the connections card can draw: it needs both sources, the network's uplink and VPN, and the mounts' rows.
+ * Whether the connections can be drawn: both sources are needed, the network's uplink and VPN, and the mounts' rows.
  * An unknown ssh master count is drawn as such (connectionsRows).
  *
  * @param {object|null|undefined} network - A network source.
@@ -158,65 +119,6 @@ export function canDrawSessions(sessions) {
 export function canDrawConnections(network, mounts) {
     return isPresent(network) && isPresent(mounts) && isPresent(network.uplink) && isPresent(network.vpn) &&
         isPresent(mounts.rows);
-}
-
-/**
- * The header of the sessions card.
- *
- * @param {object} sessions - A sessions source.
- * @returns {{title: string, count: string, counts: Array<{state: string, count: string, isShown: boolean}>,
- *   totalMemory: string}} `counts` in SESSION_STATES order, zero counts included, each written as text with whether
- *   the header shows it (sessionStateCount); `count` is the number of rows.
- */
-export function sessionsHeader(sessions) {
-    return {
-        title: sessionsCardTitle,
-        count: String(sessions.rows.length),
-        counts: SESSION_STATES.map(state => sessionStateCount(state, sessions.counts[state])),
-        totalMemory: formatMemorySize(sessions.totalMemoryBytes),
-    };
-}
-
-/**
- * One state's count in the sessions header: written as text, and shown at any count except for a state of
- * SESSION_STATES_HIDDEN_AT_ZERO, shown only while a session is in it.
- *
- * @param {string} state - One of SESSION_STATES.
- * @param {number} count - How many sessions are in it.
- * @returns {{state: string, count: string, isShown: boolean}} The state, its count as text and whether it is shown.
- */
-function sessionStateCount(state, count) {
-    const isShown = count > 0 || !SESSION_STATES_HIDDEN_AT_ZERO.includes(state);
-    return {state, count: String(count), isShown};
-}
-
-/**
- * The visible rows of the sessions card, by urgency (sessionsByUrgency): the sessions waiting on you first, not the
- * order the service published them in. Each row carries its state's icon and class and the tooltip built from its own
- * source row, so nothing has to pair a drawn row with a source row later.
- *
- * @param {object} sessions - A sessions source.
- * @returns {{rows: Array<{id: string, state: string, iconName: string, iconStyleClass: string, name: string,
- *   idleText: string, isLongIdle: boolean, memoryText: string, memoryFraction: number, isWaiting: boolean,
- *   tooltip: string[]}>, overflowText: string|null}} The first SESSIONS_CARD_ROW_LIMIT rows by urgency;
- *   `overflowText` is '+N more' for the rows beyond, else null.
- */
-export function sessionRows(sessions) {
-    const largestMemoryBytes = Math.max(0, ...sessions.rows.map(row => row.memoryBytes ?? 0));
-    const rows = sessionsByUrgency(sessions.rows).slice(0, SESSIONS_CARD_ROW_LIMIT).map(row => ({
-        id: row.id,
-        state: row.state,
-        iconName: stateIconName(row.state),
-        iconStyleClass: stateStyleClass(row.state),
-        name: row.name,
-        idleText: idleText(row.idleSeconds, row.idleFromProcessAge),
-        isLongIdle: isLongIdleSession(row),
-        memoryText: formatMemorySize(row.memoryBytes),
-        memoryFraction: shareOfLargest(row.memoryBytes, largestMemoryBytes),
-        isWaiting: row.state === 'blocked',
-        tooltip: sessionTooltip(row, row),
-    }));
-    return {rows, overflowText: overflowLine(sessions.rows.length - rows.length)};
 }
 
 /**
@@ -253,7 +155,7 @@ export function sessionTooltip(row, {account, contextPercent, paneId}) {
 }
 
 /**
- * The rows of the apps card's two rankings. Each row carries its own entry's group key as its tooltip.
+ * The rows of the apps' two rankings. Each row carries its own entry's group key as its tooltip.
  *
  * @param {{cpuRanking: Array|null, memoryRanking: Array|null}} apps - The sampler's apps rankings.
  * @param {{limit: number}} [options] - The most rows per ranking.
@@ -349,19 +251,17 @@ function uplinkRow(uplink) {
     if (isUplinkUnknown(uplink)) {
         return {
             kind: 'uplink', icon: COCKPIT_ICON_NAMES.unknown, text: UPLINK_UNKNOWN_TEXT, tooltip, fraction: null,
-            iconStyleClass: null,
         };
     }
     const isWiredOrWifi = uplink.kind === 'wired' || uplink.kind === 'wifi';
     const {icon, text, tooltipNote} = isWiredOrWifi ? linkedUplinkLook(uplink) : otherUplinkLook(uplink);
     if (tooltipNote !== null)
         tooltip.push(tooltipNote);
-    return {kind: 'uplink', icon, text, tooltip, fraction: null, iconStyleClass: null};
+    return {kind: 'uplink', icon, text, tooltip, fraction: null};
 }
 
 /**
- * The VPN row. Its icon carries a state's class, so up and down differ by more than their words: the working state's
- * while the tunnel is up, the idle state's while it is down or unknown.
+ * The VPN row.
  *
  * @param {{isUp: boolean|null, interfaceName: string|null}} vpn - The VPN state.
  * @returns {object} A connections row of kind 'vpn'.
@@ -372,8 +272,7 @@ function vpnRow(vpn) {
         text = vpn.interfaceName ? `VPN up (${vpn.interfaceName})` : 'VPN up';
     else if (vpn.isUp === false)
         text = 'VPN down';
-    const iconStyleClass = stateStyleClass(vpn.isUp === true ? 'working' : 'idle');
-    return {kind: 'vpn', icon: COCKPIT_ICON_NAMES.vpn, text, tooltip: [text], fraction: null, iconStyleClass};
+    return {kind: 'vpn', icon: COCKPIT_ICON_NAMES.vpn, text, tooltip: [text], fraction: null};
 }
 
 /**
@@ -391,7 +290,7 @@ function sshRow(sshMasterCount) {
         text = 'no ssh masters';
     else if (sshMasterCount === 1)
         text = '1 live ssh master';
-    return {kind: 'ssh', icon: COCKPIT_ICON_NAMES.ssh, text, tooltip: [text], fraction: null, iconStyleClass: null};
+    return {kind: 'ssh', icon: COCKPIT_ICON_NAMES.ssh, text, tooltip: [text], fraction: null};
 }
 
 /**
@@ -415,7 +314,6 @@ function mountRow(mount) {
         text: freeText === null ? mount.label : `${mount.label}${SEPARATOR}${freeText} free`,
         tooltip,
         fraction: areSizesKnown ? (mount.totalBytes - mount.freeBytes) / mount.totalBytes : null,
-        iconStyleClass: null,
     };
 }
 
@@ -426,9 +324,8 @@ function mountRow(mount) {
  * @param {object} network - A network source.
  * @param {object} mounts - A mounts source.
  * @param {{limit: number}} [options] - The most rows the card draws.
- * @returns {{rows: Array<{kind: string, icon: string, text: string, tooltip: string[], fraction: number|null,
- *   iconStyleClass: string|null}>, overflowText: string|null}} The rows, each with the state class its icon carries
- *   (the VPN row's; null for the others); `overflowText` is '+N more' for the rows beyond, else null.
+ * @returns {{rows: Array<{kind: string, icon: string, text: string, tooltip: string[], fraction: number|null}>,
+ *   overflowText: string|null}} The rows; `overflowText` is '+N more' for the rows beyond, else null.
  */
 export function connectionsRows(network, mounts, {limit = CONNECTIONS_CARD_ROW_LIMIT} = {}) {
     const allRows = [
@@ -442,8 +339,8 @@ export function connectionsRows(network, mounts, {limit = CONNECTIONS_CARD_ROW_L
 }
 
 /**
- * What the apps card says with no apps to draw: the system card's words (lib/format.js), from the same clock label,
- * the pulse client's last snapshot with data, so the two cards side by side agree.
+ * What Heaviest says with no apps to draw: the monitor's words (lib/format.js), from the same clock label, the
+ * pulse client's last snapshot with data, so the two tiles side by side agree.
  *
  * @param {string|null} lastGoodClockLabel - 'HH:MM' of the last snapshot with data, or null before any.
  * @returns {string} 'no data since HH:MM', or 'no data'.
@@ -453,9 +350,9 @@ export function appsNoDataText(lastGoodClockLabel) {
 }
 
 /**
- * The clock label the apps card names when it has no apps, under the system card's own condition (lib/format.js
+ * The clock label Heaviest names when it has no apps, under the monitor's own condition (lib/format.js
  * cardText): the pulse client's last good label while the sampler's snapshot carries neither CPU nor memory (no
- * snapshot yet, or the client no longer live), when the system card says "no data since" too; null while it carries
+ * snapshot yet, or the client no longer live), when the monitor says "no data since" too; null while it carries
  * numbers, so apps missing from a live snapshot (before the sampler's first scan, or after a scan that threw) read
  * the bare "no data", not "no data since" the current minute.
  *
@@ -469,7 +366,7 @@ export function appsNoDataSinceClockLabel(snapshot, lastGoodClockLabel) {
 }
 
 /**
- * A group's caption as the grid draws it: upper-cased in code, since St reads no CSS text-transform.
+ * A group's caption as its plate draws it: upper-cased in code, since St reads no CSS text-transform.
  *
  * @param {string} caption - The layout's caption, in any case.
  * @returns {string} The caption upper-cased.
@@ -508,14 +405,4 @@ export function sessionStateWord(state) {
  */
 export function stateIconName(state) {
     return COCKPIT_ICON_NAMES[state];
-}
-
-/**
- * The style class of a session state.
- *
- * @param {string} state - One of SESSION_STATES.
- * @returns {string} 'rp-cockpit-state-<state>'.
- */
-export function stateStyleClass(state) {
-    return `rp-cockpit-state-${state}`;
 }

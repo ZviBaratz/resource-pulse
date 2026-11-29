@@ -121,13 +121,13 @@ elif [[ ! -f "$answer_path" ]]; then
 fi
 answer_text="$(<"$answer_path")"
 # The extension's cockpit subscription, as extension.js enable and cockpitClient.js setSubscriptionWanted keep it,
-# for the layer's requests (layer-placement, grid-geometry, layer-removed), which it answers itself where no answer
-# file of their own names them: the client hears every Changed, whatever is seen, so what the run's fixture serves is
-# heard at the next request; a state heard with a layout draws the layer (but with <answers>/layer-not-redrawn a layer
-# taken away is never drawn again), one with none takes it away. The dropdown opens or closes only on an ok answer,
-# and reads nothing. It begins afresh at a run's first request, keeps its state in $CHECK_STUB_CALLS.extension, and
-# writes how it stood at each request, before the request acts, to $CHECK_STUB_CALLS.extension-log: "<request>
-# layer=<shown|gone> dropdown=<open|closed>".
+# for the layer's requests (layer-placement, composition-geometry, layer-removed), which it answers itself where no
+# answer file of their own names them: the client hears every Changed, whatever is seen, so what the run's fixture
+# serves is heard at the next request; a state heard with a layout draws the layer (but with
+# <answers>/layer-not-redrawn a layer taken away is never drawn again), one with none takes it away. The dropdown
+# opens or closes only on an ok answer, and reads nothing. It begins afresh at a run's first request, keeps its state
+# in $CHECK_STUB_CALLS.extension, and writes how it stood at each request, before the request acts, to
+# $CHECK_STUB_CALLS.extension-log: "<request> layer=<shown|gone> dropdown=<open|closed>".
 if [[ "$function_name" == resourcePulseCockpitCheck ]]; then
   extension_state_path="$CHECK_STUB_CALLS.extension"
   layer=shown dropdown=closed served=layout
@@ -159,9 +159,9 @@ if [[ "$function_name" == resourcePulseCockpitCheck ]]; then
   fi
   if [[ "$answer_path" == "$CHECK_STUB_ANSWERS/default" ]]; then
     case "$request:$layer" in
-      layer-placement:gone | grid-geometry:gone)
+      layer-placement:gone | composition-geometry:gone)
         answer_text="$(jq -cn \
-          --arg detail 'no cockpit layer: the grid is not drawn (look for "could not draw the cockpit layer")' \
+          --arg detail 'no cockpit layer: the cockpit is not drawn (look for "could not draw the cockpit layer")' \
           '{verdict: "bad", detail: $detail}')" ;;
       layer-removed:shown)
         answer_text='{"verdict":"bad","detail":"the extension still holds a cockpit layer"}' ;;
@@ -327,9 +327,9 @@ write_healthy_check_answers() {
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.text-scaling"
   printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the open tile\",\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX,\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT}" \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.dropdown-tile"
-  # tile-at-card's seam across the system card, as the default grid's first card gives it, and the connections card
+  # tile-at-card's seam across the system card's tile, as the default size's first tile gives it, and the two tiles
   # stacked below it, which an open column there also crosses.
-  printf '%s\n' '{"verdict":"ok","detail":"tiled","cardId":"system","seamX":340,"placements":[{"pid":1,"rect":{"x":0,"y":32,"width":340,"height":1888}},{"pid":2,"rect":{"x":340,"y":32,"width":2732,"height":1888}}],"openCardIds":["system","connections"]}' \
+  printf '%s\n' '{"verdict":"ok","detail":"tiled","cardId":"system","seamX":972,"placements":[{"pid":1,"rect":{"x":0,"y":32,"width":972,"height":1888}},{"pid":2,"rect":{"x":972,"y":32,"width":2100,"height":1888}}],"openCardIds":["system","apps","connections"]}' \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.tile-at-card"
   # The focus lines the third click (candidates matching no window) and the fifth (not focused) provoke.
   printf '%s\n' '(gnome-shell:7): Gjs-Console-WARNING **: 10:00:02.000: resource-pulse: cockpit: focus: no window for pids [4194305]' \

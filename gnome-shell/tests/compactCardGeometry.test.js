@@ -1,15 +1,15 @@
 // lib/compactCardGeometry.js: the compact card's parts placed from St's line boxes and its fixed lengths, one height
 // in both forms, the traces grown where the memory figure's lines would reach the meters, the meters' one row placed
-// for their widest text, a plot that gives up at most 22 px in a narrow cell, and no NaN from a broken reading.
+// for their widest text, and no NaN from a broken reading.
 import {test, assertEqual} from './harness.js';
 import {
-    compactCardContentWidths, compactCardGeometry, figureUnitPlacement, logicalLayoutLengthPx, sectionLabelLine,
+    compactCardContentWidthPx, compactCardGeometry, figureUnitPlacement, logicalLayoutLengthPx, sectionLabelLine,
     meterPercentLeftOffsetPx,
     wholeLengthPx,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/compactCardGeometry.js';
 import {
-    COMPACT_AXIS_GAP_PX, COMPACT_METER_ROW_CLEARANCE_PX, COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX, COMPACT_PLOT_WIDTH_PX,
-    COMPACT_PRESSURE_ROW_GAP_PX, COMPACT_SECTION_GAP_PX, COMPACT_TRACE_HEIGHT_PX,
+    COMPACT_AXIS_GAP_PX, COMPACT_METER_ROW_CLEARANCE_PX, COMPACT_NOW_COLUMN_GAP_PX, COMPACT_NOW_RULE_GAP_PX,
+    COMPACT_PLOT_WIDTH_PX, COMPACT_PRESSURE_ROW_GAP_PX, COMPACT_SECTION_GAP_PX, COMPACT_TRACE_HEIGHT_PX,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {traceAllocation} from '../extensions/resource-pulse@zvibaratz.github.io/lib/halfResolutionTrace.js';
 import {isTraceHalfResolution} from '../extensions/resource-pulse@zvibaratz.github.io/lib/traceRaster.js';
@@ -48,28 +48,23 @@ const CARD_FRAME_HEIGHT_PX = 36;
 const MEMORY_DETAIL_LINE_LIMIT = 3;
 /** The meters' names, and a percentage, as wide as nothing: a row that leaves every meter at its third. */
 const NARROWEST_METER_TEXT = {meterNameWidthsPx: [0, 0, 0], widestMeterPercentWidthPx: 0};
-/** The card in a 1280 x 720 panel's cell and at the template's least work area: 396 and 394 px wide. */
-const PANEL_CELL_CONTENT_PX = 348;
-const LEAST_CELL_CONTENT_PX = 346;
+/** "100%" in a font that draws it wider than Ubuntu Sans's 32 px: by a little, and by more. */
+const WIDER_PERCENT_PX = 37;
+const MUCH_WIDER_PERCENT_PX = 40;
 /** A percentage too wide for any clearance to keep the last row inside the padding. */
 const OVERWIDE_PERCENT_PX = 80;
 /** Line boxes whose memory lines end well above the meters: a figure and lines of a small font. */
 const SMALL_LINE_BOXES = {sectionLabelPx: 18, meterNamePx: 17, axisLabelPx: 16, figurePx: 20, detailPx: 10};
-/** A content box narrower than the card by a little, and by more than the plot gives up. */
-const SLIGHTLY_NARROWER_PX = 10;
-const MUCH_NARROWER_PX = 60;
-const MUCH_WIDER_PX = 200;
 
 /**
  * The geometry of one form at one text scaling.
  *
  * @param {string} textScaling - '1', '1.25' or '1.5'.
  * @param {boolean} hasPressureHistory - The form.
- * @param {number|null} [contentBoxWidthPx] - A cell's content box, or null for the natural width.
  * @returns {object} The geometry.
  */
-function geometryAt(textScaling, hasPressureHistory, contentBoxWidthPx = null) {
-    return compactCardGeometry({...ST_MEASURES_BY_TEXT_SCALING[textScaling], hasPressureHistory}, contentBoxWidthPx);
+function geometryAt(textScaling, hasPressureHistory) {
+    return compactCardGeometry({...ST_MEASURES_BY_TEXT_SCALING[textScaling], hasPressureHistory});
 }
 
 test('compact card geometry: 416 x 286 at St\'s default line boxes, its frame included, in both forms', () =>
@@ -120,32 +115,21 @@ test('compact card geometry: where the memory figure\'s lines end above the mete
         return [geometry.cpu.trace.height, geometry.memory.trace.height].map(heightPx => heightPx - givenUpRowPx);
     }), [[COMPACT_TRACE_HEIGHT_PX, COMPACT_TRACE_HEIGHT_PX], [COMPACT_TRACE_HEIGHT_PX, COMPACT_TRACE_HEIGHT_PX]]));
 
-test('compact card geometry: a content box narrower than the card takes the difference from the plot, never more ' +
-    'than 22 px, and a wider one leaves every part where it is', () => {
-    const {naturalWidthPx, leastWidthPx} = compactCardContentWidths(DEFAULT_MEASURES.nowColumnWidthPx);
-    const natural = geometryAt('1', false);
-    const wider = geometryAt('1', false, naturalWidthPx + MUCH_WIDER_PX);
-    assertEqual({
-        leastWidthGap: naturalWidthPx - leastWidthPx,
-        slightlyNarrowerPlot: geometryAt('1', false, naturalWidthPx - SLIGHTLY_NARROWER_PX).plotWidthPx,
-        muchNarrower: (({plotWidthPx, contentWidthPx}) => ({plotWidthPx, contentWidthPx}))(
-            geometryAt('1', false, naturalWidthPx - MUCH_NARROWER_PX)),
-        widerIsNatural: JSON.stringify(wider) === JSON.stringify(natural),
-    }, {
-        leastWidthGap: COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX,
-        slightlyNarrowerPlot: COMPACT_PLOT_WIDTH_PX - SLIGHTLY_NARROWER_PX,
-        muchNarrower: {plotWidthPx: COMPACT_PLOT_WIDTH_PX - COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX,
-            contentWidthPx: leastWidthPx},
-        widerIsNatural: true,
-    });
-});
-
-test('compact card geometry: a narrower plot leaves every height and every row where it was', () => {
-    const {naturalWidthPx} = compactCardContentWidths(DEFAULT_MEASURES.nowColumnWidthPx);
-    const tops = geometry => [geometry.contentHeightPx, geometry.cpu.trace.y, geometry.memory.trace.y,
-        geometry.axisTopPx, geometry.waitingOnTopPx, geometry.pressureRows.map(row => row.nameTopPx)];
-    assertEqual(tops(geometryAt('1', false, naturalWidthPx - SLIGHTLY_NARROWER_PX)), tops(geometryAt('1', false)));
-});
+test('compact card geometry: the plot is 208 px wide at every text scaling and in both forms, and the content the ' +
+    'plot, the gaps to the now column and that column: the width the layout asks for, as its least and its natural ' +
+    'one', () =>
+    assertEqual(TEXT_SCALINGS.map(textScaling => [false, true].map(hasPressureHistory => {
+        const {plotWidthPx, contentWidthPx} = geometryAt(textScaling, hasPressureHistory);
+        const {nowColumnWidthPx} = ST_MEASURES_BY_TEXT_SCALING[textScaling];
+        return {
+            plotWidthPx,
+            besideThePlotPx: contentWidthPx - plotWidthPx - nowColumnWidthPx,
+            isTheWidthAskedFor: contentWidthPx === compactCardContentWidthPx(nowColumnWidthPx),
+        };
+    })), TEXT_SCALINGS.map(() => [false, true].map(() => ({
+        plotWidthPx: COMPACT_PLOT_WIDTH_PX, besideThePlotPx: COMPACT_NOW_RULE_GAP_PX + COMPACT_NOW_COLUMN_GAP_PX,
+        isTheWidthAskedFor: true,
+    })))));
 
 test('compact card geometry: without a history the axis closes the traces and the three meters stand in one row ' +
     'under "Waiting on"', () => {
@@ -188,25 +172,18 @@ test('compact card geometry: in their one row each meter stands at its third, or
     ]);
 });
 
-test('compact card geometry: where the row before leaves room each meter keeps its third of the content, and a ' +
-    'narrower content box moves only what stands at its third', () => {
-    const {naturalWidthPx} = compactCardContentWidths(DEFAULT_MEASURES.nowColumnWidthPx);
-    const meterLeftsOf = geometry => geometry.pressureRows.map(({meter}) => meter.x);
-    const narrowTextAt = contentBoxWidthPx => meterLeftsOf(compactCardGeometry(
-        {...DEFAULT_MEASURES, ...NARROWEST_METER_TEXT, hasPressureHistory: false}, contentBoxWidthPx));
-    assertEqual({
-        thirds: narrowTextAt(null),
-        thirdsOfANarrowerBox: narrowTextAt(naturalWidthPx - SLIGHTLY_NARROWER_PX),
-        widestTextInANarrowerBox: meterLeftsOf(geometryAt('1', false, naturalWidthPx - SLIGHTLY_NARROWER_PX)),
-    }, {thirds: [0, 123, 245], thirdsOfANarrowerBox: [0, 119, 239], widestTextInANarrowerBox: [0, 130, 268]});
+test('compact card geometry: where the row before leaves room each meter keeps its third of the content', () => {
+    const geometry = compactCardGeometry({...DEFAULT_MEASURES, ...NARROWEST_METER_TEXT, hasPressureHistory: false});
+    assertEqual(geometry.pressureRows.map(({meter}) => meter.x), [0, 123, 245]);
 });
 
-test('compact card geometry: in a cell narrower than the card, where the io meter\'s row at "100%" would end past ' +
-    'the side padding, the two clearances give way equally, to 6 px in a 396 px card and 5 px in a 394 px one, and ' +
-    'the row ends inside the padding; at the card\'s own width they stay 10 px', () => {
-    const {meterNameWidthsPx, widestMeterPercentWidthPx, sidePaddingPx} = DEFAULT_MEASURES;
-    const rowsIn = contentBoxWidthPx => {
-        const geometry = geometryAt('1', false, contentBoxWidthPx);
+test('compact card geometry: where the io meter\'s row at "100%" would end past the side padding, in a font that ' +
+    'draws "100%" wider, the two clearances give way equally, to 9 px for a "100%" of 37 px and 4 px for one of ' +
+    '40 px, and the row ends inside the padding; at Ubuntu Sans\'s 32 px they stay 10 px', () => {
+    const {meterNameWidthsPx, sidePaddingPx} = DEFAULT_MEASURES;
+    const rowsWith = widestMeterPercentWidthPx => {
+        const geometry =
+            compactCardGeometry({...DEFAULT_MEASURES, widestMeterPercentWidthPx, hasPressureHistory: false});
         const widestRowEndsPx = geometry.pressureRows.map(({nameLeftPx}, meterIndex) => nameLeftPx +
             meterPercentLeftOffsetPx({widthPx: meterNameWidthsPx[meterIndex]}) + widestMeterPercentWidthPx);
         return {
@@ -214,10 +191,11 @@ test('compact card geometry: in a cell narrower than the card, where the io mete
             lastRowInsideThePadding: widestRowEndsPx.at(-1) <= geometry.contentWidthPx + sidePaddingPx,
         };
     };
-    assertEqual([null, PANEL_CELL_CONTENT_PX, LEAST_CELL_CONTENT_PX].map(rowsIn), [
+    const widths = [DEFAULT_MEASURES.widestMeterPercentWidthPx, WIDER_PERCENT_PX, MUCH_WIDER_PERCENT_PX];
+    assertEqual(widths.map(rowsWith), [
         {clearances: [COMPACT_METER_ROW_CLEARANCE_PX, COMPACT_METER_ROW_CLEARANCE_PX], lastRowInsideThePadding: true},
-        {clearances: [6, 6], lastRowInsideThePadding: true},
-        {clearances: [5, 5], lastRowInsideThePadding: true},
+        {clearances: [9, 9], lastRowInsideThePadding: true},
+        {clearances: [4, 4], lastRowInsideThePadding: true},
     ]);
 });
 
@@ -225,7 +203,7 @@ test('compact card geometry: the clearances give way down to nothing and never l
     'any, each row ends where the next meter starts', () => {
     const geometry = compactCardGeometry({
         ...DEFAULT_MEASURES, widestMeterPercentWidthPx: OVERWIDE_PERCENT_PX, hasPressureHistory: false,
-    }, LEAST_CELL_CONTENT_PX);
+    });
     const widestRowEndsPx = geometry.pressureRows.map(({nameLeftPx}, meterIndex) => nameLeftPx +
         meterPercentLeftOffsetPx({widthPx: DEFAULT_MEASURES.meterNameWidthsPx[meterIndex]}) + OVERWIDE_PERCENT_PX);
     assertEqual(geometry.pressureRows.slice(1).map(({meter}, gapIndex) => meter.x - widestRowEndsPx[gapIndex]), [0, 0]);

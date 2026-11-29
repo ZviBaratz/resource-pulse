@@ -23,6 +23,8 @@
 //   its band or amber changed, a strip only where its cells did (lib/pressureStrip.js), the agents track only where
 //   its cells did, and the present's edge, like all of those, wherever the layout changed. A sessions count between
 //   Samples shows the agents track at once while the tile can draw; otherwise the next render shows it.
+// - A primary-button release on it calls onActivated, while the tile takes the pointer (the base's setInteractive:
+//   only while nothing covers the desktop). What that opens is its maker's: this file names no app.
 // - Each drawing paints through paintDrawing, which frees its context whatever happens. A frozen tile is dimmed by the
 //   base, by its content's opacity, so no painter reads a frozen colour.
 import Clutter from 'gi://Clutter';
@@ -220,15 +222,18 @@ class MonitorTile extends CockpitTileBase {
      *     the traces draw.
      * @param {import('./lib/agentsTrack.js').AgentsTrackRecorder|null} [options.agentsRecorder] - The recorder whose
      *     cells the agents track draws; null for none, and the track draws nothing.
+     * @param {(function(): void)|null} [options.onActivated] - Called when the tile is clicked with the primary
+     *     button; null for a tile that takes no click.
      * @returns {void}
      */
-    _init({tooltip, client, agentsRecorder = null}) {
+    _init({tooltip, client, agentsRecorder = null, onActivated = null}) {
         super._init({
             tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS, paddingBlockPx: 0,
             paddingInlinePx: 0,
         });
         this._client = client;
         this._agentsRecorder = agentsRecorder;
+        this._onActivated = onActivated;
         /** What the agents track draws, from the last time it was shown. */
         this._agentsCells = NO_AGENTS_CELLS;
         this._swapGrowthWindow = new SwapGrowthWindow();
@@ -250,7 +255,24 @@ class MonitorTile extends CockpitTileBase {
         this._isDrawingSampleLive = false;
         this._buildParts();
         this.connect('resource-scale-changed', () => this._redrawLatestRender());
+        this.connect('button-release-event', (_actor, event) => this._onReleased(event));
         this.update(client.latestSnapshot, client.lastGoodClockLabel);
+    }
+
+    /**
+     * A button released on the tile, which takes the pointer only while interactive: the primary button activates
+     * it (onActivated), any other is left to whatever is under the tile.
+     *
+     * @param {Clutter.Event} event - The release.
+     * @returns {boolean} Clutter.EVENT_STOP once handled, else Clutter.EVENT_PROPAGATE.
+     */
+    _onReleased(event) {
+        const isActivation = !this._isDestroyed && this._onActivated !== null &&
+            event.get_button() === Clutter.BUTTON_PRIMARY;
+        if (!isActivation)
+            return Clutter.EVENT_PROPAGATE;
+        this._onActivated();
+        return Clutter.EVENT_STOP;
     }
 
     /**

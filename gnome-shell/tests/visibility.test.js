@@ -9,8 +9,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {
-    COCKPIT_CARD_CONTENT_WIDTH_PX, COMPACT_CARD_HEIGHT_AT_DEFAULT_TEXT_PX, COMPACT_METER_ROW_CLEARANCE_PX,
-    COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX, COMPACT_PLOT_WIDTH_PX,
+    COMPACT_METER_ROW_CLEARANCE_PX, COMPACT_PLOT_WIDTH_PX,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {cardText} from '../extensions/resource-pulse@zvibaratz.github.io/lib/format.js';
 // Read through the namespaces, so a missing export fails its rows rather than the whole run.
@@ -149,12 +148,14 @@ const FONT_RESOLUTION_DPI = 96;
 const POINTS_PER_INCH = 72;
 const EM_PX = SHELL_FONT_SIZE_PT * FONT_RESOLUTION_DPI / POINTS_PER_INCH;
 const TABULAR_DIGITS_FEATURE = 'tnum';
-/**
- * How much of each long app name the widest section line still shows before its ellipsis: at the full plot, and at the
- * least one a cell leaves it.
- */
+/** How much of each long app name the widest section line still shows before its ellipsis. */
 const HEAVIEST_NAME_SHOWN_CHARS = 10;
-const HEAVIEST_NAME_SHOWN_CHARS_AT_LEAST_PLOT = 8;
+/**
+ * The compact card's whole size at the shell's default text size and font, its border and padding included: what
+ * its geometry gives at St's default line boxes (compactCardGeometry.test.js), measured here with Pango.
+ */
+const DEFAULT_TEXT_COMPACT_CARD_WIDTH_PX = 416;
+const DEFAULT_TEXT_COMPACT_CARD_HEIGHT_PX = 286;
 const ELLIPSIS = '…';
 /** A CSS length the width row reads from the stylesheet: a number and px or em. */
 const CSS_LENGTH_PATTERN = /^([\d.]+)(px|em)$/;
@@ -1224,8 +1225,7 @@ const measuredLineBoxes = measure => ({
 });
 
 test('the compact card at the shell\'s default text size, measured with Pango in its font and its stylesheet\'s ' +
-    'sizes: in either form exactly the height the cockpit\'s fit keeps a row at, and no wider than the cockpit\'s ' +
-    'content width', async () => {
+    'sizes: 416 px wide and 286 px high in either form, its border and padding included', async () => {
     const rules = stylesheetRules(readExtensionFile('stylesheet.css'));
     const {measure, loadedFamily} = await compactCardTextMeasurer(rules);
     const box = compactCardBox(rules);
@@ -1244,19 +1244,19 @@ test('the compact card at the shell\'s default text size, measured with Pango in
     const cardSizesText = JSON.stringify(cardSizes);
     assertEqual({
         loadedFamily,
+        widthsPx: cardSizes.map(({widthPx}) => widthPx),
         heightsPx: cardSizes.map(({heightPx}) => heightPx),
-        fitsTheCockpitsContentWidth: cardSizes.every(({widthPx}) => widthPx <= COCKPIT_CARD_CONTENT_WIDTH_PX),
     }, {
         loadedFamily: CARD_FONT_FAMILY,
-        heightsPx: [COMPACT_CARD_HEIGHT_AT_DEFAULT_TEXT_PX, COMPACT_CARD_HEIGHT_AT_DEFAULT_TEXT_PX],
-        fitsTheCockpitsContentWidth: true,
+        widthsPx: [DEFAULT_TEXT_COMPACT_CARD_WIDTH_PX, DEFAULT_TEXT_COMPACT_CARD_WIDTH_PX],
+        heightsPx: [DEFAULT_TEXT_COMPACT_CARD_HEIGHT_PX, DEFAULT_TEXT_COMPACT_CARD_HEIGHT_PX],
     }, `line boxes ${lineBoxesText}, card ${cardSizesText}`);
 });
 
 test('the compact card\'s widest text fits where it is drawn, measured with Pango at the default text size: each ' +
     'line and figure under 100 GiB within the now column, any at all within the side padding too; each heaviest ' +
-    'app\'s name keeps its first characters at the full and at the least plot; each meter\'s row showing "100%" ' +
-    'ends 10 px or more before the next, the last within the side padding, at the least plot too', async () => {
+    'app\'s name keeps its first characters on the plot; each meter\'s row showing "100%" ends 10 px or more ' +
+    'before the next, the last within the side padding', async () => {
     const rules = stylesheetRules(readExtensionFile('stylesheet.css'));
     const {measure} = await compactCardTextMeasurer(rules);
     const box = compactCardBox(rules);
@@ -1289,7 +1289,6 @@ test('the compact card\'s widest text fits where it is drawn, measured with Pang
         }, plotWidthPx);
         return heaviestNameWidthPx >= shortenedNamePx(sectionText.heaviestName, shownChars);
     };
-    const leastPlotWidthPx = COMPACT_PLOT_WIDTH_PX - COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX;
     const sections = [largeMachineText.cpuSection, largeMachineText.memorySection];
     const fullPressureMeters = cardText(FULL_PRESSURE_SNAPSHOT, LATEST_CLOCK_LABEL).meters;
     const cardMeasures = {
@@ -1299,15 +1298,11 @@ test('the compact card\'s widest text fits where it is drawn, measured with Pang
         sidePaddingPx: box.sidePx,
     };
     const geometry = compactCardGeometry(cardMeasures);
-    const meterRowEndsIn = cardGeometry => fullPressureMeters.map(({name, percentText}, meterIndex) => {
+    const meterRowEndsPx = fullPressureMeters.map(({name, percentText}, meterIndex) => {
         const percentLeftOffsetPx = meterPercentLeftOffsetPx(measure(name, METER_NAME_CLASS_NAME));
         const percentWidthPx = measure(percentText, METER_PERCENT_CLASS_NAME).widthPx;
-        return cardGeometry.pressureRows[meterIndex].nameLeftPx + percentLeftOffsetPx + percentWidthPx;
+        return geometry.pressureRows[meterIndex].nameLeftPx + percentLeftOffsetPx + percentWidthPx;
     });
-    const meterRowEndsPx = meterRowEndsIn(geometry);
-    const {leastWidthPx} = compactCardGeometryModule.compactCardContentWidths(nowColumnWidthPx);
-    const leastPlotGeometry = compactCardGeometry(cardMeasures, leastWidthPx);
-    const leastPlotRowEndsPx = meterRowEndsIn(leastPlotGeometry);
     const nextMeterLimitsPx = geometry.pressureRows.slice(1).map(({meter}) => meter.x - COMPACT_METER_ROW_CLEARANCE_PX);
     const meterRowLimitsPx = [...nextMeterLimitsPx, geometry.contentWidthPx + box.sidePx];
     const underHundredGibWidthsPx = underHundredGibTexts.map(nowColumnWidthOf);
@@ -1316,22 +1311,16 @@ test('the compact card\'s widest text fits where it is drawn, measured with Pang
         underHundredGibWithinTheNowColumn:
             underHundredGibTexts.every(text => nowColumnWidthOf(text) <= nowColumnWidthPx),
         largeMachineWithinTheSidePadding: nowColumnWidthOf(largeMachineText) <= nowColumnWidthPx + box.sidePx,
-        heaviestNamesAtTheFullPlot: sections.map(sectionText =>
+        heaviestNamesOnThePlot: sections.map(sectionText =>
             heaviestNameKeeps(sectionText, COMPACT_PLOT_WIDTH_PX, HEAVIEST_NAME_SHOWN_CHARS)),
-        heaviestNamesAtTheLeastPlot: sections.map(sectionText =>
-            heaviestNameKeeps(sectionText, leastPlotWidthPx, HEAVIEST_NAME_SHOWN_CHARS_AT_LEAST_PLOT)),
         meterRowsEndClearOfTheNext: meterRowEndsPx.map((endPx, meterIndex) => endPx <= meterRowLimitsPx[meterIndex]),
-        lastMeterRowAtTheLeastPlotWithinThePadding:
-            leastPlotRowEndsPx.at(-1) <= leastPlotGeometry.contentWidthPx + box.sidePx,
     }, {
         underHundredGibWithinTheNowColumn: true,
         largeMachineWithinTheSidePadding: true,
-        heaviestNamesAtTheFullPlot: [true, true],
-        heaviestNamesAtTheLeastPlot: [true, true],
+        heaviestNamesOnThePlot: [true, true],
         meterRowsEndClearOfTheNext: [true, true, true],
-        lastMeterRowAtTheLeastPlotWithinThePadding: true,
     }, `now column ${nowColumnWidthPx} px: under 100 GiB ${underHundredGibWidthsPx}, large ${largeMachineWidthPx}; ` +
-        `meter rows end ${meterRowEndsPx}, limits ${meterRowLimitsPx}; at the least plot ${leastPlotRowEndsPx}`);
+        `meter rows end ${meterRowEndsPx}, limits ${meterRowLimitsPx}`);
 });
 
 test('card.js puts its own class and the tile surface on the card, and no class of the earlier card', () => {
@@ -1507,7 +1496,7 @@ test('stylesheet.css dims the frozen compact card in rules of their own: its dra
 test('extension.js: while a card is frozen every tick, whether or not the backstop checked the cover, and the ' +
     'fallback timeout repaint it, dimmed, once frozenCardsDueRepaint says so, timing from its freeze and then from ' +
     'each repaint (only frozen cards hold a stamp: a revealed card is left to the reveal); the v2 card top right ' +
-    'repaints from the client\'s latest, the cockpit\'s cards through the layer', () => {
+    'repaints from the client\'s latest, the cockpit\'s tiles through the layer, each by its card\'s id', () => {
     const extensionSource = readExtensionFile('extension.js');
     const tickLines = declarationBody(extensionSource, '_onCardCoverTick() {').split('\n');
     const timeoutLines = trimmedLines(declarationBody(extensionSource, '_onCoverFallbackTimeout() {'));
@@ -1541,7 +1530,7 @@ test('extension.js: while a card is frozen every tick, whether or not the backst
         recordsEachRepaint: 1,
         repaintsEachDueCard: 1,
         repaintsOne: [
-            'if (this._layer !== null) {', 'this._layer.repaintFrozenCard(cardId);', 'return;', '}',
+            'if (this._layer !== null) {', 'this._layer.repaintFrozenPart(cardId);', 'return;', '}',
             'const client = this._client;', 'this._card.update(client.latestSnapshot, client.lastGoodClockLabel);',
             'this._card.repaintFrozen();',
         ],
@@ -1554,9 +1543,10 @@ test('extension.js: while a card is frozen every tick, whether or not the backst
 test('extension.js checks the cover on a restack, a window created or leaving a monitor, a fullscreen change, a ' +
     'minimize, an unminimize, a size change, the end of a drag, a workspace switch, "show desktop", every client ' +
     'update and a covering window\'s move, ' +
-    'resize, move to another workspace or close, and its teardown disconnects every object it connects to (the ' +
-    'covering windows through _disconnectCoveringWindows) and removes that history listener, and the agents ' +
-    'track\'s, each as one', () => {
+    'resize, move to another workspace or close; it places the cards again as the shell finishes starting up, ' +
+    'and follows the scale and the end of the anchor its text is measured under; its teardown disconnects every ' +
+    'object it connects to (the covering windows through _disconnectCoveringWindows) and removes that history ' +
+    'listener, and the agents track\'s, each as one', () => {
     const extensionSource = readExtensionFile('extension.js');
     const tearDownBody = declarationBody(extensionSource, '_tearDown() {');
     const tearDownDisconnectsTheCoveringWindows = tearDownBody.includes('() => this._disconnectCoveringWindows()');
@@ -1585,6 +1575,7 @@ test('extension.js checks the cover on a restack, a window created or leaving a 
     }, {
         connectedSignals: [
             'Main.layoutManager monitors-changed',
+            'Main.layoutManager startup-complete',
             'Main.overview hidden',
             'Main.overview showing',
             'global.display grab-op-end',
@@ -1598,6 +1589,8 @@ test('extension.js checks the cover on a restack, a window created or leaving a 
             'global.window_manager switch-workspace',
             'global.window_manager unminimize',
             'global.workspace_manager showing-desktop-changed',
+            'lengthsAnchor destroy',
+            'lengthsAnchor resource-scale-changed',
             'metaWindow position-changed',
             'metaWindow size-changed',
             'metaWindow unmanaged',
@@ -1628,15 +1621,16 @@ test('extension.js: enable() follows the cover right after adding the card, befo
     }, {counts: [1, 1, 1], areConsecutive: true});
 });
 
-test('extension.js: _placeCard() places the v2 card top right only while no cockpit layer is shown (the system ' +
-    'cell holds it otherwise, so it is never drawn twice), else the layer, and checks the cover ' +
+test('extension.js: _placeCard() places the v2 card top right only while no cockpit layer is shown (it is drawn ' +
+    'nowhere otherwise: the layer\'s monitor tile stands for it), else the layer, and checks the cover ' +
     'right after placing', () =>
     assertEqual(trimmedLines(declarationBody(readExtensionFile('extension.js'), '_placeCard() {')).slice(1, -1), [
         'if (this._layer === null)', 'this._card?.placeOnPrimaryMonitor();', 'else', 'this._placeCockpitLayer();',
         'this._syncCardCover();',
     ]));
 
-test('extension.js: _syncCardCover() freezes each covered card and unfreezes each visible one, records whether any ' +
+test('extension.js: _syncCardCover() reads the cover once (again only where a return from wholly unseen changed ' +
+    'the layer\'s place), freezes each covered card and unfreezes each visible one, records whether any ' +
     'can be seen and which, restarts the backstop\'s count, sets the layer\'s interactivity, follows the covering ' +
     'windows, and updates the fallback timeout, the detail watch and the cockpit\'s watch; each loop freezes the ' +
     'cards it names as its pair says (the covered frozen, the visible unfrozen); the cockpit\'s watch is updated ' +
@@ -1646,8 +1640,8 @@ test('extension.js: _syncCardCover() freezes each covered card and unfreezes eac
     const syncLines = trimmedLines(syncBody);
     const lineAfter = (lines, line) => (lines.includes(line) ? lines[lines.indexOf(line) + 1] : null);
     const statements = [
-        'const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} =',
-        'this._readCardCover();',
+        'let cardCover = this._readCardCover();',
+        'const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;',
         'this._ticksSinceCoverCheck = 0;',
         'this._followCoveringWindows(coveringWindows);',
         'for (const cardId of coveredCardIds)',
@@ -1885,7 +1879,8 @@ test('extension.js: when the overview has closed, the cover is checked again', (
 // The top-bar dropdown: indicator.js is a PanelMenu.Button whose menu holds a second card and "Open Resources".
 const INDICATOR_SOURCE_FILE = 'indicator.js';
 /** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's Sessions tile). */
-const INDICATOR_INIT_DECLARATION = '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {';
+const INDICATOR_INIT_DECLARATION =
+    '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {}}) {';
 
 test('indicator.js is a PanelMenu.Button with a menu of its own, and the click that launched Resources directly is ' +
     'gone', () => {
@@ -1904,13 +1899,13 @@ test('indicator.js is a PanelMenu.Button with a menu of its own, and the click t
 });
 
 test('indicator.js: the menu holds a non-reactive item with the second card, and an "Open Resources" item that ' +
-    'launches the first installed id in RESOURCES_APP_IDS (cockpitCards.js finds and opens it) and is hidden when ' +
+    'launches the first installed id in RESOURCES_APP_IDS (resourcesApp.js finds and opens it) and is hidden when ' +
     'none is installed', () => {
     const indicatorSource = readExtensionFile(INDICATOR_SOURCE_FILE);
-    const cockpitCardsSource = readExtensionFile('cockpitCards.js');
+    const resourcesAppSource = readExtensionFile('resourcesApp.js');
     const buildBody = declarationBody(indicatorSource, '_buildDropdown() {');
-    const findBody = declarationBody(cockpitCardsSource, 'export function findResourcesApp() {');
-    const openBody = declarationBody(cockpitCardsSource, 'export function openResourcesApp() {');
+    const findBody = declarationBody(resourcesAppSource, 'export function findResourcesApp() {');
+    const openBody = declarationBody(resourcesAppSource, 'export function openResourcesApp() {');
     const visibilityBody = declarationBody(indicatorSource, '_syncOpenResourcesVisibility() {');
     assertEqual({
         cardItemIsInert: buildBody.includes('new PopupMenu.PopupBaseMenuItem(CARD_ITEM_PROPERTIES)') &&

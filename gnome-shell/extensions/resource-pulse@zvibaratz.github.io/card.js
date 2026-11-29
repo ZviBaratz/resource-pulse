@@ -68,7 +68,7 @@ import {areCellBandsEqual, pressureStripsCellBands} from './lib/pressureStrip.js
 
 /** The card's own class: its padding, font and now column's width, and its dim under :frozen (stylesheet.css). */
 const CARD_STYLE_CLASS = 'rp-compact-card';
-/** The surface the card shares with the cockpit's cards: its gradient, highlight, border and radius. */
+/** The surface the card shares with the cockpit's tiles: its gradient, highlight, border and radius. */
 const TILE_SURFACE_STYLE_CLASS = 'rp-tile-surface';
 const SECTION_NAME_STYLE_CLASS = 'rp-compact-section-name';
 const HEAVIEST_NAME_STYLE_CLASS = 'rp-compact-heaviest-name';
@@ -92,8 +92,6 @@ const FROZEN_PSEUDO_CLASS = 'frozen';
 /** The style property the stylesheet dims the drawings by. */
 const GRAPH_OPACITY_PROPERTY = '-rp-graph-opacity';
 const FULL_GRAPH_OPACITY = 1;
-/** A size of -1 lets the card take its natural size again. */
-const UNSET_SIZE = -1;
 
 /**
  * Sets a label's text only when it changed, so an unchanged part never costs a relayout.
@@ -462,29 +460,6 @@ class PulseCard extends St.Widget {
         const {x, y} = cardPosition(workArea, this.width, CARD_MARGIN_PX);
         // Whole logical pixels keep the text sharp.
         this.set_position(Math.floor(x), Math.floor(y));
-    }
-
-    /**
-     * Sizes the card to the cockpit's system cell (cockpitCards.js SystemCockpitCard), so the cell draws this one card
-     * surface; the content keeps its own size at the top left, its plot giving up width only where the cell is
-     * narrower than the card (compactCardLayout.js). clearCellSize() undoes it.
-     *
-     * @param {number} widthPx - The cell's width.
-     * @param {number} heightPx - The cell's height.
-     * @returns {void}
-     */
-    setCellSize(widthPx, heightPx) {
-        this.set_size(widthPx, heightPx);
-    }
-
-    /**
-     * Undoes setCellSize, for the card's own place top right on the primary monitor (the cockpit not configured): its
-     * natural size again. placeOnPrimaryMonitor() only moves the card, so it cannot do this.
-     *
-     * @returns {void}
-     */
-    clearCellSize() {
-        this.set_size(UNSET_SIZE, UNSET_SIZE);
     }
 
     /**

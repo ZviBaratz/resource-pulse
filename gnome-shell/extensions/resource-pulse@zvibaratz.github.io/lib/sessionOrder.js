@@ -1,6 +1,6 @@
 // The order the cockpit draws sessions in: by urgency, the sessions waiting on you first. The cockpit service
-// publishes its rows by memory, and keeps that order so that an older extension draws what it drew; the sessions card
-// and the dropdown take their rows through here. Sessions fall into groups by state, as the guide's sessions card
+// publishes its rows by memory, and keeps that order so that an older extension draws what it drew; the Sessions tile,
+// on the desktop and in the dropdown, takes its rows through here. Sessions fall into groups by state, as the guide
 // describes them; each group has an order of its own. Pure: no Gio, no GLib and no Shell import, so it runs under
 // plain gjs, and total over any rows: a value that is not a finite number is not known.
 

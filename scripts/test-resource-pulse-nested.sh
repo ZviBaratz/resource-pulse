@@ -6,7 +6,7 @@
 # State table for the Resource Pulse nested-shell harness (scripts/resource-pulse-nested.sh), first of four: what
 # it decides before anything starts. Its usage; eval's refusals and its lookup of the live run (a run not live,
 # ended, marked or with a reused pid passes nowhere); scenario; and perf: its refusals, its count of the shell's
-# major collections, its verdicts on the counts and on the cockpit's grid, its probe and read-cockpit answers, and
+# major collections, its verdicts on the counts and on the cockpit as drawn, its probe and read-cockpit answers, and
 # what its exit puts back. The harness starts no gnome-shell here: busctl, gsettings, gnome-shell and jq are
 # recording stubs, its base directory is empty, and a process a row signals is a sacrificial session of the row's.
 # The other three: scripts/test-resource-pulse-nested-runs.sh, -nested-check.sh and -nested-signals.sh.
@@ -707,15 +707,16 @@ expected_perf_setup_summary+=" indicator-unmapped-while-shown: 2/1/0 2/1/0 2/1/0
 check "nested: perf takes an enabled state's counts only when the probe shows it set up as named (the card covered in the covered states and visible in visible-busy, the indicator unmapped only in topbar-hidden-covered); a mismatch, or a fact that is not true or false, is exit 2 naming the state and what was expected (needs jq)" \
   "$perf_setup_summary" "$expected_perf_setup_summary"
 
-# Every nested run draws the cockpit's grid, so after each enabled state's read
-# perf asks the probe's read-cockpit for the grid's facts at the end of the
+# Every nested run draws the cockpit's layer, so after each enabled state's read
+# perf asks the probe's read-cockpit for the cockpit's facts at the end of the
 # window: the card ids that can be seen, the ids the layer draws (null with no
 # layer), each part's offscreen redirect, and the fallback timeouts armed. Its
 # answer is taken for done like a read's: the enabled mode, and no refusal.
 # This row runs the real jq.
-PERF_COCKPIT_DESIGNED_REDIRECTS_JSON='{"layer":"NONE","system":"NONE","apps":"ALWAYS","connections":"ALWAYS","sessions":"ALWAYS"}'
-PERF_GRID_CARD_IDS_JSON='["apps","connections","sessions","system"]'
-PERF_READ_COCKPIT_ANSWER="{\"mode\":\"enabled\",\"visibleCardIds\":[],\"layerCardIds\":$PERF_GRID_CARD_IDS_JSON,"
+PERF_COCKPIT_DESIGNED_REDIRECTS_JSON='{"layer":"NONE","system":"ALWAYS","apps":"ALWAYS","connections":"ALWAYS",'
+PERF_COCKPIT_DESIGNED_REDIRECTS_JSON+='"sessions":"ALWAYS","plate-0":"ALWAYS","plate-1":"ALWAYS"}'
+PERF_DRAWN_CARD_IDS_JSON='["apps","connections","sessions","system"]'
+PERF_READ_COCKPIT_ANSWER="{\"mode\":\"enabled\",\"visibleCardIds\":[],\"layerCardIds\":$PERF_DRAWN_CARD_IDS_JSON,"
 PERF_READ_COCKPIT_ANSWER+="\"cockpitRedirects\":$PERF_COCKPIT_DESIGNED_REDIRECTS_JSON,\"armedCockpitTimers\":[]}"
 perf_cockpit_answer_summary="read-cockpit=$(perf_probe_answer_status read-cockpit enabled "$PERF_READ_COCKPIT_ANSWER")"
 perf_cockpit_answer_summary+=" attach-sign=$(perf_probe_answer_status read-cockpit enabled '{"attached":"enabled"}')"
@@ -726,15 +727,16 @@ check "nested: perf takes a read-cockpit answer for done only when it shows the 
   "$perf_cockpit_answer_summary" "read-cockpit=0 attach-sign=1 disabled-mode=1 refused=1"
 
 # Every nested run serves the fixture, so an enabled state is set up as named
-# only when the layer draws the fixture's cards (no layer is no grid drawn, and
-# a part of it is not the grid either), no card of it can be seen in the
-# covered states, and every one in visible-busy. A mismatch, or facts that are
-# not of their types, is exit 2 naming the state and what was expected, with no
-# grid line: never a pass and never a breach. Each case prints exit/its
-# needle's count/the state's grid lines, from record_perf_cockpit_state. The
+# only when the layer draws the fixture's cards (no layer is no cockpit drawn,
+# and a part of them is not the cockpit either), no tile of it can be seen in
+# the covered states, and every one in visible-busy. A mismatch, or facts that
+# are not of their types, is exit 2 naming the state and what was expected,
+# with no cockpit line: never a pass and never a breach. Each case prints
+# exit/its needle's count/the state's cockpit lines, from
+# record_perf_cockpit_state. The
 # fixture's cards perf expects are the checkout fixture's own: its layout's ids
-# that this release draws, as check cockpit's grid step reads them. This row
-# runs the real jq.
+# that this release draws, as check cockpit's composition step reads them. This
+# row runs the real jq.
 # perf_cockpit_setup_verdict <state> <visibleCardIds JSON> <layerCardIds JSON> <needle> prints the case.
 perf_cockpit_setup_verdict() {
   local setup_redirects_json="$PERF_COCKPIT_DESIGNED_REDIRECTS_JSON" setup_answer setup_output setup_exit
@@ -743,79 +745,84 @@ perf_cockpit_setup_verdict() {
   setup_answer+="\"cockpitRedirects\":$setup_redirects_json,\"armedCockpitTimers\":[]}"
   setup_output="$(nested_call record_perf_cockpit_state "$1" "$setup_answer" 2>&1)"
   setup_exit=$?
-  printf '%s/%s/%s' "$setup_exit" "$(grep -c -F "$4" <<<"$setup_output")" "$(grep -c -F "$1: grid " <<<"$setup_output")"
+  printf '%s/%s/%s' "$setup_exit" "$(grep -c -F "$4" <<<"$setup_output")" \
+    "$(grep -c -F "$1: cockpit " <<<"$setup_output")"
 }
 PERF_COCKPIT_SETUP_NOT_SET_UP='it was not set up as named:'
-PERF_COCKPIT_GRID_SEEN_WHILE_COVERED="perf: could not measure covered-busy: it was not set up as named: expected no card"
-PERF_COCKPIT_GRID_SEEN_WHILE_COVERED+=" of the grid visible, and sessions can be seen"
-PERF_COCKPIT_GRID_PART_COVERED="perf: could not measure visible-busy: it was not set up as named: expected every card"
-PERF_COCKPIT_GRID_PART_COVERED+=" it draws visible (apps,connections,sessions,system), and only apps,system can be seen"
-PERF_COCKPIT_NONE_SEEN="perf: could not measure visible-busy: it was not set up as named: expected every card it"
-PERF_COCKPIT_NONE_SEEN+=" draws visible (apps,connections,sessions,system), and none can be seen"
-PERF_COCKPIT_NO_GRID="perf: could not measure covered-idle: it was not set up as named: expected the layer to draw"
-PERF_COCKPIT_NO_GRID+=" the fixture's cards (apps,connections,sessions,system), and there is no layer: no grid is drawn"
+PERF_COCKPIT_SEEN_WHILE_COVERED="perf: could not measure covered-busy: it was not set up as named: expected no tile"
+PERF_COCKPIT_SEEN_WHILE_COVERED+=" of the cockpit visible, and sessions can be seen"
+PERF_COCKPIT_PARTLY_COVERED="perf: could not measure visible-busy: it was not set up as named: expected every tile of"
+PERF_COCKPIT_PARTLY_COVERED+=" the cockpit visible (apps,connections,sessions,system), and only apps,system can be seen"
+PERF_COCKPIT_NONE_SEEN="perf: could not measure visible-busy: it was not set up as named: expected every tile of"
+PERF_COCKPIT_NONE_SEEN+=" the cockpit visible (apps,connections,sessions,system), and none can be seen"
+PERF_COCKPIT_NO_LAYER_DRAWN="perf: could not measure covered-idle: it was not set up as named: expected the layer to"
+PERF_COCKPIT_NO_LAYER_DRAWN+=" draw the fixture's cards (apps,connections,sessions,system), and there is no layer:"
+PERF_COCKPIT_NO_LAYER_DRAWN+=" the cockpit is not drawn"
 PERF_COCKPIT_PART_DRAWN="perf: could not measure covered-busy: it was not set up as named: expected the layer to draw"
 PERF_COCKPIT_PART_DRAWN+=" the fixture's cards (apps,connections,sessions,system), and it draws apps,system"
 PERF_COCKPIT_NOT_OF_TYPES="perf: could not measure covered-busy: the probe's cockpit facts are not of their types"
 perf_cockpit_setup_summary="set-up:"
-perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-idle '[]' "$PERF_GRID_CARD_IDS_JSON" \
+perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-idle '[]' "$PERF_DRAWN_CARD_IDS_JSON" \
   "$PERF_COCKPIT_SETUP_NOT_SET_UP")"
-perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-busy '[]' "$PERF_GRID_CARD_IDS_JSON" \
+perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-busy '[]' "$PERF_DRAWN_CARD_IDS_JSON" \
   "$PERF_COCKPIT_SETUP_NOT_SET_UP")"
-perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict topbar-hidden-covered '[]' "$PERF_GRID_CARD_IDS_JSON" \
+perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict topbar-hidden-covered '[]' "$PERF_DRAWN_CARD_IDS_JSON" \
   "$PERF_COCKPIT_SETUP_NOT_SET_UP")"
-perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict visible-busy "$PERF_GRID_CARD_IDS_JSON" \
-  "$PERF_GRID_CARD_IDS_JSON" "$PERF_COCKPIT_SETUP_NOT_SET_UP")"
-perf_cockpit_setup_summary+=" grid-seen-while-covered: $(perf_cockpit_setup_verdict covered-busy '["sessions"]' \
-  "$PERF_GRID_CARD_IDS_JSON" "$PERF_COCKPIT_GRID_SEEN_WHILE_COVERED")"
-perf_cockpit_setup_summary+=" grid-partly-covered: $(perf_cockpit_setup_verdict visible-busy '["apps","system"]' \
-  "$PERF_GRID_CARD_IDS_JSON" "$PERF_COCKPIT_GRID_PART_COVERED")"
-# The whole grid drawn and none of it seen: perf's uncover did not land.
-perf_cockpit_setup_summary+=" none-seen: $(perf_cockpit_setup_verdict visible-busy '[]' "$PERF_GRID_CARD_IDS_JSON" \
+perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict visible-busy "$PERF_DRAWN_CARD_IDS_JSON" \
+  "$PERF_DRAWN_CARD_IDS_JSON" "$PERF_COCKPIT_SETUP_NOT_SET_UP")"
+perf_cockpit_setup_summary+=" tile-seen-while-covered: $(perf_cockpit_setup_verdict covered-busy '["sessions"]' \
+  "$PERF_DRAWN_CARD_IDS_JSON" "$PERF_COCKPIT_SEEN_WHILE_COVERED")"
+perf_cockpit_setup_summary+=" partly-covered: $(perf_cockpit_setup_verdict visible-busy '["apps","system"]' \
+  "$PERF_DRAWN_CARD_IDS_JSON" "$PERF_COCKPIT_PARTLY_COVERED")"
+# Every tile drawn and none of them seen: perf's uncover did not land.
+perf_cockpit_setup_summary+=" none-seen: $(perf_cockpit_setup_verdict visible-busy '[]' "$PERF_DRAWN_CARD_IDS_JSON" \
   "$PERF_COCKPIT_NONE_SEEN")"
-perf_cockpit_setup_summary+=" no-grid: $(perf_cockpit_setup_verdict covered-idle '[]' null "$PERF_COCKPIT_NO_GRID")"
+perf_cockpit_setup_summary+=" no-layer: $(perf_cockpit_setup_verdict covered-idle '[]' null \
+  "$PERF_COCKPIT_NO_LAYER_DRAWN")"
 perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict visible-busy '["system"]' null "$PERF_COCKPIT_SETUP_NOT_SET_UP")"
 perf_cockpit_setup_summary+=" part-drawn: $(perf_cockpit_setup_verdict covered-busy '[]' '["apps","system"]' \
   "$PERF_COCKPIT_PART_DRAWN")"
 perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict visible-busy '["apps","system"]' '["apps","system"]' \
   "$PERF_COCKPIT_SETUP_NOT_SET_UP")"
 perf_cockpit_setup_summary+=" not-of-types: $(perf_cockpit_setup_verdict covered-busy '"none"' \
-  "$PERF_GRID_CARD_IDS_JSON" "$PERF_COCKPIT_NOT_OF_TYPES")"
+  "$PERF_DRAWN_CARD_IDS_JSON" "$PERF_COCKPIT_NOT_OF_TYPES")"
 perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-busy '[]' '"apps"' "$PERF_COCKPIT_NOT_OF_TYPES")"
 # Numbers, which jq's join would write out as words: only the type check refuses them.
-perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-busy '[1]' "$PERF_GRID_CARD_IDS_JSON" \
+perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-busy '[1]' "$PERF_DRAWN_CARD_IDS_JSON" \
   "$PERF_COCKPIT_NOT_OF_TYPES")"
-# perf_fixture_grid_word prints "same" when perf's expected cards are what the checkout's fixture lays out of the cards
-# this release draws (check cockpit's GRID_OPTIONS_JQ over it), else both.
-perf_fixture_grid_word() {
+# perf_fixture_drawn_cards_word prints "same" when perf's expected cards are what the checkout's fixture lays out of the
+# cards this release draws (check cockpit's COMPOSITION_OPTIONS_JQ over it), else both.
+perf_fixture_drawn_cards_word() {
   # shellcheck disable=SC2016  # Expanded by the child bash.
   bash -c '
     source "$1" || exit 99
-    fixture_word="$(jq -r --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$GRID_OPTIONS_JQ | .expectedCardIds | join(\",\")" \
+    fixture_word="$(jq -r --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$COMPOSITION_OPTIONS_JQ | .expectedCardIds | join(\",\")" \
       "$COCKPIT_FIXTURE_TEMPLATE")" || exit 99
-    if [[ "$fixture_word" == "$PERF_FIXTURE_GRID_CARD_IDS_WORD" ]]; then printf same
-    else printf "%s, not %s" "$PERF_FIXTURE_GRID_CARD_IDS_WORD" "$fixture_word"; fi
-  ' fixture-grid "$NESTED_SCRIPT"
+    if [[ "$fixture_word" == "$PERF_FIXTURE_DRAWN_CARD_IDS_WORD" ]]; then printf same
+    else printf "%s, not %s" "$PERF_FIXTURE_DRAWN_CARD_IDS_WORD" "$fixture_word"; fi
+  ' fixture-drawn-cards "$NESTED_SCRIPT"
 }
-perf_cockpit_setup_summary+=" fixture-cards=$(perf_fixture_grid_word)"
-check "nested: perf takes an enabled state's grid as set up only when the layer draws the fixture's cards (no layer, or a part of them, is no grid), no card of it can be seen in the covered states and every one in visible-busy (none seen there is an uncover that did not land); a mismatch, or facts not of their types, is exit 2 naming the state and what was expected (needs jq)" \
+perf_cockpit_setup_summary+=" fixture-cards=$(perf_fixture_drawn_cards_word)"
+check "nested: perf takes an enabled state's cockpit as set up only when the layer draws the fixture's cards (no layer, or a part of them, is not the cockpit drawn), no tile of it can be seen in the covered states and every one in visible-busy (none seen there is an uncover that did not land); a mismatch, or facts not of their types, is exit 2 naming the state and what was expected (needs jq)" \
   "$perf_cockpit_setup_summary" \
-  "set-up: 0/0/1 0/0/1 0/0/1 0/0/1 grid-seen-while-covered: 2/1/0 grid-partly-covered: 2/1/0 none-seen: 2/1/0 no-grid: 2/1/0 2/1/0 part-drawn: 2/1/0 2/1/0 not-of-types: 2/1/0 2/1/0 2/1/0 fixture-cards=same"
+  "set-up: 0/0/1 0/0/1 0/0/1 0/0/1 tile-seen-while-covered: 2/1/0 partly-covered: 2/1/0 none-seen: 2/1/0 no-layer: 2/1/0 2/1/0 part-drawn: 2/1/0 2/1/0 not-of-types: 2/1/0 2/1/0 2/1/0 fixture-cards=same"
 
-# perf on a card-alone run (--no-cockpit): an enabled state is set up as named only with no grid, and a grid is exit 2
-# naming the state and what it draws. Its end judges the counts and the one cockpit budget the card has with no grid,
-# the fallback timers (the cover check's fallback is the card's own): the cockpit line says the grid's budgets were
-# not judged, and perf's status is the worse of the count verdict's and the fallback verdict's. A cockpit run with no
-# grid record could not judge the cockpit (exit 2).
-# card_alone_setup_of <state> <grid word>: check_perf_card_alone_setup's exit/whether it named the state and the grid.
+# perf on a card-alone run (--no-cockpit): an enabled state is set up as named only with no layer, and a layer is exit
+# 2 naming the state and what it draws. Its end judges the counts and the one cockpit budget the card has with no
+# layer, the fallback timers (the cover check's fallback is the card's own): the cockpit line says the layer's budgets
+# were not judged, and perf's status is the worse of the count verdict's and the fallback verdict's. A cockpit run with
+# no cockpit record could not judge the cockpit (exit 2).
+# card_alone_setup_of <state> <drawn word>: check_perf_card_alone_setup's exit/whether it named the state and what its
+# layer draws.
 card_alone_setup_of() {
   local setup_output
   setup_output="$(nested_call check_perf_card_alone_setup "$1" "$2" 2>&1)"
   printf '%s/%s' "$?" "$(grep -c -F "perf: could not measure $1: it was not set up as named: expected no layer, since the run started no cockpit service (--no-cockpit), and it draws '$2'" <<<"$setup_output")"
 }
-PERF_GRID_NOT_JUDGED_LINE="perf: cockpit: the grid's budgets not judged: the run started no cockpit service (--no-cockpit), so no state drew a grid"
+PERF_LAYER_NOT_JUDGED_LINE="perf: cockpit: the layer's budgets not judged: the run started no cockpit service"
+PERF_LAYER_NOT_JUDGED_LINE+=" (--no-cockpit), so no state drew a layer"
 # perf_judge_of <card alone: true|false> <fallback words, space-separated> <enabled records...>: judge_perf_run on the
-# edge disabled counts, those records, those fallbacks and no grid record; prints exit/count PASS/grid not judged/
+# edge disabled counts, those records, those fallbacks and no cockpit record; prints exit/count PASS/layer not judged/
 # fallbacks PASS/fallbacks FAIL/could not judge the cockpit or the fallbacks.
 perf_judge_of() {
   local judge_output judge_exit
@@ -826,7 +833,7 @@ perf_judge_of() {
     perf-judge "$NESTED_SCRIPT" "$1" "$2" "$PERF_VERDICT_DISABLED_MAJORS" "$PERF_VERDICT_DISABLED_FRAMES" "${@:3}" 2>&1)"
   judge_exit=$?
   printf '%s/%s/%s/%s/%s/%s' "$judge_exit" "$(grep -c -F 'perf: PASS: every count within its budget' <<<"$judge_output")" \
-    "$(grep -c -x -F "$PERF_GRID_NOT_JUDGED_LINE" <<<"$judge_output")" \
+    "$(grep -c -x -F "$PERF_LAYER_NOT_JUDGED_LINE" <<<"$judge_output")" \
     "$(grep -c -x -F 'perf: fallbacks: PASS: no fallback armed while Samples flowed' <<<"$judge_output")" \
     "$(grep -c -x -F 'perf: fallbacks: FAIL: 1 budget broken: fallback-timers: visible-busy found cover-fallback armed while Samples flowed: each is one-shot, armed only with the sampler silent' <<<"$judge_output")" \
     "$(grep -c -E '^perf: could not judge the (cockpit|fallbacks): ' <<<"$judge_output")"
@@ -834,7 +841,8 @@ perf_judge_of() {
 PERF_CARD_ALONE_BREACH_RECORDS=("${PERF_VERDICT_EDGE_RECORDS[@]}")
 PERF_CARD_ALONE_BREACH_RECORDS[0]="$PERF_VERDICT_EDGE_MAJORS 6 30 0 ALWAYS $PERF_VERDICT_NO_FADES"
 PERF_NO_FALLBACKS='none none none none'
-card_alone_summary="no-grid=$(card_alone_setup_of covered-idle no-grid) grid=$(card_alone_setup_of visible-busy apps,system)"
+card_alone_summary="no-layer=$(card_alone_setup_of covered-idle no-layer)"
+card_alone_summary+=" layer=$(card_alone_setup_of visible-busy apps,system)"
 card_alone_summary+=" empty=$(card_alone_setup_of covered-busy '')"
 card_alone_summary+=" card-alone=$(perf_judge_of true "$PERF_NO_FALLBACKS" "${PERF_VERDICT_EDGE_RECORDS[@]}")"
 card_alone_summary+=" card-alone-armed=$(perf_judge_of true 'none none none cover-fallback' "${PERF_VERDICT_EDGE_RECORDS[@]}")"
@@ -848,17 +856,20 @@ card_alone_summary+=" fallbacks-twice=$?/$(grep -c -E \
   '^perf: fallbacks: FAIL: 2 budgets broken: fallback-timers: covered-idle found cover-fallback .*; fallback-timers: visible-busy found cover-fallback ' \
   <<<"$fallbacks_twice_output")"
 card_alone_summary+=" cockpit-run=$(perf_judge_of false '' "${PERF_VERDICT_EDGE_RECORDS[@]}")"
-check "nested: perf takes a card-alone run's enabled state as set up only with no grid (a grid is exit 2 naming the state and what it draws), and judges such a run by its counts and its fallback timers, saying the grid's budgets were not judged" \
+check "nested: perf takes a card-alone run's enabled state as set up only with no layer (a layer is exit 2 naming the state and what it draws), and judges such a run by its counts and its fallback timers, saying the layer's budgets were not judged" \
   "$card_alone_summary" \
-  "no-grid=0/0 grid=2/1 empty=2/1 card-alone=0/1/1/1/0/0 card-alone-armed=1/1/1/0/1/0 card-alone-breach=1/0/1/1/0/0 fallbacks-missing=2/1/1/0/0/1 fallbacks-malformed=2/1/1/0/0/1 fallbacks-twice=1/1 cockpit-run=2/1/0/0/0/1"
+  "no-layer=0/0 layer=2/1 empty=2/1 card-alone=0/1/1/1/0/0 card-alone-armed=1/1/1/0/1/0 card-alone-breach=1/0/1/1/0/0 fallbacks-missing=2/1/1/0/0/1 fallbacks-malformed=2/1/1/0/0/1 fallbacks-twice=1/1 cockpit-run=2/1/0/0/0/1"
 
 # perf's cockpit verdict, a pure function of each enabled state's record
-# "<redirects> <armed fallbacks>": the layer and the system cell's wrapper draw
-# through no texture of their own, each data card through its own,
+# "<redirects> <armed fallbacks>": the layer draws through no texture of its
+# own, each tile (the monitor's, the system card's, among them) and each
+# group's caption plate through its own,
 # and no fallback timeout is armed while Samples flow (each is one-shot, armed
 # only with the sampler silent). Records in perf's order: covered-idle,
 # covered-busy, topbar-hidden-covered, visible-busy.
-PERF_COCKPIT_DESIGNED_REDIRECTS='layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS'
+PERF_COCKPIT_TILE_REDIRECTS='system:ALWAYS,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS'
+PERF_COCKPIT_PLATE_REDIRECTS='plate-0:ALWAYS,plate-1:ALWAYS'
+PERF_COCKPIT_DESIGNED_REDIRECTS="layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,$PERF_COCKPIT_PLATE_REDIRECTS"
 PERF_COCKPIT_DESIGNED_RECORDS=("$PERF_COCKPIT_DESIGNED_REDIRECTS none" "$PERF_COCKPIT_DESIGNED_REDIRECTS none"
   "$PERF_COCKPIT_DESIGNED_REDIRECTS none" "$PERF_COCKPIT_DESIGNED_REDIRECTS none")
 # perf_cockpit_verdict_case <state index> <record> <needle> runs the verdict with one state's record replaced, and
@@ -875,14 +886,22 @@ perf_cockpit_verdict_case() {
 perf_cockpit_pass_output="$(nested_call perf_cockpit_verdict "${PERF_COCKPIT_DESIGNED_RECORDS[@]}" 2>&1)"
 perf_cockpit_verdict_summary="designed=$?/$(wc -l <<<"$perf_cockpit_pass_output")/$(grep -c -F 'perf: cockpit: PASS: ' \
   <<<"$perf_cockpit_pass_output")"
-perf_cockpit_verdict_summary+=" data-card=$(perf_cockpit_verdict_case 1 \
-  'layer:NONE,system:NONE,apps:1,connections:ALWAYS,sessions:ALWAYS none' \
+perf_cockpit_verdict_summary+=" tile=$(perf_cockpit_verdict_case 1 \
+  "layer:NONE,system:ALWAYS,apps:1,connections:ALWAYS,sessions:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
   "cockpit-redirect: covered-busy found apps's offscreen redirect 1, not ALWAYS")"
-perf_cockpit_verdict_summary+=" system-wrapper=$(perf_cockpit_verdict_case 3 \
-  'layer:NONE,system:ALWAYS,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS none' \
-  "cockpit-redirect: visible-busy found system's offscreen redirect ALWAYS, not NONE")"
+# The monitor's tile draws through its own texture like any other: the none the v2 card's wrapper kept is a breach.
+perf_cockpit_verdict_summary+=" monitor-tile=$(perf_cockpit_verdict_case 3 \
+  "layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
+  "cockpit-redirect: visible-busy found system's offscreen redirect NONE, not ALWAYS")"
+perf_cockpit_verdict_summary+=" plate=$(perf_cockpit_verdict_case 2 \
+  "layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,plate-0:ALWAYS,plate-1:NONE none" \
+  "cockpit-redirect: topbar-hidden-covered found plate-1's offscreen redirect NONE, not ALWAYS")"
+# A plate the fixture does not lay out is judged too, by the plates' pattern: a layer that drew one more.
+perf_cockpit_verdict_summary+=" plate-more=$(perf_cockpit_verdict_case 2 \
+  "$PERF_COCKPIT_DESIGNED_REDIRECTS,plate-12:NONE none" \
+  "cockpit-redirect: topbar-hidden-covered found plate-12's offscreen redirect NONE, not ALWAYS")"
 perf_cockpit_verdict_summary+=" layer=$(perf_cockpit_verdict_case 0 \
-  'layer:ALWAYS,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS none' \
+  "layer:ALWAYS,$PERF_COCKPIT_TILE_REDIRECTS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
   "cockpit-redirect: covered-idle found layer's offscreen redirect ALWAYS, not NONE")"
 perf_cockpit_verdict_summary+=" armed=$(perf_cockpit_verdict_case 3 "$PERF_COCKPIT_DESIGNED_REDIRECTS layer-pacing-fallback" \
   'fallback-timers: visible-busy found layer-pacing-fallback armed while Samples flowed')"
@@ -897,13 +916,19 @@ perf_cockpit_verdict_summary+=" state-missing=$(perf_cockpit_unjudgeable "${PERF
 perf_cockpit_verdict_summary+=" one-word=$(perf_cockpit_unjudgeable "$PERF_COCKPIT_DESIGNED_REDIRECTS" \
   "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" unknown-part=$(perf_cockpit_unjudgeable \
-  'layer:NONE,system:NONE,weather:ALWAYS none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+  "$PERF_COCKPIT_DESIGNED_REDIRECTS,weather:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+# The layer's own id for a plate holds a colon, and a name that only begins like a plate's is no plate.
+perf_cockpit_verdict_summary+=" plate-by-its-layer-id=$(perf_cockpit_unjudgeable \
+  "layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,plate:0:ALWAYS,plate-1:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+perf_cockpit_verdict_summary+=" not-a-plate=$(perf_cockpit_unjudgeable \
+  "$PERF_COCKPIT_DESIGNED_REDIRECTS,plate-x:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" not-a-pair=$(perf_cockpit_unjudgeable 'layer:NONE,system none' \
   "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
-# A grid record that reads no grid, or no redirect for one part, judges nothing of it: never a pass.
-PERF_COCKPIT_NO_GRID_RECORD_NEEDLE='perf: could not judge the cockpit: covered-idle drew no grid'
+# A cockpit record that reads no layer drawn, or no redirect for one part, judges nothing of it: never a pass.
+PERF_COCKPIT_NOTHING_DRAWN_NEEDLE='perf: could not judge the cockpit: covered-idle drew no layer'
 PERF_COCKPIT_NO_SESSIONS_NEEDLE='perf: could not judge the cockpit: covered-idle'"'"'s record reads no redirect for sessions'
 PERF_COCKPIT_NO_LAYER_NEEDLE='perf: could not judge the cockpit: covered-idle'"'"'s record reads no redirect for layer'
+PERF_COCKPIT_NO_PLATE_NEEDLE='perf: could not judge the cockpit: covered-idle'"'"'s record reads no redirect for plate-1'
 # perf_cockpit_unjudgeable_naming <needle> <records...> prints exit/whether that reason was given.
 perf_cockpit_unjudgeable_naming() {
   local unjudgeable_needle="$1" unjudgeable_output
@@ -911,17 +936,20 @@ perf_cockpit_unjudgeable_naming() {
   unjudgeable_output="$(nested_call perf_cockpit_verdict "$@" 2>&1)"
   printf '%s/%s' "$?" "$(grep -c -F "$unjudgeable_needle" <<<"$unjudgeable_output")"
 }
-perf_cockpit_verdict_summary+=" no-grid=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NO_GRID_RECORD_NEEDLE" \
-  'no-grid none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
-perf_cockpit_verdict_summary+=" armed-with-no-grid=$(perf_cockpit_unjudgeable_naming \
-  "$PERF_COCKPIT_NO_GRID_RECORD_NEEDLE" 'no-grid cover-fallback' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+perf_cockpit_verdict_summary+=" nothing-drawn=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NOTHING_DRAWN_NEEDLE" \
+  'no-layer none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+perf_cockpit_verdict_summary+=" armed-with-nothing-drawn=$(perf_cockpit_unjudgeable_naming \
+  "$PERF_COCKPIT_NOTHING_DRAWN_NEEDLE" 'no-layer cover-fallback' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" no-sessions=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NO_SESSIONS_NEEDLE" \
-  'layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+  "layer:NONE,system:ALWAYS,apps:ALWAYS,connections:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
+  "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" no-layer=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NO_LAYER_NEEDLE" \
-  'system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
-check "nested: perf's cockpit verdict passes (exit 0, one line) the grid's redirects as wanted and no armed fallback, and fails (exit 1) a data card not drawn through its texture, a wrapper or layer drawn through one, or an armed fallback, naming it; a record it cannot read, one with no grid or with no redirect for a part, is exit 2" \
+  "$PERF_COCKPIT_TILE_REDIRECTS,$PERF_COCKPIT_PLATE_REDIRECTS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+perf_cockpit_verdict_summary+=" no-plate=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NO_PLATE_NEEDLE" \
+  "layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,plate-0:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+check "nested: perf's cockpit verdict passes (exit 0, one line) the cockpit's redirects as wanted and no armed fallback, and fails (exit 1) a tile (the monitor's among them) or a caption plate not drawn through its texture, the layer drawn through one, or an armed fallback, naming it; a record it cannot read, one with no layer drawn, with a part it does not know (a plate by the layer's own id among them) or with no redirect for a part (a plate of the fixture's among them), is exit 2" \
   "$perf_cockpit_verdict_summary" \
-  "designed=0/1/1 data-card=1/1/1 system-wrapper=1/1/1 layer=1/1/1 armed=1/1/1 state-missing=2/1 one-word=2/1 unknown-part=2/1 not-a-pair=2/1 no-grid=2/1 armed-with-no-grid=2/1 no-sessions=2/1 no-layer=2/1"
+  "designed=0/1/1 tile=1/1/1 monitor-tile=1/1/1 plate=1/1/1 plate-more=1/1/1 layer=1/1/1 armed=1/1/1 state-missing=2/1 one-word=2/1 unknown-part=2/1 plate-by-its-layer-id=2/1 not-a-plate=2/1 not-a-pair=2/1 nothing-drawn=2/1 armed-with-nothing-drawn=2/1 no-sessions=2/1 no-layer=2/1 no-plate=2/1"
 
 # perf ends with both verdicts, each its own line, and the worse status: a
 # broken budget (1) before a count or a record it could not judge (2), and
@@ -941,7 +969,7 @@ perf_run_judgement() {
         "5 34 30 60 ALWAYS 0 0 0") ;;
       unjudgeable) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS 0 0 0") ;;
     esac
-    designed="layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS"
+    designed="layer:NONE,system:ALWAYS,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS,plate-0:ALWAYS,plate-1:ALWAYS"
     case "$3" in
       designed) PERF_COCKPIT_STATE_RECORDS=("$designed none" "$designed none" "$designed none" "$designed none") ;;
       armed) PERF_COCKPIT_STATE_RECORDS=("$designed none" "$designed none" "$designed none" "$designed cover-fallback") ;;
@@ -964,11 +992,11 @@ check "nested: perf prints its count verdict and its cockpit verdict and exits w
   "$perf_judgement_summary" \
   "both-pass=0/1+1 counts-breach=1/1+1 cockpit-breach=1/1+1 breach-and-unjudgeable=1/1+1 unjudgeable-and-breach=1/1+1 unjudgeable-counts=2/1+1 unjudgeable-cockpit=2/1+1"
 
-# Each enabled state's grid facts are read after its counts, at the end of the
-# window, with no eval during it; the disabled state has no grid to read. One
-# state measured with every step stubbed: the probe's requests in order, and
-# how many grid records each state left.
-# perf_measure_requests <state> <scenario> prints the probe's requests, then the number of grid records.
+# Each enabled state's cockpit facts are read after its counts, at the end of
+# the window, with no eval during it; the disabled state has no cockpit to
+# read. One state measured with every step stubbed: the probe's requests in
+# order, and how many cockpit records each state left.
+# perf_measure_requests <state> <scenario> prints the probe's requests, then the number of cockpit records.
 PERF_MEASURE_REQUESTS="$WIRING_TMP/perf-measure-requests"
 perf_measure_requests() {
   : >"$PERF_MEASURE_REQUESTS"
@@ -995,18 +1023,18 @@ perf_measure_requests() {
     printf "records=%s" "${#PERF_COCKPIT_STATE_RECORDS[@]}"
   ' perf-measure "$NESTED_SCRIPT" "$PERF_MEASURE_REQUESTS" "$1" "$PERF_READ_COCKPIT_ANSWER"
 }
-check "nested: perf reads each enabled state's grid (read-cockpit) after its counts, and the disabled state's not at all" \
+check "nested: perf reads each enabled state's cockpit (read-cockpit) after its counts, and the disabled state's not at all" \
   "covered-busy=[$(perf_measure_requests covered-busy)] disabled=[$(perf_measure_requests disabled)]" \
   "covered-busy=[attach-enabled read read-cockpit records=1] disabled=[attach-disabled read records=0]"
 
-# The same state in a card-alone run (PERF_IS_CARD_ALONE): with no grid, measure_perf_state keeps no grid record and
-# the state's armed fallbacks for the fallback verdict; with a grid it stops with exit 2, naming the state, and keeps
-# nothing. Without the card-alone setup check, a --no-cockpit run drawing a grid would pass as the card alone.
+# The same state in a card-alone run (PERF_IS_CARD_ALONE): with no layer, measure_perf_state keeps no cockpit record
+# and the state's armed fallbacks for the fallback verdict; with a layer it stops with exit 2, naming the state, and
+# keeps nothing. Without the card-alone setup check, a --no-cockpit run drawing a layer would pass as the card alone.
 PERF_CARD_ALONE_ANSWER='{"mode":"enabled","visibleCardIds":[],"layerCardIds":null,"cockpitRedirects":null,'
 PERF_CARD_ALONE_ANSWER+='"armedCockpitTimers":["cover-fallback"]}'
-PERF_CARD_ALONE_GRID_NEEDLE='perf: could not measure covered-busy: it was not set up as named: expected no layer'
-# perf_card_alone_measure_of <read-cockpit answer> prints measure_perf_state's exit in a card-alone run, then the grid
-# records it kept, the fallbacks it kept, and whether it named the state drawing a grid.
+PERF_CARD_ALONE_LAYER_NEEDLE='perf: could not measure covered-busy: it was not set up as named: expected no layer'
+# perf_card_alone_measure_of <read-cockpit answer> prints measure_perf_state's exit in a card-alone run, then the
+# cockpit records it kept, the fallbacks it kept, and whether it named the state drawing a layer.
 perf_card_alone_measure_of() {
   local measure_output
   # shellcheck disable=SC2016  # Expanded by the child bash.
@@ -1025,15 +1053,15 @@ perf_card_alone_measure_of() {
         read-cockpit) printf "%s\n" "$read_cockpit_answer" ;;
       esac
     }
-    trap '"'"'printf "exit=%s grid-records=%s fallbacks=[%s]" "$?" "${#PERF_COCKPIT_STATE_RECORDS[@]}" "${PERF_CARD_ALONE_FALLBACK_RECORDS[*]}"'"'"' EXIT
+    trap '"'"'printf "exit=%s cockpit-records=%s fallbacks=[%s]" "$?" "${#PERF_COCKPIT_STATE_RECORDS[@]}" "${PERF_CARD_ALONE_FALLBACK_RECORDS[*]}"'"'"' EXIT
     measure_perf_state /nonexistent-run unix:path=/nonexistent 1 covered-busy busy
   ' perf-card-alone-measure "$NESTED_SCRIPT" "$1" 2>&1)"
-  printf '%s named=%s' "$(grep -o -E 'exit=[0-9]+ grid-records=[0-9]+ fallbacks=\[[^]]*\]' <<<"$measure_output")" \
-    "$(grep -c -F "$PERF_CARD_ALONE_GRID_NEEDLE" <<<"$measure_output")"
+  printf '%s named=%s' "$(grep -o -E 'exit=[0-9]+ cockpit-records=[0-9]+ fallbacks=\[[^]]*\]' <<<"$measure_output")" \
+    "$(grep -c -F "$PERF_CARD_ALONE_LAYER_NEEDLE" <<<"$measure_output")"
 }
-check "nested: in a card-alone run perf keeps an enabled state's armed fallbacks and no grid record when it draws no grid, and stops with exit 2, naming the state, when it draws one" \
-  "no-grid=[$(perf_card_alone_measure_of "$PERF_CARD_ALONE_ANSWER")] grid=[$(perf_card_alone_measure_of "$PERF_READ_COCKPIT_ANSWER")]" \
-  "no-grid=[exit=0 grid-records=0 fallbacks=[cover-fallback] named=0] grid=[exit=2 grid-records=0 fallbacks=[] named=1]"
+check "nested: in a card-alone run perf keeps an enabled state's armed fallbacks and no cockpit record when it draws no layer, and stops with exit 2, naming the state, when it draws one" \
+  "no-layer=[$(perf_card_alone_measure_of "$PERF_CARD_ALONE_ANSWER")] layer=[$(perf_card_alone_measure_of "$PERF_READ_COCKPIT_ANSWER")]" \
+  "no-layer=[exit=0 cockpit-records=0 fallbacks=[cover-fallback] named=0] layer=[exit=2 cockpit-records=0 fallbacks=[] named=1]"
 
 # perf's exit (end_perf_run, its EXIT trap) on a fixture, from inside one bash
 # that plays perf: two children of it stand in for the window (recorded with

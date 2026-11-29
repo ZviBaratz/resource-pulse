@@ -9,7 +9,7 @@
 //   "Offline" is amber words), and the uplink its name alone.
 // - A mount at fault is listed first, so a share that is down is seen; then the local disks; then the rest, each in
 //   the order the service published them.
-// - Each link's icon and tooltip are the connections card's (lib/cockpitFormat.js connectionsRows).
+// - Each link's icon and tooltip are lib/cockpitFormat.js connectionsRows'.
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {canDrawConnections, connectionsRows, noDataText} from './cockpitFormat.js';
@@ -43,7 +43,7 @@ const UNKNOWN_TEXT = 'unknown';
 const VPN_UP_TEXT = 'up';
 const VPN_DOWN_TEXT = 'down';
 const MOUNT_NO_ANSWER_TEXT = 'no answer';
-/** Where the uplink, the VPN and the SSH masters stand among the connections card's rows; the mounts follow them. */
+/** Where the uplink, the VPN and the SSH masters stand among connectionsRows' rows; the mounts follow them. */
 const CARD_ROW_INDEX = Object.freeze({uplink: 0, vpn: 1, ssh: 2, firstMount: 3});
 /** A mount's place in the listing, by what it is: lower is listed first. */
 const MOUNT_LISTING_RANK = Object.freeze({atFault: 0, local: 1, other: 2});
@@ -51,7 +51,7 @@ const LOCAL_MOUNT_KIND = 'local';
 
 /**
  * @typedef {object} ConnectionsLink One link of the tile, in either form.
- * @property {string} iconName - Its icon (the connections card's).
+ * @property {string} iconName - Its icon (connectionsRows').
  * @property {string} iconInk - A LinkInk value.
  * @property {string} name - Its name.
  * @property {string} listNameInk - Its name's LinkInk value in the list: PRIMARY, or CAUTION for "Offline".
@@ -61,7 +61,7 @@ const LOCAL_MOUNT_KIND = 'local';
  * @property {string} detailInk - A LinkInk value.
  * @property {number|null} usedFraction - A mount's used share, 0 to 1, for its bar; null where its sizes are not
  *     known (its bar is drawn unknown), and for a link that is no mount.
- * @property {string[]} tooltipLines - Its tooltip (the connections card's).
+ * @property {string[]} tooltipLines - Its tooltip (connectionsRows').
  */
 
 /**
@@ -75,7 +75,7 @@ export function moreLineText(hiddenCount) {
 }
 
 /**
- * The line the tile shows in place of its links: the connections card's words.
+ * The line the tile shows in place of its links: lib/cockpitFormat.js noDataText's words.
  *
  * @returns {string} 'no data'.
  */
@@ -84,7 +84,7 @@ export function connectionsNoDataText() {
 }
 
 /**
- * Whether the tile can draw the two sources: the uplink, the VPN and the mounts' rows, as the connections card needs
+ * Whether the tile can draw the two sources: the uplink, the VPN and the mounts' rows, as connectionsRows needs
  * (lib/cockpitFormat.js canDrawConnections), the rows an array of rows. Anything else is no data, never a throw at
  * the reveal that draws it.
  *
@@ -100,7 +100,7 @@ export function canDrawConnectionsTile(network, mounts) {
 /**
  * A link that is no mount, from its parts.
  *
- * @param {object} cardRow - Its row of the connections card: its icon and tooltip.
+ * @param {object} cardRow - Its row of connectionsRows: its icon and tooltip.
  * @param {object} parts - What differs from a plain link: its name, details and inks.
  * @returns {ConnectionsLink} The link.
  */
@@ -118,7 +118,7 @@ function linkOf(cardRow, parts) {
  * unknown" with no verdict. In one line a caution is its amber icon alone, and every uplink its name in plain ink.
  *
  * @param {{kind: string|null, connectivity: string|null, wifiEnabled: boolean|null}} uplink - The uplink.
- * @param {object} cardRow - The connections card's uplink row.
+ * @param {object} cardRow - connectionsRows' uplink row.
  * @returns {ConnectionsLink} The link.
  */
 function uplinkLink(uplink, cardRow) {
@@ -147,7 +147,7 @@ function uplinkLink(uplink, cardRow) {
  * The VPN: its interface in teal while up ("up" where none is named), "down" or "unknown" in grey otherwise.
  *
  * @param {{isUp: boolean|null, interfaceName: string|null}} vpn - The VPN state.
- * @param {object} cardRow - The connections card's VPN row.
+ * @param {object} cardRow - connectionsRows' VPN row.
  * @returns {ConnectionsLink} The link.
  */
 function vpnLink(vpn, cardRow) {
@@ -166,7 +166,7 @@ function vpnLink(vpn, cardRow) {
  * The SSH masters: "N masters" in the list ("1 master"), the count alone in the line, "unknown" in both.
  *
  * @param {number|null} sshMasterCount - Live SSH control masters, or null when unknown.
- * @param {object} cardRow - The connections card's SSH row.
+ * @param {object} cardRow - connectionsRows' SSH row.
  * @returns {ConnectionsLink} The link.
  */
 function sshLink(sshMasterCount, cardRow) {
@@ -183,7 +183,7 @@ function sshLink(sshMasterCount, cardRow) {
  * free space and its used share; with no sizes and no fault, its label alone, its bar unknown.
  *
  * @param {object} mountRow - A mount row.
- * @param {object} cardRow - The connections card's row for it.
+ * @param {object} cardRow - connectionsRows' row for it.
  * @returns {ConnectionsLink} The link.
  */
 function mountLink(mountRow, cardRow) {

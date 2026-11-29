@@ -632,10 +632,11 @@ check "nested: no nested setting hides the user extension dir, where both extens
 # (Eval's (false, '')) is up but the helper did not load, which must fail fast
 # with its own message, not as "did not answer" after 120 s. One that answers
 # with unsafe mode on is ready only once its startup is complete: until then its
-# startup animation scales the stage and the extension has not placed its grid
-# for good, so a request made at once reads a grid in passing. The probe asks the
-# startup state (Eval evaluates only with unsafe mode on), and a stand-in busctl
-# answering "still starting" shows what probe_nested_shell asks and makes of it.
+# startup animation scales the stage and the extension has not placed its layer
+# for good, so a request made at once reads a placement in passing. The probe
+# asks the startup state (Eval evaluates only with unsafe mode on), and a
+# stand-in busctl answering "still starting" shows what probe_nested_shell asks
+# and makes of it.
 probe_summary="ready=$(nested_call classify_unsafe_mode_probe 0 '{"type":"bs","data":[true,"true"]}')"
 probe_summary+=" starting=$(nested_call classify_unsafe_mode_probe 0 '{"type":"bs","data":[true,"false"]}')"
 probe_summary+=" unsafe-off=$(nested_call classify_unsafe_mode_probe 0 '{"type":"bs","data":[false,""]}')"
@@ -1576,7 +1577,7 @@ log_reader_summary="$(log_reader_case rejection extension,clutter '' \
 log_reader_summary+=" $(log_reader_case disposed extension,clutter '' \
   "(gnome-shell:7): Gjs-CRITICAL **: 10:00:01.000: Object St.Label (0x5a1b2c3d4e50), $LOG_READER_DISPOSED_TEXT" \
   '== Stack trace for context 0x5a1b2c000f00 ==' \
-  "#0   5a1b2c3d4000 i   $LOG_READER_FRAME_DIR/cockpitCards.js:88 (1c1f98c2bab0 @ 58)" \
+  "#0   5a1b2c3d4000 i   $LOG_READER_FRAME_DIR/cockpitLayer.js:88 (1c1f98c2bab0 @ 58)" \
   '#1   5a1b2c3d3f00 i   resource:///org/gnome/shell/ui/init.js:21 (16f6826fb7e0 @ 119)')"
 LOG_READER_TOOLKIT_LINES=('' '(gnome-shell:7): GLib-CRITICAL **: 10:00:02.000: Source ID 4242 was not found when attempting to remove it'
   '' "(gnome-shell:7): Clutter-CRITICAL **: 10:00:02.100: clutter_actor_set_child_above_sibling: assertion 'sibling->priv->parent == self' failed"

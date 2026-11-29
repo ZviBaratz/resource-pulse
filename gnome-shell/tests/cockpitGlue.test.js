@@ -1,17 +1,56 @@
-// The cockpit's Shell glue (cockpitTooltip.js, cockpitCards.js, and the layer that follows) imports the Shell, so
-// plain gjs cannot run it. These rows read its source and the stylesheet as text, and pin the constants it draws with.
+// The cockpit's Shell glue (cockpitTooltip.js, the layer, the tiles and the plates it holds, and what the extension
+// and the indicator do with them) imports the Shell, so plain gjs cannot run it. These rows read its source and the
+// stylesheet as text, and pin the constants it draws with.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
+import {TEMPLATE_GROUPS, layoutOf} from './cockpitCompositionFixtures.js';
 import {CockpitClient} from '../extensions/resource-pulse@zvibaratz.github.io/cockpitClient.js';
+import {
+    cockpitClientSessionsSource, presentWorkingCount,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/agentsTrack.js';
+import {
+    keptCaptionsLit, litCaptionsOf,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCaptions.js';
+import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
+import {cockpitHeldBackLine} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitHeldBackLine.js';
+import {
+    DEFAULT_COCKPIT_LENGTHS, cockpitLayerPartsOf, cockpitPartLayoutFailureContext, cockpitPlacementOf,
+    cockpitPlateLayout, cockpitTileLayout, isSameCockpitPlacement,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
+import {
+    cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitMonitor.js';
+import {
+    CockpitLayerChange, cockpitHeldBackLineStep, cockpitLayerChangeForComposition, cockpitLayoutToKeep, cockpitPlateId,
+    cockpitReturnsFromWhollyUnseen, isCockpitHeldBack, isCockpitLayoutToDraw, isPlateFrozenWithItsGroup,
+    isPulseCardHeldHidden, sessionsFirstAnswerStep,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitWiring.js';
+import {
+    canDrawConnectionsTile, connectionsLinks, connectionsNoDataText,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/connectionsLinks.js';
+import {
+    canDrawHeaviest, heaviestNoDataText,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/heaviestRankings.js';
+import {
+    KeptCockpitComposition, SessionsColumnCountMoment, sessionCountByStateOf, sessionsColumnCountAtMoment,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/keptCockpitComposition.js';
+import {
+    RateLimitedLogger, runLoggingFailure,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/errorLog.js';
+import {isSameAsJson} from '../extensions/resource-pulse@zvibaratz.github.io/lib/jsonFields.js';
+import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
+import {runEveryStep} from '../extensions/resource-pulse@zvibaratz.github.io/lib/teardown.js';
 import {
     contrastRatio, isAlternativeColorMoreLegible,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/surfaceLuminance.js';
 import {
-    COCKPIT_ICON_NAMES, COCKPIT_LONG_IDLE_ROW_OPACITY, COCKPIT_ROW_ICON_SIZE_PX, CPU_GRAPH_RGBA,
+    COCKPIT_ICON_NAMES, COCKPIT_LONG_IDLE_ROW_OPACITY, CPU_GRAPH_RGBA,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
-import {ERROR_LOG_REPEAT_INTERVAL_USEC} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
-import {FADE_IN_DURATION_MS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/markFace.js';
+import {
+    COCKPIT_DRAWN_CARD_IDS, ERROR_LOG_REPEAT_INTERVAL_USEC,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import {FADE_IN_DURATION_MS, mayMarkFade} from '../extensions/resource-pulse@zvibaratz.github.io/lib/markFace.js';
 import {LineKind, TILE_TEXT_CLASS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
 import {wrappedRowPlacements} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wrappedRows.js';
 import {
@@ -32,21 +71,62 @@ const SYMBOLIC_SUFFIX = '-symbolic';
 const SESSION_STATES = ['working', 'blocked', 'idle', 'done', 'unknown'];
 const CONNECTION_KINDS = ['wired', 'wifi', 'offline', 'online', 'vpn', 'ssh', 'mountRemovable', 'mountNetwork',
     'mountLocal'];
-const COCKPIT_CLASS_NAMES = [
-    'rp-cockpit-layer', 'rp-cockpit-caption', 'rp-cockpit-cell', 'rp-cockpit-row', 'rp-cockpit-row-bar',
-    'rp-cockpit-state-working', 'rp-cockpit-state-blocked', 'rp-cockpit-state-idle', 'rp-cockpit-state-done',
-    'rp-cockpit-state-unknown', 'rp-cockpit-name-waiting', 'rp-cockpit-row-long-idle', 'rp-cockpit-tooltip',
-    'rp-cockpit-no-data', 'rp-cockpit-menu-sessions-item',
+/**
+ * The classes of the stylesheet's cockpit block that the present code sets: the layer's, the tooltip's and the
+ * dropdown's sessions item's.
+ */
+const COCKPIT_CLASS_NAMES = ['rp-cockpit-layer', 'rp-cockpit-tooltip', 'rp-cockpit-menu-sessions-item'];
+/**
+ * The cockpit block's other classes, the grid's cards': no file of the extension sets one any more. Their rules are
+ * kept for a copy of the code loaded before an update, which draws those cards until the next login. A class that
+ * comes back into use leaves this list.
+ */
+const COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = [
+    'rp-cockpit-caption', 'rp-cockpit-cell', 'rp-cockpit-row', 'rp-cockpit-row-bar', 'rp-cockpit-state-working',
+    'rp-cockpit-state-blocked', 'rp-cockpit-state-idle', 'rp-cockpit-state-done', 'rp-cockpit-state-unknown',
+    'rp-cockpit-name-waiting', 'rp-cockpit-row-long-idle', 'rp-cockpit-no-data',
 ];
+/**
+ * The card surface's classes in the stylesheet's first block that only the grid's cards set, and the rule that dimmed
+ * such a card while frozen: no file of the extension names either class any more, so all three rules are kept for an
+ * older copy of the code, as the cockpit block's are.
+ */
+const CARD_SURFACE_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = ['resource-pulse-card', 'resource-pulse-card-label'];
+const FROZEN_CARD_SURFACE_SELECTOR = '.resource-pulse-card:frozen';
+/** The three kept rules of the card surface, each by the selector that opens it in the stylesheet. */
+const CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY = [
+    ...CARD_SURFACE_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY.map(className => `.${className}`), FROZEN_CARD_SURFACE_SELECTOR,
+];
+/** A class of the card surface's family, or the start of one a source builds. */
+const CARD_SURFACE_CLASS_OR_PREFIX_PATTERN = /\bresource-pulse-card[\w-]*/g;
+/** What may follow a selector that opens a rule: its brace, or the comma before the next selector of the same rule. */
+const SELECTOR_LINE_ENDINGS = [' {', ','];
+/** A class of the cockpit block's own, wherever a source names one. */
+const COCKPIT_OWN_CLASS_PATTERN = /\brp-cockpit-[\w-]*\w/g;
+/** The same, or the start of one a source builds (a template that ends in a state's name, say). */
+const COCKPIT_CLASS_OR_PREFIX_PATTERN = /\brp-cockpit-[\w-]*/g;
+/** The cockpit block, as its pin names it. */
+const COCKPIT_BLOCK_NAME = 'the cockpit grid';
+/** The block that is a note and no rule, as its pin names it, and what its comment opens with. */
+const KEPT_RULES_BLOCK_NAME = 'the rules kept for an older copy';
+const KEPT_RULES_BLOCK_MARKER = 'Added with the removal of the grid\'s cards.';
 const OPACITY_PROPERTY_PATTERN = /(?:^|[\s{;])opacity\s*:/;
 const TEXT_TRANSFORM_PROPERTY_PATTERN = /(?:^|[\s{;])text-transform\s*:/;
 const CSS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\//g;
 const JS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const COCKPIT_BLOCK_MARKER = 'Added with the cockpit grid.';
 const TILE_BLOCK_MARKER = 'Added with the tile surface.';
-/** The tile surface's rule, and the rule that colours a working session on it. */
+/** The tile surface's rule, and the rule that coloured a working session on a card of the grid, kept as theirs are. */
 const TILE_SURFACE_SELECTOR = '.rp-tile-surface';
 const TILE_WORKING_STATE_SELECTOR = '.rp-tile-surface .rp-cockpit-state-working';
+/**
+ * The tiles' rules that draw in the CPU graph's teal, each with the property that takes it: a working session's
+ * mark, a VPN up, and Heaviest's CPU bar.
+ */
+const CPU_TEAL_RULES = [
+    ['.rp-sessions-mark-working', 'color'], ['.rp-connections-ink-up', 'color'],
+    ['.rp-heaviest-bar-cpu', 'background-color'],
+];
 /**
  * The tile surface, declaration by declaration: a vertical gradient from a dark violet-grey to a darker one, both
  * 0.88 opaque; the same start as its background colour; a 1px border at 9 % white; an 18px radius; and its one
@@ -99,6 +179,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'd8b7a69c6ca69a0f72f7fff7bcf6f94c2cdb71cdf7176edef7dbeeacd81cfeff'},
     {block: 'the mark\'s fade', length: 30914,
         sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
+    {block: KEPT_RULES_BLOCK_NAME, length: 32011,
+        sha256: 'bf90a63df74dd3bdc03c7858d0b160aeb8e8cd6674742e7c45aa1513eed677ec'},
 ];
 /** The length the first pin covers: the two blocks from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -106,23 +188,12 @@ const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
 const COCKPIT_BLOCK_EDIT_OFFSET = 5000;
 /** What the twin rows append as an unpinned block. */
 const UNPINNED_BLOCK_TEXT = '\n.rp-unpinned-look {\n  spacing: 1px;\n}\n';
-const CARDS_SOURCE_FILE = 'cockpitCards.js';
 const PULSE_CARD_SOURCE_FILE = 'card.js';
 const COMPACT_CARD_LAYOUT_SOURCE_FILE = 'compactCardLayout.js';
 const CARD_REPAINT_SOURCE_FILE = 'lib/cardRepaint.js';
 const INDICATOR_SOURCE_FILE = 'indicator.js';
 /** The dropdown's cockpit part: its Sessions tile, built when the cockpit first answers. */
 const DROPDOWN_SESSIONS_SOURCE_FILE = 'dropdownSessions.js';
-/** The cards the cockpit ships with, each a CockpitCardBase. */
-const CARD_CLASS_NAMES = ['SystemCockpitCard', 'AppsCockpitCard', 'ConnectionsCockpitCard', 'SessionsCockpitCard'];
-/** The three cards that draw rows of their own (the system card wraps the v2 card). */
-const DATA_CARD_CLASS_NAMES = ['AppsCockpitCard', 'ConnectionsCockpitCard', 'SessionsCockpitCard'];
-/** The line that closes a class's GObject.registerClass( call. */
-const CLASS_CLOSING_LINE = '});';
-/** The row icon size of the cockpit's rows. */
-const ROW_ICON_SIZE_PX = 16;
-/** A quoted string of this extension's style classes, one or several, as the cards name them. */
-const QUOTED_STYLE_CLASSES_PATTERN = /'((?:rp-cockpit|rp-tile|resource-pulse)-[\w -]*)'/g;
 /** A class a CSS selector names, without its dot. */
 const SELECTOR_CLASS_PATTERN = /\.([A-Za-z_-][\w-]*)/g;
 /** What the contract row appends as a pinned block: one selector restyling an old class alone, one beside a new one. */
@@ -134,11 +205,10 @@ const IMPORT_STATEMENT_PATTERN = /^import\s[^;]*?from\s+'([^']+)';/gm;
 const NAMED_IMPORT_STATEMENT_PATTERN = /^import\s*\{([^}]*)\}\s*from\s+'([^']+)';/gm;
 const IMPORT_NAME_SEPARATOR = ',';
 const RELATIVE_SPECIFIER_PREFIX = './';
-const CARDS_IMPORT_SPECIFIER = './cockpitCards.js';
-/** The Resources helpers cockpitCards.js holds once. */
+/** The module that finds and opens the system monitor, and the two helpers it holds once. */
+const RESOURCES_APP_SOURCE_FILE = 'resourcesApp.js';
+const RESOURCES_APP_IMPORT_SPECIFIER = './resourcesApp.js';
 const RESOURCES_HELPER_NAMES = ['findResourcesApp', 'openResourcesApp'];
-/** The apps card's divider, between its CPU rows and its memory rows: the faint row bar's line, across the card. */
-const APPS_DIVIDER_STATEMENT = 'rowsBox.add_child(new St.Widget({style_class: ROW_BAR_STYLE_CLASS, x_expand: true}));';
 
 /**
  * Reads a file of the extension as text.
@@ -195,27 +265,10 @@ function codeOf(fileName) {
 }
 
 /**
- * One class of a file that holds several: from its declaration line to the line that closes its
- * GObject.registerClass( call, so that a method several classes define is read from the right one.
- *
- * @param {string} sourceText - The file's text.
- * @param {string} className - The class's name.
- * @returns {string} The class's text, or '' when there is no such class.
- */
-function classBody(sourceText, className) {
-    const lines = sourceText.split('\n');
-    const startIndex = lines.findIndex(line => line.startsWith(`class ${className} extends `));
-    if (startIndex < 0)
-        return '';
-    const endIndex = lines.findIndex((line, lineIndex) => lineIndex > startIndex && line === CLASS_CLOSING_LINE);
-    return lines.slice(startIndex, endIndex < 0 ? undefined : endIndex + 1).join('\n');
-}
-
-/**
  * The names a file imports from one module by its named-import statements, whatever else each statement names.
  *
  * @param {string} sourceText - The file's text.
- * @param {string} specifier - The module, as the statement names it, for example './cockpitCards.js'.
+ * @param {string} specifier - The module, as the statement names it, for example './resourcesApp.js'.
  * @returns {string[]} The imported names, in order; none when no named import has that specifier.
  */
 function importedNames(sourceText, specifier) {
@@ -234,17 +287,6 @@ function importedNames(sourceText, specifier) {
  */
 function statementsOf(bodyText) {
     return bodyText.split('\n').map(line => line.trim()).filter(line => line !== '');
-}
-
-/**
- * The body of one method of one class of cockpitCards.js, comments removed.
- *
- * @param {string} className - The class.
- * @param {string} declarationLine - The method's declaration as it starts its line.
- * @returns {string} The body, or ''.
- */
-function cardMethodBody(className, declarationLine) {
-    return methodBody(classBody(readExtensionFile(CARDS_SOURCE_FILE), className), declarationLine);
 }
 
 test('COCKPIT_ICON_NAMES: every session state and every connection kind has a -symbolic icon name', () => {
@@ -354,11 +396,75 @@ test('cockpitTooltip.js: only _setAnchor() and _releaseAnchor() assign the ancho
     }, {inTheWholeFile: 3, inSetAnchor: 1, inReleaseAnchor: 1, constructorInitialisesToNull: 1});
 });
 
-test('stylesheet.css: every cockpit class is selected, once each as a rule of its own', () => {
+test('stylesheet.css and the cockpit\'s glue: every class of the cockpit block\'s own that the layer, the tooltip ' +
+    'and the dropdown\'s cockpit part name is selected in that block; the block\'s other classes are exactly ' +
+    'those kept for an older copy of the code, the grid\'s cards\'; and each class of both is selected once as a ' +
+    'rule of its own, the row with its hover too', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
-    const ruleCounts = COCKPIT_CLASS_NAMES.map(className => occurrenceCount(stylesheet, `\n.${className} {`));
-    assertEqual({ruleCounts, hasRowHover: occurrenceCount(stylesheet, `\n${ROW_HOVER_SELECTOR} {`)},
-        {ruleCounts: COCKPIT_CLASS_NAMES.map(() => 1), hasRowHover: 1});
+    const glueFiles = [LAYER_SOURCE_FILE, TOOLTIP_SOURCE_FILE, DROPDOWN_SESSIONS_SOURCE_FILE];
+    const namedInCode = [...new Set(glueFiles.flatMap(fileName =>
+        codeOf(fileName).match(COCKPIT_OWN_CLASS_PATTERN) ?? []))].sort();
+    const selectedInBlock = [...new Set([...pinnedBlockText(COCKPIT_BLOCK_NAME).matchAll(SELECTOR_CLASS_PATTERN)]
+        .map(([, className]) => className))].sort();
+    const everyClassOfTheBlock = [...COCKPIT_CLASS_NAMES, ...COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY];
+    assertEqual({
+        namedInCode,
+        selectedAndNamedByNone: selectedInBlock.filter(className => !namedInCode.includes(className)),
+        ruleCounts: everyClassOfTheBlock.map(className => occurrenceCount(stylesheet, `\n.${className} {`)),
+        hasRowHover: occurrenceCount(stylesheet, `\n${ROW_HOVER_SELECTOR} {`),
+    }, {
+        namedInCode: [...COCKPIT_CLASS_NAMES].sort(),
+        selectedAndNamedByNone: [...COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY].sort(),
+        ruleCounts: everyClassOfTheBlock.map(() => 1),
+        hasRowHover: 1,
+    });
+});
+
+test('the shell side\'s code sets none of the classes whose rules are kept for an older copy: no file names one, ' +
+    'or builds one from the cockpit block\'s prefix, so the only classes of that prefix in the code are the three ' +
+    'the present code sets; no file names a class of the card surface\'s family, which only the grid\'s cards ' +
+    'set; the tile surface block\'s second rule selects by one of the kept classes, and is kept as theirs are', () => {
+    const classesInCode = classPattern => [...new Set(shellSideFileNames().flatMap(fileName =>
+        codeOf(fileName).match(classPattern) ?? []))].sort();
+    const tileSurfaceSelectors = pinnedBlockText('the tile surface').split('}')
+        .map(rule => rule.split('{')[0].trim())
+        .filter(selector => selector !== '');
+    assertEqual({
+        cockpitClassesInCode: classesInCode(COCKPIT_CLASS_OR_PREFIX_PATTERN),
+        cardSurfaceClassesInCode: classesInCode(CARD_SURFACE_CLASS_OR_PREFIX_PATTERN),
+        tileSurfaceSelectors,
+    }, {
+        cockpitClassesInCode: [...COCKPIT_CLASS_NAMES].sort(),
+        cardSurfaceClassesInCode: [],
+        tileSurfaceSelectors: [TILE_SURFACE_SELECTOR, TILE_WORKING_STATE_SELECTOR],
+    });
+});
+
+test('stylesheet.css: the block added with the removal of the grid\'s cards is a note and no rule: it opens with ' +
+    'its comment after every rule of the block before it, selects nothing, and names each class whose rule is kept ' +
+    'for an older copy of the code, the tile surface\'s rule kept with them, and the card surface\'s three rules ' +
+    'that only the grid\'s cards used, each of which opens one rule of the file', () => {
+    const stylesheet = readExtensionFile(STYLESHEET_FILE);
+    const pinIndex = STYLESHEET_BLOCK_PINS.findIndex(({block}) => block === KEPT_RULES_BLOCK_NAME);
+    const noteStart = STYLESHEET_BLOCK_PINS[pinIndex - 1].length;
+    const noteText = stylesheet.slice(noteStart, STYLESHEET_BLOCK_PINS[pinIndex].length);
+    const stylesheetLines = stylesheet.split('\n');
+    assertEqual({
+        opensWithItsComment: noteText.trimStart().startsWith(`/* ${KEPT_RULES_BLOCK_MARKER}`),
+        rulesText: pinnedBlockText(KEPT_RULES_BLOCK_NAME).trim(),
+        keptClassesNotNamed: COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY
+            .filter(className => !isClassNamedIn(noteText, className)),
+        namesTheTileSurfacesRule: noteText.includes(TILE_WORKING_STATE_SELECTOR),
+        cardSurfaceSelectorsNotNamed: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY
+            .filter(selector => !isSelectorNamedIn(noteText, selector)),
+        cardSurfaceRuleCounts: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY.map(selector =>
+            stylesheetLines.filter(line => SELECTOR_LINE_ENDINGS.some(ending => line === `${selector}${ending}`))
+                .length),
+    }, {
+        opensWithItsComment: true, rulesText: '', keptClassesNotNamed: [], namesTheTileSurfacesRule: true,
+        cardSurfaceSelectorsNotNamed: [],
+        cardSurfaceRuleCounts: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY.map(() => 1),
+    });
 });
 
 /**
@@ -413,6 +519,20 @@ function isClassNamedIn(text, className) {
 }
 
 /**
+ * Whether a text names a selector whole: not as the start of a longer class, nor of the same class under a
+ * pseudo-class, so `.resource-pulse-card` is not named by `.resource-pulse-card-label`, nor by
+ * `.resource-pulse-card:frozen`.
+ *
+ * @param {string} text - The text, a comment's.
+ * @param {string} selector - A class selector, with a pseudo-class or without.
+ * @returns {boolean} True when it stands in the text as a selector of its own.
+ */
+function isSelectorNamedIn(text, selector) {
+    const escapedSelector = selector.replace(/[.:]/g, '\\$&');
+    return new RegExp(`(?<![\\w-])${escapedSelector}(?![\\w:-])`).test(text);
+}
+
+/**
  * The selectors that would restyle a class an older copy of the code sets: in each block after the first pin's, each
  * selector none of whose classes is new, that is, every class it names is named in the text of an earlier block.
  *
@@ -463,12 +583,12 @@ function cockpitStylesheetBlockText() {
     return stylesheet.slice(stylesheet.indexOf(COCKPIT_BLOCK_MARKER)).replace(CSS_COMMENT_PATTERN, '');
 }
 
-test('stylesheet.css: no rule of the cockpit block, or of a block after it, declares opacity (St reads none; the ' +
-    'card sets the actor\'s)', () =>
+test('stylesheet.css: no rule of the cockpit block, or of a block after it, declares opacity (St reads none; a ' +
+    'tile sets the actor\'s)', () =>
     assertEqual(OPACITY_PROPERTY_PATTERN.test(cockpitStylesheetBlockText()), false));
 
 test('stylesheet.css: no rule of the cockpit block, or of a block after it, declares text-transform (St reads none; ' +
-    'the layer upper-cases the caption in code), and the guard sees one', () =>
+    'a caption is upper-cased in code), and the guard sees one', () =>
     assertEqual({
         inTheBlock: TEXT_TRANSFORM_PROPERTY_PATTERN.test(cockpitStylesheetBlockText()),
         guardSeesOne: [' text-transform: uppercase;', '{text-transform:none'].map(text =>
@@ -510,7 +630,7 @@ function rgbaHex(rgba) {
 test('stylesheet.css: the tile block opens with a comment naming the tile surface, after every rule of the cockpit ' +
     'block', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
-    const cockpitBlockEnd = STYLESHEET_BLOCK_PINS.find(({block}) => block === 'the cockpit grid').length;
+    const cockpitBlockEnd = STYLESHEET_BLOCK_PINS.find(({block}) => block === COCKPIT_BLOCK_NAME).length;
     assertEqual(stylesheet.indexOf(TILE_BLOCK_MARKER) > cockpitBlockEnd, true);
 });
 
@@ -521,8 +641,10 @@ test('stylesheet.css: the tile surface is a vertical gradient, a faint border, a
         rules: occurrenceCount(readExtensionFile(STYLESHEET_FILE), `\n${TILE_SURFACE_SELECTOR} {`),
     }, {declarations: TILE_SURFACE_DECLARATIONS, rules: 1}));
 
-test('stylesheet.css: on a card with the tile surface, a working session and a VPN up are the CPU graph\'s teal', () =>
-    assertEqual(ruleDeclarations(TILE_WORKING_STATE_SELECTOR), [`color: ${rgbaHex(CPU_GRAPH_RGBA)};`]));
+test('stylesheet.css: on the tiles a working session\'s mark, a VPN up and Heaviest\'s CPU bar are the CPU graph\'s ' +
+    'teal', () =>
+    assertEqual(CPU_TEAL_RULES.map(([selectorText]) => ruleDeclarations(selectorText)),
+        CPU_TEAL_RULES.map(([, propertyName]) => [`${propertyName}: ${rgbaHex(CPU_GRAPH_RGBA)};`])));
 
 test('stylesheet.css: the opacity guard sees a bare opacity but not -rp-graph-opacity', () =>
     assertEqual([' opacity: 140;', '{opacity:140', ' -rp-graph-opacity: 0.4;'].map(text => OPACITY_PROPERTY_PATTERN.test(text)),
@@ -531,612 +653,28 @@ test('stylesheet.css: the opacity guard sees a bare opacity but not -rp-graph-op
 test('COCKPIT_LONG_IDLE_ROW_OPACITY: an alpha of 0.55 on the 0-255 scale', () =>
     assertEqual(COCKPIT_LONG_IDLE_ROW_OPACITY, Math.round(LONG_IDLE_OPACITY_FRACTION * OPAQUE_OPACITY)));
 
-// The four cards (cockpitCards.js).
-
-test('cockpitCards.js: exports the base, the four cards (each a CockpitCardBase) and the two Resources helpers', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const exportedClass = (className, baseName) => occurrenceCount(source,
-        `export const ${className} = GObject.registerClass(\nclass ${className} extends ${baseName} {`);
+test('indicator.js and cockpitLayer.js take the Resources helpers from resourcesApp.js, which holds the two, each ' +
+    'once, and imports only the shared constants; neither keeps a copy of one', () => {
+    const resourcesAppSource = readExtensionFile(RESOURCES_APP_SOURCE_FILE);
+    const namesTheIndicatorTakes =
+        importedNames(readExtensionFile(INDICATOR_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER);
+    const copyNeedles = ['_findResourcesApp', '_openResources()', 'Shell.AppSystem', 'lookup_app('];
     assertEqual({
-        base: exportedClass('CockpitCardBase', 'St.BoxLayout'),
-        cards: CARD_CLASS_NAMES.map(className => exportedClass(className, 'CockpitCardBase')),
-        findResourcesApp: occurrenceCount(source, '\nexport function findResourcesApp() {'),
-        openResourcesApp: occurrenceCount(source, '\nexport function openResourcesApp() {'),
-    }, {base: 1, cards: CARD_CLASS_NAMES.map(() => 1), findResourcesApp: 1, openResourcesApp: 1});
-});
-
-test('cockpitCards.js: a card is a vertical box with the cell surface by default, built reactive: false and drawn ' +
-    'through its own offscreen texture by default; only the system card asks for no surface and no texture (the v2 ' +
-    'card it adopts draws through its own)', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const baseInitBody = cardMethodBody('CockpitCardBase', '_init(');
-    const baseInitStatements = statementsOf(baseInitBody);
-    const textureGuardIndex = baseInitStatements.indexOf('if (isDrawnThroughOwnTexture)');
-    const superInitProperties = ['style_class: cellStyleClass,', 'orientation: Clutter.Orientation.VERTICAL,',
-        'reactive: false,'];
-    assertEqual({
-        surfaceDefined: occurrenceCount(source,
-            "const CELL_STYLE_CLASS = 'resource-pulse-card rp-cockpit-cell rp-tile-surface';"),
-        surfaceAndTextureByDefault: occurrenceCount(baseInitBody, '_init({tooltip, onRowActivated = null, ' +
-            'cellStyleClass = CELL_STYLE_CLASS, isDrawnThroughOwnTexture = true}) {'),
-        superInitProperties: superInitProperties.map(property => occurrenceCount(baseInitBody, property)),
-        textureWhenAsked: textureGuardIndex < 0 ? [] : baseInitStatements.slice(textureGuardIndex, textureGuardIndex + 2),
-        cardsAskingForAStyle: CARD_CLASS_NAMES.filter(className =>
-            cardMethodBody(className, '_init(').includes('cellStyleClass')),
-        cardsAskingAboutTheTexture: CARD_CLASS_NAMES.filter(className =>
-            cardMethodBody(className, '_init(').includes('isDrawnThroughOwnTexture')),
-        systemCardAsksForNone: occurrenceCount(cardMethodBody('SystemCockpitCard', '_init('),
-            'super._init({tooltip, cellStyleClass: null, isDrawnThroughOwnTexture: false});'),
+        helpersInTheirModule: RESOURCES_HELPER_NAMES.map(helperName =>
+            occurrenceCount(codeOf(RESOURCES_APP_SOURCE_FILE), `\nexport function ${helperName}() {`)),
+        helpersModuleImports: importStatementSpecifiers(resourcesAppSource)
+            .filter(specifier => specifier.startsWith(RELATIVE_SPECIFIER_PREFIX)),
+        indicatorImportsThem: RESOURCES_HELPER_NAMES.filter(name => namesTheIndicatorTakes.includes(name)),
+        layerTakes: importedNames(readExtensionFile(LAYER_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER),
+        indicatorCopies: copyNeedles.filter(needle => codeOf(INDICATOR_SOURCE_FILE).includes(needle)),
+        layerCopies: copyNeedles.filter(needle => codeOf(LAYER_SOURCE_FILE).includes(needle)),
     }, {
-        surfaceDefined: 1, surfaceAndTextureByDefault: 1, superInitProperties: superInitProperties.map(() => 1),
-        textureWhenAsked: ['if (isDrawnThroughOwnTexture)',
-            'this.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);'],
-        cardsAskingForAStyle: ['SystemCockpitCard'], cardsAskingAboutTheTexture: ['SystemCockpitCard'],
-        systemCardAsksForNone: 1,
-    });
-});
-
-test('cockpitCards.js: every row is built once, in a card\'s _init, as a reactive: false, track_hover: true ' +
-    'rp-cockpit-row of an icon, a name that ellipsizes, two values that never do and a widget bar in its track', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const buildRowBody = cardMethodBody('CockpitCardBase', '_buildRow(');
-    const rowParts = [
-        'actor: new St.BoxLayout({style_class: ROW_STYLE_CLASS, reactive: false, track_hover: true, visible: false}),',
-        'nameLabel: newNameLabel(),', 'firstValueLabel: newValueLabel(),', 'secondValueLabel: newValueLabel(),',
-        "const ROW_STYLE_CLASS = 'rp-cockpit-row';",
-    ];
-    assertEqual({
-        rowParts: rowParts.map(part => occurrenceCount(part.startsWith('const') ? source : buildRowBody, part)),
-        nameEllipsizes: occurrenceCount(methodBody(source, 'function newNameLabel('),
-            'nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;'),
-        valuesNeverDo: occurrenceCount(methodBody(source, 'function newValueLabel('),
-            'valueLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;'),
-        builtInInits: DATA_CARD_CLASS_NAMES.map(className =>
-            occurrenceCount(cardMethodBody(className, '_init('), 'this._buildRow(rowsBox)')),
-        builtAnywhere: occurrenceCount(source, '._buildRow('),
-        rowsKept: occurrenceCount(buildRowBody, 'this._rows.push(row);'),
-    }, {
-        rowParts: rowParts.map(() => 1), nameEllipsizes: 1, valuesNeverDo: 1, builtInInits: [2, 1, 1],
-        builtAnywhere: 4, rowsKept: 1,
-    });
-});
-
-test('cockpitCards.js: each card builds the rows it can show (APPS_CARD_ROW_LIMIT twice, CONNECTIONS_CARD_ROW_LIMIT, ' +
-    'SESSIONS_CARD_ROW_LIMIT); an update makes no actor and destroys none, and hides the rows beyond the data', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const rowLimitOf = limitName => `Array.from({length: ${limitName}}, () => this._buildRow(rowsBox))`;
-    const updatePathBodies = [
-        ...DATA_CARD_CLASS_NAMES.map(className => cardMethodBody(className, 'update(')),
-        cardMethodBody('AppsCockpitCard', '_renderApps('),
-        cardMethodBody('ConnectionsCockpitCard', '_renderConnections('),
-        cardMethodBody('SessionsCockpitCard', '_renderSessions('),
-        cardMethodBody('SessionsCockpitCard', '_showHeader('),
-        ...['_showRow(', '_showRowIcon(', '_showRowState(', '_showRowBar(', '_hideRowsFrom(', '_renderNoData(',
-            '_setDataShown(', '_hasHoveredRow('].map(declaration => cardMethodBody('CockpitCardBase', declaration)),
-        cardMethodBody('SessionsCockpitCard', '_setDataShown('),
-        ...['setLabelText(', 'setOptionalLabelText(', 'setActorVisible(', 'setStyleClass(', 'appRowContent(',
-            'connectionRowContent(', 'sessionRowContent(', 'showStateCount('].map(functionName =>
-            methodBody(source, `function ${functionName}`)),
-    ];
-    /** Each list's rows, hidden past its data in the method that draws that list. */
-    const listsHidingTheirRest = [
-        ['AppsCockpitCard', '_renderApps(', 'this._cpuRows, cpu.length'],
-        ['AppsCockpitCard', '_renderApps(', 'this._memoryRows, memory.length'],
-        ['ConnectionsCockpitCard', '_renderConnections(', 'this._connectionRows, rows.length'],
-        ['SessionsCockpitCard', '_renderSessions(', 'this._sessionRows, rows.length'],
-    ];
-    assertEqual({
-        apps: occurrenceCount(cardMethodBody('AppsCockpitCard', '_init('), rowLimitOf('APPS_CARD_ROW_LIMIT')),
-        connections: occurrenceCount(cardMethodBody('ConnectionsCockpitCard', '_init('),
-            rowLimitOf('CONNECTIONS_CARD_ROW_LIMIT')),
-        sessions: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_init('),
-            rowLimitOf('SESSIONS_CARD_ROW_LIMIT')),
-        updatePathsRead: updatePathBodies.map(body => body !== ''),
-        updatePathsMakingActors: updatePathBodies.filter(body => body.includes('new ')).length,
-        destroys: occurrenceCount(source, 'destroy('),
-        hidesTheRest: occurrenceCount(cardMethodBody('CockpitCardBase', '_hideRowsFrom('),
-            'row.actor.visible = false;'),
-        eachListHidesItsRest: listsHidingTheirRest.map(([className, declaration, rowsArguments]) =>
-            occurrenceCount(cardMethodBody(className, declaration), `this._hideRowsFrom(${rowsArguments});`)),
-    }, {
-        apps: 2, connections: 1, sessions: 1, updatePathsRead: updatePathBodies.map(() => true),
-        updatePathsMakingActors: 0, destroys: 0, hidesTheRest: 1, eachListHidesItsRest: [1, 1, 1, 1],
-    });
-});
-
-test('cockpitCards.js: every icon name comes from COCKPIT_ICON_NAMES through lib/cockpitFormat.js (no -symbolic ' +
-    'literal), and every St.Icon is COCKPIT_ROW_ICON_SIZE_PX, which is 16', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const iconNameValues = [...source.matchAll(/\biconName: ([^,\n]+)/g)].map(([, value]) => value.trim());
-    assertEqual({
-        symbolicLiterals: occurrenceCount(source, SYMBOLIC_SUFFIX),
-        icons: occurrenceCount(source, 'new St.Icon('),
-        sizedIcons: occurrenceCount(source, 'icon_size: COCKPIT_ROW_ICON_SIZE_PX,'),
-        headerIconName: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_addStateCount('),
-            'icon_name: stateIconName(state),'),
-        iconNameValues,
-        rowIconTakesTheName: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRowIcon('),
-            'row.icon.icon_name = iconName;'),
-        iconSizePx: COCKPIT_ROW_ICON_SIZE_PX,
-    }, {
-        symbolicLiterals: 0, icons: 2, sizedIcons: 2, headerIconName: 1,
-        iconNameValues: ['null', 'connectionRow.icon', 'row.iconName'],
-        rowIconTakesTheName: 1, iconSizePx: ROW_ICON_SIZE_PX,
-    });
-});
-
-test('cockpitCards.js: setInteractive sets reactive on the card and on every row and nothing else, and ' +
-    'setInteractive(false) also hides the tooltip', () =>
-    assertEqual(statementsOf(cardMethodBody('CockpitCardBase', 'setInteractive(')), [
-        'setInteractive(isInteractive) {',
-        'this.reactive = isInteractive;',
-        'for (const row of this._rows)',
-        'row.actor.reactive = isInteractive;',
-        'if (!isInteractive)',
-        'this._tooltip.hide();',
-        '}',
-    ]));
-
-test('cockpitCards.js: no St.DrawingArea or cairo: the bar is a widget whose width is its fraction of the track; ' +
-    'the bar is set only when its width changed', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    assertEqual({
-        drawingAreas: occurrenceCount(source, 'DrawingArea'),
-        cairoContexts: occurrenceCount(source, 'get_context('),
-        bar: occurrenceCount(cardMethodBody('CockpitCardBase', '_buildRow('), 'bar: new St.Widget({'),
-        showRowBar: statementsOf(cardMethodBody('CockpitCardBase', '_showRowBar(')),
-    }, {
-        drawingAreas: 0, cairoContexts: 0, bar: 1,
-        showRowBar: [
-            '_showRowBar(row) {',
-            'const barWidthPx = rowBarWidthPx(row.barFraction, this._barTrackWidthPx);',
-            'if (barWidthPx === row.barWidthPx)',
-            'return;',
-            'row.bar.set_width(barWidthPx);',
-            'row.barWidthPx = barWidthPx;',
-            '}',
-        ],
-    });
-});
-
-test('cockpitCards.js: a card\'s width gives its rows\' bars their track: setCardWidth sets the card\'s ' +
-    'width and every row\'s track to its share of that width, redrawing each bar, and nothing more when the track\'s ' +
-    'width is unchanged; it sets no height (the dropdown gives a card only a width), and setCellSize goes through ' +
-    'it, then sets the height', () =>
-    assertEqual({
-        setCardWidth: statementsOf(cardMethodBody('CockpitCardBase', 'setCardWidth(')),
-        setCellSize: statementsOf(cardMethodBody('CockpitCardBase', 'setCellSize(')),
-    }, {
-        setCardWidth: [
-            'setCardWidth(widthPx) {',
-            'this.set_width(widthPx);',
-            'const barTrackWidthPx = Math.round(widthPx * COCKPIT_ROW_BAR_TRACK_SHARE_OF_CELL_WIDTH);',
-            'if (barTrackWidthPx === this._barTrackWidthPx)',
-            'return;',
-            'this._barTrackWidthPx = barTrackWidthPx;',
-            'for (const row of this._rows) {',
-            'row.barTrack.set_width(barTrackWidthPx);',
-            'this._showRowBar(row);',
-            '}',
-            '}',
-        ],
-        setCellSize: [
-            'setCellSize(widthPx, heightPx) {', 'this.setCardWidth(widthPx);', 'this.set_height(heightPx);', '}',
-        ],
-    }));
-
-test('cockpitCards.js: a handler is either on the card itself or tied to it by connectObject(..., this), and ' +
-    'destroying a card hides the shared tooltip', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const buildRowBody = cardMethodBody('CockpitCardBase', '_buildRow(');
-    assertEqual({
-        connects: occurrenceCount(source, '.connect('),
-        connectsOnTheCardItself: occurrenceCount(source, 'this.connect('),
-        destroyHandler: occurrenceCount(cardMethodBody('CockpitCardBase', '_init('),
-            "this.connect('destroy', () => this._onDestroy());"),
-        connectObjects: occurrenceCount(source, '.connectObject('),
-        rowHandlersTiedToTheCard: /row\.actor\.connectObject\([^;]*\bthis\);/.test(buildRowBody),
-        pulseCardHandlerTiedToTheCard: /pulseCard\.connectObject\([^;]*\bthis\);/
-            .test(cardMethodBody('SystemCockpitCard', '_adoptPulseCard(')),
-        disconnects: occurrenceCount(source, 'disconnect'),
-        disconnectsTheAdoptedCard: occurrenceCount(cardMethodBody('SystemCockpitCard', '_releasePulseCard('),
-            'pulseCard.disconnectObject(this);'),
-        destroyHidesTheTooltip: occurrenceCount(cardMethodBody('CockpitCardBase', '_onDestroy('),
-            'this._tooltip?.hide();'),
-    }, {
-        connects: 2, connectsOnTheCardItself: 2, destroyHandler: 1, connectObjects: 2, rowHandlersTiedToTheCard: true,
-        pulseCardHandlerTiedToTheCard: true, disconnects: 1, disconnectsTheAdoptedCard: 1, destroyHidesTheTooltip: 1,
-    });
-});
-
-test('cockpitCards.js: every style class the cards name is selected in stylesheet.css', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const stylesheet = readExtensionFile(STYLESHEET_FILE).replace(CSS_COMMENT_PATTERN, '');
-    const namedClasses = [...new Set([...source.matchAll(QUOTED_STYLE_CLASSES_PATTERN)]
-        .flatMap(([, styleClasses]) => styleClasses.split(' ')))].sort();
-    const isSelected = className => new RegExp(`\\.${className}(?![\\w-])`).test(stylesheet);
-    assertEqual({namedClasses, unselected: namedClasses.filter(className => !isSelected(className))}, {
-        namedClasses: [
-            'resource-pulse-card', 'resource-pulse-card-label', 'rp-cockpit-cell', 'rp-cockpit-name-waiting',
-            'rp-cockpit-no-data', 'rp-cockpit-row', 'rp-cockpit-row-bar', 'rp-cockpit-row-long-idle', 'rp-tile-surface',
-        ],
-        unselected: [],
-    });
-});
-
-test('cockpitCards.js: entering a row shows its lines in the shared tooltip, leaving hides it, and a primary-button ' +
-    'release on a session row activates that session; only a session row carries an id', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const buildRowBody = cardMethodBody('CockpitCardBase', '_buildRow(');
-    assertEqual({
-        handlers: ["'enter-event', () => this._onRowEntered(row),", "'leave-event', () => this._onRowLeft(),",
-            "'button-release-event', (_actor, event) => this._onRowReleased(row, event),"]
-            .map(handler => occurrenceCount(buildRowBody, handler)),
-        entered: occurrenceCount(cardMethodBody('CockpitCardBase', '_onRowEntered('),
-            'this._tooltip.showFor(row.actor, row.tooltipLines);'),
-        left: occurrenceCount(cardMethodBody('CockpitCardBase', '_onRowLeft('), 'this._tooltip.hide();'),
-        released: statementsOf(cardMethodBody('CockpitCardBase', '_onRowReleased(')),
-        sessionIds: [...source.matchAll(/\bsessionId: ([^,\n]+)/g)].map(([, value]) => value.trim()),
-    }, {
-        handlers: [1, 1, 1], entered: 1, left: 1,
-        released: [
-            '_onRowReleased(row, event) {',
-            'if (row.sessionId === null || this._onRowActivated === null || ' +
-                'event.get_button() !== Clutter.BUTTON_PRIMARY)',
-            'return Clutter.EVENT_PROPAGATE;',
-            'this._onRowActivated(row.sessionId);',
-            'return Clutter.EVENT_STOP;',
-            '}',
-        ],
-        sessionIds: ['null', 'row.id', 'null'],
-    });
-});
-
-test('cockpitCards.js: a long-idle row gets rp-cockpit-row-long-idle AND the actor opacity ' +
-    'COCKPIT_LONG_IDLE_ROW_OPACITY, any other row opacity 255 (St reads no CSS opacity); a waiting ' +
-    'session\'s name is tinted', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    assertEqual({
-        showRowState: statementsOf(cardMethodBody('CockpitCardBase', '_showRowState(')),
-        opaque: occurrenceCount(source, 'const OPAQUE_OPACITY = 255;'),
-        fromTheSessionRow: ['isLongIdle: row.isLongIdle,', 'isWaiting: row.isWaiting,']
-            .map(field => occurrenceCount(methodBody(source, 'function sessionRowContent('), field)),
-        appliedToEveryShownRow: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRow('),
-            'this._showRowState(row, content);'),
-    }, {
-        showRowState: [
-            '_showRowState(row, {isLongIdle, isWaiting}) {',
-            'setStyleClass(row.actor, LONG_IDLE_ROW_STYLE_CLASS, isLongIdle);',
-            'setStyleClass(row.nameLabel, WAITING_NAME_STYLE_CLASS, isWaiting);',
-            'const rowOpacity = isLongIdle ? COCKPIT_LONG_IDLE_ROW_OPACITY : OPAQUE_OPACITY;',
-            'if (row.actor.opacity !== rowOpacity)',
-            'row.actor.opacity = rowOpacity;',
-            '}',
-        ],
-        opaque: 1, fromTheSessionRow: [1, 1], appliedToEveryShownRow: 1,
-    });
-});
-
-test('cockpitCards.js: a label\'s text, an icon\'s name, the hovered row\'s tooltip and a sessions header pair\'s ' +
-    'visibility are set only when they changed, so an unchanged update queues no relayout', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const showRowBody = cardMethodBody('CockpitCardBase', '_showRow(');
-    assertEqual({
-        setLabelText: statementsOf(methodBody(source, 'function setLabelText(')),
-        textAssignments: occurrenceCount(source, '.text = '),
-        setTextCalls: occurrenceCount(source, 'set_text('),
-        iconNameCompared: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRowIcon('),
-            'if (iconName !== null && row.icon.icon_name !== iconName)'),
-        hoveredTooltipCompared: occurrenceCount(showRowBody,
-            'if (row.actor.hover && !areSameLines(row.tooltipLines, content.tooltipLines))'),
-        setActorVisible: statementsOf(methodBody(source, 'function setActorVisible(')),
-        statePairVisibilityCompared: occurrenceCount(methodBody(source, 'function showStateCount('),
-            'setActorVisible(stateCountPair.box, isShown);'),
-    }, {
-        setLabelText: ['function setLabelText(label, text) {', 'if (label.text !== text)', 'label.text = text;', '}'],
-        textAssignments: 1, setTextCalls: 0, iconNameCompared: 1, hoveredTooltipCompared: 1,
-        setActorVisible: ['function setActorVisible(actor, isVisible) {', 'if (actor.visible !== isVisible)',
-            'actor.visible = isVisible;', '}'],
-        statePairVisibilityCompared: 1,
-    });
-});
-
-test('cockpitCards.js: a hovered row whose tooltip lines changed shows its new lines, as entering it does, or, when ' +
-    'its new content has none, hides the tooltip rather than showing an empty one or what the row showed before', () =>
-    assertEqual({
-        showRowTellsIt: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRow('),
-            'this._showHoveredRowTooltip(row, content.tooltipLines);'),
-        hovered: statementsOf(cardMethodBody('CockpitCardBase', '_showHoveredRowTooltip(')),
-    }, {
-        showRowTellsIt: 1,
-        hovered: [
-            '_showHoveredRowTooltip(row, tooltipLines) {',
-            'if (tooltipLines.length > 0)',
-            'this._tooltip.showFor(row.actor, tooltipLines);',
-            'else',
-            'this._tooltip.hide();',
-            '}',
-        ],
-    }));
-
-test('cockpitCards.js: frozen, a card only records its latest render; unfreezing undims and draws it, the frozen ' +
-    'repaint draws it still dimmed, and every update and no-data line goes through that record', () => {
-    const renderThroughTheRecord = /this\._renderUnlessFrozen\(\(\) => this\._render\w+\(/;
-    assertEqual({
-        recordOrRender: statementsOf(cardMethodBody('CockpitCardBase', '_renderUnlessFrozen(')),
-        setFrozen: statementsOf(cardMethodBody('CockpitCardBase', 'setFrozen(')),
-        repaintFrozen: statementsOf(cardMethodBody('CockpitCardBase', 'repaintFrozen(')),
-        updatesThroughTheRecord: DATA_CARD_CLASS_NAMES.map(className =>
-            renderThroughTheRecord.test(cardMethodBody(className, 'update('))),
-        noDataThroughTheRecord: occurrenceCount(cardMethodBody('CockpitCardBase', 'showNoData('),
-            'this._renderUnlessFrozen(() => this._renderNoData(text));'),
-    }, {
-        recordOrRender: ['_renderUnlessFrozen(render) {', 'this._latestRender = render;', 'if (!this._isFrozen)',
-            'render();', '}'],
-        setFrozen: [
-            'setFrozen(isFrozen) {', 'if (isFrozen === this._isFrozen)', 'return;', 'this._isFrozen = isFrozen;',
-            'if (isFrozen) {', 'this.add_style_pseudo_class(FROZEN_PSEUDO_CLASS);', 'return;', '}',
-            'this.remove_style_pseudo_class(FROZEN_PSEUDO_CLASS);', 'this._latestRender?.();', '}',
-        ],
-        repaintFrozen: ['repaintFrozen() {', 'if (this._isFrozen)', 'this._latestRender?.();', '}'],
-        updatesThroughTheRecord: DATA_CARD_CLASS_NAMES.map(() => true),
-        noDataThroughTheRecord: 1,
-    });
-});
-
-test('cockpitCards.js: each card\'s update takes exactly what it draws, with no clock, the apps card the ' +
-    'system card\'s clock label too, so with no apps it says no data since when the system card does; a source it ' +
-    'cannot draw is no data, and a sessions source with herdr down says so, each returning before any render', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const updateDeclarations = CARD_CLASS_NAMES.map(className =>
-        statementsOf(cardMethodBody(className, 'update('))[0]);
-    const noDataBranch = guard => [guard, 'this.showNoData(NO_SOURCE_TEXT);', 'return;', '}'];
-    assertEqual({
-        updateDeclarations,
-        clocks: occurrenceCount(source, 'nowRealUsec'),
-        dataCardUpdates: DATA_CARD_CLASS_NAMES.map(className => statementsOf(cardMethodBody(className, 'update('))),
-        herdrLine: statementsOf(cardMethodBody('CockpitCardBase', 'showHerdrNotRunning(')),
-    }, {
-        updateDeclarations: ['update(snapshot, lastGoodClockLabel) {', 'update(apps, lastGoodClockLabel) {',
-            'update(network, mounts) {', 'update(sessions) {'],
-        clocks: 0,
-        dataCardUpdates: [
-            ['update(apps, lastGoodClockLabel) {', 'if (!canDrawApps(apps)) {',
-                'this.showNoData(appsNoDataText(lastGoodClockLabel));', 'return;', '}',
-                'this._renderUnlessFrozen(() => this._renderApps(apps));', '}'],
-            ['update(network, mounts) {', ...noDataBranch('if (!canDrawConnections(network, mounts)) {'),
-                'this._renderUnlessFrozen(() => this._renderConnections(network, mounts));', '}'],
-            ['update(sessions) {', 'if (sessions?.herdrRunning === false) {', 'this.showHerdrNotRunning();', 'return;',
-                '}', ...noDataBranch('if (!canDrawSessions(sessions)) {'),
-                'this._renderUnlessFrozen(() => this._renderSessions(sessions));', '}'],
-        ],
-        herdrLine: ['showHerdrNotRunning() {', 'this.showNoData(herdrNotRunningText);', '}'],
-    });
-});
-
-test('cockpitCards.js: the sessions card draws its header, rows and "+N more" from lib/cockpitFormat.js, each state ' +
-    'pair with the count and visibility sessionsHeader gives it, each row with the icon, class, tooltip and id ' +
-    'sessionRows gives it; no card reads a source row or a ranking entry by index', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const renderBody = cardMethodBody('SessionsCockpitCard', '_renderSessions(');
-    assertEqual({
-        header: occurrenceCount(renderBody, 'this._showHeader(sessionsHeader(sessions));'),
-        headerAssignsTexts: statementsOf(cardMethodBody('SessionsCockpitCard', '_showHeader(')),
-        rows: occurrenceCount(renderBody, 'const {rows, overflowText} = sessionRows(sessions);'),
-        rowContent: occurrenceCount(renderBody,
-            'this._showRow(this._sessionRows[rowIndex], sessionRowContent(row)));'),
-        sourceReadsByIndex: ['sessions.rows[', 'cpuRanking[', 'memoryRanking[']
-            .map(needle => occurrenceCount(source, needle)),
-        overflow: occurrenceCount(renderBody, "setOptionalLabelText(this._overflowLabel, overflowText ?? '');"),
-        sessionRowContent: statementsOf(methodBody(source, 'function sessionRowContent(')),
-        headerTitle: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_buildHeader('),
-            'headerBox.add_child(newMutedLabel(sessionsCardTitle));'),
-        stateCountsInOrder: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_buildHeader('),
-            'this._stateCountPairs = SESSION_STATES.map(state => this._addStateCount(state));'),
-        stateIconClass: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_addStateCount('),
-            'style_class: stateStyleClass(state),'),
-        stateCountPairKept: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_addStateCount('),
-            'return {box: stateCountBox, countLabel: stateCountLabel};'),
-        showStateCount: statementsOf(methodBody(source, 'function showStateCount(')),
-    }, {
-        header: 1,
-        headerAssignsTexts: ['_showHeader(header) {', 'setLabelText(this._sessionCountLabel, header.count);',
-            'header.counts.forEach((stateCount, stateIndex) =>',
-            'showStateCount(this._stateCountPairs[stateIndex], stateCount));',
-            'setLabelText(this._totalMemoryLabel, header.totalMemory);', '}'],
-        rows: 1, rowContent: 1, sourceReadsByIndex: [0, 0, 0], overflow: 1,
-        sessionRowContent: [
-            'function sessionRowContent(row) {', 'return {', 'iconName: row.iconName,',
-            'iconStyleClass: row.iconStyleClass,', 'name: row.name,', 'firstValue: row.idleText,',
-            'secondValue: row.memoryText,', 'fraction: row.memoryFraction,',
-            'tooltipLines: row.tooltip,', 'isLongIdle: row.isLongIdle,',
-            'isWaiting: row.isWaiting,', 'sessionId: row.id,', '};', '}',
-        ],
-        headerTitle: 1, stateCountsInOrder: 1, stateIconClass: 1, stateCountPairKept: 1,
-        showStateCount: ['function showStateCount(stateCountPair, {count, isShown}) {',
-            'setLabelText(stateCountPair.countLabel, count);', 'setActorVisible(stateCountPair.box, isShown);', '}'],
-    });
-});
-
-test('cockpitCards.js: the apps card draws appsRows\' CPU rows, a divider, then its memory rows, each row\'s ' +
-    'tooltip the one appsRows gives it (its own entry\'s group key)', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const appsInitBody = cardMethodBody('AppsCockpitCard', '_init(');
-    const renderAppsBody = cardMethodBody('AppsCockpitCard', '_renderApps(');
-    assertEqual({
-        title: occurrenceCount(appsInitBody, 'this.add_child(newMutedLabel(appsCardTitle));'),
-        dividerBetween: appsInitBody.indexOf('this._cpuRows = ') < appsInitBody.indexOf(APPS_DIVIDER_STATEMENT) &&
-            appsInitBody.indexOf(APPS_DIVIDER_STATEMENT) < appsInitBody.indexOf('this._memoryRows = '),
-        rankings: occurrenceCount(renderAppsBody, 'const {cpu, memory} = appsRows(apps);'),
-        rowContents: ['appRowContent(entry.name, entry.cpuText, entry.cpuFraction, entry.tooltip)',
-            'appRowContent(entry.name, entry.memoryText, entry.memoryFraction, entry.tooltip)']
-            .map(rowContent => occurrenceCount(renderAppsBody, rowContent)),
-        appRowContent: statementsOf(methodBody(source, 'function appRowContent(')),
-    }, {
-        title: 1, dividerBetween: true, rankings: 1, rowContents: [1, 1],
-        appRowContent: ['function appRowContent(name, valueText, fraction, tooltipLines) {',
-            'return {...EMPTY_ROW_CONTENT, name, firstValue: valueText, fraction, tooltipLines};', '}'],
-    });
-});
-
-test('cockpitCards.js: the connections card draws connectionsRows and below them their "+N more" line, in a muted ' +
-    'label built once, so rows past CONNECTIONS_CARD_ROW_LIMIT never vanish silently', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const initBody = cardMethodBody('ConnectionsCockpitCard', '_init(');
-    const renderBody = cardMethodBody('ConnectionsCockpitCard', '_renderConnections(');
-    const overflowLabelBuilt = 'this._overflowLabel = newMutedLabel();';
-    assertEqual({
-        title: occurrenceCount(initBody, 'this.add_child(newMutedLabel(connectionsCardTitle));'),
-        overflowLabelBelowTheRows: initBody.indexOf('this._connectionRows = ') < initBody.indexOf(overflowLabelBuilt),
-        overflowLabelAdded: [overflowLabelBuilt, 'rowsBox.add_child(this._overflowLabel);']
-            .map(statement => occurrenceCount(initBody, statement)),
-        rowsAndOverflow: occurrenceCount(renderBody, 'const {rows, overflowText} = connectionsRows(network, mounts);'),
-        overflowDrawn: occurrenceCount(renderBody, "setOptionalLabelText(this._overflowLabel, overflowText ?? '');"),
-        cutInTheCard: occurrenceCount(renderBody, '.slice('),
-        connectionContent: ['iconName: connectionRow.icon,', 'iconStyleClass: connectionRow.iconStyleClass,',
-            'name: connectionRow.text,', 'fraction: connectionRow.fraction,', 'tooltipLines: connectionRow.tooltip,']
-            .map(field => occurrenceCount(methodBody(source, 'function connectionRowContent('), field)),
-    }, {
-        title: 1, overflowLabelBelowTheRows: true, overflowLabelAdded: [1, 1], rowsAndOverflow: 1, overflowDrawn: 1,
-        cutInTheCard: 0, connectionContent: [1, 1, 1, 1, 1],
-    });
-});
-
-test('cockpitCards.js: the system card adopts the extension\'s v2 card: it reparents it into the cell ' +
-    'and lays it out there, forwards setCellSize, update, setFrozen and repaintFrozen, and gives it back on destroy, ' +
-    'never destroying it', () => {
-    const systemBody = declarationLine => statementsOf(cardMethodBody('SystemCockpitCard', declarationLine));
-    assertEqual({
-        init: systemBody('_init('),
-        adopt: systemBody('_adoptPulseCard('),
-        setCellSize: systemBody('setCellSize('),
-        update: systemBody('update('),
-        setFrozen: systemBody('setFrozen('),
-        repaintFrozen: systemBody('repaintFrozen('),
-        onDestroy: systemBody('_onDestroy('),
-    }, {
-        init: ['_init({pulseCard, tooltip}) {',
-            'super._init({tooltip, cellStyleClass: null, isDrawnThroughOwnTexture: false});',
-            'this._pulseCard = pulseCard;', 'this._adoptPulseCard();',
-            "this.connect('button-release-event', (_actor, event) => this._onCardReleased(event));", '}'],
-        adopt: ['_adoptPulseCard() {', 'const pulseCard = this._pulseCard;',
-            'pulseCard.get_parent()?.remove_child(pulseCard);', 'pulseCard.fixed_position_set = false;',
-            'this.add_child(pulseCard);',
-            "pulseCard.connectObject('destroy', () => this._onPulseCardDestroyed(), this);", '}'],
-        setCellSize: ['setCellSize(widthPx, heightPx) {', 'this.set_size(widthPx, heightPx);',
-            'this._pulseCard?.setCellSize(widthPx, heightPx);', '}'],
-        update: ['update(snapshot, lastGoodClockLabel) {', 'this._pulseCard?.update(snapshot, lastGoodClockLabel);',
-            '}'],
-        setFrozen: ['setFrozen(isFrozen) {', 'this._pulseCard?.setFrozen(isFrozen);', '}'],
-        repaintFrozen: ['repaintFrozen() {', 'this._pulseCard?.repaintFrozen();', '}'],
-        onDestroy: ['_onDestroy() {', 'this._releasePulseCard();', 'super._onDestroy();', '}'],
-    });
-});
-
-test('cockpitCards.js: the system card survives a v2 card destroyed before it: a destroy handler tied to the ' +
-    'system card clears the v2 card, every use of it is guarded, and giving it back releases the handler', () => {
-    const systemCode = classBody(codeOf(CARDS_SOURCE_FILE), 'SystemCockpitCard');
-    assertEqual({
-        connected: occurrenceCount(methodBody(systemCode, '_adoptPulseCard('),
-            "pulseCard.connectObject('destroy', () => this._onPulseCardDestroyed(), this);"),
-        cleared: statementsOf(methodBody(systemCode, '_onPulseCardDestroyed(')),
-        released: statementsOf(methodBody(systemCode, '_releasePulseCard(')),
-        guardedUses: occurrenceCount(systemCode, 'this._pulseCard?.'),
-        unguardedUses: occurrenceCount(systemCode, 'this._pulseCard.'),
-    }, {
-        connected: 1,
-        cleared: ['_onPulseCardDestroyed() {', 'this._pulseCard = null;', '}'],
-        released: ['_releasePulseCard() {', 'const pulseCard = this._pulseCard ?? null;', 'if (pulseCard === null)',
-            'return;', 'this._pulseCard = null;', 'pulseCard.disconnectObject(this);',
-            'if (pulseCard.get_parent() === this)', 'this.remove_child(pulseCard);', '}'],
-        guardedUses: 4,
-        unguardedUses: 0,
-    });
-});
-
-test('cockpitCards.js: hiding a row under the pointer hides the tooltip (no leave-event reaches an actor hidden ' +
-    'under the pointer); a row hidden already is left alone, and a hidden row keeps its actors', () =>
-    assertEqual(statementsOf(cardMethodBody('CockpitCardBase', '_hideRowsFrom(')), [
-        '_hideRowsFrom(rows, firstHiddenIndex) {',
-        'for (const row of rows.slice(firstHiddenIndex)) {',
-        'if (row.actor.visible && row.actor.hover)',
-        'this._tooltip.hide();',
-        'row.actor.visible = false;',
-        '}',
-        '}',
-    ]));
-
-test('cockpitCards.js: hiding a card\'s data (its no-data or herdr line) while one of its rows is under the pointer ' +
-    'hides the tooltip; a box hidden already, or no row of this card hovered, leaves the shared tooltip alone', () =>
-    assertEqual({
-        setDataShown: statementsOf(cardMethodBody('CockpitCardBase', '_setDataShown(')),
-        hasHoveredRow: statementsOf(cardMethodBody('CockpitCardBase', '_hasHoveredRow(')),
-        noDataGoesThroughIt: occurrenceCount(cardMethodBody('CockpitCardBase', '_renderNoData('),
-            'this._setDataShown(false);'),
-        sessionsOverrideGoesThroughIt: statementsOf(cardMethodBody('SessionsCockpitCard', '_setDataShown('))[1],
-    }, {
-        setDataShown: [
-            '_setDataShown(isDataShown) {',
-            'if (!isDataShown && this._contentBox.visible && this._hasHoveredRow())',
-            'this._tooltip.hide();',
-            'this._contentBox.visible = isDataShown;',
-            'this._noDataLabel.visible = !isDataShown;',
-            '}',
-        ],
-        hasHoveredRow: ['_hasHoveredRow() {', 'return this._rows.some(row => row.actor.visible && row.actor.hover);',
-            '}'],
-        noDataGoesThroughIt: 1,
-        sessionsOverrideGoesThroughIt: 'super._setDataShown(isDataShown);',
-    }));
-
-test('cockpitCards.js: no card paints itself (no vfunc_paint or vfunc_paint_node in the code), and the ' +
-    'base\'s one offscreen redirect is the file\'s only one (nor is the camelCase property set: GJS accepts ' +
-    'offscreenRedirect too), so a data card is drawn only through the texture the base gives it and the system cell ' +
-    'holds one texture, the adopted v2 card\'s', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    assertEqual({
-        paintVfuncs: occurrenceCount(source, 'vfunc_paint'),
-        offscreenRedirectUses: occurrenceCount(source, 'offscreen_redirect'),
-        offscreenRedirectPropertyUses: occurrenceCount(source, 'offscreenRedirect'),
-        // A kebab-case 'offscreen-redirect' constructor property matches neither needle above, but takes the enum.
-        offscreenRedirectEnumUses: occurrenceCount(source, 'OffscreenRedirect'),
-        baseRedirects: occurrenceCount(classBody(source, 'CockpitCardBase'),
-            'this.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);'),
-    }, {
-        paintVfuncs: 0, offscreenRedirectUses: 1, offscreenRedirectPropertyUses: 0, offscreenRedirectEnumUses: 1,
-        baseRedirects: 1,
-    });
-});
-
-test('cockpitCards.js: a primary-button release on the system card opens Resources; the system card draws no ' +
-    'no-data line of its own (the v2 card says "no data" itself)', () =>
-    assertEqual({
-        released: statementsOf(cardMethodBody('SystemCockpitCard', '_onCardReleased(')),
-        showNoData: statementsOf(cardMethodBody('SystemCockpitCard', 'showNoData(')),
-    }, {
-        released: ['_onCardReleased(event) {', 'if (event.get_button() !== Clutter.BUTTON_PRIMARY)',
-            'return Clutter.EVENT_PROPAGATE;', 'openResourcesApp();', 'return Clutter.EVENT_STOP;', '}'],
-        showNoData: ['showNoData(_text) {', '}'],
-    }));
-
-test('cockpitCards.js imports nothing from indicator.js, extension.js or cockpitLayer.js, and indicator.js takes ' +
-    'the Resources helpers from it, keeping no copy', () => {
-    const cardsSource = readExtensionFile(CARDS_SOURCE_FILE);
-    const indicatorCode = codeOf(INDICATOR_SOURCE_FILE);
-    const relativeSpecifiers = [...cardsSource.matchAll(IMPORT_STATEMENT_PATTERN)].map(([, specifier]) => specifier)
-        .filter(specifier => specifier.startsWith(RELATIVE_SPECIFIER_PREFIX));
-    const namesTakenFromTheCards = importedNames(readExtensionFile(INDICATOR_SOURCE_FILE), CARDS_IMPORT_SPECIFIER);
-    assertEqual({
-        relativeSpecifiers,
-        indicatorImportsThem: RESOURCES_HELPER_NAMES.filter(name => namesTakenFromTheCards.includes(name)),
-        indicatorCopies: ['_findResourcesApp', '_openResources()', 'Shell.AppSystem', 'lookup_app(']
-            .filter(needle => indicatorCode.includes(needle)),
-    }, {
-        relativeSpecifiers: [
-            './lib/constants.js', './lib/drawingConstants.js', './lib/cockpitFormat.js', './lib/cockpitProtocol.js',
-        ],
+        helpersInTheirModule: [1, 1],
+        helpersModuleImports: ['./lib/constants.js'],
         indicatorImportsThem: RESOURCES_HELPER_NAMES,
+        layerTakes: ['openResourcesApp'],
         indicatorCopies: [],
+        layerCopies: [],
     });
 });
 
@@ -1362,36 +900,37 @@ test('compactCardLayout.js and card.js: the form is the card\'s to set, and a ch
     });
 });
 
-test('card.js: setCellSize takes the cell\'s size and nothing else, clearCellSize gives the natural size back, the ' +
-    'card sizes itself nowhere else, its layout places the content inside whatever box it is given, and ' +
-    'placeOnPrimaryMonitor still places the card top right', () => {
+test('card.js: the card sizes itself nowhere, so wherever it is drawn it is its content\'s size, which its layout ' +
+    'asks for as both its least and its natural width; the layout places the content from its measures alone, ' +
+    'whatever box it is given, and placeOnPrimaryMonitor still places the card top right', () => {
     const cardSource = readExtensionFile(PULSE_CARD_SOURCE_FILE);
     const layoutSource = readExtensionFile(COMPACT_CARD_LAYOUT_SOURCE_FILE);
+    const allocateBody = methodBody(layoutSource, 'vfunc_allocate(container, contentBox) {');
+    const preferredWidthBody = methodBody(layoutSource, 'vfunc_get_preferred_width(container, _forHeightPx) {');
     assertEqual({
-        setCellSize: statementsOf(methodBody(cardSource, 'setCellSize(')),
-        clearCellSize: statementsOf(methodBody(cardSource, 'clearCellSize(')),
-        unsetSize: occurrenceCount(cardSource, '\nconst UNSET_SIZE = -1;\n'),
-        sizeSettings: occurrenceCount(cardSource, 'set_size(') + occurrenceCount(cardSource, 'set_width(') +
-            occurrenceCount(cardSource, 'set_height('),
-        allocatesInTheContentBox: [
+        sizeSettings: ['set_size(', 'set_width(', 'set_height('].filter(needle => cardSource.includes(needle)),
+        preferredWidth: statementsOf(preferredWidthBody).slice(1, -1),
+        allocatesFromItsMeasures: [
             'const meterRowMeasures = this._hasPressureHistory ? {} : this._meterRowMeasures(container);',
             'const measures = {...this._measures(container), ...meterRowMeasures};',
-            'compactCardGeometry(measures, contentBox.get_width());',
-        ].map(statement =>
-            occurrenceCount(methodBody(layoutSource, 'vfunc_allocate(container, contentBox) {'), statement)),
+            'const geometry = compactCardGeometry(measures);',
+        ].map(statement => occurrenceCount(allocateBody, statement)),
+        boxSizesRead: ['get_width(', 'get_height(', 'get_size('].filter(needle => allocateBody.includes(needle)),
         placesTopRight: occurrenceCount(methodBody(cardSource, 'placeOnPrimaryMonitor() {'),
             'this.set_position(Math.floor(x), Math.floor(y));'),
     }, {
-        setCellSize: ['setCellSize(widthPx, heightPx) {', 'this.set_size(widthPx, heightPx);', '}'],
-        clearCellSize: ['clearCellSize() {', 'this.set_size(UNSET_SIZE, UNSET_SIZE);', '}'],
-        unsetSize: 1,
-        sizeSettings: 2,
-        allocatesInTheContentBox: [1, 1, 1],
+        sizeSettings: [],
+        preferredWidth: [
+            'const contentWidthPx = compactCardContentWidthPx(this._measures(container).nowColumnWidthPx);',
+            'return [contentWidthPx, contentWidthPx];',
+        ],
+        allocatesFromItsMeasures: [1, 1, 1],
+        boxSizesRead: [],
         placesTopRight: 1,
     });
 });
 
-// cockpitLayer.js: the layer that holds the cockpit's grid in the background group.
+// cockpitLayer.js: the layer that holds the cockpit's tiles and plates in the background group.
 const LAYER_SOURCE_FILE = 'cockpitLayer.js';
 
 /**
@@ -1414,10 +953,11 @@ function layerMethodStatements(declarationLine) {
     return statementsOf(layerMethodBody(declarationLine)).slice(1, -1);
 }
 
-test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit-layer that builds its tooltip, takes ' +
-    'the v2 card out of its parent and adds itself to the background group before setLayout builds and draws the ' +
-    'cards (a card drawn off the stage asks St for a theme node it cannot give), then follows both clients; a failure ' +
-    'while building destroys what was built, the layer out of the background group with it, and rethrows', () => {
+test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit-layer that builds its tooltip and ' +
+    'adds itself to the background group before setLayout builds and draws its parts (a tile drawn off the stage ' +
+    'asks St for a theme node it cannot give), then follows both clients; a failure while building destroys what ' +
+    'was built, the layer out of the background group with it, and rethrows; it is handed no v2 card and names ' +
+    'none', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     const initStatements = layerMethodStatements('_init(');
     const tryIndex = initStatements.indexOf('try {');
@@ -1426,14 +966,17 @@ test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit
         classDeclared: occurrenceCount(source, '\nclass CockpitLayer extends St.Widget {\n'),
         styleClassDefined: occurrenceCount(source, "const LAYER_STYLE_CLASS = 'rp-cockpit-layer';"),
         superInit: occurrenceCount(source, 'super._init({style_class: LAYER_STYLE_CLASS, reactive: false});'),
+        handed: statementsOf(layerMethodBody('_init('))[0],
         built: tryIndex < 0 || catchIndex < 0 ? [] : initStatements.slice(tryIndex + 1, catchIndex),
         onFailure: catchIndex < 0 ? [] : initStatements.slice(catchIndex + 1, catchIndex + 3),
         backgroundGroupAdds: occurrenceCount(source, '_backgroundGroup.add_child('),
+        v2CardNamed: ['pulseCard', 'PulseCard', './card.js', 'get_parent()'].filter(needle => source.includes(needle)),
     }, {
         classDeclared: 1, styleClassDefined: 1, superInit: 1,
+        handed: '_init({cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, ' +
+            'sessionsSidePaddingPx}) {',
         built: [
             'this._tooltip = new CockpitTooltip();',
-            'pulseCard.get_parent()?.remove_child(pulseCard);',
             'Main.layoutManager._backgroundGroup.add_child(this);',
             'this.setLayout(cockpitClient.layout);',
             'this._cockpitListenerId = cockpitClient.addListener(event => this._pacing.onCockpitEvent(event));',
@@ -1441,83 +984,129 @@ test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit
         ],
         onFailure: ['this.destroy();', 'throw error;'],
         backgroundGroupAdds: 1,
+        v2CardNamed: [],
     });
 });
 
-test('cockpitLayer.js: placeOnMonitor lays the grid out from cockpitGridGeometry, each caption at its rectangle and ' +
-    'each card in the first cell of its id (drawnCockpitCells: an unknown id\'s cell stays empty), sized by ' +
-    'setCellSize; cardRects gives those cells; setLayout makes the cards drawnCockpitCardIds names', () =>
+test('cockpitLayer.js: placeComposition puts each tile and each plate at its rectangle of a composition and hands ' +
+    'each its layout from the one read of the lengths (lib/cockpitLayerParts.js), a plate found by its group\'s ' +
+    'place in the layout; tileRects gives the tiles\' rectangles alone and plateRects the plates\', both of the ' +
+    'last placement and none after a new layout; setLayout builds the parts cockpitLayerPartsOf names and draws ' +
+    'each tile; the layer composes nothing itself', () => {
+    const source = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
-        place: layerMethodStatements('placeOnMonitor('),
-        cardRects: layerMethodStatements('cardRects('),
-        layoutMakesTheDrawnIds: occurrenceCount(layerMethodBody('setLayout('),
-            'this._syncCards(drawnCockpitCardIds(layout.groups));'),
-        captionStyleClassDefined: occurrenceCount(codeOf(LAYER_SOURCE_FILE),
-            "const CAPTION_STYLE_CLASS = 'rp-cockpit-caption';"),
-        captionsUseIt: occurrenceCount(layerMethodBody('_syncCaptions('),
-            'new St.Label({style_class: CAPTION_STYLE_CLASS})'),
-        captionText: layerMethodStatements('_syncCaptions(').slice(-6),
+        place: layerMethodStatements('placeComposition('),
+        tileRects: layerMethodStatements('tileRects('),
+        plateRects: layerMethodStatements('plateRects('),
+        rectOf: statementsOf(methodBody(readExtensionFile(LAYER_SOURCE_FILE), 'function rectOf(')).slice(1, -1),
+        setLayout: layerMethodStatements('setLayout('),
+        compositionsComputed: occurrenceCount(source, 'cockpitComposition('),
     }, {
         place: [
+            'const askedPlacement = cockpitPlacementOf(monitorIndex, composition, lengths);',
+            'if (isSameCockpitPlacement(this._madePlacement, askedPlacement))',
+            'return;',
+            'this._madePlacement = null;',
             'this._monitorIndex = monitorIndex;',
-            'const {captions, cells} = cockpitGridGeometry({workArea, groups: this._layout.groups});',
-            'captions.forEach((caption, captionIndex) => placeActor(this._captionLabels[captionIndex], caption));',
-            'this._drawnCells = drawnCockpitCells(cells);',
-            'for (const cell of this._drawnCells) {',
-            'const card = this._cardsById.get(cell.cardId);',
-            'card.set_position(cell.x, cell.y);',
-            'card.setCellSize(cell.width, cell.height);',
+            'this._placedComposition = composition;',
+            'const hasSessionsTile = composition.sessions !== null;',
+            'const tilePlacements = composition.tiles.map(tile =>',
+            '({partId: tile.cardId, place: tile, layout: cockpitTileLayout({tile, lengths, hasSessionsTile})}));',
+            'const platePlacements = composition.plates.map(plate => ({',
+            'partId: cockpitPlateId(plate.groupIndex), place: plate, layout: cockpitPlateLayout({plate, lengths}),',
+            '}));',
+            'let isEveryPartLaidOut = true;',
+            'for (const {partId, place, layout} of [...tilePlacements, ...platePlacements]) {',
+            'const part = this._partsById.get(partId);',
+            'part.set_position(place.x, place.y);',
+            'const isLaidOut =',
+            'this._guardPartDraw(() => part.setLayout(layout), cockpitPartLayoutFailureContext(partId));',
+            'isEveryPartLaidOut = isEveryPartLaidOut && isLaidOut;',
             '}',
+            'if (isEveryPartLaidOut)',
+            'this._madePlacement = askedPlacement;',
         ],
-        cardRects: [
-            'return this._drawnCells.map(({cardId, x, y, width, height}) => ({cardId, rect: {x, y, width, height}}));',
+        tileRects: [
+            'const placedTiles = this._placedComposition?.tiles ?? [];',
+            'return placedTiles.map(tile => ({cardId: tile.cardId, rect: rectOf(tile)}));',
         ],
-        layoutMakesTheDrawnIds: 1, captionStyleClassDefined: 1, captionsUseIt: 1,
-        captionText: [
-            'groups.forEach((group, groupIndex) => {',
-            'const captionLabel = this._captionLabels[groupIndex];',
-            'const captionText = cockpitCaptionText(group.caption);',
-            'if (captionLabel.text !== captionText)',
-            'captionLabel.text = captionText;',
-            '});',
+        plateRects: [
+            'const placedPlates = this._placedComposition?.plates ?? [];',
+            'return placedPlates.map(plate => ({plateId: cockpitPlateId(plate.groupIndex), rect: rectOf(plate)}));',
         ],
-    }));
+        rectOf: ['return {x, y, width, height};'],
+        setLayout: [
+            'this._layout = layout;',
+            'this._placedComposition = null;',
+            'this._madePlacement = null;',
+            'const {plates, tileCardIds} = cockpitLayerPartsOf(layout.groups);',
+            'this._syncTiles(tileCardIds);',
+            'this._rebuildPlates(plates);',
+            'for (const cardId of this._tileCardIds)',
+            'this._drawTile(cardId);',
+        ],
+        compositionsComputed: 0,
+    });
+});
 
-test('cockpitLayer.js: a layout change keeps the cards it still names (never remade for a re-placement), destroys ' +
-    'those it no longer names and makes only the missing ones, each taking the layer\'s interactivity, which ' +
-    'setInteractive forwards to every card on a change; cards are made for exactly COCKPIT_DRAWN_CARD_IDS', () => {
+test('cockpitLayer.js: a layout change keeps the tiles it still names (never remade for a placement), destroys ' +
+    'those it no longer names, each forgotten first, and makes only the missing ones, each recorded as it is made ' +
+    'and given the layer\'s interactivity, which setInteractive forwards to every tile on a change and to no ' +
+    'plate; tiles are made for exactly COCKPIT_DRAWN_CARD_IDS: the monitor with the recorder and a click that ' +
+    'opens Resources (resourcesApp.js), Sessions with the session\'s click and the side padding the layer was ' +
+    'handed', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
-    const makersBlock = source.split('const CARD_MAKERS_BY_ID = Object.freeze({')[1]?.split('\n});')[0] ?? '';
+    const makersBlock = source.split('const TILE_MAKERS_BY_ID = Object.freeze({')[1]?.split('\n});')[0] ?? '';
     assertEqual({
-        sync: layerMethodStatements('_syncCards('),
-        added: layerMethodStatements('_addCard(').slice(-2),
+        sync: layerMethodStatements('_syncTiles('),
+        add: layerMethodStatements('_addTile('),
         setInteractive: layerMethodStatements('setInteractive('),
         makerIds: [...makersBlock.matchAll(/^ {4}(\w+): /gm)].map(([, cardId]) => cardId),
-        sessionClick: occurrenceCount(makersBlock,
-            'new SessionsCockpitCard({tooltip, onRowActivated: onSessionActivated})'),
-        systemAdopts: occurrenceCount(makersBlock, 'new SystemCockpitCard({pulseCard, tooltip})'),
+        monitorMaker: occurrenceCount(makersBlock, 'new MonitorTile({tooltip, client: pulseClient, agentsRecorder, ' +
+            'onActivated: () => openResourcesApp()}),'),
+        sessionsMaker: occurrenceCount(makersBlock,
+            'new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),'),
+        otherMakers: ['apps: ({tooltip}) => new HeaviestTile({tooltip}),',
+            'connections: ({tooltip}) => new ConnectionsTile({tooltip}),']
+            .map(needle => occurrenceCount(makersBlock, needle)),
+        opensResourcesWith: importedNames(readExtensionFile(LAYER_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER),
     }, {
-        // A card destroyed is forgotten (so drawnCardIds never names it) before it is destroyed.
         sync: [
-            'for (const [cardId, card] of [...this._cardsById]) {',
-            'if (cardIds.includes(cardId))',
+            'for (const cardId of [...this._tileCardIds]) {',
+            'if (tileCardIds.includes(cardId))',
             'continue;',
-            'this._cardsById.delete(cardId);',
-            'this._frozenCardIds.delete(cardId);',
-            'card.destroy();',
+            'const tile = this._partsById.get(cardId);',
+            'this._tileCardIds = this._tileCardIds.filter(heldCardId => heldCardId !== cardId);',
+            'this._partsById.delete(cardId);',
+            'this._frozenPartIds.delete(cardId);',
+            'tile.destroy();',
             '}',
-            'for (const cardId of cardIds) {',
-            'if (!this._cardsById.has(cardId))',
-            'this._addCard(cardId);',
+            'for (const cardId of tileCardIds) {',
+            'if (!this._partsById.has(cardId))',
+            'this._addTile(cardId);',
             '}',
+            'this._tileCardIds = [...tileCardIds];',
         ],
-        added: ['this.add_child(card);', 'card.setInteractive(this._isInteractive);'],
+        add: [
+            'const tile = TILE_MAKERS_BY_ID[cardId]({',
+            'tooltip: this._tooltip, pulseClient: this._pulseClient, agentsRecorder: this._agentsRecorder,',
+            'onSessionActivated: sessionId => this._onSessionActivated(sessionId),',
+            'sessionsSidePaddingPx: this._sessionsSidePaddingPx,',
+            '});',
+            'this._partsById.set(cardId, tile);',
+            'this._tileCardIds.push(cardId);',
+            'this.add_child(tile);',
+            'tile.setInteractive(this._isInteractive);',
+            'if (cardId === COCKPIT_SYSTEM_CARD_ID)',
+            'tile.showAgentsWorkingCount(this._agentsWorkingCount);',
+        ],
         setInteractive: [
             'if (isInteractive === this._isInteractive)', 'return;', 'this._isInteractive = isInteractive;',
-            'for (const card of this._cardsById.values())', 'card.setInteractive(isInteractive);',
+            'for (const cardId of this._tileCardIds)', 'this._partsById.get(cardId).setInteractive(isInteractive);',
         ],
-        makerIds: ['system', 'apps', 'connections', 'sessions'],
-        sessionClick: 1, systemAdopts: 1,
+        makerIds: COCKPIT_DRAWN_CARD_IDS,
+        monitorMaker: 1, sessionsMaker: 1, otherMakers: [1, 1],
+        opensResourcesWith: ['openResourcesApp'],
     });
 });
 
@@ -1538,9 +1127,9 @@ test('cockpitLayer.js: the layer draws through no offscreen texture of its own (
     });
 });
 
-test('cockpitLayer.js: the layer paces its data cards through one CockpitSourcePacing (cockpitSourceDrawing.js, ' +
+test('cockpitLayer.js: the layer paces its data tiles through one CockpitSourcePacing (cockpitSourceDrawing.js, ' +
     'shared with the dropdown), made before the build with the layer\'s client, its drawn card ids, ' +
-    '_drawCard, its error log and its name; each client event goes to it, each Sample (onSampleTick, from the ' +
+    '_drawTile, its error log and its name; each client event goes to it, each Sample (onSampleTick, from the ' +
     'extension\'s tick) is its onSample, and whether the cockpit is seen (setSeen) is its setSeen; the layer keeps ' +
     'no pending set, timeout, event rule, pull or seen mark of its own', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
@@ -1555,86 +1144,108 @@ test('cockpitLayer.js: the layer paces its data cards through one CockpitSourceP
         madeBeforeTheBuild: pacingIndex >= 0 && pacingIndex < initStatements.indexOf('try {'),
         surfaceName: occurrenceCount(source, "const PACING_SURFACE_NAME = 'the cockpit layer';"),
         eventsGoToIt: occurrenceCount(source, 'cockpitClient.addListener(event => this._pacing.onCockpitEvent(event))'),
+        drawnCardIds: layerMethodStatements('get drawnCardIds() {'),
         sample: layerMethodStatements('onSampleTick('),
         seen: layerMethodStatements('setSeen('),
         ownPacing: ownPacingNeedles.filter(needle => source.includes(needle)),
     }, {
         pacing: [
             'this._pacing = new CockpitSourcePacing({',
-            'cockpitClient, drawnCardIds: () => this.drawnCardIds, drawCard: cardId => this._drawCard(cardId),',
+            'cockpitClient, drawnCardIds: () => this.drawnCardIds, drawCard: cardId => this._drawTile(cardId),',
             'errorLog, surfaceName: PACING_SURFACE_NAME,',
             '});',
         ],
         madeBeforeTheBuild: true, surfaceName: 1, eventsGoToIt: 1,
+        drawnCardIds: ['return [...this._tileCardIds];'],
         sample: ['this._pacing.onSample();'],
         seen: ['this._pacing.setSeen(isSeen);'],
         ownPacing: [],
     });
 });
 
-test('cockpitLayer.js: a card revealed is first drawn from what the clients hold, then unfrozen, so the reveal draws ' +
-    'the latest at once; a frozen repaint draws it so too, still dimmed', () => {
+test('cockpitLayer.js: a part is frozen or revealed by its id, a tile\'s card id or a plate\'s, and an id the layer ' +
+    'holds no part for is ignored; a tile revealed is first drawn from what the clients hold, then unfrozen, so ' +
+    'the reveal draws the latest at once, and after a tile\'s freeze or reveal its group\'s plate follows the ' +
+    'group; a frozen repaint draws a tile from the clients too, then repaints the part, still dimmed', () => {
     assertEqual({
-        freeze: layerMethodStatements('setCardFrozen('),
-        repaint: layerMethodStatements('repaintFrozenCard(').slice(-2),
+        freeze: layerMethodStatements('setPartFrozen('),
+        repaint: layerMethodStatements('repaintFrozenPart('),
     }, {
-        // A frozen card is recorded, so its reveal (only from frozen) first draws it from the clients.
+        // A frozen part is recorded, so a tile's reveal (only from frozen) first draws it from the clients.
         freeze: [
-            'const card = this._cardsById.get(cardId);',
-            'if (card === undefined)',
+            'const part = this._partsById.get(partId);',
+            'if (part === undefined)',
             'return;',
-            'const isRevealed = !isFrozen && this._frozenCardIds.has(cardId);',
+            'const isTile = this._tileCardIds.includes(partId);',
+            'const isRevealed = !isFrozen && this._frozenPartIds.has(partId);',
             'if (isFrozen)',
-            'this._frozenCardIds.add(cardId);',
+            'this._frozenPartIds.add(partId);',
             'else',
-            'this._frozenCardIds.delete(cardId);',
-            'if (isRevealed)',
-            'this._drawCard(cardId);',
-            'this._guardCardDraw(() => card.setFrozen(isFrozen));',
+            'this._frozenPartIds.delete(partId);',
+            'if (isRevealed && isTile)',
+            'this._drawTile(partId);',
+            'this._guardPartDraw(() => part.setFrozen(isFrozen));',
+            'if (isTile)',
+            'this._freezePlateOfTile(partId);',
         ],
-        repaint: ['this._drawCard(cardId);', 'this._guardCardDraw(() => card.repaintFrozen());'],
+        repaint: [
+            'const part = this._partsById.get(partId);',
+            'if (part === undefined)',
+            'return;',
+            'if (this._tileCardIds.includes(partId))',
+            'this._drawTile(partId);',
+            'this._guardPartDraw(() => part.repaintFrozen());',
+        ],
     });
 });
 
-test('cockpitLayer.js: the apps card draws the pulse client\'s snapshots (a snapshot listener), the system card the ' +
-    'pulse client\'s latest, each through its own update, the apps card with the clock label only while ' +
-    'the snapshot carries no numbers (appsNoDataSinceClockLabel), dispatched by _drawCard: a card of the ' +
-    'snapshot through its drawer, else drawCockpitDataCard (cockpitSourceDrawing.js, shared with the dropdown); ' +
-    'the layer keeps no data-card drawing of its own', () => {
+test('cockpitLayer.js: the monitor and Heaviest draw the pulse client\'s snapshots (one snapshot listener, each ' +
+    'tile the layer holds), each through its own update, Heaviest with the clock label only while the snapshot ' +
+    'carries no numbers (appsNoDataSinceClockLabel); _drawTile draws one tile from what the clients hold now: a ' +
+    'tile of the snapshot through its drawer, else drawCockpitDataCard (cockpitSourceDrawing.js, shared with the ' +
+    'dropdown); the layer keeps no data-tile drawing of its own', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     const ownDataCardNeedles = ['_drawDataCard', 'DATA_CARD_UPDATERS_BY_ID', 'cockpitDataCardDrawing', 'noDataText',
         'formatClockLabel', 'GLib.DateTime'];
+    const drawersBlock =
+        source.split('const SNAPSHOT_TILE_DRAWERS_BY_ID = Object.freeze({')[1]?.split('\n});')[0] ?? '';
     assertEqual({
-        drawCard: layerMethodStatements('_drawCard('),
+        drawTile: layerMethodStatements('_drawTile('),
         onSnapshot: layerMethodStatements('_onSnapshot('),
-        snapshotDrawers: [
-            'system: (card, pulseClient) => card.update(pulseClient.latestSnapshot, pulseClient.lastGoodClockLabel),',
-            'apps: (card, pulseClient) => card.update(pulseClient.latestSnapshot?.apps ?? null,',
-            'appsNoDataSinceClockLabel(pulseClient.latestSnapshot, pulseClient.lastGoodClockLabel)),',
-        ].map(needle => occurrenceCount(source, needle)),
+        snapshotDrawers: statementsOf(drawersBlock),
         ownDataCardDrawing: ownDataCardNeedles.filter(needle => source.includes(needle)),
     }, {
-        drawCard: [
-            'const card = this._cardsById.get(cardId);',
-            'const drawSnapshotCard = SNAPSHOT_CARD_DRAWERS_BY_ID[cardId];',
-            'if (drawSnapshotCard)',
-            'this._guardCardDraw(() => drawSnapshotCard(card, this._pulseClient));',
-            'else',
-            'this._guardCardDraw(() => drawCockpitDataCard({cardId, card, cockpitClient: this._cockpitClient}));',
+        drawTile: [
+            'const tile = this._partsById.get(cardId);',
+            'const drawSnapshotTile = SNAPSHOT_TILE_DRAWERS_BY_ID[cardId];',
+            'if (drawSnapshotTile) {',
+            'this._guardPartDraw(() =>',
+            'drawSnapshotTile(tile, this._pulseClient.latestSnapshot, this._pulseClient.lastGoodClockLabel));',
+            '} else {',
+            'this._guardPartDraw(() => drawCockpitDataCard({cardId, card: tile, cockpitClient: this._cockpitClient}));',
+            '}',
         ],
         onSnapshot: [
-            'const appsCard = this._cardsById.get(COCKPIT_APPS_CARD_ID);',
-            'this._guardCardDraw(() => appsCard?.update(snapshot?.apps ?? null,',
-            'appsNoDataSinceClockLabel(snapshot, this._pulseClient.lastGoodClockLabel)));',
+            'for (const [cardId, drawSnapshotTile] of Object.entries(SNAPSHOT_TILE_DRAWERS_BY_ID)) {',
+            'const tile = this._partsById.get(cardId);',
+            'if (tile !== undefined)',
+            'this._guardPartDraw(() => drawSnapshotTile(tile, snapshot, this._pulseClient.lastGoodClockLabel));',
+            '}',
         ],
-        snapshotDrawers: [1, 1, 1], ownDataCardDrawing: [],
+        snapshotDrawers: [
+            'system: (tile, snapshot, lastGoodClockLabel) => tile.update(snapshot, lastGoodClockLabel),',
+            'apps: (tile, snapshot, lastGoodClockLabel) =>',
+            'tile.update(snapshot?.apps ?? null, appsNoDataSinceClockLabel(snapshot, lastGoodClockLabel)),',
+        ],
+        ownDataCardDrawing: [],
     });
 });
 
 test('cockpitLayer.js: destroy removes both client listeners and destroys the pacing (its fallback timeout) before ' +
     'destroying anything, ' +
-    'then destroys the cards (the system card giving the v2 card back), the captions and last the tooltip, each ' +
-    'step guarded (runEveryStep); its handler is connected before the build\'s try, so a failed build undoes it all; ' +
+    'then destroys the tiles, the plates and last the tooltip, each ' +
+    'step guarded (runEveryStep), and each tile and plate forgotten before it is destroyed, under a guard of its ' +
+    'own; its handler is connected before the build\'s try, so a failed build undoes it all; ' +
     'every listener it adds it removes', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     const destroyBody = layerMethodBody('_onDestroy(');
@@ -1651,36 +1262,64 @@ test('cockpitLayer.js: destroy removes both client listeners and destroys the pa
                 .includes('this._cockpitClient.removeListener(listenerId);'),
             layerMethodStatements('_removeSnapshotListener(').includes('this._pulseClient.removeListener(listenerId);'),
         ],
-        everyCardDestroyed: occurrenceCount(layerMethodBody('_destroyCards('), 'run: () => card.destroy()'),
+        destroyTiles: layerMethodStatements('_destroyTiles('),
+        destroyPlates: layerMethodStatements('_destroyPlates('),
     }, {
         destroyHandler: 1, destroyHandlerBeforeTheBuild: true, guarded: 1,
         steps: [
             "{name: 'remove the cockpit client listener', run: () => this._removeCockpitListener()},",
             "{name: 'remove the snapshot listener', run: () => this._removeSnapshotListener()},",
             "{name: 'destroy the pacing', run: () => this._pacing.destroy()},",
-            "{name: 'destroy the cards', run: () => this._destroyCards()},",
-            "{name: 'destroy the captions', run: () => this._destroyCaptions()},",
+            "{name: 'destroy the tiles', run: () => this._destroyTiles()},",
+            "{name: 'destroy the plates', run: () => this._destroyPlates()},",
             "{name: 'destroy the tooltip', run: () => this._tooltip?.destroy()},",
         ],
-        listenersAdded: 2, listenersRemoved: [true, true], everyCardDestroyed: 1,
+        listenersAdded: 2, listenersRemoved: [true, true],
+        destroyTiles: [
+            'const tiles = this._tileCardIds.map(cardId => this._partsById.get(cardId));',
+            'for (const cardId of this._tileCardIds) {',
+            'this._partsById.delete(cardId);',
+            'this._frozenPartIds.delete(cardId);',
+            '}',
+            'this._tileCardIds = [];',
+            'this._placedComposition = null;',
+            'this._madePlacement = null;',
+            "runEveryStep(tiles.map(tile => ({name: 'destroy a tile', run: () => tile.destroy()})),",
+            '(stepName, error) => this._logFailure(`cockpit layer teardown could not ${stepName}`, error));',
+        ],
+        destroyPlates: [
+            'const plateActors = this._plates.map(({plateId}) => this._partsById.get(plateId));',
+            'for (const {plateId} of this._plates) {',
+            'this._partsById.delete(plateId);',
+            'this._frozenPartIds.delete(plateId);',
+            '}',
+            'this._plates = [];',
+            "runEveryStep(plateActors.map(plate => ({name: 'destroy a plate', run: () => plate.destroy()})),",
+            '(stepName, error) => this._logFailure(`cockpit layer teardown could not ${stepName}`, error));',
+        ],
     });
 });
 
-test('cockpitLayer.js: each card\'s draw runs under its own guard (runLoggingFailure, the layer\'s error log, one ' +
-    'context for every card), so a card that throws holds up neither the other cards nor the cover check that ' +
-    'called the layer (each card\'s draw is guarded on its own)', () => {
+test('cockpitLayer.js: each part\'s draw runs under its own guard (runLoggingFailure, the layer\'s error log, one ' +
+    'context for every part\'s draw), so a tile or a plate that throws holds up neither the other parts nor the ' +
+    'cover check that called the layer; the guard says whether the draw ran to its end, and a part\'s layout at a ' +
+    'placement, which draws its latest render at once, runs under it too, under a context of that part\'s own', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
-        guard: layerMethodStatements('_guardCardDraw('),
-        context: occurrenceCount(source, "const CARD_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a card';"),
+        guard: layerMethodStatements('_guardPartDraw('),
+        context: occurrenceCount(source, "const PART_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a part';"),
+        layoutContext: occurrenceCount(source,
+            'this._guardPartDraw(() => part.setLayout(layout), cockpitPartLayoutFailureContext(partId));'),
         imported: importedNames(readExtensionFile(LAYER_SOURCE_FILE), './lib/errorLog.js'),
-        guardedSteps: occurrenceCount(source, 'this._guardCardDraw(() => '),
+        guardedSteps: occurrenceCount(source, 'this._guardPartDraw(() =>'),
     }, {
-        guard: ['runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: CARD_DRAW_FAILURE_CONTEXT});'],
+        guard: ['return runLoggingFailure({run: drawStep, errorLog: this._errorLog, context});'],
         context: 1,
+        layoutContext: 1,
         imported: ['describeErrorWithStack', 'runLoggingFailure'],
-        // The two draws of _drawCard, the reveal's unfreeze, the frozen repaint and the apps card's snapshot.
-        guardedSteps: 5,
+        // The two draws of _drawTile, a part's freeze or reveal, its frozen repaint, a snapshot to a tile, the
+        // lights to a plate, the sessions working to the monitor, and a part's layout at a placement.
+        guardedSteps: 8,
     });
 });
 
@@ -1690,6 +1329,893 @@ test('cockpitLayer.js: the layer\'s own failures are logged rate-limited by thei
         'const errorText = describeErrorWithStack(error);',
         'this._errorLog.log(`${context}: ${errorText}`, context);',
     ]));
+
+test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed first, then each new one recorded ' +
+    'under its id, frozen with its group (isPlateFrozenWithItsGroup, through setPartFrozen as any part) and told ' +
+    'what is lit, all before it is added to the layer; a tile\'s freeze or reveal reaches its own group\'s plate ' +
+    'the same way', () =>
+    assertEqual({
+        rebuild: layerMethodStatements('_rebuildPlates('),
+        ofTile: layerMethodStatements('_freezePlateOfTile('),
+        withItsGroup: layerMethodStatements('_freezePlateWithItsGroup('),
+        platesMade: occurrenceCount(codeOf(LAYER_SOURCE_FILE), 'new CockpitCaptionPlate('),
+    }, {
+        rebuild: [
+            'this._destroyPlates();',
+            'for (const layerPlate of plates) {',
+            'const plate = new CockpitCaptionPlate({plateCaptions: layerPlate.plateCaptions});',
+            'this._partsById.set(layerPlate.plateId, plate);',
+            'this._plates.push(layerPlate);',
+            'this._freezePlateWithItsGroup(layerPlate);',
+            'plate.setLights(this._lights);',
+            'this.add_child(plate);',
+            '}',
+        ],
+        ofTile: [
+            'const groupPlate = this._plates.find(plate => plate.plateCaptions.drawnCardIds.includes(cardId));',
+            'if (groupPlate !== undefined)',
+            'this._freezePlateWithItsGroup(groupPlate);',
+        ],
+        withItsGroup: [
+            'const isPlateFrozen = isPlateFrozenWithItsGroup({',
+            'groupCardIds: plateCaptions.drawnCardIds, frozenCardIds: this._frozenPartIds,',
+            '});',
+            'this.setPartFrozen(plateId, isPlateFrozen);',
+        ],
+        platesMade: 1,
+    }));
+
+test('cockpitLayer.js: what is lit is kept and handed to every plate, and the sessions working now are kept and ' +
+    'handed to the monitor tile if the layer holds one, each under the part\'s guard; a plate or a monitor made ' +
+    'later is handed what was last told', () =>
+    assertEqual({
+        lights: layerMethodStatements('setLights('),
+        working: layerMethodStatements('showAgentsWorkingCount('),
+        aNewPlateIsToldTheLights: layerMethodStatements('_rebuildPlates(').includes('plate.setLights(this._lights);'),
+        aNewMonitorIsToldTheCount: layerMethodStatements('_addTile(').slice(-2),
+    }, {
+        lights: [
+            'this._lights = lights;',
+            'for (const {plateId} of this._plates)',
+            'this._guardPartDraw(() => this._partsById.get(plateId).setLights(lights));',
+        ],
+        working: [
+            'this._agentsWorkingCount = workingCount;',
+            'const monitorTile = this._partsById.get(COCKPIT_SYSTEM_CARD_ID);',
+            'this._guardPartDraw(() => monitorTile?.showAgentsWorkingCount(workingCount));',
+        ],
+        aNewPlateIsToldTheLights: true,
+        aNewMonitorIsToldTheCount: [
+            'if (cardId === COCKPIT_SYSTEM_CARD_ID)', 'tile.showAgentsWorkingCount(this._agentsWorkingCount);',
+        ],
+    }));
+
+/** A full HD monitor's work area under a 32 px top bar. */
+const FULL_HD_WORK_AREA = Object.freeze({x: 0, y: 32, width: 1920, height: 1048});
+/** The context the layer logs a part's failed draw under, as cockpitLayer.js defines it (a row pins its text). */
+const LAYER_PART_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a part';
+/** A layout whose first group draws no card, and whose last names a card the second already draws. */
+const LAYOUT_WITH_NO_CARD_FIRST = layoutOf(['weather'], ['system', 'apps'], ['sessions', 'system']);
+
+/**
+ * One method of cockpitLayer.js compiled from its own text, to run on a stand-in for the layer (compiledMethodOf).
+ *
+ * @param {string} declarationLine - The method's declaration as it starts its line.
+ * @param {string[]} parameterNames - Its parameters, in order.
+ * @param {Object<string, *>} [scope] - The names its body reads from the module, by name.
+ * @returns {Function} The method, to be called with the stand-in as this.
+ */
+function compiledLayerMethod(declarationLine, parameterNames, scope = {}) {
+    return compiledMethodOf(LAYER_SOURCE_FILE, declarationLine, parameterNames, scope);
+}
+
+/**
+ * A stand-in for a tile or a plate of the layer, which records what it is told.
+ *
+ * @param {string} partName - What each record names it by.
+ * @param {string[]} calls - Where every part's calls are recorded, in order.
+ * @returns {object} The part.
+ */
+function recordingLayerPart(partName, calls) {
+    return {
+        setFrozen: isFrozen => calls.push(`${partName} setFrozen ${isFrozen}`),
+        repaintFrozen: () => calls.push(`${partName} repaintFrozen`),
+        set_position: (x, y) => calls.push(`${partName} at ${x},${y}`),
+        setLayout: layout => calls.push(`${partName} ${layout.widthPx}x${layout.heightPx}`),
+        setLights: lights => calls.push(`${partName} setLights ${lights.name}`),
+        destroy: () => calls.push(`${partName} destroy`),
+    };
+}
+
+/**
+ * A stand-in for the layer holding a layout's parts, each a recording one, with the layer's own methods that place,
+ * freeze and repaint them, compiled from cockpitLayer.js.
+ *
+ * @param {object[]} groups - The layout's groups.
+ * @returns {{standIn: object, calls: string[], loggedFailures: Array<{line: string, key: string}>}} The layer's
+ *     stand-in, what its parts and its draws were told, and each failure its guard logged.
+ */
+function layerStandInFor(groups) {
+    const calls = [];
+    const loggedFailures = [];
+    const {plates, tileCardIds} = cockpitLayerPartsOf(groups);
+    const partIds = [...tileCardIds, ...plates.map(plate => plate.plateId)];
+    const rectOf = compiledLayerMethod('function rectOf({x, y, width, height}) {', ['{x, y, width, height}']);
+    const standIn = {
+        _partsById: new Map(partIds.map(partId => [partId, recordingLayerPart(partId, calls)])),
+        _tileCardIds: tileCardIds, _plates: plates, _frozenPartIds: new Set(), _placedComposition: null,
+        _madePlacement: null, _monitorIndex: null, _lights: null,
+        _drawTile: cardId => calls.push(`${cardId} drawn from the clients`),
+        _errorLog: {log: (line, key) => loggedFailures.push({line, key})},
+        _logFailure() {},
+        add_child: actor => calls.push(`${actor.partName} added`),
+    };
+    standIn._guardPartDraw = compiledLayerMethod('_guardPartDraw(drawStep, context = PART_DRAW_FAILURE_CONTEXT) {',
+        ['drawStep', 'context = PART_DRAW_FAILURE_CONTEXT'],
+        {runLoggingFailure, PART_DRAW_FAILURE_CONTEXT: LAYER_PART_DRAW_FAILURE_CONTEXT});
+    standIn.setPartFrozen = compiledLayerMethod('setPartFrozen(partId, isFrozen) {', ['partId', 'isFrozen']);
+    standIn.repaintFrozenPart = compiledLayerMethod('repaintFrozenPart(partId) {', ['partId']);
+    standIn._freezePlateOfTile = compiledLayerMethod('_freezePlateOfTile(cardId) {', ['cardId']);
+    standIn._freezePlateWithItsGroup = compiledLayerMethod('_freezePlateWithItsGroup({plateId, plateCaptions}) {',
+        ['{plateId, plateCaptions}'], {isPlateFrozenWithItsGroup});
+    standIn.placeComposition = compiledLayerMethod('placeComposition(monitorIndex, composition, lengths) {',
+        ['monitorIndex', 'composition', 'lengths'],
+        {
+            cockpitTileLayout, cockpitPlateLayout, cockpitPlateId, cockpitPlacementOf, isSameCockpitPlacement,
+            cockpitPartLayoutFailureContext,
+        });
+    standIn.tileRects = compiledLayerMethod('tileRects() {', [], {rectOf});
+    standIn.plateRects = compiledLayerMethod('plateRects() {', [], {cockpitPlateId, rectOf});
+    standIn._destroyPlates = compiledLayerMethod('_destroyPlates() {', [], {runEveryStep});
+    return {standIn, calls, loggedFailures};
+}
+
+/**
+ * What a step tells the parts of a layer's stand-in.
+ *
+ * @param {string[]} calls - The stand-in's record (layerStandInFor).
+ * @param {function(): void} step - The step.
+ * @returns {string[]} The calls it made, in order.
+ */
+function layerCallsOf(calls, step) {
+    calls.length = 0;
+    step();
+    return [...calls];
+}
+
+test('cockpitLayer.js, its own methods on a stand-in: a freeze and a frozen repaint reach a part by its id, a ' +
+    'plate\'s the plate and a tile\'s the tile, and an id the layer holds no part for touches nothing; a tile ' +
+    'revealed is first drawn from the clients and a plate never is; after a tile\'s freeze or reveal its group\'s ' +
+    'plate is frozen once every tile of the group is, and shown as soon as one is not', () => {
+    const {standIn, calls} = layerStandInFor(TEMPLATE_GROUPS);
+    const callsOf = step => layerCallsOf(calls, step);
+    assertEqual({
+        plateFrozen: callsOf(() => standIn.setPartFrozen('plate:0', true)),
+        plateRecordedAsFrozen: [...standIn._frozenPartIds],
+        plateShown: callsOf(() => standIn.setPartFrozen('plate:0', false)),
+        itsOneTileFrozen: callsOf(() => standIn.setPartFrozen('sessions', true)),
+        itsOneTileRevealed: callsOf(() => standIn.setPartFrozen('sessions', false)),
+        firstOfThreeFrozen: callsOf(() => standIn.setPartFrozen('system', true)),
+        secondOfThreeFrozen: callsOf(() => standIn.setPartFrozen('apps', true)),
+        lastOfThreeFrozen: callsOf(() => standIn.setPartFrozen('connections', true)),
+        oneOfThreeRevealed: callsOf(() => standIn.setPartFrozen('apps', false)),
+        tileRepainted: callsOf(() => standIn.repaintFrozenPart('system')),
+        plateRepainted: callsOf(() => standIn.repaintFrozenPart('plate:0')),
+        idsOfNoPart: callsOf(() => {
+            standIn.setPartFrozen('weather', true);
+            standIn.setPartFrozen('plate:7', true);
+            standIn.repaintFrozenPart('weather');
+            standIn.repaintFrozenPart('plate:7');
+        }),
+        frozenAtTheEnd: [...standIn._frozenPartIds],
+    }, {
+        plateFrozen: ['plate:0 setFrozen true'],
+        plateRecordedAsFrozen: ['plate:0'],
+        plateShown: ['plate:0 setFrozen false'],
+        itsOneTileFrozen: ['sessions setFrozen true', 'plate:1 setFrozen true'],
+        itsOneTileRevealed: ['sessions drawn from the clients', 'sessions setFrozen false', 'plate:1 setFrozen false'],
+        firstOfThreeFrozen: ['system setFrozen true', 'plate:0 setFrozen false'],
+        secondOfThreeFrozen: ['apps setFrozen true', 'plate:0 setFrozen false'],
+        lastOfThreeFrozen: ['connections setFrozen true', 'plate:0 setFrozen true'],
+        oneOfThreeRevealed: ['apps drawn from the clients', 'apps setFrozen false', 'plate:0 setFrozen false'],
+        tileRepainted: ['system drawn from the clients', 'system repaintFrozen'],
+        plateRepainted: ['plate:0 repaintFrozen'],
+        idsOfNoPart: [],
+        frozenAtTheEnd: ['system', 'connections'],
+    });
+});
+
+test('cockpitLayer.js, its own methods on a stand-in: a placement puts every tile and plate of a composition at ' +
+    'its rectangle and hands each its size; tileRects then names the tiles alone and plateRects the plates alone, ' +
+    'each rectangle the composition\'s, the plates by their groups\' places: plate:1 and plate:2 where the ' +
+    'layout\'s first group draws no card; before a placement neither has a rectangle', () => {
+    const {standIn, calls} = layerStandInFor(LAYOUT_WITH_NO_CARD_FIRST);
+    const composition = cockpitComposition({
+        workArea: FULL_HD_WORK_AREA, groups: LAYOUT_WITH_NO_CARD_FIRST, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        sessionsColumnCount: 2,
+    });
+    const beforeAnyPlacement = {tiles: standIn.tileRects(), plates: standIn.plateRects()};
+    const cockpitMonitorIndex = 3;
+    const placementCalls = layerCallsOf(calls,
+        () => standIn.placeComposition(cockpitMonitorIndex, composition, DEFAULT_COCKPIT_LENGTHS));
+    const rectangleOf = ({x, y, width, height}) => ({x, y, width, height});
+    const partPlacements = (partId, part) =>
+        [`${partId} at ${part.x},${part.y}`, `${partId} ${part.width}x${part.height}`];
+    assertEqual({
+        beforeAnyPlacement,
+        placementCalls,
+        monitorIndex: standIn._monitorIndex,
+        tileRects: standIn.tileRects(),
+        plateRects: standIn.plateRects(),
+        isAnyPlateAmongTheTiles: standIn.tileRects().some(({cardId}) => cardId.startsWith('plate:')),
+    }, {
+        beforeAnyPlacement: {tiles: [], plates: []},
+        placementCalls: [
+            ...composition.tiles.flatMap(tile => partPlacements(tile.cardId, tile)),
+            ...composition.plates.flatMap(plate => partPlacements(`plate:${plate.groupIndex}`, plate)),
+        ],
+        monitorIndex: cockpitMonitorIndex,
+        tileRects: ['system', 'apps', 'sessions'].map(cardId =>
+            ({cardId, rect: rectangleOf(composition.tiles.find(tile => tile.cardId === cardId))})),
+        plateRects: [1, 2].map(groupIndex => ({
+            plateId: `plate:${groupIndex}`,
+            rect: rectangleOf(composition.plates.find(plate => plate.groupIndex === groupIndex)),
+        })),
+        isAnyPlateAmongTheTiles: false,
+    });
+});
+
+test('cockpitLayer.js, its own methods on a stand-in: a placement already made is not made again. Asked once ' +
+    'more for the same monitor, the very composition and lengths of the same values in new objects (a read again ' +
+    'that measured the same), the layer touches no part; a length that changed, a composition computed again, ' +
+    'another monitor and a new layout each place every part once more; and after a placement in which one part ' +
+    'could not be laid out, the one made before it is made again when asked', () => {
+    const {standIn, calls} = layerStandInFor(TEMPLATE_GROUPS);
+    const compositionNow = () => cockpitComposition({
+        workArea: FULL_HD_WORK_AREA, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        sessionsColumnCount: 2,
+    });
+    const composition = compositionNow();
+    const partCount = composition.tiles.length + composition.plates.length;
+    const callsOfEveryPartPlaced = 2 * partCount;
+    const lengthsReadAgainTheSame = JSON.parse(JSON.stringify(DEFAULT_COCKPIT_LENGTHS));
+    const lengthsWithAWiderCountSlot = {
+        ...DEFAULT_COCKPIT_LENGTHS, countSlotWidthPx: DEFAULT_COCKPIT_LENGTHS.countSlotWidthPx + 1,
+    };
+    const callCountOf = (monitorIndex, askedComposition, lengths) =>
+        layerCallsOf(calls, () => standIn.placeComposition(monitorIndex, askedComposition, lengths)).length;
+    const first = callCountOf(0, composition, DEFAULT_COCKPIT_LENGTHS);
+    const theSameAgain = callCountOf(0, composition, DEFAULT_COCKPIT_LENGTHS);
+    const lengthsReadAgain = callCountOf(0, composition, lengthsReadAgainTheSame);
+    const aLengthChanged = callCountOf(0, composition, lengthsWithAWiderCountSlot);
+    const composedAgain = callCountOf(0, compositionNow(), lengthsWithAWiderCountSlot);
+    const anotherMonitor = callCountOf(1, standIn._placedComposition, lengthsWithAWiderCountSlot);
+    const afterTheMonitor = callCountOf(1, standIn._placedComposition, lengthsWithAWiderCountSlot);
+    // What setLayout does to the placement before it builds a layout's parts.
+    const placedBeforeTheNewLayout = standIn._placedComposition;
+    standIn._placedComposition = null;
+    standIn._madePlacement = null;
+    const afterANewLayout = callCountOf(1, placedBeforeTheNewLayout, lengthsWithAWiderCountSlot);
+    const lastTile = standIn._partsById.get(composition.tiles.at(-1).cardId);
+    const setLayoutOfTheLastTile = lastTile.setLayout;
+    lastTile.setLayout = () => {
+        throw new Error('a tile that cannot be laid out');
+    };
+    standIn.placeComposition(1, placedBeforeTheNewLayout, DEFAULT_COCKPIT_LENGTHS);
+    lastTile.setLayout = setLayoutOfTheLastTile;
+    const theOneMadeBeforeAPartCouldNotBeLaidOut =
+        callCountOf(1, placedBeforeTheNewLayout, lengthsWithAWiderCountSlot);
+    assertEqual({
+        first, theSameAgain, lengthsReadAgain, aLengthChanged, composedAgain, anotherMonitor, afterTheMonitor,
+        afterANewLayout, theOneMadeBeforeAPartCouldNotBeLaidOut,
+    }, {
+        first: callsOfEveryPartPlaced, theSameAgain: 0, lengthsReadAgain: 0, aLengthChanged: callsOfEveryPartPlaced,
+        composedAgain: callsOfEveryPartPlaced, anotherMonitor: callsOfEveryPartPlaced, afterTheMonitor: 0,
+        afterANewLayout: callsOfEveryPartPlaced, theOneMadeBeforeAPartCouldNotBeLaidOut: callsOfEveryPartPlaced,
+    });
+});
+
+test('cockpitLayer.js, its own methods on a stand-in: a tile whose layout throws at a placement (its latest ' +
+    'render, drawn at once, on data it cannot draw) takes nothing else down. Nothing is thrown to the extension, ' +
+    'so the layer stands; every other tile and every plate is laid out; the failure is one line under that ' +
+    'part\'s own context, which names it; the rectangles the cover check reads are the composition\'s; and the ' +
+    'placement is not ' +
+    'taken as made, so asking for it again lays every part out, the failed one too once it can be', () => {
+    const {standIn, calls, loggedFailures} = layerStandInFor(TEMPLATE_GROUPS);
+    const composition = cockpitComposition({
+        workArea: FULL_HD_WORK_AREA, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        sessionsColumnCount: 2,
+    });
+    const failingCardId = 'connections';
+    const failingTile = standIn._partsById.get(failingCardId);
+    const setLayoutOfTheFailingTile = failingTile.setLayout;
+    failingTile.setLayout = () => {
+        throw new Error('a render that cannot draw its data');
+    };
+    let hasThrown = false;
+    let callsWhileFailing = [];
+    try {
+        callsWhileFailing =
+            layerCallsOf(calls, () => standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS));
+    } catch (_error) {
+        hasThrown = true;
+    }
+    const partIds = [
+        ...composition.tiles.map(tile => tile.cardId), ...composition.plates.map(plate => `plate:${plate.groupIndex}`),
+    ];
+    // A recording part writes its layout as "<part> <width>x<height>" and its move as "<part> at <x>,<y>".
+    const isSizeHandedTo = (partCalls, partId) =>
+        partCalls.some(call => new RegExp(`^${partId} \\d+x\\d+$`).test(call));
+    const whileFailing = {
+        hasThrown,
+        partsLaidOut: partIds.filter(partId => isSizeHandedTo(callsWhileFailing, partId)),
+        partsMoved: partIds.filter(partId => callsWhileFailing.some(call => call.startsWith(`${partId} at `))),
+        failuresLogged: loggedFailures.map(({key}) => key),
+        isTheErrorInTheLine: loggedFailures.every(({line}) => line.includes('a render that cannot draw its data')),
+        tileRectIds: standIn.tileRects().map(({cardId}) => cardId),
+        isPlacementTakenAsMade: standIn._madePlacement !== null,
+    };
+    failingTile.setLayout = setLayoutOfTheFailingTile;
+    const callsOnceItCanBeLaidOut =
+        layerCallsOf(calls, () => standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS));
+    const callsAskedOnceMore =
+        layerCallsOf(calls, () => standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS));
+    assertEqual({
+        whileFailing,
+        laidOutOnceItCan: partIds.filter(partId => isSizeHandedTo(callsOnceItCanBeLaidOut, partId)),
+        isPlacementMadeThen: standIn._madePlacement !== null,
+        callsAskedOnceMore,
+        failuresLoggedInAll: loggedFailures.length,
+    }, {
+        whileFailing: {
+            hasThrown: false,
+            partsLaidOut: partIds.filter(partId => partId !== failingCardId),
+            partsMoved: partIds,
+            failuresLogged: [`cockpit layer could not lay out its part ${failingCardId} at a placement`],
+            isTheErrorInTheLine: true,
+            tileRectIds: composition.tiles.map(tile => tile.cardId),
+            isPlacementTakenAsMade: false,
+        },
+        laidOutOnceItCan: partIds,
+        isPlacementMadeThen: true,
+        callsAskedOnceMore: [],
+        failuresLoggedInAll: 1,
+    });
+});
+
+test('cockpitLayer.js, its own methods on a stand-in, with the error log\'s own limiter: a part that cannot be ' +
+    'laid out at a placement is written to the journal though another part\'s failed draw was written a moment ' +
+    'before, and though a second part fails at the same placement: each line names its part, and is under a key ' +
+    'of that part\'s own. Asked again within the limiter\'s interval, the same parts write nothing more', () => {
+    const {standIn} = layerStandInFor(TEMPLATE_GROUPS);
+    const writtenLines = [];
+    standIn._errorLog = new RateLimitedLogger({nowUsec: () => 0, write: line => writtenLines.push(line)});
+    const composition = cockpitComposition({
+        workArea: FULL_HD_WORK_AREA, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        sessionsColumnCount: 2,
+    });
+    const throwAtLayout = partId => {
+        standIn._partsById.get(partId).setLayout = () => {
+            throw new Error(`${partId} cannot be laid out`);
+        };
+    };
+    // A render that throws on its data writes the draws' line first, as at a Sample before the placement.
+    standIn._guardPartDraw(() => {
+        throw new Error('connections cannot draw its data');
+    });
+    const linesAfterTheDraw = writtenLines.length;
+    throwAtLayout('sessions');
+    throwAtLayout('plate:0');
+    standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS);
+    const linesOfThePlacement = writtenLines.slice(linesAfterTheDraw);
+    standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS);
+    assertEqual({
+        linesAfterTheDraw,
+        // Each line is its context, the error's message, then the stack on the lines after.
+        linesOfThePlacement: linesOfThePlacement.map(line => line.split('\n')[0]),
+        linesAfterItWasAskedAgain: writtenLines.length,
+        isPlacementTakenAsMade: standIn._madePlacement !== null,
+    }, {
+        linesAfterTheDraw: 1,
+        linesOfThePlacement: [
+            'resource-pulse: cockpit layer could not lay out its part sessions at a placement: ' +
+                'sessions cannot be laid out',
+            'resource-pulse: cockpit layer could not lay out its part plate:0 at a placement: ' +
+                'plate:0 cannot be laid out',
+        ],
+        linesAfterItWasAskedAgain: 3,
+        isPlacementTakenAsMade: false,
+    });
+});
+
+test('cockpitLayer.js, its own methods on a stand-in: the plates keep their ids through a layout change that keeps ' +
+    'each group\'s place (a caption changed, a card added), so the template\'s are plate:0 and plate:1 before and ' +
+    'after; and a new layout has no rectangle until it is placed', () => {
+    const withACardAndACaptionChanged = TEMPLATE_GROUPS.map((group, groupIndex) =>
+        groupIndex === 1 ? {...group, caption: 'Another caption', cards: [...group.cards, 'weather']} : group);
+    const plateIdsPlacedFor = groups => {
+        const {standIn} = layerStandInFor(groups);
+        const composition = cockpitComposition({
+            workArea: FULL_HD_WORK_AREA, groups, sizes: DEFAULT_COCKPIT_LENGTHS.sheet, sessionsColumnCount: 2,
+        });
+        standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS);
+        const plateIds = standIn.plateRects().map(({plateId}) => plateId);
+        // What setLayout does to the placement before it builds a layout's parts.
+        standIn._placedComposition = null;
+        standIn._madePlacement = null;
+        return {plateIds, afterANewLayout: [standIn.tileRects(), standIn.plateRects()]};
+    };
+    const placedAndForgotten = {plateIds: ['plate:0', 'plate:1'], afterANewLayout: [[], []]};
+    assertEqual({
+        template: plateIdsPlacedFor(TEMPLATE_GROUPS), changed: plateIdsPlacedFor(withACardAndACaptionChanged),
+    }, {template: placedAndForgotten, changed: placedAndForgotten});
+});
+
+test('cockpitLayer.js, its own methods on a stand-in: building a layout\'s plates destroys and forgets the old ' +
+    'ones first; each new plate is then frozen with its group, whose tiles keep their own state, and told what is ' +
+    'lit before it is added, so a plate built over a frozen group is never drawn live', () => {
+    const groups = layoutOf(['system', 'apps', 'connections'], ['sessions']);
+    const {standIn, calls} = layerStandInFor(groups);
+    /** The plate the layer makes: named by its group's caption, recording as any part. */
+    class RecordingPlate {
+        constructor({plateCaptions}) {
+            this.partName = plateCaptions.groupCaption;
+            Object.assign(this, recordingLayerPart(this.partName, calls));
+        }
+    }
+    standIn._rebuildPlates =
+        compiledLayerMethod('_rebuildPlates(plates) {', ['plates'], {CockpitCaptionPlate: RecordingPlate});
+    // The Sessions tile and its group's old plate are frozen, as under a window; something is lit.
+    standIn._frozenPartIds = new Set(['sessions', 'plate:1']);
+    standIn._lights = {name: 'what is lit'};
+    const rebuildCalls = layerCallsOf(calls, () => standIn._rebuildPlates(cockpitLayerPartsOf(groups).plates));
+    assertEqual({
+        rebuildCalls,
+        frozenAfter: [...standIn._frozenPartIds],
+        heldAfter: [standIn._plates.map(plate => plate.plateId), [...standIn._partsById.keys()]],
+    }, {
+        rebuildCalls: [
+            'plate:0 destroy', 'plate:1 destroy',
+            'G0 setFrozen false', 'G0 setLights what is lit', 'G0 added',
+            'G1 setFrozen true', 'G1 setLights what is lit', 'G1 added',
+        ],
+        frozenAfter: ['sessions', 'plate:1'],
+        heldAfter: [['plate:0', 'plate:1'], ['system', 'apps', 'connections', 'sessions', 'plate:0', 'plate:1']],
+    });
+});
+
+/** One static import of a module: what it binds (a default, a namespace or named imports) and its module. */
+const IMPORT_BINDING_PATTERN = /^import\s+([^;]*?)\s+from\s+'([^']+)';\n/gm;
+/** The extension's modules plain gjs loads as they are: lib/'s, which import nothing of the Shell's. */
+const PURE_MODULE_SPECIFIER_PREFIX = './lib/';
+/** The ids the stand-in clients give the layer's two listeners. */
+const COCKPIT_LISTENER_ID = 7;
+const SNAPSHOT_LISTENER_ID = 9;
+
+/**
+ * The bindings of a module's static imports: the names each statement binds, and the module it names.
+ *
+ * @param {string} sourceText - The module's text.
+ * @returns {Array<{names: string[], specifier: string}>} One entry per import statement.
+ */
+function importBindingsOf(sourceText) {
+    return [...sourceText.matchAll(IMPORT_BINDING_PATTERN)].map(([, importClause, specifier]) => {
+        const namedImports = importClause.match(/^\{([^}]*)\}$/);
+        const names = namedImports === null
+            ? [importClause.replace(/^\*\s+as\s+/, '')]
+            : namedImports[1].split(IMPORT_NAME_SEPARATOR).map(name => name.trim()).filter(name => name !== '');
+        return {names, specifier};
+    });
+}
+
+/**
+ * cockpitLayer.js's class as plain gjs can build it: the file's own text with its import statements taken out and
+ * each name they bound handed in instead, so the constructor and every method run as written. A name imported from
+ * lib/ is that module's own; any other (GObject, St, Main and the Shell glue's classes) is the stand-in given, and
+ * one with no stand-in is refused by name. With GObject.registerClass handing the class back and St.Widget a class
+ * whose constructor calls _init, `new` runs the layer's _init as the Shell's does.
+ *
+ * @param {Object<string, *>} standIns - What stands for each name the file imports from outside lib/.
+ * @returns {Promise<Function>} The CockpitLayer class.
+ */
+async function cockpitLayerClassOn(standIns) {
+    const sourceText = readExtensionFile(LAYER_SOURCE_FILE);
+    const boundNames = await Promise.all(importBindingsOf(sourceText).map(async ({names, specifier}) => {
+        if (specifier.startsWith(PURE_MODULE_SPECIFIER_PREFIX)) {
+            const moduleUri = GLib.uri_resolve_relative(EXTENSION_DIRECTORY_URI, specifier, GLib.UriFlags.NONE);
+            const pureModule = await import(moduleUri);
+            return names.map(name => [name, pureModule[name]]);
+        }
+        const namesWithNoStandIn = names.filter(name => !(name in standIns));
+        if (namesWithNoStandIn.length > 0)
+            throw new Error(`cockpitLayer.js imports ${namesWithNoStandIn.join(', ')} from ${specifier}: no stand-in`);
+        return names.map(name => [name, standIns[name]]);
+    }));
+    const scope = Object.fromEntries(boundNames.flat());
+    const classSource = sourceText.replace(IMPORT_BINDING_PATTERN, '')
+        .replace('export const CockpitLayer', 'const CockpitLayer');
+    if (/^import\b/m.test(classSource))
+        throw new Error('cockpitLayer.js has an import statement of a shape this reading does not know');
+    const scopeNames = Object.keys(scope);
+    // The layer's own module, read from this repository's file and bound to the stand-ins' names.
+    // eslint-disable-next-line no-new-func
+    const makeClass = new Function(...scopeNames, `${classSource}\nreturn CockpitLayer;`);
+    return makeClass(...scopeNames.map(name => scope[name]));
+}
+
+/** A tile or a plate of the built layer: it records what it is told, and keeps what it was made and laid out with. */
+class RecordingBuiltPart {
+    /**
+     * @param {string} partName - What each record names it by.
+     * @param {string[]} calls - Where every part's calls are recorded, in order.
+     * @param {object} madeWith - What its maker handed it.
+     */
+    constructor(partName, calls, madeWith) {
+        this.partName = partName;
+        this.madeWith = madeWith;
+        this.layout = null;
+        this.position = null;
+        this.recordedCalls = calls;
+        calls.push(`${partName} made`);
+    }
+
+    setInteractive(isInteractive) {
+        this.recordedCalls.push(`${this.partName} interactive ${isInteractive}`);
+    }
+
+    showAgentsWorkingCount(workingCount) {
+        this.recordedCalls.push(`${this.partName} told ${workingCount} working`);
+    }
+
+    update() {
+        this.recordedCalls.push(`${this.partName} updated`);
+    }
+
+    setFrozen(isFrozen) {
+        this.recordedCalls.push(`${this.partName} ${isFrozen ? 'frozen' : 'shown'}`);
+    }
+
+    set_position(x, y) {
+        this.position = {x, y};
+    }
+
+    setLayout(layout) {
+        this.layout = layout;
+        this.recordedCalls.push(`${this.partName} laid out`);
+    }
+
+    setLights(lights) {
+        this.recordedCalls.push(`${this.partName} told what is lit: ${lights?.name ?? 'nothing known'}`);
+    }
+
+    destroy() {
+        this.recordedCalls.push(`${this.partName} destroyed`);
+    }
+}
+
+/**
+ * Everything the layer is built on under plain gjs: its class (cockpitLayerClassOn) on recording stand-ins for the
+ * Shell, the tooltip, the pacing, the four tiles and the plate, and the options a layer is made with, whose clients
+ * and error log record too.
+ *
+ * @param {object} layout - The layout the cockpit client holds.
+ * @param {object} [options] - What differs from a build that succeeds.
+ * @param {string|null} [options.tileNameThatCannotBeMade] - A tile whose constructor throws; none unless given.
+ * @returns {Promise<{CockpitLayer: Function, layerOptions: object, calls: string[],
+ *     loggedFailureContexts: string[]}>} The class, the options to make a layer with, what every stand-in was
+ *     told, in order, and the context of each failure the layer logged.
+ */
+async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null} = {}) {
+    const calls = [];
+    const loggedFailureContexts = [];
+    /** St.Widget as GObject builds one: `new` calls _init, and the actor records its children and its destroy. */
+    class RecordingWidget {
+        constructor(...initArguments) {
+            this.children = [];
+            this.destroyHandlers = [];
+            this.isDestroyed = false;
+            this._init(...initArguments);
+        }
+
+        _init(properties) {
+            this.initProperties = properties;
+        }
+
+        connect(signalName, handler) {
+            if (signalName === 'destroy')
+                this.destroyHandlers.push(handler);
+        }
+
+        add_child(child) {
+            this.children.push(child);
+            calls.push(`${child.partName} added`);
+        }
+
+        destroy() {
+            if (this.isDestroyed)
+                return;
+            this.isDestroyed = true;
+            this.destroyHandlers.forEach(handler => handler());
+        }
+    }
+    const tileClassNamed = tileName => class extends RecordingBuiltPart {
+        constructor(madeWith) {
+            if (tileName === tileNameThatCannotBeMade)
+                throw new Error(`no ${tileName} tile`);
+            super(tileName, calls, madeWith);
+        }
+    };
+    /** The plate: named by its group's caption, since it is not told its id. */
+    class RecordingPlate extends RecordingBuiltPart {
+        constructor(madeWith) {
+            super(`plate ${madeWith.plateCaptions.groupCaption}`, calls, madeWith);
+        }
+    }
+    /** The pacing: it keeps what it was made with, and records what it is told. */
+    class RecordingPacing {
+        constructor(madeWith) {
+            this.madeWith = madeWith;
+            calls.push(`pacing made for ${madeWith.surfaceName}`);
+        }
+
+        destroy() {
+            calls.push('pacing destroyed');
+        }
+    }
+    /** The tooltip the layer makes and its tiles share. */
+    class RecordingTooltip {
+        constructor() {
+            calls.push('tooltip made');
+        }
+
+        destroy() {
+            calls.push('tooltip destroyed');
+        }
+    }
+    const backgroundGroup = {add_child: () => calls.push('layer added to the background group')};
+    const CockpitLayer = await cockpitLayerClassOn({
+        GObject: {registerClass: registeredClass => registeredClass}, St: {Widget: RecordingWidget},
+        Main: {layoutManager: {_backgroundGroup: backgroundGroup}},
+        CockpitCaptionPlate: RecordingPlate, CockpitSourcePacing: RecordingPacing, CockpitTooltip: RecordingTooltip,
+        MonitorTile: tileClassNamed('monitor'), HeaviestTile: tileClassNamed('Heaviest'),
+        ConnectionsTile: tileClassNamed('Connections'), SessionsTile: tileClassNamed('Sessions'),
+        drawCockpitDataCard: ({card}) => calls.push(`${card.partName} drawn from the cockpit client`),
+        openResourcesApp: () => calls.push('Resources opened'),
+    });
+    const layerOptions = {
+        cockpitClient: {
+            layout,
+            addListener: () => {
+                calls.push('cockpit listener added');
+                return COCKPIT_LISTENER_ID;
+            },
+            removeListener: listenerId => calls.push(`cockpit listener ${listenerId} removed`),
+        },
+        pulseClient: {
+            latestSnapshot: null, lastGoodClockLabel: null,
+            addListener: () => {
+                calls.push('snapshot listener added');
+                return SNAPSHOT_LISTENER_ID;
+            },
+            removeListener: listenerId => calls.push(`snapshot listener ${listenerId} removed`),
+        },
+        agentsRecorder: {name: 'the recorder'},
+        errorLog: {log: (_line, context) => loggedFailureContexts.push(context)},
+        onSessionActivated() {}, sessionsSidePaddingPx: 20,
+    };
+    return {CockpitLayer, layerOptions, calls, loggedFailureContexts};
+}
+
+test('cockpitLayer.js, built whole on stand-ins: making the layer runs _init on one object: the pacing and the ' +
+    'tooltip are made, the layer joins the background group, and the layout\'s parts are built and drawn before ' +
+    'either client is listened to: each tile made, added and given the layer\'s interactivity (the monitor the ' +
+    'count too), each plate made, shown with its group, told what is lit and only then added, and each tile drawn ' +
+    'from the clients; _init leaves the parts in one map by id, the tiles\' ids in the layout\'s order, the plates ' +
+    'held, a set of the frozen ids, no pointer, nothing lit and no count, and the object has no field that _init ' +
+    'does not set', async () => {
+    const {CockpitLayer, layerOptions, calls, loggedFailureContexts} = await cockpitLayerWorld(TEMPLATE_LAYOUT);
+    const layer = new CockpitLayer(layerOptions);
+    const initFieldNames = [...new Set([...layerMethodBody('_init({').matchAll(/^\s*this\.(_\w+) = /gm)]
+        .map(([, fieldName]) => fieldName))];
+    const fieldNamesOfTheLayer = Object.keys(layer).filter(propertyName => propertyName.startsWith('_'));
+    assertEqual({
+        calls,
+        loggedFailureContexts,
+        initProperties: layer.initProperties,
+        fields: {
+            isAMapOfTheParts: layer._partsById instanceof Map, partIds: [...layer._partsById.keys()],
+            tileCardIds: layer._tileCardIds, plateIds: layer._plates.map(({plateId}) => plateId),
+            isASetOfTheFrozen: layer._frozenPartIds instanceof Set, frozenPartCount: layer._frozenPartIds.size,
+            isInteractive: layer._isInteractive, lights: layer._lights, agentsWorkingCount: layer._agentsWorkingCount,
+        },
+        fieldsThatInitDoesNotSet: fieldNamesOfTheLayer.filter(fieldName => !initFieldNames.includes(fieldName)),
+        initFieldsTheLayerLacks: initFieldNames.filter(fieldName => !fieldNamesOfTheLayer.includes(fieldName)),
+        initFieldCountIsRead: initFieldNames.length > 10,
+        asRead: {
+            isItsClientsLayout: layer.layout === TEMPLATE_LAYOUT, drawnCardIds: layer.drawnCardIds,
+            monitorIndex: layer.monitorIndex, tileRects: layer.tileRects(), plateRects: layer.plateRects(),
+        },
+    }, {
+        calls: [
+            'pacing made for the cockpit layer', 'tooltip made', 'layer added to the background group',
+            'monitor made', 'monitor added', 'monitor interactive false', 'monitor told null working',
+            'Heaviest made', 'Heaviest added', 'Heaviest interactive false',
+            'Connections made', 'Connections added', 'Connections interactive false',
+            'Sessions made', 'Sessions added', 'Sessions interactive false',
+            'plate MACHINE made', 'plate MACHINE shown', 'plate MACHINE told what is lit: nothing known',
+            'plate MACHINE added',
+            'plate AGENTS made', 'plate AGENTS shown', 'plate AGENTS told what is lit: nothing known',
+            'plate AGENTS added',
+            'monitor updated', 'Heaviest updated', 'Connections drawn from the cockpit client',
+            'Sessions drawn from the cockpit client',
+            'cockpit listener added', 'snapshot listener added',
+        ],
+        loggedFailureContexts: [],
+        initProperties: {style_class: 'rp-cockpit-layer', reactive: false},
+        fields: {
+            isAMapOfTheParts: true, partIds: ['system', 'apps', 'connections', 'sessions', 'plate:0', 'plate:1'],
+            tileCardIds: ['system', 'apps', 'connections', 'sessions'], plateIds: ['plate:0', 'plate:1'],
+            isASetOfTheFrozen: true, frozenPartCount: 0,
+            isInteractive: false, lights: null, agentsWorkingCount: null,
+        },
+        fieldsThatInitDoesNotSet: [],
+        initFieldsTheLayerLacks: [],
+        initFieldCountIsRead: true,
+        asRead: {
+            isItsClientsLayout: true, drawnCardIds: ['system', 'apps', 'connections', 'sessions'],
+            monitorIndex: null, tileRects: [], plateRects: [],
+        },
+    });
+});
+
+/**
+ * A composition of a layout on a full HD work area at the default lengths, as the extension hands the layer one.
+ *
+ * @param {object[]} groups - The layout's groups.
+ * @returns {object} The composition.
+ */
+function fullHdCompositionOf(groups) {
+    return cockpitComposition({
+        workArea: FULL_HD_WORK_AREA, groups, sizes: DEFAULT_COCKPIT_LENGTHS.sheet, sessionsColumnCount: 2,
+    });
+}
+
+test('cockpitLayer.js, built whole on stand-ins: a placement puts each tile and each plate at its rectangle and ' +
+    'hands it what the layout rules give for the composition and the lengths (lib/cockpitLayerParts.js), the ' +
+    'monitor its agents track only beside a Sessions tile; a new layout forgets the placement made, so the layer ' +
+    'has no rectangle to give and the placement it had made is made again when asked; it keeps the tiles the ' +
+    'layout still names, never made again, destroys the one it no longer names, and builds the plates anew, a ' +
+    'plate whose group is wholly frozen frozen before it is added', async () => {
+    const {CockpitLayer, layerOptions, calls, loggedFailureContexts} = await cockpitLayerWorld(TEMPLATE_LAYOUT);
+    const layer = new CockpitLayer(layerOptions);
+    const callsOf = step => layerCallsOf(calls, step);
+    const partsHandedOtherwise = composition => {
+        const hasSessionsTile = composition.sessions !== null;
+        const expectedByPartId = [
+            ...composition.tiles.map(tile => [tile.cardId, {x: tile.x, y: tile.y},
+                cockpitTileLayout({tile, lengths: DEFAULT_COCKPIT_LENGTHS, hasSessionsTile})]),
+            ...composition.plates.map(plate => [cockpitPlateId(plate.groupIndex), {x: plate.x, y: plate.y},
+                cockpitPlateLayout({plate, lengths: DEFAULT_COCKPIT_LENGTHS})]),
+        ];
+        return expectedByPartId.filter(([partId, position, layout]) => {
+            const part = layer._partsById.get(partId);
+            return !isSameAsJson(part.position, position) || !isSameAsJson(part.layout, layout);
+        }).map(([partId]) => partId);
+    };
+    const templateComposition = fullHdCompositionOf(TEMPLATE_GROUPS);
+    const placement = callsOf(() => layer.placeComposition(0, templateComposition, DEFAULT_COCKPIT_LENGTHS));
+    const afterThePlacement = {
+        partsHandedOtherwise: partsHandedOtherwise(templateComposition),
+        monitorHasAgentsTrack: layer._partsById.get('system').layout.hasAgentsTrack,
+        tileRectCount: layer.tileRects().length, plateRectCount: layer.plateRects().length,
+        theSameAgain: callsOf(() => layer.placeComposition(0, templateComposition, DEFAULT_COCKPIT_LENGTHS)),
+    };
+    const theSameLayoutAgain = callsOf(() => layer.setLayout(TEMPLATE_LAYOUT));
+    const afterTheSameLayoutAgain = {
+        tileRects: layer.tileRects(), plateRects: layer.plateRects(),
+        placementMadeAgain: callsOf(() => layer.placeComposition(0, templateComposition, DEFAULT_COCKPIT_LENGTHS)),
+    };
+    const sessionsFrozen = callsOf(() => layer.setPartFrozen('sessions', true));
+    const monitorTile = layer._partsById.get('system');
+    const groupsWithoutConnections = layoutOf(['system', 'apps'], ['sessions']);
+    const layoutWithoutConnections = callsOf(() => layer.setLayout({monitor: null, groups: groupsWithoutConnections}));
+    const afterTheNewLayout = {
+        drawnCardIds: layer.drawnCardIds, partIds: [...layer._partsById.keys()],
+        frozenPartIds: [...layer._frozenPartIds], isTheMonitorKept: layer._partsById.get('system') === monitorTile,
+        tileRects: layer.tileRects(),
+    };
+    const groupsWithoutSessions = layoutOf(['system', 'apps']);
+    layer.setLayout({monitor: null, groups: groupsWithoutSessions});
+    const compositionWithoutSessions = fullHdCompositionOf(groupsWithoutSessions);
+    layer.placeComposition(0, compositionWithoutSessions, DEFAULT_COCKPIT_LENGTHS);
+    const everyPartLaidOut = ['monitor', 'Heaviest', 'Connections', 'Sessions', 'plate MACHINE', 'plate AGENTS']
+        .map(partName => `${partName} laid out`);
+    assertEqual({
+        placement, afterThePlacement, theSameLayoutAgain, afterTheSameLayoutAgain, sessionsFrozen,
+        layoutWithoutConnections, afterTheNewLayout,
+        withoutASessionsTile: {
+            partsHandedOtherwise: partsHandedOtherwise(compositionWithoutSessions),
+            monitorHasAgentsTrack: monitorTile.layout.hasAgentsTrack,
+        },
+        loggedFailureContexts,
+    }, {
+        placement: everyPartLaidOut,
+        afterThePlacement: {
+            partsHandedOtherwise: [], monitorHasAgentsTrack: true, tileRectCount: 4, plateRectCount: 2,
+            theSameAgain: [],
+        },
+        // The tiles are kept and drawn again; the plates are destroyed and built anew.
+        theSameLayoutAgain: [
+            'plate MACHINE destroyed', 'plate AGENTS destroyed',
+            'plate MACHINE made', 'plate MACHINE shown', 'plate MACHINE told what is lit: nothing known',
+            'plate MACHINE added',
+            'plate AGENTS made', 'plate AGENTS shown', 'plate AGENTS told what is lit: nothing known',
+            'plate AGENTS added',
+            'monitor updated', 'Heaviest updated', 'Connections drawn from the cockpit client',
+            'Sessions drawn from the cockpit client',
+        ],
+        afterTheSameLayoutAgain: {tileRects: [], plateRects: [], placementMadeAgain: everyPartLaidOut},
+        sessionsFrozen: ['Sessions frozen', 'plate AGENTS frozen'],
+        layoutWithoutConnections: [
+            'Connections destroyed', 'plate MACHINE destroyed', 'plate AGENTS destroyed',
+            'plate G0 made', 'plate G0 shown', 'plate G0 told what is lit: nothing known', 'plate G0 added',
+            'plate G1 made', 'plate G1 frozen', 'plate G1 told what is lit: nothing known', 'plate G1 added',
+            'monitor updated', 'Heaviest updated', 'Sessions drawn from the cockpit client',
+        ],
+        afterTheNewLayout: {
+            drawnCardIds: ['system', 'apps', 'sessions'], partIds: ['system', 'apps', 'sessions', 'plate:0', 'plate:1'],
+            frozenPartIds: ['sessions', 'plate:1'], isTheMonitorKept: true, tileRects: [],
+        },
+        withoutASessionsTile: {partsHandedOtherwise: [], monitorHasAgentsTrack: false},
+        loggedFailureContexts: [],
+    });
+});
+
+test('cockpitLayer.js, built whole on stand-ins: destroying the layer removes both client listeners and destroys ' +
+    'the pacing before any part, then every tile, every plate and last the tooltip, and the layer then holds no ' +
+    'part; a build whose tile cannot be made destroys what was built the same way, with no listener to remove, ' +
+    'and throws the tile\'s error on', async () => {
+    const built = await cockpitLayerWorld(TEMPLATE_LAYOUT);
+    const layer = new built.CockpitLayer(built.layerOptions);
+    const destroyCalls = layerCallsOf(built.calls, () => layer.destroy());
+    const failing = await cockpitLayerWorld(TEMPLATE_LAYOUT, {tileNameThatCannotBeMade: 'Sessions'});
+    let buildError = null;
+    try {
+        // eslint-disable-next-line no-new
+        new failing.CockpitLayer(failing.layerOptions);
+    } catch (error) {
+        buildError = error.message;
+    }
+    assertEqual({
+        destroyCalls,
+        heldAfter: {
+            partCount: layer._partsById.size, tileCardIds: layer._tileCardIds, plateCount: layer._plates.length,
+            frozenPartCount: layer._frozenPartIds.size, tileRects: layer.tileRects(),
+        },
+        loggedFailureContexts: built.loggedFailureContexts,
+        buildError,
+        failedBuildCalls: failing.calls,
+        failedBuildLoggedFailureContexts: failing.loggedFailureContexts,
+    }, {
+        destroyCalls: [
+            `cockpit listener ${COCKPIT_LISTENER_ID} removed`, `snapshot listener ${SNAPSHOT_LISTENER_ID} removed`,
+            'pacing destroyed', 'monitor destroyed', 'Heaviest destroyed', 'Connections destroyed',
+            'Sessions destroyed', 'plate MACHINE destroyed', 'plate AGENTS destroyed', 'tooltip destroyed',
+        ],
+        heldAfter: {partCount: 0, tileCardIds: [], plateCount: 0, frozenPartCount: 0, tileRects: []},
+        loggedFailureContexts: [],
+        buildError: 'no Sessions tile',
+        failedBuildCalls: [
+            'pacing made for the cockpit layer', 'tooltip made', 'layer added to the background group',
+            'monitor made', 'monitor added', 'monitor interactive false', 'monitor told null working',
+            'Heaviest made', 'Heaviest added', 'Heaviest interactive false',
+            'Connections made', 'Connections added', 'Connections interactive false',
+            'pacing destroyed', 'monitor destroyed', 'Heaviest destroyed', 'Connections destroyed',
+            'tooltip destroyed',
+        ],
+        failedBuildLoggedFailureContexts: [],
+    });
+});
 
 // extension.js: the cockpit client, the layer, the cockpit monitor, the cover per card, the watch and the subscription.
 const EXTENSION_SOURCE_FILE = 'extension.js';
@@ -1706,7 +2232,8 @@ function extensionMethodStatements(declarationLine) {
 
 test('extension.js: enable() makes the cockpit client right after the pulse client, with the shared client logger ' +
     'and the layout kept from the last enable, and follows the cockpit (the DisplayConfig reader, the client\'s ' +
-    'events, a layer from that layout at once) before starting it', () => {
+    'events, a layer from that layout at once) before starting it; a layer drawn then is drawn before any answer ' +
+    'of the service, so the sessions\' first answer is awaited from there', () => {
     const enableStatements = extensionMethodStatements('enable() {');
     const pulseClientIndex = enableStatements.findIndex(statement =>
         statement.startsWith('this._client = new PulseClient('));
@@ -1730,19 +2257,21 @@ test('extension.js: enable() makes the cockpit client right after the pulse clie
     });
 });
 
-test('extension.js: a cockpit client event adds, removes or rebuilds the layer as cockpitLayerChange says (never the ' +
-    'layout that failed in this enable): a removal, then the hold of a hidden v2 card and the ' +
-    'placement, unguarded, with no layer left; else the guarded draw; the v2 card stops following its width while ' +
-    'the layer holds it, and is put back top right, following it again, when the layer goes', () =>
+test('extension.js: a cockpit client event adds, removes or rebuilds the layer as the decision says (never the ' +
+    'layout that failed in this enable), then lets the sessions\' first answer decide the columns, and last tells ' +
+    'the recorder and the layer\'s monitor the sessions; a removal, then the hold of a hidden v2 card and the ' +
+    'placement, unguarded, with no layer left; else the guarded draw; the v2 card stops following its width, is ' +
+    'frozen and only then taken out of its parent as the layer is added, and is put back top right, following ' +
+    'its width again, when the layer goes', () =>
     assertEqual({
         onEvent: extensionMethodStatements('_onCockpitClientEvent(event) {'),
         configErrorLogKey: occurrenceCount(codeOf(EXTENSION_SOURCE_FILE),
             "const COCKPIT_CONFIG_ERROR_LOG_KEY = 'could not read the cockpit layout';"),
         sync: extensionMethodStatements('_syncCockpitLayer(isLayoutEvent) {'),
         holdHidden: extensionMethodStatements('_holdHiddenPulseCardFrozen() {'),
-        addStopsFollowingTheWidthFirst: extensionMethodStatements('_addCockpitLayer() {')[0],
-        addHandsTheCardOver: extensionMethodStatements('_addCockpitLayer() {')
-            .includes('cockpitClient: this._cockpitClient, pulseClient: this._client, pulseCard: this._card,'),
+        addTakesTheCardOutFrozen: extensionMethodStatements('_addCockpitLayer() {').slice(0, 3),
+        addHandsTheLayerNoCard: extensionMethodStatements('_addCockpitLayer() {')
+            .filter(statement => statement.includes('pulseCard')),
         remove: extensionMethodStatements('_removeCockpitLayer() {'),
         putTopRight: extensionMethodStatements('_putCardTopRight() {'),
     }, {
@@ -1751,7 +2280,9 @@ test('extension.js: a cockpit client event adds, removes or rebuilds the layer a
             'if (configErrorLine !== null)',
             'this._clientLog.log(configErrorLine, COCKPIT_CONFIG_ERROR_LOG_KEY);',
             'this._syncCockpitLayer(event.type === CockpitClientEventType.LAYOUT);',
+            'this._decideColumnCountAtFirstSessionsAnswer();',
             'this._recordAgentsSessions();',
+            'this._showAgentsWorkingCount();',
         ],
         configErrorLogKey: 1,
         sync: [
@@ -1765,21 +2296,22 @@ test('extension.js: a cockpit client event adds, removes or rebuilds the layer a
             'return layerChange;',
         ],
         holdHidden: [
-            'const isHeldHidden = isPulseCardHeldHidden({',
-            'isCockpitLayerShown: this._layer !== null, drawnCardIds: this._layer?.drawnCardIds ?? [],',
-            '});',
-            'if (isHeldHidden)',
+            'if (isPulseCardHeldHidden({isCockpitLayerShown: this._layer !== null}))',
             'this._card.setFrozen(true);',
         ],
-        addStopsFollowingTheWidthFirst: 'this._card.disconnectObject(this);',
-        addHandsTheCardOver: true,
+        // Frozen while still on the stage: a freeze repaints the card once, and off the stage St has no theme node.
+        addTakesTheCardOutFrozen: [
+            'this._card.disconnectObject(this);',
+            'this._card.setFrozen(true);',
+            'this._card.get_parent()?.remove_child(this._card);',
+        ],
+        addHandsTheLayerNoCard: [],
         remove: [
             'const layer = this._layer;', 'this._layer = null;', 'layer.destroy();', 'this._putCardTopRight();',
         ],
         putTopRight: [
             'this._card.get_parent()?.remove_child(this._card);',
             'Main.layoutManager._backgroundGroup.add_child(this._card);',
-            'this._card.clearCellSize();',
             'this._followCardWidth();',
         ],
     }));
@@ -1787,8 +2319,9 @@ test('extension.js: a cockpit client event adds, removes or rebuilds the layer a
 test('extension.js: a layer that cannot be built or rebuilt never takes the extension down: the add and ' +
     'the rebuild run in a try whose catch first remembers the client\'s layout for this enable, logs on the error ' +
     'log under a template key, destroys a half-rebuilt layer and puts the v2 card back top right; the add itself ' +
-    'lets the layer\'s failure out to that catch, tells the layer made whether the cockpit is seen, and asks ' +
-    'DisplayConfig again only if its last read failed', () => {
+    'lets the layer\'s failure out to that catch, hands the layer the agents track\'s recorder and the Sessions ' +
+    'tile\'s side padding from the sizes the cockpit is composed with, tells the layer made whether the cockpit ' +
+    'is seen, what is lit and the sessions working, and asks DisplayConfig again only if its last read failed', () => {
     const drawStatements = extensionMethodStatements('_drawCockpitLayer(layerChange) {');
     const catchIndex = drawStatements.indexOf('} catch (error) {');
     assertEqual({
@@ -1798,6 +2331,7 @@ test('extension.js: a layer that cannot be built or rebuilt never takes the exte
         failureLogKey: occurrenceCount(codeOf(EXTENSION_SOURCE_FILE),
             "const COCKPIT_LAYER_FAILURE_LOG_KEY = 'could not draw the cockpit layer';"),
         add: extensionMethodStatements('_addCockpitLayer() {'),
+        agentsWorking: extensionMethodStatements('_showAgentsWorkingCount() {'),
     }, {
         buildInTheTry: [
             'try {',
@@ -1820,12 +2354,22 @@ test('extension.js: a layer that cannot be built or rebuilt never takes the exte
         failureLogKey: 1,
         add: [
             'this._card.disconnectObject(this);',
+            'this._card.setFrozen(true);',
+            'this._card.get_parent()?.remove_child(this._card);',
+            'const {sheet} = this._cockpitLengthsFor(this._cockpitClient.layout.groups);',
             'this._layer = new CockpitLayer({',
-            'cockpitClient: this._cockpitClient, pulseClient: this._client, pulseCard: this._card,',
+            'cockpitClient: this._cockpitClient, pulseClient: this._client, agentsRecorder: this._agentsRecorder,',
             'errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),',
+            'sessionsSidePaddingPx: sheet.sessions.sidePaddingPx,',
             '});',
             'this._layer.setSeen(this._isCockpitSeen);',
+            'this._layer.setLights(this._indicator?.litCaptions ?? null);',
+            'this._showAgentsWorkingCount();',
             'this._askDisplayConfigAgainIfItFailed();',
+        ],
+        agentsWorking: [
+            'this._layer?.showAgentsWorkingCount(presentWorkingCount(cockpitClientSessionsSource(' +
+                'this._cockpitClient)));',
         ],
     });
 });
@@ -1848,9 +2392,10 @@ test('extension.js: while a layer is shown its hold and its placement, so the co
     });
 });
 
-test('extension.js: the layer goes on the monitor cockpitMonitorIndexFor chooses from the shell\'s monitors, ' +
-    'DisplayConfig\'s last answer and the layout\'s rule, at its work area (getWorkAreaForMonitor); a monitors ' +
-    'change forgets that answer and that it was asked for, measures the cockpit\'s text again, and places the cards ' +
+test('extension.js: the layer is placed by its layout\'s composition on the cockpit monitor, with the one read of ' +
+    'the lengths that composition was computed with, and not at all with no monitor or by a composition that ' +
+    'draws nothing; a monitors change forgets DisplayConfig\'s answer and that it was asked for, measures the ' +
+    'cockpit\'s text again, and places the cards ' +
     'in the coalesced later, which asks again, as a work-area change places them; an answer that comes before that ' +
     'ask (one to the old monitors) is dropped, and any other is kept (a null one marked as a read that failed) and ' +
     'places the cards, whether or not a layer is shown; the later never throws out of its callback', () => {
@@ -1861,22 +2406,15 @@ test('extension.js: the layer goes on the monitor cockpitMonitorIndexFor chooses
         place: extensionMethodStatements('_placeCockpitLayer() {'),
         onMonitorsChanged: extensionMethodStatements('_onMonitorsChanged() {'),
         onAnswer: extensionMethodStatements('_onDisplayConfigRead(displayConfigState) {'),
-        connects: [
-            "Main.layoutManager.connectObject('monitors-changed', () => this._onMonitorsChanged(), this);",
-            "global.display.connectObject('workareas-changed', () => this._queueCardPlacement(), this);",
-        ].map(needle => occurrenceCount(extensionCode, needle)),
+        connects: extensionMethodStatements('_addCard() {').slice(1, 6),
+        placementsByThatName: occurrenceCount(extensionCode, '.placeComposition('),
         laterGuarded: placeIndex < 1 ? [] : queueStatements.slice(placeIndex - 1, placeIndex + 4),
     }, {
         place: [
-            'const monitorIndex = cockpitMonitorIndexFor({',
-            'monitors: shellMonitors(),',
-            'displayConfigState: this._displayConfigState,',
-            'monitorRule: this._layer.layout.monitor,',
-            '});',
-            'if (monitorIndex === null)',
+            'const {monitorIndex, composition, lengths} = this._cockpitPlacement(this._layer.layout);',
+            'if (composition === null || !composition.isDrawn)',
             'return;',
-            'const workArea = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);',
-            'this._layer.placeOnMonitor(monitorIndex, workArea);',
+            'this._layer.placeComposition(monitorIndex, composition, lengths);',
         ],
         onMonitorsChanged: [
             'this._displayConfigState = null;', 'this._isDisplayConfigAsked = false;',
@@ -1886,7 +2424,14 @@ test('extension.js: the layer goes on the monitor cockpitMonitorIndexFor chooses
             'if (!this._isDisplayConfigAsked)', 'return;', 'this._displayConfigState = displayConfigState;',
             'this._hasDisplayConfigReadFailed = displayConfigState === null;', 'this._queueCardPlacement();',
         ],
-        connects: [1, 1],
+        connects: [
+            'Main.layoutManager.connectObject(',
+            "'monitors-changed', () => this._onMonitorsChanged(),",
+            "'startup-complete', () => this._onShellStartupComplete(),",
+            'this);',
+            "global.display.connectObject('workareas-changed', () => this._queueCardPlacement(), this);",
+        ],
+        placementsByThatName: 1,
         // Logged, never swallowed in silence.
         laterGuarded: [
             'try {', 'this._placeCardsAgain();', '} catch (error) {',
@@ -1896,20 +2441,21 @@ test('extension.js: the layer goes on the monitor cockpitMonitorIndexFor chooses
     });
 });
 
-test('extension.js: the layer is decided with the grid\'s fit on its monitor, once DisplayConfig is asked ' +
-    'for these monitors whenever the client holds a layout, a layer shown or not: the work area of the ' +
-    'monitor _placeCockpitLayer would choose and the layout\'s groups, drawable when the grid fits it or while ' +
-    'DisplayConfig\'s answer could still move it; held back, one warning as that begins, under its own template key, ' +
-    'naming the work area and the layout\'s groups', () => {
+test('extension.js: the layer is decided from the one composition of the cockpit on its monitor, once ' +
+    'DisplayConfig is asked for these monitors whenever the client holds a layout, a layer shown or not: a layout ' +
+    'that is not to be drawn is composed for nothing and what was kept for it forgotten, and none is composed ' +
+    'while the shell is starting up or a placement is still owed after it; the placement is the monitor ' +
+    '_placeCockpitLayer places on, the lengths read once, and the kept composition of the layout on that ' +
+    'monitor\'s work area with the count held, the count decided first where the cockpit is laid out anew; with ' +
+    'no monitor there is none', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     assertEqual({
         decide: extensionMethodStatements('_cockpitLayerChangeNow(isLayoutEvent) {'),
-        fit: extensionMethodStatements('_cockpitGridFit(layout) {'),
-        note: extensionMethodStatements('_noteCockpitGridHeldBack(isHeldBack, workArea, layout) {'),
-        logKey: occurrenceCount(extensionCode,
-            "const COCKPIT_GRID_TOO_SMALL_LOG_KEY = 'the cockpit grid needs a larger work area';"),
-        noLayoutFit: occurrenceCount(extensionCode,
-            'const NO_LAYOUT_GRID_FIT = Object.freeze({workArea: null, isGridDrawable: true});'),
+        forget: extensionMethodStatements('_forgetCockpitPlacement() {'),
+        placement: extensionMethodStatements('_cockpitPlacement(layout) {'),
+        noPlacement: occurrenceCount(extensionCode, 'const NO_COCKPIT_PLACEMENT = Object.freeze({\n' +
+            '    monitorIndex: null, placementInputs: null, composition: null, lengths: null,\n});'),
+        readerName: occurrenceCount(extensionCode, "const COCKPIT_LAYER_READER_NAME = 'the cockpit layer';"),
     }, {
         decide: [
             'const clientState = this._cockpitClient.state;',
@@ -1917,31 +2463,48 @@ test('extension.js: the layer is decided with the grid\'s fit on its monitor, on
             'const failedLayout = this._failedCockpitLayout;',
             'if (layout !== null)',
             'this._askDisplayConfigForTheseMonitors();',
-            'const {workArea, isGridDrawable} = layout === null ? NO_LAYOUT_GRID_FIT : this._cockpitGridFit(layout);',
-            'const isHeldBack = isCockpitGridHeldBack({clientState, layout, failedLayout, isGridDrawable});',
-            'this._noteCockpitGridHeldBack(isHeldBack, workArea, layout);',
-            'return cockpitLayerChange({',
-            'isLayerShown: this._layer !== null, clientState, layout, isLayoutEvent, failedLayout, isGridDrawable,',
+            'const isShellStartingUp = Main.layoutManager._startingUp === true || ' +
+                'this._placementsOwedAfterStartup > 0;',
+            'let placement = NO_COCKPIT_PLACEMENT;',
+            'if (!isCockpitLayoutToDraw({clientState, layout, failedLayout}))',
+            'this._forgetCockpitPlacement();',
+            'else if (!isShellStartingUp)',
+            'placement = this._cockpitPlacement(layout);',
+            'const {composition} = placement;',
+            'const isHeldBack = isCockpitHeldBack({clientState, layout, failedLayout, composition, ' +
+                'isShellStartingUp});',
+            'this._noteCockpitHeldBack(isHeldBack, layout, placement);',
+            'return cockpitLayerChangeForComposition({',
+            'isLayerShown: this._layer !== null, clientState, layout, isLayoutEvent, failedLayout, composition,',
+            'isShellStartingUp,',
             '});',
         ],
-        fit: [
-            'const monitors = shellMonitors();',
-            'const displayConfigState = this._displayConfigState;',
-            'const monitorRule = layout.monitor;',
-            'const monitorIndex = cockpitMonitorIndexFor({monitors, displayConfigState, monitorRule});',
-            'const workArea = monitorIndex === null ? null : Main.layoutManager.getWorkAreaForMonitor(monitorIndex);',
-            'const isMonitorChoiceSettled =',
-            'isCockpitMonitorChoiceSettled({monitorCount: monitors.length, displayConfigState, monitorRule});',
-            'const groups = layout.groups;',
-            'return {workArea, isGridDrawable: isCockpitGridDrawableNow({workArea, groups, isMonitorChoiceSettled})};',
+        forget: [
+            'this._keptCockpitComposition.drop();',
+            'this._heldSessionsColumnCount = null;',
+            'this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, false);',
         ],
-        note: [
-            'if (isHeldBack && !this._isCockpitGridHeldBack)',
-            'this._clientLog.log(cockpitGridTooSmallLine(workArea, layout.groups), COCKPIT_GRID_TOO_SMALL_LOG_KEY);',
-            'this._isCockpitGridHeldBack = isHeldBack;',
+        placement: [
+            'const monitorIndex = cockpitMonitorIndexFor({',
+            'monitors: shellMonitors(), displayConfigState: this._displayConfigState, monitorRule: layout.monitor,',
+            '});',
+            'if (monitorIndex === null)',
+            'return NO_COCKPIT_PLACEMENT;',
+            'this._placeLengthsAnchor(monitorIndex);',
+            'const lengths = this._cockpitLengthsFor(layout.groups);',
+            'const placementInputs = {',
+            'workArea: Main.layoutManager.getWorkAreaForMonitor(monitorIndex), groups: layout.groups,',
+            'sizes: lengths.sheet, plateLegendWidthsPx: lengths.plateLegendWidthsPx,',
+            '};',
+            'if (!this._keptCockpitComposition.isPlacedFrom(placementInputs))',
+            'this._decideHeldSessionsColumnCount(SessionsColumnCountMoment.LAID_OUT, {placementInputs, lengths});',
+            'const composition = this._keptCockpitComposition.compositionFor({',
+            '...placementInputs, sessionsColumnCount: this._heldSessionsColumnCount,',
+            '});',
+            'return {monitorIndex, placementInputs, composition, lengths};',
         ],
-        logKey: 1,
-        noLayoutFit: 1,
+        noPlacement: 1,
+        readerName: 1,
     });
 });
 
@@ -1991,11 +2554,15 @@ test('extension.js: DisplayConfig is asked in one place, which marks it asked fo
  * @param {string} declarationLine - The method's declaration as it starts its line, for example '_addCockpitLayer() {'.
  * @param {string[]} parameterNames - Its parameters, in order.
  * @param {Object<string, *>} [scope] - The names its body reads from the module (its imports), by name.
- * @returns {Function} The method, to be called with the stand-in as this; a method not found does nothing.
+ * @returns {Function} The method, to be called with the stand-in as this.
+ * @throws {Error} Where the file has no such declaration, so a method renamed fails its rows by name rather than
+ *     as a method that does nothing.
  */
 function compiledMethodOf(sourceFile, declarationLine, parameterNames, scope = {}) {
-    const bodyText = methodBody(readExtensionFile(sourceFile), declarationLine)
-        .split('\n').slice(1, -1).join('\n');
+    const methodText = methodBody(readExtensionFile(sourceFile), declarationLine);
+    if (methodText === '')
+        throw new Error(`${sourceFile} declares nothing that starts with: ${declarationLine}`);
+    const bodyText = methodText.split('\n').slice(1, -1).join('\n');
     const scopeNames = Object.keys(scope);
     const methodSource = `return function (${parameterNames.join(', ')}) {\n${bodyText}\n};`;
     // The extension's own method, read from this repository's file and bound to the stand-in's names.
@@ -2016,15 +2583,42 @@ function compiledExtensionMethod(declarationLine, parameterNames, scope = {}) {
     return compiledMethodOf(EXTENSION_SOURCE_FILE, declarationLine, parameterNames, scope);
 }
 
+test('compiledMethodOf: a declaration the file does not have is refused by name, never compiled into a method ' +
+    'that does nothing; one it has compiles and runs on its stand-in', () => {
+    const errorMessageOf = declarationLine => {
+        try {
+            compiledExtensionMethod(declarationLine, []);
+            return null;
+        } catch (error) {
+            return error.message;
+        }
+    };
+    const handlerCalls = [];
+    compiledExtensionMethod('_onOverviewHidden() {', []).call({
+        _onOverviewVisibilityChanged: isOverviewVisible => handlerCalls.push(`overview visible: ${isOverviewVisible}`),
+        _syncCardCover: () => handlerCalls.push('cover checked'),
+    });
+    assertEqual({
+        aMethodItHas: errorMessageOf('_onOverviewHidden() {'),
+        aMethodRenamed: errorMessageOf('_onOverviewHasHidden() {'),
+        ran: handlerCalls,
+    }, {
+        aMethodItHas: null,
+        aMethodRenamed: 'extension.js declares nothing that starts with: _onOverviewHasHidden() {',
+        ran: ['overview visible: false', 'cover checked'],
+    });
+});
+
 test('extension.js, its own methods on a stand-in: a monitors change whose read of the cockpit\'s text throws is one ' +
     'journal line under the measurer\'s key, and the cards are still placed; with no measurer, or a read that ' +
     'throws nothing, no line', () => {
-    const failureScope = {
-        describeErrorWithStack: error => error.message,
-        LENGTHS_MEASURER_FAILURE_LOG_KEY: 'the measurer\'s key', LENGTHS_REMEASURE_FAILURE_CONSEQUENCE: 'the lengths kept',
-    };
+    const logLengthsFailure = compiledExtensionMethod('_logLengthsFailure(error, consequence) {',
+        ['error', 'consequence'], {
+            describeErrorWithStack: error => error.message, LENGTHS_MEASURER_FAILURE_LOG_KEY: 'the measurer\'s key',
+        });
     const onMonitorsChanged = compiledExtensionMethod('_onMonitorsChanged() {', []);
-    const measureLengthsAgain = compiledExtensionMethod('_measureLengthsAgain() {', [], failureScope);
+    const measureLengthsAgain = compiledExtensionMethod('_measureLengthsAgain() {', [],
+        {LENGTHS_REMEASURE_FAILURE_CONSEQUENCE: 'the lengths kept'});
     const monitorsChangeWith = lengthsMeasurer => {
         const loggedLines = [];
         let placementCount = 0;
@@ -2034,6 +2628,7 @@ test('extension.js, its own methods on a stand-in: a monitors change whose read 
             _queueCardPlacement: () => placementCount++,
         };
         standIn._measureLengthsAgain = measureLengthsAgain;
+        standIn._logLengthsFailure = logLengthsFailure;
         onMonitorsChanged.call(standIn);
         return {loggedLines, placementCount};
     };
@@ -2057,14 +2652,18 @@ test('extension.js, its own methods on a stand-in: a read that failed is asked a
     /** The layer the add makes: holds nothing, draws nothing. */
     class StandInLayer {
         setSeen() {}
+
+        setLights() {}
     }
     let requestCount = 0;
     const standIn = {
         _isDisplayConfigAsked: false, _hasDisplayConfigReadFailed: false, _displayConfigState: null,
         _displayConfigReader: {requestState: () => requestCount++},
-        _layer: null, _isCockpitSeen: false, _card: {disconnectObject() {}},
-        _cockpitClient: {}, _client: {}, _errorLog: {},
-        _activateSession() {}, _queueCardPlacement() {}, _measureLengthsAgain() {},
+        _layer: null, _isCockpitSeen: false, _indicator: null,
+        _card: {disconnectObject() {}, setFrozen() {}, get_parent: () => null},
+        _cockpitClient: {layout: {groups: []}}, _client: {}, _errorLog: {}, _agentsRecorder: {},
+        _cockpitLengthsFor: () => DEFAULT_COCKPIT_LENGTHS,
+        _activateSession() {}, _queueCardPlacement() {}, _measureLengthsAgain() {}, _showAgentsWorkingCount() {},
     };
     standIn._askDisplayConfig = compiledExtensionMethod('_askDisplayConfig() {', []);
     standIn._askDisplayConfigForTheseMonitors = compiledExtensionMethod('_askDisplayConfigForTheseMonitors() {', []);
@@ -2105,17 +2704,1302 @@ test('extension.js, its own methods on a stand-in: a read that failed is asked a
     });
 });
 
-test('extension.js: every placement the monitors, a work area, DisplayConfig\'s answer or the v2 card\'s width ' +
-    'queue decides the layer again first (a dock brings the grid back, an undock puts the card top ' +
-    'right); when that changed nothing, a shown layer is placed inside the build\'s guard, so a placement that ' +
-    'throws at any time falls back, and the v2 card top right is placed as it always was', () => {
+/** The cockpit client's states the rows below set, as lib/constants.js CockpitClientState names them. */
+const LIVE_CLIENT_STATE = 'live';
+const STARTING_CLIENT_STATE = 'starting';
+const VANISHED_CLIENT_STATE = 'vanished';
+const SKIPPED_CLIENT_STATE = 'skipped';
+/** One full HD monitor, as the extension reads the shell's monitors; its work area is FULL_HD_WORK_AREA. */
+const FULL_HD_MONITOR = Object.freeze({index: 0, x: 0, y: 0, width: 1920, height: 1080, isPrimary: true});
+/** The template as a layout the cockpit client holds, naming no monitor. */
+const TEMPLATE_LAYOUT = Object.freeze({monitor: null, groups: TEMPLATE_GROUPS});
+/** The extension's placement where there is none to compute, as extension.js defines it (a row pins its text). */
+const NO_PLACEMENT = Object.freeze({monitorIndex: null, placementInputs: null, composition: null, lengths: null});
+/** The count the extension owes placements by after the shell's startup, as extension.js defines it. */
+const PLACEMENTS_OWED_AFTER_STARTUP = 2;
+/** What every session's state holds in a source whose own counts are wrong: far more than its rows. */
+const WRONG_COUNT_OF_A_STATE = 90;
+
+/**
+ * A sessions source of idle sessions alone, whose own `counts` say otherwise, so that a row can tell the rows'
+ * count from the source's.
+ *
+ * @param {number} sessionCount - How many idle rows.
+ * @returns {{herdrRunning: boolean, rows: object[], counts: Object<string, number>}} The source.
+ */
+function idleSessionsSource(sessionCount) {
+    const rows = Array.from({length: sessionCount}, (_unused, rowIndex) =>
+        ({id: `idle-${rowIndex}`, name: `idle-${rowIndex}`, state: 'idle', idleSeconds: rowIndex, memoryBytes: 1024}));
+    const counts = Object.fromEntries(['blocked', 'working', 'done', 'idle', 'unknown']
+        .map(state => [state, WRONG_COUNT_OF_A_STATE]));
+    return {herdrRunning: true, rows, counts};
+}
+
+/**
+ * A stand-in for the extension that composes the template on one full HD monitor with the extension's own methods,
+ * compiled from extension.js: the layer's decision, the placement, the count's decision at a moment and for a shown
+ * layer. Its kept composition records what it composes; its lengths are the default ones.
+ *
+ * @param {object} [options] - What the stand-in starts with.
+ * @param {object|null} [options.sessionsSource] - The cockpit client's sessions source; none unless given.
+ * @param {string} [options.clientState] - The cockpit client's state; live unless given.
+ * @param {boolean} [options.isSessionsStale] - Whether the client reads the sessions source as stale.
+ * @param {number|null} [options.heldSessionsColumnCount] - The count held; none unless given.
+ * @returns {{standIn: object, shell: object, composedInputs: object[]}} The stand-in; the shell it reads (its
+ *     monitors, its work area and whether it is starting up, each of which a row may change); and the inputs of
+ *     each composition the kept composition computed.
+ */
+function extensionPlacementStandIn({
+    sessionsSource = null, clientState = LIVE_CLIENT_STATE, isSessionsStale = false, heldSessionsColumnCount = null,
+} = {}) {
+    const composedInputs = [];
+    const shell = {monitors: [FULL_HD_MONITOR], workArea: {...FULL_HD_WORK_AREA}, isStartingUp: false};
+    const layoutManager = {
+        getWorkAreaForMonitor: () => shell.workArea,
+        get monitors() {
+            return shell.monitors;
+        },
+        get _startingUp() {
+            return shell.isStartingUp;
+        },
+    };
+    const scope = {
+        Main: {layoutManager}, NO_COCKPIT_PLACEMENT: NO_PLACEMENT, SessionsColumnCountMoment, cockpitMonitorIndexFor,
+        shellMonitors: () => shell.monitors, cockpitClientSessionsSource, sessionsColumnCountAtMoment,
+        sessionCountByStateOf, isCockpitLayoutToDraw, isCockpitHeldBack, cockpitLayerChangeForComposition,
+    };
+    const standIn = {
+        _displayConfigState: null, _failedCockpitLayout: null, _layer: null, _placementsOwedAfterStartup: 0,
+        _heldSessionsColumnCount: heldSessionsColumnCount,
+        _sessionsColumnCountDecisions: {count: 0, lastMomentName: null},
+        _keptCockpitComposition: new KeptCockpitComposition({
+            compose: inputs => {
+                composedInputs.push(inputs);
+                return cockpitComposition(inputs);
+            },
+        }),
+        _cockpitClient: {
+            state: clientState, layout: TEMPLATE_LAYOUT, sourcesByName: {sessions: sessionsSource},
+            sourceFreshness: () => ({isStale: isSessionsStale}),
+        },
+        _placeLengthsAnchor() {}, _cockpitLengthsFor: () => DEFAULT_COCKPIT_LENGTHS,
+        _askDisplayConfigForTheseMonitors() {}, _noteCockpitHeldBack() {}, _forgetCockpitPlacement() {},
+    };
+    standIn._cockpitLayerChangeNow =
+        compiledExtensionMethod('_cockpitLayerChangeNow(isLayoutEvent) {', ['isLayoutEvent'], scope);
+    standIn._cockpitPlacement = compiledExtensionMethod('_cockpitPlacement(layout) {', ['layout'], scope);
+    standIn._decideHeldSessionsColumnCount = compiledExtensionMethod(
+        '_decideHeldSessionsColumnCount(momentName, {placementInputs, lengths}) {',
+        ['momentName', '{placementInputs, lengths}'], scope);
+    standIn._decideColumnCountOfShownLayer =
+        compiledExtensionMethod('_decideColumnCountOfShownLayer(momentName) {', ['momentName'], scope);
+    return {standIn, shell, composedInputs};
+}
+
+test('extension.js, its own methods on a stand-in: the cockpit is composed once for a placement and kept: the ' +
+    'first placement of a layout decides the count of the Sessions tile\'s columns as laid out, and composes with ' +
+    'it; the same work area, layout and lengths again (the layout a new object, as after an answer) compose ' +
+    'nothing and decide nothing; a changed work area lays the cockpit out anew, so decides and composes again; ' +
+    'with no monitor there is no placement and no decision', () => {
+    const {standIn, shell, composedInputs} = extensionPlacementStandIn({sessionsSource: idleSessionsSource(60)});
+    const factsOf = placement => ({
+        decisions: standIn._sessionsColumnCountDecisions, heldCount: standIn._heldSessionsColumnCount,
+        composedCount: composedInputs.length, monitorIndex: placement.monitorIndex,
+        columnCount: placement.composition?.sessions?.columnCount ?? null,
+    });
+    const firstPlacement = standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+    const first = factsOf(firstPlacement);
+    const layoutFromALaterAnswer = JSON.parse(JSON.stringify(TEMPLATE_LAYOUT));
+    const secondPlacement = standIn._cockpitPlacement(layoutFromALaterAnswer);
+    const second = factsOf(secondPlacement);
+    shell.workArea = {...FULL_HD_WORK_AREA, height: FULL_HD_WORK_AREA.height - 1};
+    const onAChangedWorkArea = factsOf(standIn._cockpitPlacement(TEMPLATE_LAYOUT));
+    shell.monitors = [];
+    const placementWithNoMonitor = standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+    const laidOutOnce = {count: 1, lastMomentName: 'laid-out'};
+    assertEqual({
+        first, second, isTheKeptOneGivenAgain: secondPlacement.composition === firstPlacement.composition,
+        onAChangedWorkArea, withNoMonitor: factsOf(placementWithNoMonitor),
+        isNoPlacement: placementWithNoMonitor === NO_PLACEMENT,
+    }, {
+        first: {decisions: laidOutOnce, heldCount: 2, composedCount: 1, monitorIndex: 0, columnCount: 2},
+        second: {decisions: laidOutOnce, heldCount: 2, composedCount: 1, monitorIndex: 0, columnCount: 2},
+        isTheKeptOneGivenAgain: true,
+        onAChangedWorkArea: {
+            decisions: {count: 2, lastMomentName: 'laid-out'}, heldCount: 2, composedCount: 2, monitorIndex: 0,
+            columnCount: 2,
+        },
+        withNoMonitor: {
+            decisions: {count: 2, lastMomentName: 'laid-out'}, heldCount: 2, composedCount: 2, monitorIndex: null,
+            columnCount: null,
+        },
+        isNoPlacement: true,
+    });
+});
+
+test('extension.js, its own methods on a stand-in: a moment other than a laying out decides once. Where the ' +
+    'placement it asks for is itself laid out anew (the work area changed while nothing of the cockpit was seen), ' +
+    'that laying out is the decision and the moment adds none; either way it says whether the count held ' +
+    'changed, so the layer is placed by the new composition', () => {
+    const {standIn, shell} = extensionPlacementStandIn({sessionsSource: idleSessionsSource(60)});
+    standIn._layer = {layout: TEMPLATE_LAYOUT};
+    standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+    const returnMoment = SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN;
+    const isChangedAtAReturn = standIn._decideColumnCountOfShownLayer(returnMoment);
+    const afterAReturn = {decisions: standIn._sessionsColumnCountDecisions, heldCount: standIn._heldSessionsColumnCount};
+    shell.workArea = {...FULL_HD_WORK_AREA, height: FULL_HD_WORK_AREA.height - 1};
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(3);
+    const isChangedWhereLaidOutAnew = standIn._decideColumnCountOfShownLayer(returnMoment);
+    assertEqual({
+        isChangedAtAReturn, afterAReturn, isChangedWhereLaidOutAnew,
+        whereLaidOutAnew: {
+            decisions: standIn._sessionsColumnCountDecisions, heldCount: standIn._heldSessionsColumnCount,
+        },
+    }, {
+        isChangedAtAReturn: false,
+        afterAReturn: {decisions: {count: 2, lastMomentName: 'return-from-wholly-unseen'}, heldCount: 2},
+        isChangedWhereLaidOutAnew: true,
+        whereLaidOutAnew: {decisions: {count: 3, lastMomentName: 'laid-out'}, heldCount: 1},
+    });
+});
+
+test('extension.js, its own methods on a stand-in: the count is decided from the sessions the Sessions tile lists, ' +
+    'the rows the cockpit client holds, never the source\'s own counts; with herdr not running they are known and ' +
+    'none, so two columns come down to one; sessions that are not known (no source yet, a stale one, the service ' +
+    'gone) keep the count held, hold nothing where none is held, and are a decision all the same', () => {
+    const afterLayingOut = options => {
+        const {standIn} = extensionPlacementStandIn(options);
+        standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+        const {count: decisionCount} = standIn._sessionsColumnCountDecisions;
+        return {heldCount: standIn._heldSessionsColumnCount, decisionCount};
+    };
+    const sixtySessions = idleSessionsSource(60);
+    assertEqual({
+        // One column lists twenty sessions; the source's own counts, 450 of them, would take the second.
+        twentyRows: afterLayingOut({sessionsSource: idleSessionsSource(20)}),
+        sixtyRows: afterLayingOut({sessionsSource: sixtySessions}),
+        herdrNotRunning: afterLayingOut(
+            {sessionsSource: {herdrRunning: false, rows: null}, heldSessionsColumnCount: 2}),
+        noSourceYet: [afterLayingOut({heldSessionsColumnCount: 2}), afterLayingOut({})],
+        stale: afterLayingOut({sessionsSource: sixtySessions, isSessionsStale: true, heldSessionsColumnCount: 1}),
+        serviceGone: afterLayingOut({
+            sessionsSource: sixtySessions, clientState: VANISHED_CLIENT_STATE, heldSessionsColumnCount: 1,
+        }),
+    }, {
+        twentyRows: {heldCount: 1, decisionCount: 1},
+        sixtyRows: {heldCount: 2, decisionCount: 1},
+        herdrNotRunning: {heldCount: 1, decisionCount: 1},
+        noSourceYet: [{heldCount: 2, decisionCount: 1}, {heldCount: null, decisionCount: 1}],
+        stale: {heldCount: 1, decisionCount: 1},
+        serviceGone: {heldCount: 1, decisionCount: 1},
+    });
+});
+
+test('extension.js, its own methods on a stand-in: a layout that is no longer to be drawn (the cockpit not ' +
+    'configured, no layout, the layout that failed in this enable) forgets what was kept for it at the layer\'s ' +
+    'next decision, which removes a shown layer: the kept composition, so a layout drawn again is composed ' +
+    'afresh, and the layer\'s decision as the measurer\'s reader, where there is a measurer; a layout still to be ' +
+    'drawn forgets nothing', () => {
+    const forgetCockpitPlacement = compiledExtensionMethod('_forgetCockpitPlacement() {', [],
+        {COCKPIT_LAYER_READER_NAME: 'the layer\'s decision'});
+    const decisionAfter = (changeTheSituation, {hasMeasurer = true} = {}) => {
+        const {standIn, composedInputs} = extensionPlacementStandIn();
+        const readerShowings = [];
+        standIn._forgetCockpitPlacement = forgetCockpitPlacement;
+        standIn._lengthsMeasurer = hasMeasurer
+            ? {setReaderShowing: (readerName, isShowing) => readerShowings.push([readerName, isShowing])} : null;
+        const firstChange = standIn._cockpitLayerChangeNow(true);
+        standIn._layer = {layout: TEMPLATE_LAYOUT};
+        const isKeptBefore = standIn._keptCockpitComposition.composition !== null;
+        changeTheSituation(standIn);
+        const layerChange = standIn._cockpitLayerChangeNow(false);
+        const isKeptAfter = standIn._keptCockpitComposition.composition !== null;
+        return {firstChange, isKeptBefore, layerChange, isKeptAfter, readerShowings, composed: composedInputs.length};
+    };
+    const forgotten = readerShowings => ({
+        firstChange: 'add', isKeptBefore: true, layerChange: 'remove', isKeptAfter: false, readerShowings, composed: 1,
+    });
+    const notShowingTheReader = [['the layer\'s decision', false]];
+    assertEqual({
+        notConfigured: decisionAfter(standIn => {
+            standIn._cockpitClient.state = SKIPPED_CLIENT_STATE;
+        }),
+        noLayout: decisionAfter(standIn => {
+            standIn._cockpitClient.layout = null;
+        }),
+        theLayoutThatFailed: decisionAfter(standIn => {
+            standIn._failedCockpitLayout = JSON.parse(JSON.stringify(TEMPLATE_LAYOUT));
+        }),
+        notConfiguredWithNoMeasurer: decisionAfter(standIn => {
+            standIn._cockpitClient.state = SKIPPED_CLIENT_STATE;
+        }, {hasMeasurer: false}),
+        stillToDraw: decisionAfter(() => {}),
+    }, {
+        notConfigured: forgotten(notShowingTheReader),
+        noLayout: forgotten(notShowingTheReader),
+        theLayoutThatFailed: forgotten(notShowingTheReader),
+        notConfiguredWithNoMeasurer: forgotten([]),
+        stillToDraw: {
+            firstChange: 'add', isKeptBefore: true, layerChange: 'none', isKeptAfter: true, readerShowings: [],
+            composed: 1,
+        },
+    });
+});
+
+test('extension.js, its own methods on a stand-in: the v2 card goes back top right as the layer is removed and as ' +
+    'a layer fails: the layer is forgotten before it is destroyed, then the card is taken out of the parent it ' +
+    'has, added to the background group, and its width followed again; a failure first remembers the client\'s ' +
+    'layout as the one that failed and writes one line under the layer\'s key, and destroys nothing where no ' +
+    'layer is left (one that failed to build has destroyed itself)', () => {
+    const calls = [];
+    const backgroundGroup = {add_child: () => calls.push('card added to the background group')};
+    const scope = {
+        Main: {layoutManager: {_backgroundGroup: backgroundGroup}}, describeErrorWithStack: error => error.message,
+        COCKPIT_LAYER_FAILURE_LOG_KEY: 'the layer\'s key',
+    };
+    const methods = {
+        _removeCockpitLayer: compiledExtensionMethod('_removeCockpitLayer() {', [], scope),
+        _fallBackToTopRightCard: compiledExtensionMethod('_fallBackToTopRightCard(error) {', ['error'], scope),
+        _putCardTopRight: compiledExtensionMethod('_putCardTopRight() {', [], scope),
+        _followCardWidth: compiledExtensionMethod('_followCardWidth() {', [], scope),
+    };
+    const extensionWith = ({hasLayer, hasCardParent}) => {
+        const cardParent = {remove_child: () => calls.push('card taken out of its parent')};
+        const standIn = {
+            ...methods, _failedCockpitLayout: null, _cockpitClient: {layout: TEMPLATE_LAYOUT},
+            _errorLog: {log: (line, logKey) => calls.push(`logged under ${logKey}: ${line}`)},
+            _card: {
+                get_parent: () => hasCardParent ? cardParent : null,
+                connectObject: signalName => calls.push(`card's ${signalName} followed`),
+            },
+        };
+        standIn._layer = hasLayer
+            ? {destroy: () => calls.push(`layer destroyed, the extension holding ${standIn._layer}`)} : null;
+        return standIn;
+    };
+    const callsOf = step => layerCallsOf(calls, step);
+    const afterAFailedRebuild = extensionWith({hasLayer: true, hasCardParent: false});
+    const cardPutBack = ['card added to the background group', 'card\'s notify::width followed'];
+    assertEqual({
+        removal: callsOf(() => extensionWith({hasLayer: true, hasCardParent: false})._removeCockpitLayer()),
+        removalWithTheCardLeftInAParent:
+            callsOf(() => extensionWith({hasLayer: true, hasCardParent: true})._removeCockpitLayer()),
+        failedRebuild: callsOf(() => afterAFailedRebuild._fallBackToTopRightCard(new Error('no tile'))),
+        failedLayoutRemembered: afterAFailedRebuild._failedCockpitLayout === TEMPLATE_LAYOUT,
+        failedBuild: callsOf(() =>
+            extensionWith({hasLayer: false, hasCardParent: false})._fallBackToTopRightCard(new Error('no layer'))),
+    }, {
+        removal: ['layer destroyed, the extension holding null', ...cardPutBack],
+        removalWithTheCardLeftInAParent:
+            ['layer destroyed, the extension holding null', 'card taken out of its parent', ...cardPutBack],
+        failedRebuild: [
+            'logged under the layer\'s key: could not draw the cockpit layer, so the card is drawn top right: no tile',
+            'layer destroyed, the extension holding null', ...cardPutBack,
+        ],
+        failedLayoutRemembered: true,
+        failedBuild: [
+            'logged under the layer\'s key: could not draw the cockpit layer, so the card is drawn top right: ' +
+                'no layer',
+            ...cardPutBack,
+        ],
+    });
+});
+
+/** What the extension holds of the last cover check before any: nothing of the cockpit seen. */
+const NOTHING_SEEN_BEFORE_A_CHECK = Object.freeze({isCockpitLayerShown: false, visiblePartIds: []});
+
+/**
+ * A stand-in for the extension in the middle of an enable, to tear down: every part a recorder, a composition kept,
+ * a cover check recorded, an answer awaited, groups measured for and a placement owed.
+ *
+ * @param {object} situation - What the cockpit client and the extension hold.
+ * @param {string} situation.clientState - The cockpit client's state.
+ * @param {object|null} situation.failedLayout - The layout that failed in this enable, or null.
+ * @returns {{standIn: object, calls: string[]}} The stand-in, and what its parts were told, in order.
+ */
+function extensionStandInToTearDown({clientState, failedLayout}) {
+    const calls = [];
+    const standIn = {
+        _lastGoodClockLabel: '14:02', _lastCockpitLayout: null, _failedCockpitLayout: failedLayout,
+        _heldSessionsColumnCount: 2, _keptCockpitComposition: new KeptCockpitComposition(),
+        _isSessionsFirstAnswerAwaited: true, _placementsOwedAfterStartup: 1, _measuredGroups: TEMPLATE_GROUPS,
+        _lastCockpitSeen: {isCockpitLayerShown: true, visiblePartIds: ['sessions'], isOverviewVisible: false},
+        _cardCoverListenerId: 1, _cockpitListenerId: 2, _agentsHistoryListenerId: 3, _dropdownMenu: null,
+        _agentsRecorder: {holdAcrossDisable() {}},
+        _logTearDownFailure: (stepName, error) => calls.push(`could not ${stepName}: ${error.message}`),
+        _disconnectCoveringWindows() {}, _cancelCardCoverCheck() {}, _removeCoverFallbackTimer() {},
+        _cancelCardPlacement() {},
+    };
+    const partNamesByField = {
+        _layer: 'layer', _card: 'card', _indicator: 'indicator', _lengthsMeasurer: 'measurer',
+        _lengthsAnchor: 'anchor', _cockpitClient: 'cockpit client', _client: 'client',
+        _displayConfigReader: 'DisplayConfig reader',
+    };
+    for (const [fieldName, partName] of Object.entries(partNamesByField)) {
+        standIn[fieldName] = {
+            disconnectObject() {}, removeHistoryListener() {}, removeListener() {},
+            destroy: () => calls.push(`${partName} destroyed${standIn[fieldName] === null ? '' : ' while still held'}`),
+        };
+    }
+    Object.assign(standIn._cockpitClient, {state: clientState, layout: TEMPLATE_LAYOUT});
+    standIn._client.lastGoodClockLabel = '14:07';
+    standIn._keptCockpitComposition.compositionFor({
+        workArea: FULL_HD_WORK_AREA, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        sessionsColumnCount: 2,
+    });
+    return {standIn, calls};
+}
+
+test('extension.js, its own methods on a stand-in: the teardown forgets what belongs to one enable (the kept ' +
+    'composition, the last cover check\'s record, the awaited answer, the groups measured for, the placements ' +
+    'owed after startup) and keeps what crosses enables: the last good clock label, the layout the layer was ' +
+    'drawn from and, beside it, the count of the Sessions tile\'s columns, dropped only where no layout is kept ' +
+    '(the cockpit not configured, the layout that failed); each part is destroyed once its field is cleared, the ' +
+    'layer first', () => {
+    const disconnecting = {disconnectObject() {}};
+    const tearDown = compiledExtensionMethod('_tearDown() {', [], {
+        Main: {overview: disconnecting, layoutManager: disconnecting},
+        global: {display: disconnecting, window_manager: disconnecting, workspace_manager: disconnecting},
+        runEveryStep, cockpitLayoutToKeep, NOTHING_OF_THE_COCKPIT_SEEN: NOTHING_SEEN_BEFORE_A_CHECK,
+        IS_CARD_VISIBLE_BEFORE_COVER_CHECK: true, VISIBLE_CARD_IDS_BEFORE_COVER_CHECK: ['system'],
+    });
+    const tornDown = situation => {
+        const {standIn, calls} = extensionStandInToTearDown(situation);
+        tearDown.call(standIn);
+        return {
+            keptAcrossEnables: {
+                clockLabel: standIn._lastGoodClockLabel,
+                isTheLayoutKept: standIn._lastCockpitLayout === TEMPLATE_LAYOUT,
+                heldSessionsColumnCount: standIn._heldSessionsColumnCount,
+            },
+            forgotten: {
+                isACompositionKept: standIn._keptCockpitComposition.composition !== null,
+                isNothingSeen: standIn._lastCockpitSeen === NOTHING_SEEN_BEFORE_A_CHECK,
+                isSessionsFirstAnswerAwaited: standIn._isSessionsFirstAnswerAwaited,
+                measuredGroups: standIn._measuredGroups,
+                placementsOwedAfterStartup: standIn._placementsOwedAfterStartup,
+                failedLayout: standIn._failedCockpitLayout,
+            },
+            calls,
+        };
+    };
+    const everythingOfOneEnableForgotten = {
+        isACompositionKept: false, isNothingSeen: true, isSessionsFirstAnswerAwaited: false, measuredGroups: null,
+        placementsOwedAfterStartup: 0, failedLayout: null,
+    };
+    const everyPartDestroyedOnceCleared = [
+        'DisplayConfig reader destroyed', 'layer destroyed', 'card destroyed', 'indicator destroyed',
+        'measurer destroyed', 'anchor destroyed', 'cockpit client destroyed', 'client destroyed',
+    ];
+    const tornDownKeeping = keptAcrossEnables =>
+        ({keptAcrossEnables, forgotten: everythingOfOneEnableForgotten, calls: everyPartDestroyedOnceCleared});
+    assertEqual({
+        drawn: tornDown({clientState: LIVE_CLIENT_STATE, failedLayout: null}),
+        serviceGone: tornDown({clientState: VANISHED_CLIENT_STATE, failedLayout: null}),
+        notConfigured: tornDown({clientState: SKIPPED_CLIENT_STATE, failedLayout: null}),
+        theLayoutFailed:
+            tornDown({clientState: LIVE_CLIENT_STATE, failedLayout: JSON.parse(JSON.stringify(TEMPLATE_LAYOUT))}),
+    }, {
+        drawn: tornDownKeeping({clockLabel: '14:07', isTheLayoutKept: true, heldSessionsColumnCount: 2}),
+        serviceGone: tornDownKeeping({clockLabel: '14:07', isTheLayoutKept: true, heldSessionsColumnCount: 2}),
+        notConfigured: tornDownKeeping({clockLabel: '14:07', isTheLayoutKept: false, heldSessionsColumnCount: null}),
+        theLayoutFailed:
+            tornDownKeeping({clockLabel: '14:07', isTheLayoutKept: false, heldSessionsColumnCount: null}),
+    });
+});
+
+/**
+ * A stand-in for the extension whose layer is laid out later than the enable: the placement's stand-in
+ * (extensionPlacementStandIn) with the extension's own decision at the sessions' first answer, compiled from
+ * extension.js, and placements counted as they are queued.
+ *
+ * @param {object} [options] - What the stand-in starts with (extensionPlacementStandIn).
+ * @returns {{standIn: object, queuedPlacements: {count: number}, factsNow: function(): object}} The stand-in, how
+ *     many placements it has queued, and what a row reads of it at a point.
+ */
+function extensionStandInAwaitingSessions(options) {
+    const {standIn} = extensionPlacementStandIn(options);
+    const queuedPlacements = {count: 0};
+    standIn._isSessionsFirstAnswerAwaited = false;
+    standIn._queueCardPlacement = () => queuedPlacements.count++;
+    standIn._decideColumnCountAtFirstSessionsAnswer =
+        compiledExtensionMethod('_decideColumnCountAtFirstSessionsAnswer() {', [],
+            {sessionCountByStateOf, cockpitClientSessionsSource, sessionsFirstAnswerStep, SessionsColumnCountMoment});
+    const factsNow = () => ({
+        isAwaited: standIn._isSessionsFirstAnswerAwaited, decisions: standIn._sessionsColumnCountDecisions,
+        heldCount: standIn._heldSessionsColumnCount, queuedPlacementCount: queuedPlacements.count,
+    });
+    return {standIn, queuedPlacements, factsNow};
+}
+
+test('extension.js, its own methods on a stand-in: a cockpit first laid out before the sessions are known holds ' +
+    'no count and awaits their first answer, wherever the laying out comes from. At a login the service\'s first ' +
+    'state can come before herdr was read: the layer is laid out with one column and nothing held, and the ' +
+    'Changed that brings 34 sessions decides afresh, as an unlock, two columns, and queues a placement; a single ' +
+    'column held from the laying out would have stayed. Once answered, a later event decides nothing', () => {
+    const {standIn, factsNow} = extensionStandInAwaitingSessions({sessionsSource: null});
+    standIn._layer = {layout: TEMPLATE_LAYOUT};
+    const laidOutPlacement = standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+    const laidOutWithoutTheSessions =
+        {...factsNow(), composedColumnCount: laidOutPlacement.composition.sessions.columnCount};
+    standIn._decideColumnCountAtFirstSessionsAnswer();
+    const anEventBeforeTheyAreKnown = factsNow();
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(34);
+    standIn._decideColumnCountAtFirstSessionsAnswer();
+    const theirFirstAnswer = factsNow();
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(80);
+    standIn._decideColumnCountAtFirstSessionsAnswer();
+    const laidOut = {count: 1, lastMomentName: 'laid-out'};
+    const answered = {
+        isAwaited: false, decisions: {count: 2, lastMomentName: 'unlock'}, heldCount: 2, queuedPlacementCount: 1,
+    };
+    assertEqual({laidOutWithoutTheSessions, anEventBeforeTheyAreKnown, theirFirstAnswer, aLaterEvent: factsNow()}, {
+        laidOutWithoutTheSessions: {
+            isAwaited: true, decisions: laidOut, heldCount: null, queuedPlacementCount: 0, composedColumnCount: 1,
+        },
+        anEventBeforeTheyAreKnown: {isAwaited: true, decisions: laidOut, heldCount: null, queuedPlacementCount: 0},
+        theirFirstAnswer: answered,
+        aLaterEvent: answered,
+    });
+});
+
+test('extension.js, its own methods on a stand-in: a layer added after the enable (DisplayConfig\'s answer moving ' +
+    'the cockpit onto a monitor it fits) is laid out then. With the sessions still not known it awaits their ' +
+    'first answer, which decides from the count kept across the lock; with the sessions already known the laying ' +
+    'out decides with them, and nothing is awaited', () => {
+    const addedLater = ({sessionsSourceAtTheAdd, heldSessionsColumnCount}) => {
+        const {standIn, factsNow} = extensionStandInAwaitingSessions(
+            {sessionsSource: sessionsSourceAtTheAdd, heldSessionsColumnCount});
+        const atTheEnable = factsNow();
+        standIn._layer = {layout: TEMPLATE_LAYOUT};
+        standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+        const atTheAdd = factsNow();
+        standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(60);
+        standIn._decideColumnCountAtFirstSessionsAnswer();
+        return {atTheEnable, atTheAdd, atTheNextEvent: factsNow()};
+    };
+    const nothingDecided = {count: 0, lastMomentName: null};
+    const laidOut = {count: 1, lastMomentName: 'laid-out'};
+    assertEqual({
+        sessionsNotKnownAtTheAdd: addedLater({sessionsSourceAtTheAdd: null, heldSessionsColumnCount: 1}),
+        sessionsKnownAtTheAdd: addedLater(
+            {sessionsSourceAtTheAdd: idleSessionsSource(60), heldSessionsColumnCount: 1}),
+    }, {
+        sessionsNotKnownAtTheAdd: {
+            atTheEnable: {isAwaited: false, decisions: nothingDecided, heldCount: 1, queuedPlacementCount: 0},
+            atTheAdd: {isAwaited: true, decisions: laidOut, heldCount: 1, queuedPlacementCount: 0},
+            atTheNextEvent: {
+                isAwaited: false, decisions: {count: 2, lastMomentName: 'unlock'}, heldCount: 2,
+                queuedPlacementCount: 1,
+            },
+        },
+        sessionsKnownAtTheAdd: {
+            atTheEnable: {isAwaited: false, decisions: nothingDecided, heldCount: 1, queuedPlacementCount: 0},
+            atTheAdd: {isAwaited: false, decisions: laidOut, heldCount: 2, queuedPlacementCount: 0},
+            atTheNextEvent: {isAwaited: false, decisions: laidOut, heldCount: 2, queuedPlacementCount: 0},
+        },
+    });
+});
+
+/**
+ * A stand-in for the extension with a layer of the template shown, whose cover a row sets: the placement's stand-in
+ * (extensionPlacementStandIn) with the extension's own cover check and its return from wholly unseen, compiled from
+ * extension.js. The cockpit is laid out once before the first check, as the layer's add does.
+ *
+ * @param {object} [options] - What the stand-in starts with (extensionPlacementStandIn).
+ * @returns {{standIn: object, composedInputs: object[], cover: {visibleCardIds: string[], coveredCardIds: string[],
+ *     coverAfterAPlacement: object|null, readCount: number, placedCompositions: object[], freezes: string[]}}} The
+ *     stand-in, what its kept composition computed, and its cover: the tiles a row makes visible and covered, the
+ *     cover a row has the next placement leave (the tiles where they stand after it), how often the cover was read,
+ *     each composition the layer was placed by, and each freeze and reveal the check asked for, in order.
+ */
+function extensionCoverStandIn(options) {
+    const {standIn, composedInputs} = extensionPlacementStandIn(options);
+    const cover = {
+        visibleCardIds: [], coveredCardIds: [], coverAfterAPlacement: null, readCount: 0, placedCompositions: [],
+        freezes: [],
+    };
+    Object.assign(standIn, {
+        _card: {placeOnPrimaryMonitor() {}}, _isOverviewVisible: false, _ticksSinceCoverCheck: 0,
+        _frozenCardPaintedAtUsecByCardId: {}, _isCardVisible: true, _visibleCardIds: [],
+        _lastCockpitSeen: {isCockpitLayerShown: false, visiblePartIds: [], isOverviewVisible: false},
+        _layer: {
+            layout: TEMPLATE_LAYOUT, setInteractive() {},
+            placeComposition: (_monitorIndex, composition) => {
+                cover.placedCompositions.push(composition);
+                // A placement moves the tiles: the cover is then what the row said it leaves, where it said so.
+                Object.assign(cover, cover.coverAfterAPlacement ?? {}, {coverAfterAPlacement: null});
+            },
+        },
+        _readCardCover: () => {
+            cover.readCount++;
+            return {
+                isCovered: cover.visibleCardIds.length === 0, coveredCardIds: [...cover.coveredCardIds],
+                coveringWindows: [], visibleCardIds: [...cover.visibleCardIds], isCockpitInteractive: true,
+            };
+        },
+        _setCardFrozen: (cardId, isFrozen) => cover.freezes.push(`${cardId} ${isFrozen ? 'frozen' : 'shown'}`),
+        _syncCockpitWatch() {}, _syncCoverFallbackTimer() {}, _syncDetailWatch() {},
+        _followCoveringWindows() {}, _fallBackToTopRightCard() {},
+    });
+    standIn._syncCardCover = compiledExtensionMethod('_syncCardCover() {', [],
+        {SessionsColumnCountMoment, GLib, frozenPaintStamps: ({stampsByCardId}) => stampsByCardId});
+    standIn._noteCockpitSeen = compiledExtensionMethod('_noteCockpitSeen(visiblePartIds) {', ['visiblePartIds'],
+        {cockpitReturnsFromWhollyUnseen});
+    standIn._placeForNewColumnCountAndReadCover =
+        compiledExtensionMethod('_placeForNewColumnCountAndReadCover() {', []);
+    standIn._placeCockpitLayer = compiledExtensionMethod('_placeCockpitLayer() {', []);
+    standIn._onOverviewVisibilityChanged =
+        compiledExtensionMethod('_onOverviewVisibilityChanged(isOverviewVisible) {', ['isOverviewVisible']);
+    standIn._onOverviewHidden = compiledExtensionMethod('_onOverviewHidden() {', []);
+    standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+    return {standIn, composedInputs, cover};
+}
+
+test('extension.js, its own methods on a stand-in: a cover check that finds a tile visible where the last found ' +
+    'none decides the count once, as a return from wholly unseen; where the count changed, the layer is placed by ' +
+    'the new composition and the cover read again, and that second read decides nothing; a first check after the ' +
+    'layer\'s add, a check with every tile covered, and one tile seen becoming two decide nothing; the overview ' +
+    'closing over a seen tile decides at the check its close runs (the close is recorded before the cover is ' +
+    'checked), and over covered tiles does not', () => {
+    const {standIn, composedInputs, cover} = extensionCoverStandIn({sessionsSource: idleSessionsSource(20)});
+    const checkWith = (visibleCardIds, checkTheCover = () => standIn._syncCardCover()) => {
+        const readsBefore = cover.readCount;
+        const placementsBefore = cover.placedCompositions.length;
+        cover.visibleCardIds = visibleCardIds;
+        checkTheCover();
+        return {
+            decisions: standIn._sessionsColumnCountDecisions, heldCount: standIn._heldSessionsColumnCount,
+            coverReads: cover.readCount - readsBefore, placements: cover.placedCompositions.length - placementsBefore,
+        };
+    };
+    const overviewShownThenClosedOver = visibleCardIds => {
+        standIn._onOverviewVisibilityChanged(true);
+        return checkWith(visibleCardIds, () => standIn._onOverviewHidden());
+    };
+    const afterTheAdd = checkWith(['system']);
+    const everyTileCovered = checkWith([]);
+    // Forty sessions more while nothing of the cockpit was seen: one column no longer lists them.
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(60);
+    const tileSeenAgain = checkWith(['sessions']);
+    const laidOut = {count: 1, lastMomentName: 'laid-out'};
+    const returned = count => ({count, lastMomentName: 'return-from-wholly-unseen'});
+    assertEqual({
+        afterTheAdd, everyTileCovered, tileSeenAgain,
+        placedWithColumns: cover.placedCompositions.map(composition => composition.sessions.columnCount),
+        composedCount: composedInputs.length,
+        oneSeenToTwo: checkWith(['sessions', 'apps']),
+        overviewClosedOverASeenTile: overviewShownThenClosedOver(['sessions']),
+        overviewClosedOverCoveredTiles: overviewShownThenClosedOver([]),
+    }, {
+        afterTheAdd: {decisions: laidOut, heldCount: 1, coverReads: 1, placements: 0},
+        everyTileCovered: {decisions: laidOut, heldCount: 1, coverReads: 1, placements: 0},
+        tileSeenAgain: {decisions: returned(2), heldCount: 2, coverReads: 2, placements: 1},
+        placedWithColumns: [2],
+        // The first placement's, and the one for the new count.
+        composedCount: 2,
+        oneSeenToTwo: {decisions: returned(2), heldCount: 2, coverReads: 1, placements: 0},
+        overviewClosedOverASeenTile: {decisions: returned(3), heldCount: 2, coverReads: 1, placements: 0},
+        overviewClosedOverCoveredTiles: {decisions: returned(3), heldCount: 2, coverReads: 1, placements: 0},
+    });
+});
+
+test('extension.js, its own methods on a stand-in: where a return from wholly unseen placed the layer for a new ' +
+    'count, the check goes on from the second read of the cover, the tiles where the placement left them: a tile ' +
+    'the first read found visible and the placement left under a window is frozen, not shown, and is not among ' +
+    'the tiles kept as visible; a check that places nothing freezes and shows by its one read', () => {
+    const {standIn, cover} = extensionCoverStandIn({sessionsSource: idleSessionsSource(20)});
+    const checkWith = ({visibleCardIds, coveredCardIds, coverAfterAPlacement = null}) => {
+        const placementsBefore = cover.placedCompositions.length;
+        Object.assign(cover, {visibleCardIds, coveredCardIds, coverAfterAPlacement, freezes: []});
+        standIn._syncCardCover();
+        return {
+            freezes: [...cover.freezes], keptAsVisible: standIn._visibleCardIds,
+            placements: cover.placedCompositions.length - placementsBefore,
+        };
+    };
+    const everyTileCovered = checkWith({visibleCardIds: [], coveredCardIds: ['system', 'apps', 'sessions']});
+    // Forty sessions more while nothing of the cockpit was seen: the return takes a second column and places.
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(60);
+    const returnThatPlaces = checkWith({
+        visibleCardIds: ['sessions', 'apps'], coveredCardIds: ['system'],
+        coverAfterAPlacement: {visibleCardIds: ['sessions'], coveredCardIds: ['system', 'apps']},
+    });
+    const laterCheck = checkWith({visibleCardIds: ['sessions', 'apps'], coveredCardIds: ['system']});
+    assertEqual({everyTileCovered, returnThatPlaces, laterCheck}, {
+        everyTileCovered: {
+            freezes: ['system frozen', 'apps frozen', 'sessions frozen'], keptAsVisible: [], placements: 0,
+        },
+        returnThatPlaces: {
+            freezes: ['system frozen', 'apps frozen', 'sessions shown'], keptAsVisible: ['sessions'], placements: 1,
+        },
+        laterCheck: {
+            freezes: ['system frozen', 'sessions shown', 'apps shown'], keptAsVisible: ['sessions', 'apps'],
+            placements: 0,
+        },
+    });
+});
+
+/**
+ * A stand-in for the extension at an enable whose cockpit client has not answered yet, with the extension's own
+ * _followCockpit and its decision at the sessions' first answer, compiled from extension.js.
+ *
+ * @param {object} options - The enable.
+ * @param {boolean} options.isLayerDrawnAtEnable - Whether the layout kept across enables draws the layer at once.
+ * @param {number|null} options.heldSessionsColumnCount - The count kept across enables.
+ * @returns {{standIn: object, queuedPlacements: {count: number}}} The stand-in after _followCockpit, and how many
+ *     placements it has queued.
+ */
+function extensionStandInAfterEnable({isLayerDrawnAtEnable, heldSessionsColumnCount}) {
+    const {standIn} = extensionPlacementStandIn({clientState: STARTING_CLIENT_STATE, heldSessionsColumnCount});
+    const queuedPlacements = {count: 0};
+    Object.assign(standIn, {
+        _clientLog: {}, _isSessionsFirstAnswerAwaited: false, _onDisplayConfigRead() {}, _onCockpitClientEvent() {},
+        _queueCardPlacement: () => queuedPlacements.count++,
+        // The decision's stand-in: a layout kept across enables draws the layer, laid out, before any answer.
+        _syncCockpitLayer: () => {
+            if (!isLayerDrawnAtEnable)
+                return;
+            standIn._layer = {layout: TEMPLATE_LAYOUT};
+            standIn._cockpitPlacement(TEMPLATE_LAYOUT);
+        },
+    });
+    standIn._cockpitClient.addListener = () => 1;
+    /** The DisplayConfig reader the enable makes: asks nothing here. */
+    class StandInDisplayConfigReader {}
+    compiledExtensionMethod('_followCockpit() {', [], {DisplayConfigReader: StandInDisplayConfigReader})
+        .call(standIn);
+    standIn._decideColumnCountAtFirstSessionsAnswer =
+        compiledExtensionMethod('_decideColumnCountAtFirstSessionsAnswer() {', [],
+            {sessionCountByStateOf, cockpitClientSessionsSource, sessionsFirstAnswerStep, SessionsColumnCountMoment});
+    return {standIn, queuedPlacements};
+}
+
+test('extension.js, its own methods on a stand-in: an enable that draws the layer from the layout kept across ' +
+    'enables awaits the sessions\' first answer; an event before they are known decides nothing; the first event ' +
+    'with them known decides the count once, as an unlock, and queues a placement only where the count changed; ' +
+    'a later event decides nothing; an enable that draws no layer awaits no answer', () => {
+    const eventsAfterEnable = ({isLayerDrawnAtEnable, heldSessionsColumnCount, firstAnswerSessionCount}) => {
+        const {standIn, queuedPlacements} =
+            extensionStandInAfterEnable({isLayerDrawnAtEnable, heldSessionsColumnCount});
+        const factsNow = () => ({
+            isAwaited: standIn._isSessionsFirstAnswerAwaited, decisions: standIn._sessionsColumnCountDecisions,
+            heldCount: standIn._heldSessionsColumnCount, queuedPlacementCount: queuedPlacements.count,
+        });
+        const afterEnable = factsNow();
+        standIn._decideColumnCountAtFirstSessionsAnswer();
+        const eventBeforeAnAnswer = factsNow();
+        standIn._cockpitClient.state = LIVE_CLIENT_STATE;
+        standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(firstAnswerSessionCount);
+        standIn._decideColumnCountAtFirstSessionsAnswer();
+        const firstAnswer = factsNow();
+        standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(5);
+        standIn._decideColumnCountAtFirstSessionsAnswer();
+        return {afterEnable, eventBeforeAnAnswer, firstAnswer, laterEvent: factsNow()};
+    };
+    const laidOut = {count: 1, lastMomentName: 'laid-out'};
+    const unlocked = {count: 2, lastMomentName: 'unlock'};
+    const awaited = heldCount => ({isAwaited: true, decisions: laidOut, heldCount, queuedPlacementCount: 0});
+    const answered = (heldCount, queuedPlacementCount) =>
+        ({isAwaited: false, decisions: unlocked, heldCount, queuedPlacementCount});
+    const noLayer = isAwaited =>
+        ({isAwaited, decisions: {count: 0, lastMomentName: null}, heldCount: 1, queuedPlacementCount: 0});
+    assertEqual({
+        columnsChange: eventsAfterEnable(
+            {isLayerDrawnAtEnable: true, heldSessionsColumnCount: 1, firstAnswerSessionCount: 60}),
+        columnsStay: eventsAfterEnable(
+            {isLayerDrawnAtEnable: true, heldSessionsColumnCount: 2, firstAnswerSessionCount: 60}),
+        noLayerAtEnable: eventsAfterEnable(
+            {isLayerDrawnAtEnable: false, heldSessionsColumnCount: 1, firstAnswerSessionCount: 60}),
+    }, {
+        columnsChange: {
+            afterEnable: awaited(1), eventBeforeAnAnswer: awaited(1), firstAnswer: answered(2, 1),
+            laterEvent: answered(2, 1),
+        },
+        columnsStay: {
+            afterEnable: awaited(2), eventBeforeAnAnswer: awaited(2), firstAnswer: answered(2, 0),
+            laterEvent: answered(2, 0),
+        },
+        noLayerAtEnable: {
+            afterEnable: noLayer(false), eventBeforeAnAnswer: noLayer(false), firstAnswer: noLayer(false),
+            laterEvent: noLayer(false),
+        },
+    });
+});
+
+test('extension.js: the count of the Sessions tile\'s columns has one place that holds a new one and writes the ' +
+    'record of its decisions, whose count grows by one at each; the three moments reach it by name: a placement ' +
+    'that lays the cockpit out anew, a cover check at a return from wholly unseen, and the sessions\' first answer ' +
+    'after an enable; the last two decide for the layer as it is placed, and say whether the count changed', () => {
+    const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
+    const momentNeedles = [
+        'this._decideHeldSessionsColumnCount(SessionsColumnCountMoment.LAID_OUT, {placementInputs, lengths});',
+        'this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN))',
+        'if (isMoment && this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.UNLOCK))',
+    ];
+    assertEqual({
+        decide: extensionMethodStatements('_decideHeldSessionsColumnCount(momentName, {placementInputs, lengths}) {'),
+        ofShownLayer: extensionMethodStatements('_decideColumnCountOfShownLayer(momentName) {'),
+        moments: momentNeedles.map(needle => occurrenceCount(extensionCode, needle)),
+        decisionsWherever: [
+            occurrenceCount(extensionCode, 'this._decideHeldSessionsColumnCount('),
+            occurrenceCount(extensionCode, 'this._decideColumnCountOfShownLayer('),
+            occurrenceCount(extensionCode, 'SessionsColumnCountMoment.'),
+        ],
+        writersOfTheRecord: occurrenceCount(extensionCode, 'this._sessionsColumnCountDecisions = {'),
+        noteSeen: extensionMethodStatements('_noteCockpitSeen(visiblePartIds) {'),
+        placeForNewCount: extensionMethodStatements('_placeForNewColumnCountAndReadCover() {'),
+        atFirstAnswer: extensionMethodStatements('_decideColumnCountAtFirstSessionsAnswer() {'),
+        overview: extensionMethodStatements('_onOverviewVisibilityChanged(isOverviewVisible) {'),
+    }, {
+        decide: [
+            'const sessionCountByState = sessionCountByStateOf(cockpitClientSessionsSource(this._cockpitClient));',
+            'this._heldSessionsColumnCount = sessionsColumnCountAtMoment({',
+            'heldColumnCount: this._heldSessionsColumnCount, sessionCountByState, placementInputs,',
+            'sessionsLengths: lengths.sessionsLengths,',
+            '});',
+            'this._isSessionsFirstAnswerAwaited = sessionCountByState === null;',
+            'this._sessionsColumnCountDecisions = {',
+            'count: this._sessionsColumnCountDecisions.count + 1, lastMomentName: momentName,',
+            '};',
+        ],
+        ofShownLayer: [
+            'if (this._layer === null)',
+            'return false;',
+            'const countHeldBefore = this._heldSessionsColumnCount;',
+            'const decisionCountBefore = this._sessionsColumnCountDecisions.count;',
+            'const placement = this._cockpitPlacement(this._layer.layout);',
+            'if (placement.composition === null)',
+            'return false;',
+            'if (this._sessionsColumnCountDecisions.count === decisionCountBefore)',
+            'this._decideHeldSessionsColumnCount(momentName, placement);',
+            'return this._heldSessionsColumnCount !== countHeldBefore;',
+        ],
+        moments: [1, 1, 1],
+        // The placement's and the shown layer's; the cover check's and the first answer's; one name a moment.
+        decisionsWherever: [2, 2, 3],
+        writersOfTheRecord: 1,
+        noteSeen: [
+            'const cockpitSeen = {',
+            'isCockpitLayerShown: this._layer !== null, visiblePartIds, isOverviewVisible: this._isOverviewVisible,',
+            '};',
+            'const isReturn = cockpitReturnsFromWhollyUnseen({before: this._lastCockpitSeen, now: cockpitSeen});',
+            'this._lastCockpitSeen = cockpitSeen;',
+            'return isReturn;',
+        ],
+        placeForNewCount: [
+            'try {',
+            'this._placeCockpitLayer();',
+            '} catch (error) {',
+            'this._fallBackToTopRightCard(error);',
+            'this._card.placeOnPrimaryMonitor();',
+            '}',
+            'const cardCover = this._readCardCover();',
+            'this._noteCockpitSeen(cardCover.visibleCardIds);',
+            'return cardCover;',
+        ],
+        atFirstAnswer: [
+            'if (!this._isSessionsFirstAnswerAwaited)',
+            'return;',
+            'const sessionCountByState = sessionCountByStateOf(cockpitClientSessionsSource(this._cockpitClient));',
+            'const {isMoment, isFirstAnswerAwaited} = sessionsFirstAnswerStep({',
+            'isFirstAnswerAwaited: this._isSessionsFirstAnswerAwaited, isCockpitLayerShown: this._layer !== null,',
+            'areSessionsKnown: sessionCountByState !== null,',
+            '});',
+            'this._isSessionsFirstAnswerAwaited = isFirstAnswerAwaited;',
+            'if (isMoment && this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.UNLOCK))',
+            'this._queueCardPlacement();',
+        ],
+        overview: [
+            'this._isOverviewVisible = isOverviewVisible;',
+            'if (isOverviewVisible)',
+            'this._lastCockpitSeen = {...this._lastCockpitSeen, isOverviewVisible: true};',
+            'this._syncDetailWatch();',
+            'this._syncCockpitWatch();',
+        ],
+    });
+});
+
+test('extension.js: the count of the Sessions tile\'s columns and the record of its decisions are kept across ' +
+    'enables, as the layout is: each set in the constructor and by the one method that decides, the count ' +
+    'dropped with a layout that is no longer to be drawn, and in teardown only where no layout is kept, and the ' +
+    'record never; teardown forgets what belongs to one ' +
+    'enable: the kept composition, the last cover\'s record, the awaited answer, the groups measured for and the ' +
+    'placements owed after the shell\'s startup', () => {
+    const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
+    const constructorStatements = extensionMethodStatements('constructor(metadata) {');
+    const tearDownStatements = extensionMethodStatements('_tearDown() {');
+    const dropIndex = tearDownStatements.indexOf('if (this._lastCockpitLayout === null)');
+    const forgottenAtTeardown = [
+        'this._keptCockpitComposition.drop();', 'this._lastCockpitSeen = NOTHING_OF_THE_COCKPIT_SEEN;',
+        'this._isSessionsFirstAnswerAwaited = false;', 'this._measuredGroups = null;',
+        'this._placementsOwedAfterStartup = 0;',
+    ];
+    assertEqual({
+        countAssignments: occurrenceCount(extensionCode, 'this._heldSessionsColumnCount ='),
+        recordAssignments: occurrenceCount(extensionCode, 'this._sessionsColumnCountDecisions ='),
+        inTheConstructor: [
+            'this._heldSessionsColumnCount = null;',
+            'this._sessionsColumnCountDecisions = NO_SESSIONS_COLUMN_COUNT_DECISION;',
+            'this._keptCockpitComposition = new KeptCockpitComposition();',
+        ].map(statement => constructorStatements.filter(candidate => candidate === statement).length),
+        noDecisionYet: occurrenceCount(extensionCode,
+            'const NO_SESSIONS_COLUMN_COUNT_DECISION = Object.freeze({count: 0, lastMomentName: null});'),
+        droppedWithTheLayout: dropIndex < 0 ? [] : tearDownStatements.slice(dropIndex, dropIndex + 2),
+        droppedAfterTheLayoutIsKept: dropIndex > tearDownStatements.findIndex(statement =>
+            statement.startsWith('this._lastCockpitLayout = ')),
+        recordInTeardown: tearDownStatements.some(statement => statement.includes('_sessionsColumnCountDecisions')),
+        forgottenAtTeardown: forgottenAtTeardown.map(statement =>
+            tearDownStatements.filter(candidate => candidate === statement).length),
+    }, {
+        // The constructor, the one method that decides, and teardown's drop.
+        // The constructor, the one method that decides, a layout no longer to be drawn, and the teardown.
+        countAssignments: 4,
+        recordAssignments: 2,
+        inTheConstructor: [1, 1, 1],
+        noDecisionYet: 1,
+        droppedWithTheLayout: ['if (this._lastCockpitLayout === null)', 'this._heldSessionsColumnCount = null;'],
+        droppedAfterTheLayoutIsKept: true,
+        recordInTeardown: false,
+        forgottenAtTeardown: forgottenAtTeardown.map(() => 1),
+    });
+});
+
+test('extension.js, its own methods on a stand-in: the held-back line is written once as the cockpit becomes held ' +
+    'back, under its own key, naming each arrangement\'s least work area and the work area it was composed on; ' +
+    'not again while that lasts, and again after the cockpit was drawn in between; while DisplayConfig\'s answer ' +
+    'could still move the cockpit to the monitor its layout names, no line is written, and it is written once ' +
+    'the answer comes; a read that failed counts as an answer; with nothing held back no layout is read', () => {
+    const namedMonitorLayout = {monitor: {vendor: 'ACM', product: 'ACME Display 27'}, groups: TEMPLATE_GROUPS};
+    const smallWorkArea = {x: 0, y: 32, width: 1024, height: 736};
+    const placement = {placementInputs: {
+        workArea: smallWorkArea, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        plateLegendWidthsPx: [],
+    }};
+    const noteWith = monitorCount => {
+        const writtenLines = [];
+        const standIn = {
+            _displayConfigState: null, _hasDisplayConfigReadFailed: false, _isCockpitHeldBackLineWritten: false,
+            _clientLog: {log: (line, logKey) => writtenLines.push([line, logKey])},
+        };
+        standIn._noteCockpitHeldBack = compiledExtensionMethod(
+            '_noteCockpitHeldBack(isHeldBack, layout, {placementInputs}) {',
+            ['isHeldBack', 'layout', '{placementInputs}'], {
+                Main: {layoutManager: {monitors: Array.from({length: monitorCount}, () => FULL_HD_MONITOR)}},
+                isCockpitMonitorChoiceSettled, cockpitHeldBackLineStep, cockpitHeldBackLine,
+                COCKPIT_HELD_BACK_LOG_KEY: 'the held-back key',
+            });
+        return {standIn, writtenLines};
+    };
+    // Named from the placement's own sizes, here the default lengths' sheet, whose monitor heights are held to
+    // the tile's need: the composition's default sizes alone would name 1280x658 and 648x978.
+    const heldBackLine = 'the cockpit needs a work area at least 1280x663, or 648x983 with its groups stacked, for ' +
+        'this layout (it is 1024x736), so the card is drawn top right';
+    const oneMonitor = noteWith(1);
+    const lineCountsOnOneMonitor = [true, true, false, true, true].map(isHeldBack => {
+        oneMonitor.standIn._noteCockpitHeldBack(isHeldBack, isHeldBack ? TEMPLATE_LAYOUT : null,
+            isHeldBack ? placement : NO_PLACEMENT);
+        return oneMonitor.writtenLines.length;
+    });
+    const twoMonitors = noteWith(2);
+    const noteOnTwoMonitors = () => {
+        twoMonitors.standIn._noteCockpitHeldBack(true, namedMonitorLayout, placement);
+        return [twoMonitors.writtenLines.length, twoMonitors.standIn._isCockpitHeldBackLineWritten];
+    };
+    const whileTheAnswerIsAwaited = [noteOnTwoMonitors(), noteOnTwoMonitors()];
+    twoMonitors.standIn._displayConfigState = [1];
+    const onceAnswered = [noteOnTwoMonitors(), noteOnTwoMonitors()];
+    const afterAFailedRead = noteWith(2);
+    afterAFailedRead.standIn._hasDisplayConfigReadFailed = true;
+    afterAFailedRead.standIn._noteCockpitHeldBack(true, namedMonitorLayout, placement);
+    assertEqual({
+        lineCountsOnOneMonitor, firstLine: oneMonitor.writtenLines[0],
+        whileTheAnswerIsAwaited, onceAnswered, afterAFailedRead: afterAFailedRead.writtenLines.length,
+        logKey: occurrenceCount(codeOf(EXTENSION_SOURCE_FILE),
+            "const COCKPIT_HELD_BACK_LOG_KEY = 'the cockpit is not drawn on its work area';"),
+        note: extensionMethodStatements('_noteCockpitHeldBack(isHeldBack, layout, {placementInputs}) {').slice(-3),
+    }, {
+        lineCountsOnOneMonitor: [1, 1, 1, 2, 2], firstLine: [heldBackLine, 'the held-back key'],
+        whileTheAnswerIsAwaited: [[0, false], [0, false]], onceAnswered: [[1, true], [1, true]],
+        afterAFailedRead: 1,
+        logKey: 1,
+        note: [
+            'if (isLineToWrite)',
+            'this._clientLog.log(cockpitHeldBackLine(placementInputs), COCKPIT_HELD_BACK_LOG_KEY);',
+            'this._isCockpitHeldBackLineWritten = isLineWritten;',
+        ],
+    });
+});
+
+test('extension.js: the cockpit\'s text is measured under an anchor of the extension\'s own: an actor of 1 px a ' +
+    'side in the Shell\'s uiGroup, wholly transparent and taking no pointer, whose change of scale measures the ' +
+    'text again and whose destroy forgets it; each placement puts it on the cockpit monitor, at that monitor\'s ' +
+    'origin, before the lengths are read', () => {
+    const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
+    const placementStatements = extensionMethodStatements('_cockpitPlacement(layout) {');
+    assertEqual({
+        make: extensionMethodStatements('_newLengthsAnchor() {'),
+        side: occurrenceCount(extensionCode, 'const LENGTHS_ANCHOR_SIZE_PX = 1;'),
+        destroyed: extensionMethodStatements('_onLengthsAnchorDestroyed(lengthsAnchor) {'),
+        place: extensionMethodStatements('_placeLengthsAnchor(monitorIndex) {'),
+        placedBeforeTheLengthsAreRead: placementStatements.indexOf('this._placeLengthsAnchor(monitorIndex);') + 1 ===
+            placementStatements.indexOf('const lengths = this._cockpitLengthsFor(layout.groups);'),
+        madeWherever: occurrenceCount(extensionCode, 'this._newLengthsAnchor()'),
+        underTheUiGroupItself: occurrenceCount(extensionCode, 'parentActor: Main.uiGroup'),
+    }, {
+        make: [
+            'const lengthsAnchor = new St.Widget({',
+            'width: LENGTHS_ANCHOR_SIZE_PX, height: LENGTHS_ANCHOR_SIZE_PX, opacity: 0, reactive: false,',
+            '});',
+            'Main.uiGroup.add_child(lengthsAnchor);',
+            'try {',
+            'lengthsAnchor.connectObject(',
+            "'resource-scale-changed', () => this._measureLengthsAgain(),",
+            "'destroy', () => this._onLengthsAnchorDestroyed(lengthsAnchor),",
+            'this);',
+            '} catch (error) {',
+            'lengthsAnchor.destroy();',
+            'throw error;',
+            '}',
+            'return lengthsAnchor;',
+        ],
+        side: 1,
+        destroyed: ['if (this._lengthsAnchor === lengthsAnchor)', 'this._lengthsAnchor = null;'],
+        place: [
+            'const monitor = Main.layoutManager.monitors[monitorIndex];',
+            'if (monitor !== undefined)',
+            'this._lengthsAnchor?.set_position(monitor.x, monitor.y);',
+        ],
+        placedBeforeTheLengthsAreRead: true,
+        madeWherever: 1,
+        underTheUiGroupItself: 0,
+    });
+});
+
+test('extension.js, its own methods on a stand-in: the anchor is made 1 px a side, transparent and taking no ' +
+    'pointer, added to the uiGroup, and followed: a change of its scale measures the text again, and its destroy ' +
+    'forgets it only while it is the one held; it is put at the origin of the monitor it is told, and a monitor ' +
+    'that does not exist, or no anchor, moves nothing', () => {
+    const calls = [];
+    /** The widget the anchor is made of: records its properties, its handlers and where it is put. */
+    class RecordingWidget {
+        constructor(properties) {
+            this.properties = properties;
+            this.handlersBySignal = {};
+        }
+
+        connectObject(...connectArguments) {
+            const handlerPairs = connectArguments.slice(0, -1);
+            for (let pairIndex = 0; pairIndex < handlerPairs.length; pairIndex += 2)
+                this.handlersBySignal[handlerPairs[pairIndex]] = handlerPairs[pairIndex + 1];
+            this.connectedTo = connectArguments.at(-1);
+        }
+
+        set_position(x, y) {
+            calls.push(`anchor at ${x},${y}`);
+        }
+    }
+    const uiGroupChildren = [];
+    const monitors = [{x: 0, y: 0}, {x: 1920, y: 240}];
+    const scope = {
+        St: {Widget: RecordingWidget}, LENGTHS_ANCHOR_SIZE_PX: 1,
+        Main: {uiGroup: {add_child: actor => uiGroupChildren.push(actor)}, layoutManager: {monitors}},
+    };
+    const standIn = {_lengthsAnchor: null, _measureLengthsAgain: () => calls.push('measured again')};
+    standIn._onLengthsAnchorDestroyed =
+        compiledExtensionMethod('_onLengthsAnchorDestroyed(lengthsAnchor) {', ['lengthsAnchor']);
+    standIn._placeLengthsAnchor =
+        compiledExtensionMethod('_placeLengthsAnchor(monitorIndex) {', ['monitorIndex'], scope);
+    const newLengthsAnchor = compiledExtensionMethod('_newLengthsAnchor() {', [], scope);
+    standIn._placeLengthsAnchor(1);
+    const callsWithNoAnchor = [...calls];
+    const anchor = newLengthsAnchor.call(standIn);
+    standIn._lengthsAnchor = anchor;
+    anchor.handlersBySignal['resource-scale-changed']();
+    standIn._placeLengthsAnchor(1);
+    standIn._placeLengthsAnchor(7);
+    const anotherAnchor = newLengthsAnchor.call(standIn);
+    anotherAnchor.handlersBySignal.destroy();
+    const isHeldAfterAnothersDestroy = standIn._lengthsAnchor === anchor;
+    anchor.handlersBySignal.destroy();
+    assertEqual({
+        callsWithNoAnchor, properties: anchor.properties, isInTheUiGroup: uiGroupChildren[0] === anchor,
+        isConnectedToTheExtension: anchor.connectedTo === standIn, signals: Object.keys(anchor.handlersBySignal),
+        calls, isHeldAfterAnothersDestroy, isHeldAfterItsOwnDestroy: standIn._lengthsAnchor !== null,
+    }, {
+        callsWithNoAnchor: [], properties: {width: 1, height: 1, opacity: 0, reactive: false}, isInTheUiGroup: true,
+        isConnectedToTheExtension: true, signals: ['resource-scale-changed', 'destroy'],
+        calls: ['measured again', 'anchor at 1920,240'], isHeldAfterAnothersDestroy: true,
+        isHeldAfterItsOwnDestroy: false,
+    });
+});
+
+test('extension.js, its own method on a stand-in: an anchor whose signals cannot be connected is destroyed before ' +
+    'the failure reaches the caller, which is told the very error: the anchor is not held yet, so nothing else ' +
+    'would take it off the stage', () => {
+    const connectFailure = new Error('the signals could not be connected');
+    const uiGroupChildren = [];
+    class UnconnectableWidget {
+        constructor() {
+            this.isDestroyed = false;
+        }
+
+        connectObject() {
+            throw connectFailure;
+        }
+
+        destroy() {
+            this.isDestroyed = true;
+        }
+    }
+    const newLengthsAnchor = compiledExtensionMethod('_newLengthsAnchor() {', [], {
+        St: {Widget: UnconnectableWidget}, LENGTHS_ANCHOR_SIZE_PX: 1,
+        Main: {uiGroup: {add_child: actor => uiGroupChildren.push(actor)}},
+    });
+    let thrown = null;
+    try {
+        newLengthsAnchor.call({});
+    } catch (error) {
+        thrown = error;
+    }
+    assertEqual({
+        isTheFailureThrown: thrown === connectFailure, anchorsAdded: uiGroupChildren.length,
+        isTheAnchorDestroyed: uiGroupChildren[0]?.isDestroyed ?? null,
+    }, {isTheFailureThrown: true, anchorsAdded: 1, isTheAnchorDestroyed: true});
+});
+
+test('extension.js, its own methods on a stand-in: a placement reads the cockpit\'s lengths once, all six from the ' +
+    'measurer, after telling it the layout\'s groups only where they changed (the same object, or another of the ' +
+    'same JSON, is not told again) and that the layer\'s decision reads it; with no measurer the lengths are the ' +
+    'default ones; a read that throws is one journal line and the default lengths, and groups whose telling ' +
+    'threw are told again', () => {
+    const scope = {
+        DEFAULT_COCKPIT_LENGTHS, isSameAsJson, COCKPIT_LAYER_READER_NAME: 'the layer\'s name',
+        LENGTHS_READ_FAILURE_CONSEQUENCE: 'the default lengths',
+    };
+    const cockpitLengthsFor = compiledExtensionMethod('_cockpitLengthsFor(groups) {', ['groups'], scope);
+    const standInWith = lengthsMeasurer => {
+        const loggedFailures = [];
+        const standIn = {
+            _lengthsMeasurer: lengthsMeasurer, _measuredGroups: null,
+            _logLengthsFailure: (error, consequence) => loggedFailures.push([error.message, consequence]),
+        };
+        return {standIn, loggedFailures, lengthsFor: groups => cockpitLengthsFor.call(standIn, groups)};
+    };
+    const measurerCalls = [];
+    const measurer = {
+        setGroups: groups => measurerCalls.push(['setGroups', groups.length]),
+        setReaderShowing: (readerName, isShowing) => measurerCalls.push([readerName, isShowing]),
+        sheet: {name: 'sheet'}, plateLegendWidthsPx: [1, 2], sessionsLengths: {name: 'sessions lengths'},
+        textWidthsPx: {name: 'text widths'}, lineBoxesPx: {name: 'line boxes'}, countSlotWidthPx: 138,
+    };
+    const read = standInWith(measurer);
+    const firstLengths = read.lengthsFor(TEMPLATE_GROUPS);
+    const callsOfTheFirstRead = [...measurerCalls];
+    read.lengthsFor(TEMPLATE_GROUPS);
+    read.lengthsFor(JSON.parse(JSON.stringify(TEMPLATE_GROUPS)));
+    read.lengthsFor(TEMPLATE_GROUPS.slice(0, 1));
+    const failingRead = standInWith({
+        setGroups() {}, setReaderShowing() {},
+        get sheet() {
+            throw new Error('no label');
+        },
+    });
+    const failingTelling = standInWith({setGroups: () => {
+        throw new Error('no stage');
+    }});
+    assertEqual({
+        firstLengths, callsOfTheFirstRead,
+        groupsTold: measurerCalls.filter(([callName]) => callName === 'setGroups').map(([, groupCount]) => groupCount),
+        noMeasurer: standInWith(null).lengthsFor(TEMPLATE_GROUPS) === DEFAULT_COCKPIT_LENGTHS,
+        failingRead: [failingRead.lengthsFor(TEMPLATE_GROUPS) === DEFAULT_COCKPIT_LENGTHS, failingRead.loggedFailures],
+        failingTelling: [
+            failingTelling.lengthsFor(TEMPLATE_GROUPS) === DEFAULT_COCKPIT_LENGTHS, failingTelling.loggedFailures,
+            failingTelling.standIn._measuredGroups,
+        ],
+    }, {
+        firstLengths: {
+            sheet: {name: 'sheet'}, plateLegendWidthsPx: [1, 2], sessionsLengths: {name: 'sessions lengths'},
+            textWidthsPx: {name: 'text widths'}, lineBoxesPx: {name: 'line boxes'}, countSlotWidthPx: 138,
+        },
+        callsOfTheFirstRead: [['setGroups', TEMPLATE_GROUPS.length], ['the layer\'s name', true]],
+        groupsTold: [TEMPLATE_GROUPS.length, 1],
+        noMeasurer: true,
+        failingRead: [true, [['no label', 'the default lengths']]],
+        failingTelling: [true, [['no stage', 'the default lengths']], null],
+    });
+});
+
+test('extension.js, its own methods on a stand-in: as the layer is added, the v2 card stops following its width, ' +
+    'is frozen and only then taken out of its parent, so it is never frozen off the stage; the layer is then made ' +
+    'with the recorder and the Sessions tile\'s side padding of the lengths read, and told whether the cockpit is ' +
+    'seen, what is lit and the sessions working; while a layer is shown the hold freezes the card, and with none ' +
+    'it does not', () => {
+    const calls = [];
+    /** The layer the add makes: records what it is made with and told. */
+    class RecordingLayer {
+        constructor({agentsRecorder, sessionsSidePaddingPx, ...otherOptions}) {
+            calls.push(`layer made with ${agentsRecorder.name}, padding ${sessionsSidePaddingPx}, ` +
+                `${Object.keys(otherOptions).sort().join(' ')}`);
+        }
+
+        setSeen(isSeen) {
+            calls.push(`layer seen ${isSeen}`);
+        }
+
+        setLights(lights) {
+            calls.push(`layer lights ${lights?.name ?? null}`);
+        }
+    }
+    const cardParent = {remove_child: () => calls.push('card taken out of its parent')};
+    const standIn = {
+        _layer: null, _isCockpitSeen: true, _indicator: {litCaptions: {name: 'what is lit'}},
+        _card: {
+            disconnectObject: () => calls.push('card width no longer followed'),
+            setFrozen: isFrozen => calls.push(`card frozen ${isFrozen}`),
+            get_parent: () => cardParent,
+        },
+        _cockpitClient: {layout: TEMPLATE_LAYOUT}, _client: {}, _errorLog: {}, _agentsRecorder: {name: 'the recorder'},
+        _cockpitLengthsFor: () => ({sheet: {sessions: {sidePaddingPx: 20}}}),
+        _activateSession() {}, _showAgentsWorkingCount: () => calls.push('sessions working told'),
+        _askDisplayConfigAgainIfItFailed: () => calls.push('DisplayConfig asked again if its read failed'),
+    };
+    compiledExtensionMethod('_addCockpitLayer() {', [], {CockpitLayer: RecordingLayer}).call(standIn);
+    const addCalls = [...calls];
+    const holdHidden = compiledExtensionMethod('_holdHiddenPulseCardFrozen() {', [], {isPulseCardHeldHidden});
+    calls.length = 0;
+    holdHidden.call(standIn);
+    const holdWithALayer = [...calls];
+    calls.length = 0;
+    standIn._layer = null;
+    holdHidden.call(standIn);
+    assertEqual({addCalls, holdWithALayer, holdWithNoLayer: calls}, {
+        addCalls: [
+            'card width no longer followed', 'card frozen true', 'card taken out of its parent',
+            'layer made with the recorder, padding 20, cockpitClient errorLog onSessionActivated pulseClient',
+            'layer seen true', 'layer lights what is lit', 'sessions working told',
+            'DisplayConfig asked again if its read failed',
+        ],
+        holdWithALayer: ['card frozen true'],
+        holdWithNoLayer: [],
+    });
+});
+
+test('extension.js: the shell\'s startup-complete owes the placements that put its panels in the work area: it ' +
+    'sets the count owed and queues one; while any is owed the layer\'s decision composes nothing, as while the ' +
+    'shell is starting up, and the first owed placement only queues the next', () => {
+    const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
+    assertEqual({
+        owed: occurrenceCount(extensionCode, 'const PLACEMENTS_OWED_AFTER_STARTUP = 2;'),
+        onStartupComplete: extensionMethodStatements('_onShellStartupComplete() {'),
+        connected: occurrenceCount(extensionCode, "'startup-complete', () => this._onShellStartupComplete(),"),
+        startOfAPlacement: extensionMethodStatements('_placeCardsAgain() {').slice(0, 8),
+        startingUp: extensionMethodStatements('_cockpitLayerChangeNow(isLayoutEvent) {')
+            .filter(statement => statement.startsWith('const isShellStartingUp')),
+        inTheConstructor: extensionMethodStatements('constructor(metadata) {')
+            .filter(statement => statement === 'this._placementsOwedAfterStartup = 0;').length,
+    }, {
+        owed: 1,
+        onStartupComplete: [
+            'this._placementsOwedAfterStartup = PLACEMENTS_OWED_AFTER_STARTUP;', 'this._queueCardPlacement();',
+        ],
+        connected: 1,
+        startOfAPlacement: [
+            'if (this._placementsOwedAfterStartup > 0) {',
+            'this._placementsOwedAfterStartup -= 1;',
+            'if (this._placementsOwedAfterStartup > 0) {',
+            'this._queueCardPlacement();',
+            'return;',
+            '}',
+            '}',
+            'const layerChange = this._syncCockpitLayer(false);',
+        ],
+        startingUp: [
+            'const isShellStartingUp = Main.layoutManager._startingUp === true || ' +
+                'this._placementsOwedAfterStartup > 0;',
+        ],
+        inTheConstructor: 1,
+    });
+});
+
+test('extension.js, its own methods on a stand-in: while the shell is starting up a layout to draw composes ' +
+    'nothing and adds no layer; after startup-complete the first owed placement queues another and decides ' +
+    'nothing, an event between them composes nothing, and the second decides: the cockpit is laid out once, on ' +
+    'the work area as it is then, and the layer added; a shell with no such field decides at once', () => {
+    const {standIn, shell, composedInputs} = extensionPlacementStandIn({sessionsSource: idleSessionsSource(20)});
+    let queuedPlacementCount = 0;
+    let decisionCount = 0;
+    Object.assign(standIn, {
+        _queueCardPlacement: () => queuedPlacementCount++, _placeCard() {}, _drawCockpitLayer() {},
+        // The decision's caller, which adds the layer the decision asks for.
+        _syncCockpitLayer: isLayoutEvent => {
+            decisionCount++;
+            const layerChange = standIn._cockpitLayerChangeNow(isLayoutEvent);
+            if (layerChange === CockpitLayerChange.ADD)
+                standIn._layer = {layout: TEMPLATE_LAYOUT};
+            return layerChange;
+        },
+    });
+    standIn._onShellStartupComplete =
+        compiledExtensionMethod('_onShellStartupComplete() {', [], {PLACEMENTS_OWED_AFTER_STARTUP});
+    standIn._placeCardsAgain = compiledExtensionMethod('_placeCardsAgain() {', [], {CockpitLayerChange});
+    const factsNow = () => ({
+        owed: standIn._placementsOwedAfterStartup, queued: queuedPlacementCount, decided: decisionCount,
+        composed: composedInputs.length, isLayerShown: standIn._layer !== null,
+        laidOut: standIn._sessionsColumnCountDecisions.count,
+    });
+    shell.isStartingUp = true;
+    const layoutEventWhileStartingUp = standIn._cockpitLayerChangeNow(true);
+    const whileStartingUp = factsNow();
+    shell.isStartingUp = false;
+    standIn._onShellStartupComplete();
+    const eventBeforeThePlacements = standIn._cockpitLayerChangeNow(false);
+    const atStartupComplete = factsNow();
+    standIn._placeCardsAgain();
+    const eventBetweenThePlacements = standIn._cockpitLayerChangeNow(false);
+    const afterTheFirstOwed = factsNow();
+    standIn._placeCardsAgain();
+    const afterTheSecondOwed = factsNow();
+    standIn._placeCardsAgain();
+    const shellWithNoSuchField = extensionPlacementStandIn();
+    shellWithNoSuchField.shell.isStartingUp = undefined;
+    assertEqual({
+        layoutEventWhileStartingUp, whileStartingUp, eventBeforeThePlacements, atStartupComplete,
+        eventBetweenThePlacements, afterTheFirstOwed, afterTheSecondOwed, afterALaterPlacement: factsNow(),
+        shellWithNoSuchField: shellWithNoSuchField.standIn._cockpitLayerChangeNow(true),
+    }, {
+        layoutEventWhileStartingUp: 'none',
+        whileStartingUp: {owed: 0, queued: 0, decided: 0, composed: 0, isLayerShown: false, laidOut: 0},
+        eventBeforeThePlacements: 'none',
+        atStartupComplete: {owed: 2, queued: 1, decided: 0, composed: 0, isLayerShown: false, laidOut: 0},
+        eventBetweenThePlacements: 'none',
+        afterTheFirstOwed: {owed: 1, queued: 2, decided: 0, composed: 0, isLayerShown: false, laidOut: 0},
+        afterTheSecondOwed: {owed: 0, queued: 2, decided: 1, composed: 1, isLayerShown: true, laidOut: 1},
+        afterALaterPlacement: {owed: 0, queued: 2, decided: 2, composed: 1, isLayerShown: true, laidOut: 1},
+        shellWithNoSuchField: 'add',
+    });
+});
+
+test('extension.js: every placement the monitors, a work area, DisplayConfig\'s answer, the measurer\'s lengths or ' +
+    'the v2 card\'s width queue decides the layer again first (a dock brings the cockpit back, an undock puts the ' +
+    'card top right); when that changed nothing, a shown layer is placed inside the build\'s guard, so a placement ' +
+    'that throws at any time falls back, and the v2 card top right is placed as it always was; the placements ' +
+    'owed after the shell\'s startup come before all of that: the first of them only queues the next', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     assertEqual({
         placeAgain: extensionMethodStatements('_placeCardsAgain() {'),
         placeCardCallers: occurrenceCount(extensionCode, 'this._placeCard();'),
         layerPlacements: occurrenceCount(extensionCode, 'this._placeCockpitLayer();'),
+        lengthsChanged: extensionMethodStatements('_onCockpitLengthsChanged() {'),
     }, {
         placeAgain: [
+            'if (this._placementsOwedAfterStartup > 0) {',
+            'this._placementsOwedAfterStartup -= 1;',
+            'if (this._placementsOwedAfterStartup > 0) {',
+            'this._queueCardPlacement();',
+            'return;',
+            '}',
+            '}',
             'const layerChange = this._syncCockpitLayer(false);',
             'if (layerChange !== CockpitLayerChange.NONE)',
             'return;',
@@ -2126,21 +4010,27 @@ test('extension.js: every placement the monitors, a work area, DisplayConfig\'s 
         ],
         // _addCard (no layer yet), _placeAfterLayerChange (inside the guard, or after a removal) and the line above.
         placeCardCallers: 3,
-        layerPlacements: 1,
+        // _placeCard, and the cover check where a return from wholly unseen changed the columns, in a guard of its own.
+        layerPlacements: 2,
+        lengthsChanged: ['this._indicator?.onLengthsChanged();', 'this._queueCardPlacement();'],
     });
 });
 
-test('extension.js: whether the grid is held back by its work area is kept across enables, as the layout is, so its ' +
-    'line is not written again at each unlock while it lasts: set in the constructor and by the note alone, never ' +
-    'cleared by teardown', () => {
+test('extension.js: whether the held-back line was written is kept across enables, as the layout is, so the line ' +
+    'is not written again at each unlock while the cockpit stays held back: set in the constructor and by the ' +
+    'note alone, never cleared by teardown', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     assertEqual({
-        assignments: occurrenceCount(extensionCode, 'this._isCockpitGridHeldBack ='),
+        assignments: occurrenceCount(extensionCode, 'this._isCockpitHeldBackLineWritten ='),
         inTheConstructor: extensionMethodStatements('constructor(metadata) {')
-            .includes('this._isCockpitGridHeldBack = false;'),
+            .includes('this._isCockpitHeldBackLineWritten = false;'),
+        inTheNote: extensionMethodStatements('_noteCockpitHeldBack(isHeldBack, layout, {placementInputs}) {').at(-1),
         inTeardown: extensionMethodStatements('_tearDown() {')
-            .some(statement => statement.includes('_isCockpitGridHeldBack')),
-    }, {assignments: 2, inTheConstructor: true, inTeardown: false});
+            .some(statement => statement.includes('_isCockpitHeldBackLineWritten')),
+    }, {
+        assignments: 2, inTheConstructor: true, inTheNote: 'this._isCockpitHeldBackLineWritten = isLineWritten;',
+        inTeardown: false,
+    });
 });
 
 test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same answer, isCockpitWatchWanted\'s, ' +
@@ -2154,13 +4044,14 @@ test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same
     const clientIndex = enableStatements.findIndex(statement =>
         statement.startsWith('this._cockpitClient = new CockpitClient('));
     const layerStatements = extensionMethodStatements('_addCockpitLayer() {');
-    const layerIndex = layerStatements.indexOf('this._layer = new CockpitLayer({');
+    const layerMadeIndex = layerStatements.indexOf('this._layer = new CockpitLayer({');
+    const layerOptionsEndIndex = layerStatements.indexOf('});', layerMadeIndex);
     assertEqual({
         subscription: {
             rightAfterTheClient: enableStatements[clientIndex + 1],
             wherever: occurrenceCount(extensionCode, 'setSubscriptionWanted('),
         },
-        layerToldOnceMade: layerStatements.slice(layerIndex + 4, layerIndex + 5),
+        layerToldOnceMade: layerMadeIndex < 0 ? null : layerStatements[layerOptionsEndIndex + 1],
         cockpitWatch: extensionMethodStatements('_syncCockpitWatch() {'),
         surfaces: extensionMethodStatements('_surfacesSeen() {'),
         detailWatchCountsTheSnapshotCards: extensionMethodStatements('_syncDetailWatch() {').slice(0, 3),
@@ -2172,7 +4063,7 @@ test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same
             .filter(statement => statement === 'this._syncCockpitWatch();').length,
     }, {
         subscription: {rightAfterTheClient: 'this._cockpitClient.setSubscriptionWanted(true);', wherever: 1},
-        layerToldOnceMade: ['this._layer.setSeen(this._isCockpitSeen);'],
+        layerToldOnceMade: 'this._layer.setSeen(this._isCockpitSeen);',
         cockpitWatch: [
             'const {isAnyCockpitCardVisible} = this._surfacesSeen();',
             'const isSeen = isCockpitWatchWanted({',
@@ -2198,13 +4089,15 @@ test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same
 });
 
 test('extension.js: every drawn card is checked on its own (cardsCover) against the windows on its monitor (the ' +
-    'primary for the v2 card, the cockpit monitor for the layer\'s cards), frozen on its own, and the layer\'s ' +
+    'primary for the v2 card, the cockpit monitor for the layer\'s tiles, and the tiles alone: no plate\'s ' +
+    'rectangle is read), frozen on its own by its id, and the layer\'s ' +
     'interactivity follows a DESKTOP window showing there (isDesktopInteractive), read in the same pass', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     const readStatements = extensionMethodStatements('_readCardCover() {');
     assertEqual({
         monitor: extensionMethodStatements('_coverMonitor() {'),
         cards: extensionMethodStatements('_drawnCardRects() {'),
+        platesRead: occurrenceCount(extensionCode, 'plateRects('),
         freezeOne: extensionMethodStatements('_setCardFrozen(cardId, isFrozen) {'),
         readsTheMonitorWindows: readStatements.slice(2, 4),
         interactivity: readStatements.includes('isCockpitInteractive: isDesktopInteractive({windowsOnMonitor: ' +
@@ -2221,12 +4114,13 @@ test('extension.js: every drawn card is checked on its own (cardsCover) against 
             'return Main.layoutManager.monitors[this._layer.monitorIndex] ?? null;',
         ],
         cards: [
-            'if (this._layer !== null)', 'return this._layer.cardRects();',
+            'if (this._layer !== null)', 'return this._layer.tileRects();',
             'return [{cardId: COCKPIT_SYSTEM_CARD_ID, rect: this._cardRectOnStage()}];',
         ],
+        platesRead: 0,
         freezeOne: [
             'if (this._layer === null)', 'this._card.setFrozen(isFrozen);', 'else',
-            'this._layer.setCardFrozen(cardId, isFrozen);',
+            'this._layer.setPartFrozen(cardId, isFrozen);',
         ],
         readsTheMonitorWindows: [
             'const {metaWindows, frameRects: windowRects, desktopWindows} =',
@@ -2243,14 +4137,15 @@ test('extension.js: each tick, after the cover and the frozen repaint, hands the
         'this._layer?.onSampleTick();',
     ]));
 
-test('extension.js: a session row\'s click, on the layer\'s card or the dropdown\'s, reaches _activateSession; the ' +
-    'indicator is made with the cockpit client, the shared error log and the lengths measurer', () => {
+test('extension.js: a session row\'s click, on the layer\'s tile or the dropdown\'s, reaches _activateSession; the ' +
+    'indicator is made with the cockpit client, the shared error log and the lengths measurer, and tells the ' +
+    'layer\'s plates what is lit whenever that changes, if a layer is shown', () => {
     const enableStatements = extensionMethodStatements('enable() {');
     const indicatorIndex = enableStatements.indexOf('this._indicator = new PulseIndicator(this._client, {');
     assertEqual({
         handedToTheLayer: extensionMethodStatements('_addCockpitLayer() {')
             .includes('errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),'),
-        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 5),
+        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 6),
     }, {
         handedToTheLayer: true,
         handedToTheIndicator: [
@@ -2258,35 +4153,44 @@ test('extension.js: a session row\'s click, on the layer\'s card or the dropdown
             'cockpitClient: this._cockpitClient, errorLog: this._errorLog,',
             'onSessionActivated: sessionId => this._activateSession(sessionId),',
             'lengthsMeasurer: this._lengthsMeasurer,',
+            'onLitCaptionsChanged: litCaptions => this._layer?.setLights(litCaptions),',
             '});',
         ],
     });
 });
 
 test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\'s: made in enable() after the ' +
-    'clients, the overview\'s watch and the agents track\'s follow, and before the indicator; its construction ' +
-    'the one statement of a narrow try, a failure one journal line under its own key and null, so enable() goes ' +
-    'on; under the Shell\'s uiGroup, ' +
-    'against the composition\'s default sizes and the tile\'s default lengths; its changes forwarded to the ' +
-    'indicator; destroyed in _tearDown right after the indicator, which reads it, its field cleared first', () => {
+    'clients, the overview\'s watch and the agents track\'s follow, and before the indicator; its anchor and its ' +
+    'construction the two statements of a narrow try, a failure one journal line under its own key and null, so ' +
+    'enable() goes on; under the extension\'s own anchor, ' +
+    'against the composition\'s default sizes and the tile\'s default lengths; handed the shell\'s laters to read ' +
+    'a theme change before the next frame for the layer\'s decision alone, one later that never repeats; its ' +
+    'changes forwarded to the ' +
+    'indicator and answered by a placement; destroyed in _tearDown right after the indicator, which reads it, and ' +
+    'before its anchor, whose destroy it follows, both fields cleared first', () => {
     const enableStatements = extensionMethodStatements('enable() {');
     const tearDownStatements = extensionMethodStatements('_tearDown() {');
     const measurerIndex = enableStatements.indexOf('this._lengthsMeasurer = this._newLengthsMeasurer();');
     const indicatorDestroyIndex =
         tearDownStatements.indexOf("{name: 'destroy the indicator', run: () => indicator?.destroy()},");
-    const clearedIndex = tearDownStatements.indexOf('this._lengthsMeasurer = null;');
+    const stepsIndex = tearDownStatements.indexOf('runEveryStep([');
     const madeCounts = shellSideFileNames()
         .map(fileName => occurrenceCount(codeOf(fileName), 'new CockpitLengthsMeasurer('));
     assertEqual({
         madeOnce: madeCounts.reduce((total, madeCount) => total + madeCount, 0),
         madeBetween: measurerIndex < 1 ? [] : enableStatements.slice(measurerIndex - 1, measurerIndex + 2),
         make: extensionMethodStatements('_newLengthsMeasurer() {'),
+        queueRead: extensionMethodStatements('_queueLengthsRead(readStep) {'),
         measureAgain: extensionMethodStatements('_measureLengthsAgain() {'),
+        logFailure: extensionMethodStatements('_logLengthsFailure(error, consequence) {'),
         forwarded: extensionMethodStatements('_onCockpitLengthsChanged() {'),
         logKey: occurrenceCount(codeOf(EXTENSION_SOURCE_FILE),
             "const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\\'s text';"),
-        clearedFirst: clearedIndex >= 0 && clearedIndex < tearDownStatements.indexOf('runEveryStep(['),
-        destroyedAfterTheIndicator: tearDownStatements[indicatorDestroyIndex + 1],
+        clearedFirst: ['this._lengthsMeasurer = null;', 'this._lengthsAnchor = null;'].map(statement => {
+            const clearedIndex = tearDownStatements.indexOf(statement);
+            return clearedIndex >= 0 && clearedIndex < stepsIndex;
+        }),
+        destroyedAfterTheIndicator: tearDownStatements.slice(indicatorDestroyIndex + 1, indicatorDestroyIndex + 3),
     }, {
         madeOnce: 1,
         madeBetween: [
@@ -2295,33 +4199,51 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
         ],
         make: [
             'try {',
+            'this._lengthsAnchor = this._newLengthsAnchor();',
             'return new CockpitLengthsMeasurer({',
-            'St, parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),',
+            'St, parentActor: this._lengthsAnchor, themeContext: St.ThemeContext.get_for_stage(global.stage),',
             'defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,',
             'onLengthsChanged: () => this._onCockpitLengthsChanged(),',
+            'frameReads: {',
+            'readerNames: [COCKPIT_LAYER_READER_NAME],',
+            'queue: readStep => this._queueLengthsRead(readStep),',
+            'remove: laterId => global.compositor.get_laters().remove(laterId),',
+            '},',
             '});',
             '} catch (error) {',
-            'const errorText = describeErrorWithStack(error);',
-            'const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_MEASURER_FAILURE_CONSEQUENCE}: ' +
-                '${errorText}`;',
-            'this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);',
+            'this._logLengthsFailure(error, LENGTHS_MEASURER_FAILURE_CONSEQUENCE);',
             'return null;',
             '}',
+        ],
+        queueRead: [
+            'return global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {',
+            'try {',
+            'readStep();',
+            '} catch (error) {',
+            'this._logLengthsFailure(error, LENGTHS_REMEASURE_FAILURE_CONSEQUENCE);',
+            '}',
+            'return GLib.SOURCE_REMOVE;',
+            '});',
         ],
         measureAgain: [
             'try {',
             'this._lengthsMeasurer?.measureAgain();',
             '} catch (error) {',
-            'const errorText = describeErrorWithStack(error);',
-            'const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_REMEASURE_FAILURE_CONSEQUENCE}: ' +
-                '${errorText}`;',
-            'this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);',
+            'this._logLengthsFailure(error, LENGTHS_REMEASURE_FAILURE_CONSEQUENCE);',
             '}',
         ],
-        forwarded: ['this._indicator?.onLengthsChanged();'],
+        logFailure: [
+            'const errorText = describeErrorWithStack(error);',
+            'this._errorLog.log(`${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${consequence}: ${errorText}`,',
+            'LENGTHS_MEASURER_FAILURE_LOG_KEY);',
+        ],
+        forwarded: ['this._indicator?.onLengthsChanged();', 'this._queueCardPlacement();'],
         logKey: 1,
-        clearedFirst: true,
-        destroyedAfterTheIndicator: "{name: 'destroy the lengths measurer', run: () => lengthsMeasurer?.destroy()},",
+        clearedFirst: [true, true],
+        destroyedAfterTheIndicator: [
+            "{name: 'destroy the lengths measurer', run: () => lengthsMeasurer?.destroy()},",
+            "{name: 'destroy the lengths anchor', run: () => lengthsAnchor?.destroy()},",
+        ],
     });
 });
 
@@ -2350,7 +4272,7 @@ const BLOCK_CLOSING_PREFIX = '}';
  * Calls that would bring a window forward on the shell side: the shell's own activation (Main.activateWindow), a
  * workspace's (activate_with_focus), an app's for one of its windows (Shell.App.activate_window), Mutter's own
  * (Meta.Window.activate, which Main.activateWindow calls; the same needle matches Shell.App.activate, whose one use is
- * cockpitCards.js openResourcesApp's), and a window's focus, raise and unminimize.
+ * resourcesApp.js openResourcesApp's), and a window's focus, raise and unminimize.
  */
 const WINDOW_ACTIVATION_CALL_NEEDLES = [
     'activateWindow(', 'activate_with_focus(', 'activate_window(', '.activate(', '.unminimize(', '.raise(', '.focus(',
@@ -2408,6 +4330,46 @@ function shellSideFileNames() {
 function activationStatements() {
     return extensionMethodStatements(FOCUS_THEN_ACTIVATE_DECLARATION);
 }
+
+test('extension.js, its own method on a stand-in: the measurer\'s read of a theme change is queued as one later ' +
+    'before the next redraw, whose id is handed back for the measurer to remove; run, it reads once and never ' +
+    'repeats; a read that throws there is one journal line saying the last lengths are kept, and still never ' +
+    'repeats', () => {
+    const SOURCE_REMOVE = false;
+    const BEFORE_REDRAW = 'before-redraw';
+    const LATER_ID = 7;
+    const addedLaters = [];
+    const loggedFailures = [];
+    const queueLengthsRead = compiledExtensionMethod('_queueLengthsRead(readStep) {', ['readStep'], {
+        global: {compositor: {get_laters: () => ({
+            add: (laterType, laterCall) => {
+                addedLaters.push({laterType, laterCall});
+                return LATER_ID;
+            },
+        })}},
+        Meta: {LaterType: {BEFORE_REDRAW}}, GLib: {SOURCE_REMOVE},
+        LENGTHS_REMEASURE_FAILURE_CONSEQUENCE: 'so the lengths last read are kept',
+    });
+    const standIn = {
+        _logLengthsFailure: (error, consequence) => loggedFailures.push(`${error.message}, ${consequence}`),
+    };
+    let readCount = 0;
+    const handedBack = queueLengthsRead.call(standIn, () => readCount++);
+    const readsBeforeTheLaterRan = readCount;
+    const laterAnswer = addedLaters[0].laterCall();
+    queueLengthsRead.call(standIn, () => {
+        throw new Error('a label could not be made');
+    });
+    const throwingLaterAnswer = addedLaters[1].laterCall();
+    assertEqual({
+        handedBack, laterTypes: addedLaters.map(({laterType}) => laterType), readsBeforeTheLaterRan, readCount,
+        laterAnswer, throwingLaterAnswer, loggedFailures,
+    }, {
+        handedBack: LATER_ID, laterTypes: [BEFORE_REDRAW, BEFORE_REDRAW], readsBeforeTheLaterRan: 0, readCount: 1,
+        laterAnswer: SOURCE_REMOVE, throwingLaterAnswer: SOURCE_REMOVE,
+        loggedFailures: ['a label could not be made, so the lengths last read are kept'],
+    });
+});
 
 test('extension.js: one activation at a time: a click while one is in flight does nothing; otherwise ' +
     '_activateSession marks one in flight, starts it and returns nothing, and the activation clears the mark in ' +
@@ -2527,11 +4489,11 @@ test('extension.js: the windows are read as pickWindowToActivate takes them: the
         windowTypes: 1,
     }));
 
-// The one .activate( this row allows in cockpitCards.js is openResourcesApp's: visibility.test.js's "Open Resources"
+// The one .activate( this row allows in resourcesApp.js is openResourcesApp's: visibility.test.js's "Open Resources"
 // row pins resourcesApp.activate() in openResourcesApp's body (launchActivates), and this row allows no second one.
 test('extension.js: Main.activateWindow is the shell side\'s one call that brings a window forward: exactly one, ' +
     'in extension.js, and no file outside service/ otherwise activates (Meta.Window.activate included), focuses, ' +
-    'raises or unminimizes one; the one other activation is cockpitCards.js openResourcesApp\'s ' +
+    'raises or unminimizes one; the one other activation is resourcesApp.js openResourcesApp\'s ' +
     'resourcesApp.activate(), which launches or raises the Resources app', () => {
     const activationCallsByFile = {};
     for (const fileName of shellSideFileNames()) {
@@ -2542,7 +4504,7 @@ test('extension.js: Main.activateWindow is the shell side\'s one call that bring
         if (callCounts.length > 0)
             activationCallsByFile[fileName] = Object.fromEntries(callCounts);
     }
-    assertEqual(activationCallsByFile, {'cockpitCards.js': {'.activate(': 1}, 'extension.js': {'activateWindow(': 1}});
+    assertEqual(activationCallsByFile, {'extension.js': {'activateWindow(': 1}, 'resourcesApp.js': {'.activate(': 1}});
 });
 
 test('extension.js: a click asks the cockpit service for FocusSession and nothing else: the activation uses no ' +
@@ -2623,7 +4585,8 @@ function dropdownSessionsMethodStatements(declarationLine) {
 }
 
 /** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's Sessions tile). */
-const INDICATOR_INIT_DECLARATION = '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {';
+const INDICATOR_INIT_DECLARATION =
+    '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {}}) {';
 /**
  * A statement that puts an item into the indicator's menu: an add method of the menu, or a child of its box, the menu
  * the indicator's own (this.menu) or the one it hands its cockpit part (this._menu).
@@ -2641,7 +4604,7 @@ const LAY_OUT_SESSIONS_TILE_STATEMENT = 'this._layOutSessionsTile();';
  * What may size an actor whatever its content: neither the indicator nor its cockpit part calls one, the tile sizes
  * itself (setLayout).
  */
-const SIZE_SETTER_NEEDLES = ['setCardWidth(', 'set_height(', 'set_size(', 'setCellSize(', 'setTileSize('];
+const SIZE_SETTER_NEEDLES = ['set_height(', 'set_size(', 'setTileSize('];
 
 test('card.js and indicator.js: the series colours fill the top bar\'s CPU and memory graphs and the card\'s CPU ' +
     'and memory traces, and each file names each colour only there and in its import', () => {
@@ -3150,8 +5113,9 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
     'history listener) shows the captions right after following the cockpit\'s half: the machine\'s lit captions ' +
     'and the cockpit\'s half as last followed are joined in the one order only when either changed, the answer kept ' +
     'held while unchanged, and handed to the mark (with the waiting count, and whether its change may fade by ' +
-    'which half changed and which had reported) and the dropdown\'s caption line; the hover label names their words ' +
-    'after its summary', () => {
+    'which half changed and which had reported) and the dropdown\'s caption line, and then, only where the ' +
+    'answer held is a new one, to whoever follows what is lit; the hover label names their words after its ' +
+    'summary', () => {
     const initStatements = indicatorMethodStatements(INDICATOR_INIT_DECLARATION);
     assertEqual({
         graphBox: initStatements.filter(statement => statement.includes('graphBox')),
@@ -3181,7 +5145,8 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
             'this._joinedMachineCaptions = machineCaptions;',
             'this._joinedCockpitCaptions = cockpitCaptions;',
             'const judgedCaptions = litCaptionsOf({machineCaptions, cockpitCaptions});',
-            'this._litCaptions = keptCaptionsLit(this._litCaptions, judgedCaptions);',
+            'const previousLitCaptions = this._litCaptions;',
+            'this._litCaptions = keptCaptionsLit(previousLitCaptions, judgedCaptions);',
             'const mayFade = mayMarkFade({',
             'isMachineHalfChanged, hasMachineHalfReported: this._hasMachineHalfReported,',
             'isCockpitHalfChanged, hasCockpitHalfReported: this._hasCockpitHalfReported,',
@@ -3190,6 +5155,8 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
             'isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount, mayFade,',
             '});',
             'this._captionsRow.setCaptions(this._litCaptions);',
+            'if (this._litCaptions !== previousLitCaptions)',
+            'this._onLitCaptionsChanged(this._litCaptions);',
         ],
         hover: [
             'const client = this._client;',
@@ -3239,6 +5206,46 @@ test('indicator.js: the mark is never faded as it is first drawn after an enable
         ],
         notedOnce: [1, 1],
         imports: [['mayMarkFade'], ['isDataHistoryChange']],
+    });
+});
+
+test('indicator.js, its own method on a stand-in: whoever follows what is lit is told the answer only where the ' +
+    'one held is a new object: at the first join, and when a caption lights; halves that changed and light the ' +
+    'same keep the answer held and tell nobody; litCaptions hands out that one answer, and the follower, a no-op ' +
+    'unless given, is kept right after the client, before the constructor builds anything', () => {
+    const toldAnswers = [];
+    const cockpitHalf = {captions: [], waitingCount: 0, staleSourceIds: []};
+    const standIn = {
+        _client: {litMachineCaptions: []}, _cockpitCaptionsFollower: {captions: cockpitHalf},
+        _joinedMachineCaptions: null, _joinedCockpitCaptions: null, _litCaptions: null,
+        _machineMark: {setMark() {}}, _captionsRow: {setCaptions() {}},
+        _hasMachineHalfReported: true, _hasCockpitHalfReported: true,
+        _onLitCaptionsChanged: litCaptions => toldAnswers.push(litCaptions),
+    };
+    const showCaptions = compiledMethodOf(INDICATOR_SOURCE_FILE, '_showCaptions() {', [],
+        {litCaptionsOf, keptCaptionsLit, mayMarkFade});
+    const toldAfter = machineCaptions => {
+        standIn._client.litMachineCaptions = machineCaptions;
+        showCaptions.call(standIn);
+        return toldAnswers.length;
+    };
+    const nothingLit = [];
+    const initStatements = indicatorMethodStatements(INDICATOR_INIT_DECLARATION);
+    assertEqual({
+        firstJoin: toldAfter(nothingLit),
+        sameHalvesAgain: toldAfter(nothingLit),
+        anotherHalfThatLightsTheSame: toldAfter([]),
+        aCaptionLights: toldAfter([MachineCaption.IO_WAIT]),
+        isToldTheAnswerHeld: toldAnswers.at(-1) === standIn._litCaptions,
+        lastToldLights: toldAnswers.at(-1).captions,
+        getter: indicatorMethodStatements('get litCaptions() {'),
+        keptEarly: initStatements.indexOf('this._onLitCaptionsChanged = onLitCaptionsChanged;'),
+    }, {
+        firstJoin: 1, sameHalvesAgain: 1, anotherHalfThatLightsTheSame: 1, aCaptionLights: 2,
+        isToldTheAnswerHeld: true, lastToldLights: [MachineCaption.IO_WAIT],
+        getter: ['return this._litCaptions;'],
+        // Right after the client, the first field set.
+        keptEarly: 2,
     });
 });
 
@@ -3751,8 +5758,8 @@ test('stylesheet.css: every rule of the text block selects one class alone, so a
 test('cockpitLengthsMeasurer.js: imports pure modules alone, nothing of the Shell\'s and not St, which its ' +
     'caller hands in (so its table runs under plain gjs)', () =>
     assertEqual(importStatementSpecifiers(readExtensionFile(MEASURER_SOURCE_FILE)),
-        ['./lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredTextWidths.js',
-            './lib/plateCaptions.js']));
+        ['./lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredMonitorHeights.js',
+            './lib/measuredTextWidths.js', './lib/plateCaptions.js']));
 
 /**
  * The specifier of each static import statement of a file, in order.
@@ -3800,8 +5807,8 @@ test('cockpitLengthsMeasurer.js: every read builds a hidden parent with the tile
 });
 
 test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter asked reads) and listens to the ' +
-    'theme\'s changed, which it follows as a change, and to the caller\'s actor\'s destroy, which stops it; it ' +
-    'builds no label of its own', () => {
+    'theme\'s changed, which it follows as a theme change (at once, or before the next frame), and to the ' +
+    'caller\'s actor\'s destroy, which stops it; it builds no label of its own', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const constructorStatements = statementsOf(methodBody(source, 'constructor('));
     assertEqual({
@@ -3813,7 +5820,7 @@ test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter
         lastStatements: [
             'this._lengths = null;', 'this._isStale = false;', 'this._showingReaderNames = new Set();',
             'this._isListening = true;',
-            "this._themeChangedId = themeContext.connect('changed', () => this._followChange());",
+            "this._themeChangedId = themeContext.connect('changed', () => this._followThemeChange());",
             "this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());",
         ],
         readsInConstructor: 0,
@@ -3822,21 +5829,24 @@ test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter
     });
 });
 
-test('cockpitLengthsMeasurer.js: destroy stops listening to the caller\'s actor and the theme, once; after it, or ' +
-    'after the caller\'s actor is destroyed, a change or a new layout does nothing', () => {
+test('cockpitLengthsMeasurer.js: destroy stops listening to the caller\'s actor and the theme, once, and takes a ' +
+    'read queued before the next frame off the queue; after it, or after the caller\'s actor is destroyed, a ' +
+    'change, a theme change or a new layout does nothing', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const guard = ['if (!this._isListening)', 'return;'];
     assertEqual({
         destroy: statementsOf(methodBody(source, 'destroy() {')),
         stopListening: statementsOf(methodBody(source, '_stopListening() {')),
         followChangeGuard: statementsOf(methodBody(source, '_followChange() {')).slice(1, 3),
+        followThemeChangeGuard: statementsOf(methodBody(source, '_followThemeChange() {')).slice(1, 3),
         setGroupsGuard: statementsOf(methodBody(source, 'setGroups(groups) {')).slice(1, 3),
     }, {
         destroy: ['destroy() {', ...guard, 'this._parentActor.disconnect(this._parentDestroyId);',
             'this._stopListening();', '}'],
         stopListening: ['_stopListening() {', ...guard, 'this._isListening = false;',
-            'this._themeContext.disconnect(this._themeChangedId);', '}'],
+            'this._themeContext.disconnect(this._themeChangedId);', 'this._takeQueuedRead();', '}'],
         followChangeGuard: guard,
+        followThemeChangeGuard: guard,
         setGroupsGuard: guard,
     });
 });
@@ -3846,15 +5856,16 @@ test('cockpitLengthsMeasurer.js: the caller is told when anything the getters gi
     const source = codeOf(MEASURER_SOURCE_FILE);
     assertEqual({
         comparison: occurrenceCount(methodBody(source, '_readAndTell() {'),
-            'const isChanged = JSON.stringify(lengths) !== JSON.stringify(this._lengths);'),
+            'const isChanged = JSON.stringify(lengths) !== lengthsJsonBefore;'),
         groupsCopied: occurrenceCount(methodBody(source, 'setGroups(groups) {'),
             'this._groups = copiedGroups(groups);'),
     }, {comparison: 1, groupsCopied: 1});
 });
 
 test('cockpitLengthsMeasurer.js: a read happens only at a getter\'s asking (_freshLengths: a first read, or a stale ' +
-    'one) and at a change while a reader shows (_followChange, of the theme\'s changed, setGroups and ' +
-    'measureAgain): the labels are read only by _read, which only those two call', () => {
+    'one) and at a change while a reader shows (_followChange, of setGroups, measureAgain and a theme\'s changed ' +
+    'that cannot wait for the next frame): the labels are read only by _read, which only those two call; the ' +
+    'call queued before the next frame reads through _freshLengths, so not where a getter has read meanwhile', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     assertEqual({
         readLabels: occurrenceCount(source, 'this._readLabels()'),
@@ -3864,12 +5875,17 @@ test('cockpitLengthsMeasurer.js: a read happens only at a getter\'s asking (_fre
         readInReadAndTell: occurrenceCount(methodBody(source, '_readAndTell() {'), 'const lengths = this._read();'),
         readAndTellCalls: occurrenceCount(source, 'this._readAndTell()'),
         readAndTellInFollowChange: occurrenceCount(methodBody(source, '_followChange() {'), 'this._readAndTell()'),
-        followChange: ['constructor(', 'setGroups(groups) {', 'measureAgain() {']
+        followChange: ['_followThemeChange() {', 'setGroups(groups) {', 'measureAgain() {']
             .map(declaration => occurrenceCount(methodBody(source, declaration), 'this._followChange()')),
         followChangeCalls: occurrenceCount(source, 'this._followChange()'),
+        queuedReadThroughFreshLengths: occurrenceCount(methodBody(source, '_readQueuedBeforeTheFrame() {'),
+            'if (JSON.stringify(this._freshLengths()) !== queuedRead.lengthsJsonBefore)'),
+        freshLengthsCalls: occurrenceCount(methodBody(source, '_readQueuedBeforeTheFrame() {'),
+            'this._freshLengths()'),
     }, {
         readLabels: 1, readLabelsInRead: 1, read: 2, readInFreshLengths: 1, readInReadAndTell: 1,
         readAndTellCalls: 1, readAndTellInFollowChange: 1, followChange: [1, 1, 1], followChangeCalls: 3,
+        queuedReadThroughFreshLengths: 1, freshLengthsCalls: 1,
     });
 });
 
@@ -3904,8 +5920,8 @@ test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, 
     });
 });
 
-// The Heaviest and Connections tiles (cockpitTileBase.js, heaviestTile.js, connectionsTile.js), which nothing draws
-// yet, and their stylesheet block.
+// The Heaviest and Connections tiles (cockpitTileBase.js, heaviestTile.js, connectionsTile.js), which the layer
+// draws, and their stylesheet block.
 const TILES_BLOCK_MARKER = 'Added with the Heaviest and Connections tiles.';
 const TILES_BLOCK_NAME = 'the Heaviest and Connections tiles';
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
@@ -4086,6 +6102,26 @@ test('cockpitTileBase.js: a tile\'s root carries the tile surface, the tiles\' f
     ].map(statement => occurrenceCount(initBody, statement)), [1, 1, 1, 1, 1, 1]);
 });
 
+test('the tiles: one texture a tile, the base\'s: the root draws through its own and the content box through one ' +
+    'only while it is translucent, both set in the base, and no tile\'s own module asks for an offscreen ' +
+    'redirect', () => {
+    const redirectPattern = /offscreen_?redirect/i;
+    const tileModuleFiles = COCKPIT_PART_SOURCE_FILES
+        .filter(fileName => fileName !== TILE_BASE_SOURCE_FILE && fileName !== PLATE_SOURCE_FILE);
+    assertEqual({
+        inTheBase: statementsOf(codeOf(TILE_BASE_SOURCE_FILE)).filter(statement => redirectPattern.test(statement)),
+        tileModulesAskingForOne: tileModuleFiles.filter(fileName => redirectPattern.test(codeOf(fileName))),
+        tileModulesRead: tileModuleFiles.length,
+    }, {
+        inTheBase: [
+            'this.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);',
+            'this._contentBox.set_offscreen_redirect(Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY);',
+        ],
+        tileModulesAskingForOne: [],
+        tileModulesRead: 9,
+    });
+});
+
 test('the tiles: built once: every actor is made and put in the tree in a constructor, a builder, the base\'s title ' +
     'or hover row, or the label maker they call, and no other code calls a builder; nothing destroys an actor', () =>
     assertEqual({
@@ -4260,6 +6296,22 @@ test('cockpitTileBase.js: a title is one actor put first in the content box, abo
         titleActor: ['this._contentBox.insert_child_at_index(titleActor, 0);'],
     }));
 
+test('heaviestTile.js and connectionsTile.js: each tile\'s title is its own word, Heaviest and Connections, a ' +
+    'label added once through the base\'s _addTitleLabel', () =>
+    assertEqual([[HEAVIEST_TILE_SOURCE_FILE, 'Heaviest'], [CONNECTIONS_TILE_SOURCE_FILE, 'Connections']]
+        .map(([fileName, titleText]) => {
+            const tileCode = codeOf(fileName);
+            return {
+                titleWord: occurrenceCount(tileCode, `const TITLE_TEXT = '${titleText}';`),
+                titleAdded: occurrenceCount(tileCode,
+                    'this._titleLabel = this._addTitleLabel(TITLE_TEXT, TITLE_STYLE_CLASS);'),
+                titlesAddedAnywhere:
+                    occurrenceCount(tileCode, '._addTitleLabel(') + occurrenceCount(tileCode, '._addTitleActor('),
+            };
+        }), [
+        {titleWord: 1, titleAdded: 1, titlesAddedAnywhere: 1}, {titleWord: 1, titleAdded: 1, titlesAddedAnywhere: 1},
+    ]));
+
 const RETURN_IF_DESTROYED = ['if (this._isDestroyed)', 'return;'];
 
 test('the tiles: after destroy every call does nothing: destroying lets go of the tooltip, the handler, the latest ' +
@@ -4404,6 +6456,25 @@ test('connectionsTile.js: a mount\'s bar track and dashed rule, and "+N more", s
     });
 });
 
+test('connectionsTile.js: a link\'s detail is transparent while it is empty, in the line and in the list alike, ' +
+    'set right after its words: a label with no text has no area, and one painted so has St draw through a ' +
+    'texture of no size, which Cogl refuses at every paint; the label stays visible, hidden by its opacity alone',
+() => {
+    const contentStatements =
+        tileMethodStatements(CONNECTIONS_TILE_SOURCE_FILE, '_setLinkContent(slot, link, form) {').slice(1, -1);
+    const detailWordsIndex = contentStatements.indexOf('setLabelText(slot.detailLabel, detailText);');
+    assertEqual({
+        afterTheDetailsWords: detailWordsIndex < 0 ? null : contentStatements[detailWordsIndex + 1],
+        beforeTheFormsOwnStyle: detailWordsIndex < 0 ? null : contentStatements[detailWordsIndex + 2],
+        detailShownOrHiddenByVisibility: contentStatements.filter(statement =>
+            statement.includes('detailLabel') && /\.visible\b|setActorVisible/.test(statement)),
+    }, {
+        afterTheDetailsWords: "setActorOpaque(slot.detailLabel, detailText !== '');",
+        beforeTheFormsOwnStyle: 'if (isLine) {',
+        detailShownOrHiddenByVisibility: [],
+    });
+});
+
 test('the tiles: a text, a style and an icon are assigned only when they changed, through the base\'s helpers', () =>
     assertEqual({
         textAssignments: [HEAVIEST_TILE_SOURCE_FILE, CONNECTIONS_TILE_SOURCE_FILE].map(fileName =>
@@ -4413,6 +6484,118 @@ test('the tiles: a text, a style and an icon are assigned only when they changed
         guardedText: occurrenceCount(methodBody(readExtensionFile(TILE_BASE_SOURCE_FILE),
             'export function setLabelText('), 'if (label.text !== text)'),
     }, {textAssignments: [false, false], guardedIcon: 1, guardedText: 1}));
+
+/** Apps Heaviest can draw, and a network and a mounts source the Connections tile can. */
+const DRAWABLE_APPS = Object.freeze({cpuRanking: [], memoryRanking: []});
+const DRAWABLE_NETWORK = Object.freeze({
+    uplink: {kind: 'wired', connectivity: 'full', wifiEnabled: true}, vpn: {isUp: false, interfaceName: null},
+    sshMasterCount: 0,
+});
+const DRAWABLE_MOUNTS = Object.freeze({rows: []});
+
+/**
+ * What a tile's own update does, run on a stand-in for the tile whose record and no-data line only note that they
+ * were asked.
+ *
+ * @param {object} situation - The update and the tile.
+ * @param {Function} situation.update - The tile's update, compiled from its file.
+ * @param {string} situation.renderName - The tile's method that renders what update was given.
+ * @param {Array} situation.updateArguments - What update is given.
+ * @param {boolean} [situation.isFrozen] - Whether the tile is frozen: its record then keeps a render and runs none.
+ * @param {boolean} [situation.isDestroyed] - Whether the tile is destroyed.
+ * @returns {string[]} What the update asked for, in order.
+ */
+function tileUpdateCalls({update, renderName, updateArguments, isFrozen = false, isDestroyed = false}) {
+    const calls = [];
+    const standIn = {
+        _isDestroyed: isDestroyed,
+        showNoData: text => calls.push(`no-data line: ${text}`),
+        _renderUnlessFrozen: render => {
+            calls.push('recorded');
+            if (!isFrozen)
+                render();
+        },
+        [renderName]: () => calls.push('rendered'),
+    };
+    update.apply(standIn, updateArguments);
+    return calls;
+}
+
+test('heaviestTile.js and connectionsTile.js, each tile\'s own update on a stand-in: an input the tile cannot draw ' +
+    'shows the no-data line and returns, with no render recorded; one it can draw goes through the record, so a ' +
+    'frozen tile only records it and an unfrozen one renders; a destroyed tile does nothing', () => {
+    const heaviestUpdate = compiledMethodOf(HEAVIEST_TILE_SOURCE_FILE, 'update(apps, lastGoodClockLabel) {',
+        ['apps', 'lastGoodClockLabel'], {canDrawHeaviest, heaviestNoDataText});
+    const connectionsUpdate = compiledMethodOf(CONNECTIONS_TILE_SOURCE_FILE, 'update(network, mounts) {',
+        ['network', 'mounts'], {canDrawConnectionsTile, connectionsLinks, connectionsNoDataText});
+    const heaviest = situation =>
+        tileUpdateCalls({update: heaviestUpdate, renderName: '_renderRankings', ...situation});
+    const connections = situation =>
+        tileUpdateCalls({update: connectionsUpdate, renderName: '_renderLinks', ...situation});
+    const appsOfAnOlderSampler = {topCpu: {name: 'Firefox', cpuPercent: 31}, topMemory: null};
+    const drawnApps = [DRAWABLE_APPS, '14:02'];
+    const drawnSources = [DRAWABLE_NETWORK, DRAWABLE_MOUNTS];
+    assertEqual({
+        heaviest: {
+            drawn: heaviest({updateArguments: drawnApps}),
+            frozen: heaviest({updateArguments: drawnApps, isFrozen: true}),
+            noApps: heaviest({updateArguments: [null, null]}),
+            appsOfAnOlderSampler: heaviest({updateArguments: [appsOfAnOlderSampler, '14:02'], isFrozen: true}),
+            destroyed: heaviest({updateArguments: drawnApps, isDestroyed: true}),
+        },
+        connections: {
+            drawn: connections({updateArguments: drawnSources}),
+            frozen: connections({updateArguments: drawnSources, isFrozen: true}),
+            noNetwork: connections({updateArguments: [null, DRAWABLE_MOUNTS]}),
+            mountsThatAreNoRows: connections({updateArguments: [DRAWABLE_NETWORK, {rows: 'none'}], isFrozen: true}),
+            destroyed: connections({updateArguments: drawnSources, isDestroyed: true}),
+        },
+    }, {
+        heaviest: {
+            drawn: ['recorded', 'rendered'], frozen: ['recorded'], noApps: ['no-data line: no data'],
+            appsOfAnOlderSampler: ['no-data line: no data since 14:02'], destroyed: [],
+        },
+        connections: {
+            drawn: ['recorded', 'rendered'], frozen: ['recorded'], noNetwork: ['no-data line: no data'],
+            mountsThatAreNoRows: ['no-data line: no data'], destroyed: [],
+        },
+    });
+});
+
+test('heaviestTile.js and connectionsTile.js: a ranking row, a list row and a link of the line are each built ' +
+    'non-reactive and hidden, tracking hover for the :hover rule; Heaviest\'s name and a mount\'s name in the list ' +
+    'ellipsize at their end, and Heaviest\'s value and every label the Connections tile makes never do', () => {
+    const bodyOf = (fileName, declarationLine) => methodBody(readExtensionFile(fileName), declarationLine);
+    const heaviestRowBody = bodyOf(HEAVIEST_TILE_SOURCE_FILE, '_buildRowSlot(columnBox, barStyleClass) {');
+    const listRowBody = bodyOf(CONNECTIONS_TILE_SOURCE_FILE, '_buildListSlot({isMount}) {');
+    const lineLinkBody = bodyOf(CONNECTIONS_TILE_SOURCE_FILE, '_buildLineSlot() {');
+    const uncutLabelBody = bodyOf(CONNECTIONS_TILE_SOURCE_FILE, 'function newUncutLabel(');
+    const connectionsCode = codeOf(CONNECTIONS_TILE_SOURCE_FILE);
+    const linkProperties = 'style_class: LINK_STYLE_CLASS, reactive: false, track_hover: true, visible: false,';
+    assertEqual({
+        heaviestRow: [
+            'style_class: ROW_STYLE_CLASS, reactive: false, track_hover: true, visible: false,',
+            'nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;',
+            'valueLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;',
+        ].map(statement => occurrenceCount(heaviestRowBody, statement)),
+        listRow: occurrenceCount(listRowBody, linkProperties),
+        lineLink: occurrenceCount(lineLinkBody, linkProperties),
+        mountNameEllipsizes: statementsOf(listRowBody).filter(statement => statement.includes('.ellipsize = ')),
+        uncutLabel: statementsOf(uncutLabelBody).filter(statement => statement.includes('.ellipsize = ')),
+        // The mount's name and the label maker: no other ellipsize mode is set, and every label is the maker's.
+        connectionsEllipsizeModes: occurrenceCount(connectionsCode, '.ellipsize = '),
+        connectionsLabelsMadeOutsideTheMaker: occurrenceCount(connectionsCode, 'new St.Label(') -
+            occurrenceCount(uncutLabelBody, 'new St.Label('),
+    }, {
+        heaviestRow: [1, 1, 1],
+        listRow: 1,
+        lineLink: 1,
+        mountNameEllipsizes: ['slot.nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;'],
+        uncutLabel: ['label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;'],
+        connectionsEllipsizeModes: 2,
+        connectionsLabelsMadeOutsideTheMaker: 0,
+    });
+});
 
 test('cockpitTileBase.js: a hover row takes the tile\'s interactive state as it joins, its handlers tied to the ' +
     'tile; a primary-button release on a row with an id activates it; destroying the tile hides the tooltip', () => {
@@ -4518,14 +6701,16 @@ test('the monitor tile: built once: every actor is made and put in the tree in i
         destroyCalls: MONITOR_SOURCE_FILES.map(fileName => occurrenceCount(codeOf(fileName), '.destroy(')),
     }, {outsideBuilders: [], builders: true, inLayout: [], destroyCalls: [0, 0]}));
 
-test('the monitor tile: nothing is shown or hidden by visibility, the no-data line never shows, and nothing takes ' +
-    'the pointer', () =>
+test('the monitor tile: nothing is shown or hidden by visibility, the no-data line never shows, and no part of it ' +
+    'takes the pointer: the tile as a whole takes one button release, for its click, and nothing else', () =>
     assertEqual({
         visibility: MONITOR_SOURCE_FILES.map(fileName => codeOf(fileName).match(MONITOR_VISIBILITY_PATTERN) ?? []),
         pointer: MONITOR_SOURCE_FILES.map(fileName => codeOf(fileName).match(MONITOR_POINTER_PATTERN) ?? []),
         scanSeesEach: MONITOR_SCAN_SAMPLES.map(text =>
             (text.match(MONITOR_VISIBILITY_PATTERN) ?? []).length + (text.match(MONITOR_POINTER_PATTERN) ?? []).length),
-    }, {visibility: [[], []], pointer: [[], []], scanSeesEach: MONITOR_SCAN_SAMPLES.map(() => 1)}));
+    }, {
+        visibility: [[], []], pointer: [['button-release'], []], scanSeesEach: MONITOR_SCAN_SAMPLES.map(() => 1),
+    }));
 
 test('monitorTile.js: every drawing paints through paintDrawing, which alone asks for a context and frees it in a ' +
     'finally; every repaint handler calls one of the tile\'s painters', () => {
@@ -4768,6 +6953,55 @@ test('monitorTile.js: a change of the tile\'s resource scale draws the latest re
     assertEqual(occurrenceCount(codeOf(MONITOR_TILE_SOURCE_FILE),
         'this.connect(\'resource-scale-changed\', () => this._redrawLatestRender());'), 1));
 
+test('monitorTile.js: a primary-button release on the tile calls what its maker handed it (onActivated), stopping ' +
+    'the event; any other button, a tile destroyed or one made with no click passes it on; the handler is ' +
+    'connected once, in the constructor, and the tile names no app and imports nothing of the Shell\'s, so what a ' +
+    'click opens is its maker\'s', () => {
+    const tileCode = codeOf(MONITOR_TILE_SOURCE_FILE);
+    const eventStop = 'stopped';
+    const eventPropagate = 'passed on';
+    const primaryButton = 1;
+    const onReleased = compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_onReleased(event) {', ['event'],
+        {Clutter: {BUTTON_PRIMARY: primaryButton, EVENT_STOP: eventStop, EVENT_PROPAGATE: eventPropagate}});
+    const releaseOn = (tile, button) => {
+        let activationCount = 0;
+        const standIn = {_isDestroyed: false, _onActivated: () => activationCount++, ...tile};
+        return [onReleased.call(standIn, {get_button: () => button}), activationCount];
+    };
+    assertEqual({
+        primary: releaseOn({}, primaryButton),
+        secondary: releaseOn({}, primaryButton + 2),
+        destroyed: releaseOn({_isDestroyed: true}, primaryButton),
+        madeWithNoClick:
+            onReleased.call({_isDestroyed: false, _onActivated: null}, {get_button: () => primaryButton}),
+        released: tileMethodStatements(MONITOR_TILE_SOURCE_FILE, '_onReleased(event) {').slice(1, -1),
+        connected: occurrenceCount(tileCode,
+            "this.connect('button-release-event', (_actor, event) => this._onReleased(event));"),
+        handed: tileMethodStatements(MONITOR_TILE_SOURCE_FILE, '_init({tooltip, client')[0],
+        kept: occurrenceCount(tileCode, 'this._onActivated = onActivated;'),
+        appsNamed: ['resourcesApp', 'openResourcesApp', 'AppSystem', 'lookup_app('].filter(needle =>
+            tileCode.includes(needle)),
+        shellImports: importStatementSpecifiers(readExtensionFile(MONITOR_TILE_SOURCE_FILE))
+            .filter(specifier => specifier.startsWith('resource:///') || specifier === 'gi://Shell'),
+    }, {
+        primary: [eventStop, 1], secondary: [eventPropagate, 0], destroyed: [eventPropagate, 0],
+        madeWithNoClick: eventPropagate,
+        released: [
+            'const isActivation = !this._isDestroyed && this._onActivated !== null &&',
+            'event.get_button() === Clutter.BUTTON_PRIMARY;',
+            'if (!isActivation)',
+            'return Clutter.EVENT_PROPAGATE;',
+            'this._onActivated();',
+            'return Clutter.EVENT_STOP;',
+        ],
+        connected: 1,
+        handed: '_init({tooltip, client, agentsRecorder = null, onActivated = null}) {',
+        kept: 1,
+        appsNamed: [],
+        shellImports: [],
+    });
+});
+
 test('monitorTile.js: the agents track\'s inks are its own constants, drawn by monitorGraph.js', () => {
     const code = codeOf(MONITOR_TILE_SOURCE_FILE);
     assertEqual([
@@ -4813,15 +7047,16 @@ test('extension.js: the recorder is told every history notification of the pulse
     });
 });
 
-test('extension.js: every cockpit client event tells the recorder the sessions reading last, once the layer has ' +
+test('extension.js: every cockpit client event tells the recorder the sessions reading once the layer has ' +
     'followed it, so nothing the recorder meets costs the layer its event: the reading the client holds now ' +
     '(lib/agentsTrack.js cockpitClientSessionsReading), the sessions source only while the client is live and the ' +
-    'source not stale', () =>
+    'source not stale; and only after it the layer\'s monitor is told the sessions working, since its track is ' +
+    'drawn from the recorder', () =>
     assertEqual({
-        onEvent: extensionMethodStatements('_onCockpitClientEvent(event) {').at(-1),
+        lastOfTheEvent: extensionMethodStatements('_onCockpitClientEvent(event) {').slice(-2),
         record: extensionMethodStatements('_recordAgentsSessions() {'),
     }, {
-        onEvent: 'this._recordAgentsSessions();',
+        lastOfTheEvent: ['this._recordAgentsSessions();', 'this._showAgentsWorkingCount();'],
         record: ['this._agentsRecorder.recordSessions(cockpitClientSessionsReading(this._cockpitClient));'],
     }));
 
@@ -5112,4 +7347,34 @@ test('stylesheet.css and machineMark.js: the fading class holds the stylesheet\'
         ],
         namedOnce: [1, 1],
     });
+});
+
+/**
+ * Every Shell module that draws a part of the cockpit: the tiles' base, the four tiles with their own modules, and
+ * the caption plate.
+ */
+const COCKPIT_PART_SOURCE_FILES = [
+    TILE_BASE_SOURCE_FILE, HEAVIEST_TILE_SOURCE_FILE, CONNECTIONS_TILE_SOURCE_FILE, ...MONITOR_SOURCE_FILES,
+    'sessionsTile.js', 'sessionsTileCells.js', 'sessionsTileColumns.js', 'sessionsTileRow.js', 'sessionsTileStrip.js',
+    PLATE_SOURCE_FILE,
+];
+
+test('the cockpit\'s parts: no tile and no plate paints or picks itself (no paint or pick override in their code), ' +
+    'so each is drawn only through the texture its own root asks for', () =>
+    assertEqual({
+        overridingFiles: COCKPIT_PART_SOURCE_FILES.filter(fileName => /vfunc_(?:paint|pick)/.test(codeOf(fileName))),
+        filesRead: COCKPIT_PART_SOURCE_FILES.filter(fileName => codeOf(fileName).length > 0).length,
+    }, {overridingFiles: [], filesRead: COCKPIT_PART_SOURCE_FILES.length}));
+
+test('the cockpit\'s parts: no icon name is written out in their code (no -symbolic literal): a state\'s comes ' +
+    'from lib/cockpitFormat.js stateIconName and a link\'s from its link, each one of COCKPIT_ICON_NAMES', () => {
+    const stateIconUsers = ['sessionsTile.js', 'lib/sessionsTileContent.js'];
+    assertEqual({
+        filesWithAnIconLiteral: [...COCKPIT_PART_SOURCE_FILES, LAYER_SOURCE_FILE]
+            .filter(fileName => codeOf(fileName).includes(SYMBOLIC_SUFFIX)),
+        stateIconsThroughTheFormat: stateIconUsers.map(fileName =>
+            occurrenceCount(codeOf(fileName), 'stateIconName(') > 0),
+        linkIconAssigned: occurrenceCount(codeOf(CONNECTIONS_TILE_SOURCE_FILE), 'slot.icon.icon_name = link.iconName;'),
+        rowMarkAssigned: occurrenceCount(codeOf('sessionsTileRow.js'), 'this._mark.icon_name = content.iconName;'),
+    }, {filesWithAnIconLiteral: [], stateIconsThroughTheFormat: [true, true], linkIconAssigned: 1, rowMarkAssigned: 1});
 });
