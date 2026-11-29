@@ -372,6 +372,10 @@ readonly -a PERF_ENABLED_STATE_NAMES=("$PERF_COVERED_IDLE_STATE" "$PERF_COVERED_
 # plus one; its frames at most its Samples plus the disabled state's frames plus two; covered and idle, at most the
 # disabled state's frames plus three (the nested panel's clock and the covered card's dimmed repaint draw a few frames
 # in any window); no top-bar paint while the top bar is hidden; the card drawn through an offscreen texture (ALWAYS).
+# Each fade of the top bar's mark that the probe counts (St's own cross-fade, which draws a frame at every refresh
+# while it runs) adds PERF_FADE_FRAMES_ALLOWANCE frames to either frame bound, and is held to it on its own; a fade
+# with no change of the mark's face that the extension's rule says fades, or any fade while the top bar is hidden,
+# is a breach.
 readonly PERF_MAJOR_COLLECTIONS_ALLOWANCE=1
 # And one absolute bound, on the disabled state itself, since the counted budgets are relative to it: an idle nested
 # shell makes one or two major collections a minute (three have been seen), and a forced-collection defect five or
@@ -382,8 +386,13 @@ readonly PERF_FRAMES_OVER_SAMPLES_ALLOWANCE=2
 readonly PERF_COVERED_IDLE_FRAMES_ALLOWANCE=3
 readonly PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED=0
 readonly PERF_WANTED_CARD_REDIRECT='ALWAYS'
-# How many words an enabled state's record has: major collections, frames, Samples, top-bar paints, card redirect.
-readonly PERF_ENABLED_RECORD_WORD_COUNT=5
+# How many words an enabled state's record has: major collections, frames, Samples, top-bar paints, card redirect,
+# then the mark's fades, its fading changes and the most frames one fade drew.
+readonly PERF_ENABLED_RECORD_WORD_COUNT=8
+# The frames one fade of the top bar's mark may draw: its 200 ms at the nested monitor's 60 Hz, as measured (the
+# guide's "What it costs" has the runs).
+readonly PERF_FADE_FRAMES_ALLOWANCE=13
+readonly PERF_HIDDEN_TOPBAR_FADES_ALLOWED=0
 # The fields of the two facts a read answers about how an enabled state was set up (the extension's _isCardVisible,
 # the indicator's mapped), and what jq prints for a fact: check_perf_state_setup compares them with each state's name.
 readonly PERF_CARD_VISIBLE_FIELD='isCardVisible'
@@ -448,6 +457,9 @@ readonly PERF_ONE_WINDOW_JS="(() => {
 })()"
 readonly PERF_EXTENSION_JS="Main.extensionManager.lookup('$EXTENSION_UUID').stateObj"
 readonly PERF_COUNT_WINDOWS_JS="$PERF_NORMAL_WINDOWS_JS.length"
+# Whether St animates in the nested shell: gnome-shell turns its animations off without GPU rendering, for remote
+# access or under VNC, and then no fade of the mark is drawn, so none is counted.
+readonly PERF_ANIMATIONS_ENABLED_JS='imports.gi.St.Settings.get().enable_animations'
 readonly PERF_DISABLE_EXTENSION_JS="(() => {
     Main.extensionManager.disableExtension('$EXTENSION_UUID');
     return 'disabled';
@@ -653,6 +665,9 @@ readonly BLOCK_ONE_MORE_SESSION_JQ='(.state.sources.sessions.rows | to_entries
         .state.sources.sessions.rows[$index] |= (.state = "blocked" | .idleSeconds = 0)
         | .state.sources.sessions.counts.blocked += 1 | .state.sources.sessions.counts.idle -= 1 end'
 # The sessions' count of blocked sessions, as the extension reads it (lib/cockpitCaptions.js); null when not a count.
+# What the lock path says when the run's fixture holds no count of blocked sessions to expect on the disc.
+readonly CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE="the run's fixture holds no count of blocked sessions: the second \
+enable's mark is not judged"
 readonly BLOCKED_COUNT_JQ='.state.sources.sessions.counts.blocked | if type == "number" then . else null end'
 # Where covered-follows keeps the run's fixture as it found it, relative to the run, and the program that puts that
 # copy back (jq's --slurpfile kept).
@@ -2861,8 +2876,11 @@ are_counts() {
 # disabled state's plus PERF_MAJOR_COLLECTIONS_ALLOWANCE; its frames, at most
 # its Samples plus the disabled state's frames plus
 # PERF_FRAMES_OVER_SAMPLES_ALLOWANCE; covered and idle, its frames at most the
-# disabled state's plus PERF_COVERED_IDLE_FRAMES_ALLOWANCE; with the top bar
-# hidden, no top-bar paint; and the card's offscreen redirect ALWAYS. The
+# disabled state's plus PERF_COVERED_IDLE_FRAMES_ALLOWANCE; either frame bound
+# plus PERF_FADE_FRAMES_ALLOWANCE for each fade of the mark counted; no more
+# fades than changes of the mark's face that fade, and no one fade over
+# PERF_FADE_FRAMES_ALLOWANCE; with the top bar hidden, no top-bar paint and no
+# fade; and the card's offscreen redirect ALWAYS. The
 # disabled state itself has one absolute bound: at most
 # PERF_MAX_DISABLED_MAJOR_COLLECTIONS major collections, so that a defect that
 # outlives disable() cannot hide in the state the others are measured against.
@@ -2871,7 +2889,7 @@ are_counts() {
 #   $2 - the disabled state's frames
 #   $3.. - each enabled state, in PERF_ENABLED_STATE_NAMES's order, as one word
 #          list: "<major collections> <frames> <Samples> <top-bar paints>
-#          <card redirect>"
+#          <card redirect> <fades> <fading changes> <most fade frames>"
 # Returns:
 #   0 every count within its budget; 1 a budget broken; 2 the counts cannot be
 #   judged: a state missing, a record of the wrong length, a count that is not
@@ -2882,7 +2900,8 @@ are_counts() {
 perf_count_verdict() {
     local disabled_major_collections="${1:-}" disabled_frames="${2:-}" state_index state_name breach listed_breach
     local major_collections frames samples topbar_paints card_redirect joined_breaches budget_noun unjudgeable_reason
-    local major_collections_limit frames_limit covered_idle_frames_limit
+    local major_collections_limit frames_limit covered_idle_frames_limit fades fading_changes most_fade_frames
+    local fade_frames_allowed fades_clause
     local expected_argument_count=$(( 2 + ${#PERF_ENABLED_STATE_NAMES[@]} ))
     local -a enabled_records=("${@:3}") record_words breaches=()
     if (( $# != expected_argument_count )); then
@@ -2899,9 +2918,10 @@ perf_count_verdict() {
     for state_index in "${!PERF_ENABLED_STATE_NAMES[@]}"; do
         state_name="${PERF_ENABLED_STATE_NAMES[state_index]}"
         read -r -a record_words <<<"${enabled_records[state_index]}"
-        if (( ${#record_words[@]} != PERF_ENABLED_RECORD_WORD_COUNT )) || ! are_counts "${record_words[@]:0:4}"
-        then
-            unjudgeable_reason="$state_name's record is not four whole numbers and the card's redirect"
+        if (( ${#record_words[@]} != PERF_ENABLED_RECORD_WORD_COUNT )) || ! are_counts "${record_words[@]:0:4}" ||
+            ! are_counts "${record_words[@]:5:3}"; then
+            unjudgeable_reason="$state_name's record is not four whole numbers, the card's redirect and three whole"
+            unjudgeable_reason+=" numbers"
             print_unjudgeable_counts "$unjudgeable_reason: '${enabled_records[state_index]}'"
             return "$EXIT_REFUSED"
         fi
@@ -2918,11 +2938,15 @@ perf_count_verdict() {
         breaches+=("$breach")
     fi
     major_collections_limit=$(( disabled_major_collections + PERF_MAJOR_COLLECTIONS_ALLOWANCE ))
-    covered_idle_frames_limit=$(( disabled_frames + PERF_COVERED_IDLE_FRAMES_ALLOWANCE ))
     for state_index in "${!PERF_ENABLED_STATE_NAMES[@]}"; do
         state_name="${PERF_ENABLED_STATE_NAMES[state_index]}"
-        read -r major_collections frames samples topbar_paints card_redirect <<<"${enabled_records[state_index]}"
-        frames_limit=$(( samples + disabled_frames + PERF_FRAMES_OVER_SAMPLES_ALLOWANCE ))
+        read -r major_collections frames samples topbar_paints card_redirect fades fading_changes most_fade_frames \
+            <<<"${enabled_records[state_index]}"
+        fade_frames_allowed=$(( fades * PERF_FADE_FRAMES_ALLOWANCE ))
+        fades_clause=""
+        (( fades > 0 )) && fades_clause=" plus $PERF_FADE_FRAMES_ALLOWANCE for each of its $fades fades of the mark"
+        frames_limit=$(( samples + disabled_frames + PERF_FRAMES_OVER_SAMPLES_ALLOWANCE + fade_frames_allowed ))
+        covered_idle_frames_limit=$(( disabled_frames + PERF_COVERED_IDLE_FRAMES_ALLOWANCE + fade_frames_allowed ))
         if (( major_collections > major_collections_limit )); then
             breach="collections: $state_name had $major_collections major collections,"
             breach+=" more than the disabled state's $disabled_major_collections plus $PERF_MAJOR_COLLECTIONS_ALLOWANCE"
@@ -2931,11 +2955,28 @@ perf_count_verdict() {
         if (( frames > frames_limit )); then
             breach="frames-per-sample: $state_name drew $frames frames, more than its $samples Samples"
             breach+=" plus the disabled state's $disabled_frames frames plus $PERF_FRAMES_OVER_SAMPLES_ALLOWANCE"
+            breach+="$fades_clause"
             breaches+=("$breach")
         fi
         if [[ "$state_name" == "$PERF_COVERED_IDLE_STATE" ]] && (( frames > covered_idle_frames_limit )); then
             breach="covered-idle-frames: $state_name drew $frames frames,"
             breach+=" more than the disabled state's $disabled_frames frames plus $PERF_COVERED_IDLE_FRAMES_ALLOWANCE"
+            breach+="$fades_clause"
+            breaches+=("$breach")
+        fi
+        if (( fades > fading_changes )); then
+            breach="unmatched-fades: $state_name counted $fades fades of the top bar's mark, more than its"
+            breach+=" $fading_changes changes of the mark's face that fade: a fade the extension's rule does not make"
+            breaches+=("$breach")
+        fi
+        if (( most_fade_frames > PERF_FADE_FRAMES_ALLOWANCE )); then
+            breach="fade-frames: one fade of the top bar's mark in $state_name drew $most_fade_frames frames,"
+            breach+=" more than $PERF_FADE_FRAMES_ALLOWANCE"
+            breaches+=("$breach")
+        fi
+        if [[ "$state_name" == "$PERF_TOPBAR_HIDDEN_STATE" ]] && (( fades > PERF_HIDDEN_TOPBAR_FADES_ALLOWED )); then
+            breach="hidden-topbar-fades: $state_name faded the top bar's mark while the top bar was hidden"
+            breach+=" (fades $fades, allowed $PERF_HIDDEN_TOPBAR_FADES_ALLOWED)"
             breaches+=("$breach")
         fi
         if [[ "$state_name" == "$PERF_TOPBAR_HIDDEN_STATE" ]] &&
@@ -3310,9 +3351,11 @@ measure_perf_window() {
 #######################################
 record_perf_state() {
     local state_name="$1" probe_answer="$2" frames samples topbar_paints card_redirect cpu_over_disabled
-    local samples_by_time cpu_report is_card_visible is_indicator_mapped
+    local samples_by_time cpu_report is_card_visible is_indicator_mapped mark_face fades fading_changes
+    local most_fade_frames state_record
     local state_line_format='%s: cpu=%s tick-median=%sms major-collections=%s'
-    state_line_format+=' frames=%s samples=%s top-bar-paints=%s card-redirect=%s\n'
+    state_line_format+=' frames=%s samples=%s top-bar-paints=%s card-redirect=%s'
+    state_line_format+=' mark=%s fades=%s fading-changes=%s most-fade-frames=%s\n'
     frames="$(perf_probe_answer_field "$probe_answer" frames)"
     if [[ "$state_name" == "$PERF_DISABLED_STATE" ]]; then
         PERF_DISABLED_MAJOR_COLLECTIONS="$PERF_WINDOW_MAJOR_COLLECTIONS"
@@ -3321,7 +3364,8 @@ record_perf_state() {
         samples_by_time=$(( PERF_WINDOW_SECONDS / PERF_SAMPLE_INTERVAL_SECONDS ))
         # shellcheck disable=SC2059  # The format is the two literals above, split only for the line's length.
         printf "$state_line_format" "$state_name" "$PERF_WINDOW_CPU_PERCENT%" "$PERF_WINDOW_TICK_MEDIAN_MS" \
-            "$PERF_WINDOW_MAJOR_COLLECTIONS" "$frames" "$samples_by_time (by time: no client while disabled)" - -
+            "$PERF_WINDOW_MAJOR_COLLECTIONS" "$frames" "$samples_by_time (by time: no client while disabled)" \
+            - - - - - -
         return 0
     fi
     is_card_visible="$(perf_probe_answer_boolean "$probe_answer" "$PERF_CARD_VISIBLE_FIELD")"
@@ -3330,13 +3374,20 @@ record_perf_state() {
     samples="$(perf_probe_answer_field "$probe_answer" samples)"
     topbar_paints="$(perf_probe_answer_field "$probe_answer" topbarPaints)"
     card_redirect="$(perf_probe_answer_field "$probe_answer" cardRedirect)"
-    PERF_ENABLED_STATE_RECORDS+=("$PERF_WINDOW_MAJOR_COLLECTIONS $frames $samples $topbar_paints $card_redirect")
+    mark_face="$(perf_probe_answer_field "$probe_answer" markFace)"
+    fades="$(perf_probe_answer_field "$probe_answer" markFades)"
+    fading_changes="$(perf_probe_answer_field "$probe_answer" markFadingChanges)"
+    most_fade_frames="$(perf_probe_answer_field "$probe_answer" markMostFadeFrames)"
+    state_record="$PERF_WINDOW_MAJOR_COLLECTIONS $frames $samples $topbar_paints $card_redirect"
+    state_record+=" $fades $fading_changes $most_fade_frames"
+    PERF_ENABLED_STATE_RECORDS+=("$state_record")
     cpu_over_disabled="$(awk -v state_percent="$PERF_WINDOW_CPU_PERCENT" \
         -v disabled_percent="$PERF_DISABLED_CPU_PERCENT" 'BEGIN { printf "%+.3f", state_percent - disabled_percent }')"
     cpu_report="$PERF_WINDOW_CPU_PERCENT% ($cpu_over_disabled over disabled)"
     # shellcheck disable=SC2059  # The format is the two literals above, split only for the line's length.
     printf "$state_line_format" "$state_name" "$cpu_report" "$PERF_WINDOW_TICK_MEDIAN_MS" \
-        "$PERF_WINDOW_MAJOR_COLLECTIONS" "$frames" "$samples" "$topbar_paints" "$card_redirect"
+        "$PERF_WINDOW_MAJOR_COLLECTIONS" "$frames" "$samples" "$topbar_paints" "$card_redirect" "$mark_face" \
+        "$fades" "$fading_changes" "$most_fade_frames"
 }
 
 #######################################
@@ -3750,6 +3801,19 @@ perf_header_line() {
 }
 
 #######################################
+# Print the header's clause on St's animations in the run. Pure.
+# Arguments:
+#   $1 - whether they are on: 'true' or 'false'
+#######################################
+perf_animations_clause() {
+    if [[ "$1" == true ]]; then
+        printf "; St's animations are on, so the mark's fades are drawn and counted"
+    else
+        printf "; St's animations are off, so no fade of the mark is drawn or counted"
+    fi
+}
+
+#######################################
 # `perf`: measure a live run started with --gc-log --replay against the count
 # budgets (see the header). Refuses (exit 2) before anything runs in the nested
 # shell unless the run is a verified, live run of this script started with
@@ -3763,7 +3827,7 @@ perf_header_line() {
 # budget, 1 a budget broken, 2 what could not be judged.
 #######################################
 perf_subcommand() {
-    local run_dir address shell_pid window_command_path window_count verdict_status header_line
+    local run_dir address shell_pid window_command_path window_count verdict_status header_line are_animations_on
     require_tools stat
     run_dir="$(resolve_run_directory)" || exit "$EXIT_REFUSED"
     verified_run_suffix "$run_dir" >/dev/null || die "not a run directory of this script: $run_dir"
@@ -3792,6 +3856,10 @@ perf_subcommand() {
     window_count="$(eval_in_nested_shell "$address" "$PERF_COUNT_WINDOWS_JS")" || exit "$EXIT_REFUSED"
     [[ "$window_count" == 0 ]] \
         || die "refusing: the nested session already has $window_count window(s); perf covers the card with its own"
+    are_animations_on="$(eval_in_nested_shell "$address" "$PERF_ANIMATIONS_ENABLED_JS")" || exit "$EXIT_REFUSED"
+    [[ "$are_animations_on" =~ $PERF_FACT_PATTERN ]] \
+        || die "refusing: the nested shell's St animations setting reads '$are_animations_on', not true or false"
+    header_line+="$(perf_animations_clause "$are_animations_on")"
     # From here perf acts on the run: every exit, a failure, a breach or a signal included, puts it back.
     PERF_ADDRESS="$address"
     install_perf_exit_traps
@@ -5334,13 +5402,16 @@ check_dropdown_placed_in_room() {
 
 #######################################
 # Steps 9 and 10: the lock path (disable, then enable again; then the second
-# enable's dropdown opened, its Sessions tile built again at the cockpit's
-# first answer and drawn at its own lengths measurer's first read, and closed),
-# then, with the check's windows closed and the pointer off the grid, a
-# screenshot of the stage.
+# enable's mark, the disc with the run's fixture's count of blocked sessions,
+# lit at once as it is first drawn after an enable, asked again while bad as
+# the halves first report; then the dropdown opened, its Sessions tile built
+# again at the cockpit's first answer and drawn at its own lengths measurer's
+# first read, and closed), then, with the check's windows closed and the
+# pointer off the grid, a screenshot of the stage. A fixture with no count of
+# blocked sessions leaves the mark not judged.
 #######################################
 check_cockpit_lock_and_screenshot_steps() {
-    local shot_path shot_status lock_path_detail
+    local shot_path shot_status lock_path_detail blocked_count mark_options
     if [[ -n "$CHECK_GRID_NOT_BACK_NOTE" ]]; then
         print_unjudged_steps "$CHECK_GRID_NOT_BACK_NOTE" lock-path
     else
@@ -5349,6 +5420,15 @@ check_cockpit_lock_and_screenshot_steps() {
         note_answer
         lock_path_detail="$CHECK_DETAIL"
         if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            blocked_count="$(jq -r "$BLOCKED_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" \
+                2>/dev/null)"
+            if [[ "$blocked_count" =~ $WHOLE_NUMBER_PATTERN ]]; then
+                mark_options="$(jq -cn --arg count "$blocked_count" '{countText: $count, isLitAtOnce: true}')"
+                poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check top-bar-mark "$mark_options"
+                note_answer
+            else
+                note_unjudged "$CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE"
+            fi
             ask_check dropdown-open
             note_answer
             if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
@@ -5357,7 +5437,8 @@ check_cockpit_lock_and_screenshot_steps() {
             fi
             close_dropdown_in_step
         fi
-        end_check_step lock-path "$lock_path_detail; the second enable's dropdown drew its tile as the first did"
+        lock_path_detail+="; the second enable's mark lit at once, and its dropdown drew its tile as the first did"
+        end_check_step lock-path "$lock_path_detail"
     fi
     close_check_windows
     begin_check_step

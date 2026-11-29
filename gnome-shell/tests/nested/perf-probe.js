@@ -9,9 +9,25 @@
 //   topbarPaints   with the extension enabled, the paints of the top bar's two graphs (the repaint signal of
 //                  _indicator._cpuGraph.drawingArea and _indicator._memoryGraph.drawingArea; St emits it as the
 //                  graph draws, mapped or not)
-// and a read with the extension enabled also answers the card's offscreen redirect ('ALWAYS', or the number), and two
-// facts as they are at the end of the window, so that `perf` can tell each state was set up as it is named: whether the
-// card counts as visible (the extension's _isCardVisible) and whether the top bar indicator is mapped.
+//   markFades      with the extension enabled, the fades St starts on the top bar's mark (its ring and its disc,
+//                  _indicator._machineMark._ring and _disc), by St's own rule (st_widget_recompute_style): at a
+//                  style-changed of the mapped widget, with the shell's animations on, whose new theme node has a
+//                  transition-duration over 0 and paints otherwise than the node St styled it with before (none
+//                  since it was last unmapped, which also ends a fade), with no fade of that widget running; a
+//                  restyle of the mapped widget with no duration, or with the animations off, ends a fade, and one
+//                  with a duration while a fade runs only changes it
+//   fade frames    for each fade, the frames drawn until its duration and one frame at 60 Hz more have passed; a
+//                  read answers the most any one fade drew
+//   markFadingChanges
+//                  with the extension enabled, the changes of the mark's face that the extension's own rule says
+//                  fade in (lib/markFace.js markLightingOf, imported from the extension's own file, given each
+//                  setMark call's own mayFade): the probe wraps that mark's setMark, reading its face before and
+//                  after each call. A fade with no such change is a fade the rule does not make.
+// and a read with the extension enabled also answers the card's offscreen redirect ('ALWAYS', or the number), the
+// mark's face at the end of the window ('none', 'ring' or 'disc'), and two facts as they are at the end of the window,
+// so that `perf` can tell each state was set up as it is named: whether the card counts as visible (the extension's
+// _isCardVisible) and whether the top bar indicator is mapped. A read refuses while the mark's rule is not loaded, or
+// when a change of the mark's face came before it was, since its fading changes are then not known.
 //
 // It never attaches to nothing and counts zero, which would read as a clean run: every count of zero means it looked
 // and saw none. attach-enabled refuses, naming each missing part, and connects nothing; attach-disabled refuses while
@@ -36,7 +52,8 @@
 //   attach-disabled  {attached: 'disabled', counts: 'frames only: ...'}
 //   attach-enabled   {attached: 'enabled', reattached: boolean}
 //   read             {mode: 'disabled', frames} or
-//                    {mode: 'enabled', frames, samples, topbarPaints, cardRedirect, isCardVisible, isIndicatorMapped}
+//                    {mode: 'enabled', frames, samples, topbarPaints, cardRedirect, markFace, markFades,
+//                    markFadingChanges, markMostFadeFrames, isCardVisible, isIndicatorMapped}
 //   read-cockpit     {mode: 'enabled', visibleCardIds, layerCardIds, cockpitRedirects, armedCockpitTimers}: the ids
 //                    sorted; layerCardIds and cockpitRedirects ({layer, <card id>...}: 'ALWAYS', 'NONE' or the
 //                    number) null with no layer; armedCockpitTimers the names of the armed ones, in a fixed order
@@ -61,13 +78,18 @@ function resourcePulsePerfProbe(request) {
         memoryGraphArea: "the top bar memory graph's drawing area (_indicator._memoryGraph.drawingArea)",
         card: 'the card, with get_offscreen_redirect (_card)',
         client: 'the client, with addHistoryListener (_client)',
+        mark: "the top bar's mark, with setMark and its face (_indicator._machineMark, _shownFace.kind)",
+        markRing: "the mark's ring, with its theme node (_indicator._machineMark._ring)",
+        markDisc: "the mark's disc, with its theme node (_indicator._machineMark._disc)",
     };
     /** The parts that exist only while the extension is enabled. */
     const ENABLED_ONLY_PART_NAMES = ['indicator', 'card', 'client'];
     /** The parts a window's counts belong to: any of them replaced means the extension was enabled again. */
-    const ATTACHED_PART_NAMES = ['indicator', 'cpuGraphArea', 'memoryGraphArea', 'card', 'client'];
-    /** The parts a read takes its two facts from: the card's visibility from one, the mapping from the other. */
-    const FACT_PART_NAMES = ['extension', 'indicator'];
+    const ATTACHED_PART_NAMES = [
+        'indicator', 'cpuGraphArea', 'memoryGraphArea', 'card', 'client', 'mark', 'markRing', 'markDisc',
+    ];
+    /** The parts a read takes its facts from: the card's visibility, the mapping, and the mark's face. */
+    const FACT_PART_NAMES = ['extension', 'indicator', 'mark'];
     /** What read-cockpit names a redirect of none (Clutter's 0), which the layer and the system cell's wrapper want. */
     const NO_REDIRECT_NAME = 'NONE';
     /** The key read-cockpit answers the layer's own redirect under, beside each drawn card's id. */
@@ -90,9 +112,27 @@ function resourcePulsePerfProbe(request) {
     const COVER_FALLBACK_TIMER_NAME = 'cover-fallback';
     const LAYER_PACING_TIMER_NAME = 'layer-pacing-fallback';
     const DROPDOWN_PACING_TIMER_NAME = 'dropdown-pacing-fallback';
+    /** The mark's rule, relative to the extension's directory: the module the extension loaded. */
+    const MARK_RULE_RELATIVE_PATH = 'lib/markFace.js';
+    /** The nested monitor's refresh rate: a fade's frames are counted until one frame at it after its end. */
+    const NESTED_MONITOR_REFRESH_HZ = 60;
+    const MICROSECONDS_PER_SECOND = 1000000;
+    const MICROSECONDS_PER_MILLISECOND = 1000;
+    const FADE_FRAME_MARGIN_US = Math.ceil(MICROSECONDS_PER_SECOND / NESTED_MONITOR_REFRESH_HZ);
 
     globalThis[PROBE_STATE_KEY] ??= {
-        counters: {frames: 0, samples: 0, topbarPaints: 0},
+        counters: {
+            frames: 0, samples: 0, topbarPaints: 0, markFades: 0, markFadingChanges: 0, unclassifiedMarkChanges: 0,
+        },
+        // Each fade still having its frames counted ({framesCountedUntilUs, frames}), and the most frames any fade
+        // done with drew.
+        countedFades: [],
+        mostFadeFrames: 0,
+        // The extension's own markLightingOf and MarkLighting.FADE_IN once imported; the import, once started (it
+        // settles once for the life of the shell); why it failed, if it did.
+        markRule: null,
+        markRuleImport: null,
+        markRuleFailure: null,
         isStageHooked: false,
         mode: null,
         attachedParts: null,
@@ -107,6 +147,7 @@ function resourcePulsePerfProbe(request) {
     function findParts() {
         const extension = Main.extensionManager.lookup(EXTENSION_UUID)?.stateObj ?? null;
         const indicator = extension?._indicator ?? null;
+        const mark = indicator?._machineMark ?? null;
         return {
             extension,
             indicator,
@@ -114,6 +155,9 @@ function resourcePulsePerfProbe(request) {
             memoryGraphArea: indicator?._memoryGraph?.drawingArea ?? null,
             card: extension?._card ?? null,
             client: extension?._client ?? null,
+            mark,
+            markRing: mark?._ring ?? null,
+            markDisc: mark?._disc ?? null,
         };
     }
 
@@ -137,6 +181,10 @@ function resourcePulsePerfProbe(request) {
             return typeof part.get_offscreen_redirect === 'function';
         if (partName === 'client')
             return typeof part.addHistoryListener === 'function';
+        if (partName === 'mark')
+            return typeof part.setMark === 'function' && typeof part._shownFace?.kind === 'string';
+        if (partName === 'markRing' || partName === 'markDisc')
+            return typeof part.get_theme_node === 'function' && typeof part.connect === 'function';
         return true;
     }
 
@@ -161,8 +209,133 @@ function resourcePulsePerfProbe(request) {
             return;
         global.stage.connect('after-paint', () => {
             probe.counters.frames++;
+            countFadeFrames();
         });
         probe.isStageHooked = true;
+    }
+
+    /**
+     * At a frame: one more frame for each fade still being counted, and each fade done with folded into the most.
+     *
+     * @returns {void}
+     */
+    function countFadeFrames() {
+        if (probe.countedFades.length === 0)
+            return;
+        const nowUs = imports.gi.GLib.get_monotonic_time();
+        for (const fade of probe.countedFades) {
+            if (nowUs <= fade.framesCountedUntilUs)
+                fade.frames++;
+        }
+        for (const fade of probe.countedFades.filter(countedFade => nowUs > countedFade.framesCountedUntilUs))
+            probe.mostFadeFrames = Math.max(probe.mostFadeFrames, fade.frames);
+        probe.countedFades = probe.countedFades.filter(countedFade => nowUs <= countedFade.framesCountedUntilUs);
+    }
+
+    /**
+     * The most frames any one fade since the last attach drew, those still being counted included.
+     *
+     * @returns {number} The count; 0 with no fade.
+     */
+    function mostFadeFrames() {
+        return Math.max(probe.mostFadeFrames, ...probe.countedFades.map(fade => fade.frames));
+    }
+
+    /**
+     * Imports the extension's own rule for the mark, once for the life of the shell: the module the extension loaded
+     * (the same file URI). Asynchronous: until it resolves, a read refuses; a failure is kept, and every read refuses
+     * with it.
+     *
+     * @param {object} extension - Main.extensionManager's entry for the extension, with its directory.
+     * @returns {void}
+     */
+    function loadMarkRule(extension) {
+        if (probe.markRuleImport !== null)
+            return;
+        const ruleUri = extension.dir.resolve_relative_path(MARK_RULE_RELATIVE_PATH).get_uri();
+        probe.markRuleImport = import(ruleUri).then(ruleModule => {
+            if (typeof ruleModule.markLightingOf !== 'function' || typeof ruleModule.MarkLighting?.FADE_IN !== 'string')
+                probe.markRuleFailure = `${ruleUri} has no markLightingOf or MarkLighting.FADE_IN`;
+            else
+                probe.markRule = {markLightingOf: ruleModule.markLightingOf, fadeIn: ruleModule.MarkLighting.FADE_IN};
+        }).catch(error => {
+            probe.markRuleFailure = `could not import ${ruleUri}: ${error.message}`;
+        });
+    }
+
+    /**
+     * Counts the fades St starts on one of the mark's widgets, by St's own rule (see the header). St styles a widget
+     * mapped again from no earlier node, and drops a running fade at its unmap, so both are forgotten then; it drops a
+     * running fade too at a restyle with no duration or with the animations off.
+     *
+     * @param {St.Widget} markWidget - The ring or the disc.
+     * @param {function(): boolean} isStillAttached - Whether its parts are still the attached ones.
+     * @returns {void}
+     */
+    function followMarkFades(markWidget, isStillAttached) {
+        let styledNode = null;
+        let fadeRunsUntilUs = 0;
+        markWidget.connect('notify::mapped', () => {
+            if (markWidget.mapped)
+                return;
+            styledNode = null;
+            fadeRunsUntilUs = 0;
+        });
+        markWidget.connect('style-changed', () => {
+            const node = markWidget.get_theme_node();
+            const nowUs = imports.gi.GLib.get_monotonic_time();
+            const durationMs = node.get_transition_duration();
+            const isRepainted = styledNode !== null && !node.paint_equal(styledNode);
+            const isTransitionStyle = imports.gi.St.Settings.get().enable_animations && durationMs > 0;
+            if (markWidget.mapped && !isTransitionStyle)
+                fadeRunsUntilUs = 0;
+            const isFadeStarted = markWidget.mapped && isTransitionStyle && isRepainted && nowUs > fadeRunsUntilUs;
+            styledNode = node;
+            if (!isFadeStarted || !isStillAttached())
+                return;
+            fadeRunsUntilUs = nowUs + durationMs * MICROSECONDS_PER_MILLISECOND;
+            probe.counters.markFades++;
+            probe.countedFades.push({framesCountedUntilUs: fadeRunsUntilUs + FADE_FRAME_MARGIN_US, frames: 0});
+        });
+    }
+
+    /**
+     * Wraps the attached mark's setMark (an own property over its class's method) so that each change of its face
+     * is judged by the extension's own rule: one that fades in the ring or the disc is a fading change.
+     *
+     * @param {object} mark - The top bar's mark.
+     * @param {function(): boolean} isStillAttached - Whether its parts are still the attached ones.
+     * @returns {void}
+     */
+    function followMarkFaceChanges(mark, isStillAttached) {
+        const setMarkOfItsClass = mark.setMark;
+        mark.setMark = function (reading) {
+            const shownFace = this._shownFace;
+            const answer = setMarkOfItsClass.call(this, reading);
+            if (isStillAttached() && this._shownFace !== shownFace)
+                countMarkFaceChange(shownFace, this._shownFace, reading?.mayFade);
+            return answer;
+        };
+    }
+
+    /**
+     * Counts one change of the mark's face as a fading change when the extension's rule says it fades a mark in;
+     * before the rule is loaded, as a change that could not be judged.
+     *
+     * @param {object} shownFace - The face before the call.
+     * @param {object} nextFace - The face after it.
+     * @param {boolean} mayFade - The call's own mayFade.
+     * @returns {void}
+     */
+    function countMarkFaceChange(shownFace, nextFace, mayFade) {
+        const rule = probe.markRule;
+        if (rule === null) {
+            probe.counters.unclassifiedMarkChanges++;
+            return;
+        }
+        const {ring, disc} = rule.markLightingOf(shownFace, nextFace, {mayFade});
+        if (ring === rule.fadeIn || disc === rule.fadeIn)
+            probe.counters.markFadingChanges++;
     }
 
     /**
@@ -174,6 +347,11 @@ function resourcePulsePerfProbe(request) {
         probe.counters.frames = 0;
         probe.counters.samples = 0;
         probe.counters.topbarPaints = 0;
+        probe.counters.markFades = 0;
+        probe.counters.markFadingChanges = 0;
+        probe.counters.unclassifiedMarkChanges = 0;
+        probe.countedFades = [];
+        probe.mostFadeFrames = 0;
     }
 
     /**
@@ -197,6 +375,9 @@ function resourcePulsePerfProbe(request) {
             if (isStillAttached())
                 probe.counters.samples++;
         });
+        for (const markWidget of [parts.markRing, parts.markDisc])
+            followMarkFades(markWidget, isStillAttached);
+        followMarkFaceChanges(parts.mark, isStillAttached);
     }
 
     /**
@@ -234,6 +415,7 @@ function resourcePulsePerfProbe(request) {
             return {refused: `missing ${missingDescriptions}`, missing};
         }
         hookStage();
+        loadMarkRule(Main.extensionManager.lookup(EXTENSION_UUID));
         const isReattaching = !areAttachedParts(parts);
         if (isReattaching)
             attachToParts(parts);
@@ -268,6 +450,9 @@ function resourcePulsePerfProbe(request) {
             const unreadableDescriptions = unreadable.map(partName => PART_DESCRIPTIONS[partName]).join('; ');
             return {refused: `cannot read the state's facts from ${unreadableDescriptions}`, missing: unreadable};
         }
+        const markRuleRefusal = markRuleRefusalOf();
+        if (markRuleRefusal !== null)
+            return {refused: markRuleRefusal};
         const cardRedirect = parts.card.get_offscreen_redirect();
         const alwaysRedirect = imports.gi.Clutter.OffscreenRedirect.ALWAYS;
         return {
@@ -276,9 +461,30 @@ function resourcePulsePerfProbe(request) {
             samples: probe.counters.samples,
             topbarPaints: probe.counters.topbarPaints,
             cardRedirect: cardRedirect === alwaysRedirect ? ALWAYS_REDIRECT_NAME : String(cardRedirect),
+            markFace: parts.mark._shownFace.kind,
+            markFades: probe.counters.markFades,
+            markFadingChanges: probe.counters.markFadingChanges,
+            markMostFadeFrames: mostFadeFrames(),
             isCardVisible: parts.extension._isCardVisible,
             isIndicatorMapped: parts.indicator.mapped,
         };
+    }
+
+    /**
+     * Why a read cannot answer the mark's fading changes, if it cannot: its rule failed to load, is not loaded yet,
+     * or loaded after a change of the face that it could then not judge.
+     *
+     * @returns {string|null} The refusal; null when the fading changes are known.
+     */
+    function markRuleRefusalOf() {
+        if (probe.markRuleFailure !== null)
+            return `the mark's rule could not be loaded: ${probe.markRuleFailure}`;
+        if (probe.markRule === null)
+            return `the mark's rule (${MARK_RULE_RELATIVE_PATH}) is not loaded yet: its fading changes are not known`;
+        const unclassifiedCount = probe.counters.unclassifiedMarkChanges;
+        if (unclassifiedCount > 0)
+            return `${unclassifiedCount} changes of the mark's face came before its rule loaded: not judged`;
+        return null;
     }
 
     /**

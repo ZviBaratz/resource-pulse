@@ -417,11 +417,18 @@ check "nested: check cockpit's layer-readd serves the run's fixture with no layo
 
 # covered-follows, in the same pass: after the cover's cover-state and cover-holds-changes' row-name, and before the
 # reveal's minimize-window, it asks top-bar-mark for one more than the fixture's blocked count (the stand-in answers ok
-# at once), then cover-state covered. The fixture top-bar-mark saw holds one session more blocked, counted and as a
+# at once), then cover-state covered. The fixture its top-bar-mark saw (the pass's first; the lock path asks its own
+# later) holds one session more blocked, counted and as a
 # row, its card's first row by urgency still the one cover-holds-changes renamed; the reveal's row-name sees the fixture
 # put back as the step found it (the rename kept, the block gone), and the step's kept copy is gone. Then a disc that
 # follows on the third ask is ok, asked three times, and one that never follows is bad, asked until the waits run
 # out.
+# covered_follows_mark_asks: the pass's top-bar-mark asks before its lock path, which asks top-bar-mark of its own.
+covered_follows_mark_asks() {
+  awk '$1 == "resourcePulseCockpitCheck" && $2 == "lock-path" { exit }
+    $1 == "resourcePulseCockpitCheck" && $2 == "top-bar-mark" { asks++ }
+    END { print asks + 0 }' "$CHECK_CALLS"
+}
 COVERED_FOLLOWS_OK_LINE="ok covered-follows: covered, one session more blocked in the fixture lit the disc's count"
 COVERED_FOLLOWS_OK_LINE+=" and led the dropdown's line, every card still frozen and no watch held"
 covered_follows_requests="$(awk '$2 == "cover-state" && !is_covered { is_covered = 1; next }
@@ -434,9 +441,9 @@ covered_follows_summary+=" asked=$(grep -c -x -F 'resourcePulseCockpitCheck top-
   "$CHECK_CALL_OPTIONS")"
 covered_follows_summary+=" seen=$(jq -r '.state.sources.sessions
     | "blocked=\(.counts.blocked)/\([.rows[] | select(.state == "blocked")] | length)/idle=\(.counts.idle)"' \
-  "$CHECK_CALLS.fixture.top-bar-mark" 2>&1)"
+  "$CHECK_CALLS.fixture.top-bar-mark.1" 2>&1)"
 covered_follows_summary+=" first=$(jq -r "$(nested_constant_text FIRST_SESSION_NAME_JQ)" \
-  "$CHECK_CALLS.fixture.top-bar-mark" 2>&1 | sed "s/^$covered_first_name\$/renamed/")"
+  "$CHECK_CALLS.fixture.top-bar-mark.1" 2>&1 | sed "s/^$covered_first_name\$/renamed/")"
 covered_follows_summary+=" ok-line=$(grep -c -x -F "$COVERED_FOLLOWS_OK_LINE" <<<"$CHECK_STUB_OUTPUT")"
 covered_follows_summary+=" at-reveal=$(jq -r '.state.sources.sessions.counts.blocked' "$CHECK_CALLS.fixture.row-name" \
   2>&1)/$(jq -r "$(nested_constant_text FIRST_SESSION_NAME_JQ)" "$CHECK_CALLS.fixture.row-name" 2>&1 |
@@ -447,11 +454,11 @@ late_mark_answers="$(answers_with late-mark resourcePulseCockpitCheck.top-bar-ma
   resourcePulseCockpitCheck.top-bar-mark.2 "$COVERED_MARK_BAD_ANSWER")"
 check_cockpit_stubbed "$late_mark_answers"
 covered_follows_summary+=" late=$CHECK_STUB_EXIT/$(check_step_verdicts covered-follows)"
-covered_follows_summary+="/$(check_stub_call_count '^resourcePulseCockpitCheck top-bar-mark$')"
+covered_follows_summary+="/$(covered_follows_mark_asks)"
 never_mark_answers="$(answers_with never-mark resourcePulseCockpitCheck.top-bar-mark "$COVERED_MARK_BAD_ANSWER")"
 check_cockpit_stubbed "$never_mark_answers"
 covered_follows_summary+=" never=$CHECK_STUB_EXIT/$(check_step_verdicts covered-follows)"
-covered_follows_summary+="/$(check_stub_call_count '^resourcePulseCockpitCheck top-bar-mark$')"
+covered_follows_summary+="/$(covered_follows_mark_asks)"
 covered_follows_summary+="/$(grep -c -x -F 'bad covered-follows: the disc shows 5, not 6' <<<"$CHECK_STUB_OUTPUT")"
 check "nested: check cockpit's covered-follows, with the cards covered, blocks one session more in the run's fixture (its first idle row, sorted last of the blocked) and asks top-bar-mark for one more than the fixture's count until it is ok, then cover-state covered; a disc that never follows is bad" \
   "$covered_follows_summary" \
@@ -481,7 +488,7 @@ covered_follows_unjudged_case() {
   fi
   check_cockpit_stubbed "$CHECK_ANSWERS" again
   printf '%s/%s/%s/%s' "$(check_step_verdicts covered-follows)" \
-    "$(check_stub_call_count '^resourcePulseCockpitCheck top-bar-mark$')" \
+    "$(covered_follows_mark_asks)" \
     "$(grep '^could not judge covered-follows: ' <<<"$CHECK_STUB_OUTPUT" | sed 's/^could not judge covered-follows: //')" \
     "$(find "$CHECK_RUN/state" -name 'cockpit-fixture.covered-follows.json*' | wc -l)"
 }
@@ -499,6 +506,44 @@ check "nested: check cockpit's covered-follows could not judge a fixture with no
   "$covered_follows_unjudged_summary" \
   "no-count=covered-follows:unjudged/0/the run's fixture holds no count of blocked sessions/0 no-idle=covered-follows:unjudged/0/the run's fixture holds no idle session to block/0 rewrite-fails=covered-follows:unjudged/0/could not rewrite the run's fixture/0 keep-fails=covered-follows:unjudged/0/could not keep the run's fixture as the step found it/0"
 
+# The lock path, once its lock-path answer is ok, asks top-bar-mark for the run's start fixture's count of blocked
+# sessions lit at once, as the mark is first drawn after an enable, again while bad, before the dropdown opens. A disc
+# that is never lit at once (each of the lock path's asks bad) is bad; a start fixture with no count of blocked
+# sessions asks it nothing and leaves the step not judged, naming why.
+# lock_path_mark_requests: the pass's requests between its lock-path and its dropdown-open, in order.
+lock_path_mark_requests() {
+  awk '$1 == "resourcePulseCockpitCheck" && $2 == "lock-path" { is_after = 1; next }
+    is_after && $2 == "dropdown-open" { exit }
+    is_after { requests = requests $2 " " }
+    END { print requests }' "$CHECK_CALLS"
+}
+LOCK_PATH_MARK_OPTIONS='resourcePulseCockpitCheck top-bar-mark {"countText":"5","isLitAtOnce":true}'
+LOCK_PATH_FADED_DETAIL='the disc was faded in, not lit at once, as the mark was first drawn after an enable'
+check_cockpit_stubbed "$CHECK_ANSWERS"
+lock_path_mark_summary="requests=[$(lock_path_mark_requests)]"
+lock_path_mark_summary+=" asked=$(grep -c -x -F "$LOCK_PATH_MARK_OPTIONS" "$CHECK_CALL_OPTIONS")"
+lock_path_mark_summary+=" healthy=$(check_step_verdicts lock-path)"
+faded_mark_answers="$(answers_with faded-mark resourcePulseCockpitCheck.top-bar-mark.1 "$CHECK_OK_ANSWER" \
+  resourcePulseCockpitCheck.top-bar-mark "{\"verdict\":\"bad\",\"detail\":\"$LOCK_PATH_FADED_DETAIL\"}")"
+check_cockpit_stubbed "$faded_mark_answers"
+lock_path_mark_summary+=" faded=$CHECK_STUB_EXIT/$(check_step_verdicts covered-follows lock-path)"
+lock_path_mark_summary+="/$(( $(check_stub_call_count '^resourcePulseCockpitCheck top-bar-mark$') - 1 ))"
+lock_path_mark_summary+="/$(grep -c -F "bad lock-path: $LOCK_PATH_FADED_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
+make_check_run yes gc-log=1 replay=1
+for lock_path_fixture in "$CHECK_RUN/state/cockpit-fixture.start.json" "$CHECK_RUN_FIXTURE"; do
+  if ! jq "$NO_BLOCKED_COUNT_JQ" "$lock_path_fixture" >"$lock_path_fixture.edited" ||
+    ! mv -f -- "$lock_path_fixture.edited" "$lock_path_fixture"; then
+    fatal "cannot edit $lock_path_fixture"
+  fi
+done
+check_cockpit_stubbed "$CHECK_ANSWERS" again
+lock_path_mark_summary+=" no-count=$(check_step_verdicts lock-path)/[$(lock_path_mark_requests)]"
+lock_path_mark_summary+="/$(grep -c -F "$(nested_constant_text CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE)" \
+  <<<"$CHECK_STUB_OUTPUT")"
+check "nested: check cockpit's lock path asks top-bar-mark, after its lock-path answer, for the run's fixture's count lit at once (as the mark is first drawn after an enable), again while bad; a disc never lit at once is bad, and a fixture with no count of blocked sessions leaves the step not judged, asking nothing" \
+  "$lock_path_mark_summary" \
+  "requests=[top-bar-mark ] asked=1 healthy=lock-path:ok faded=1/covered-follows:ok lock-path:bad/$(nested_constant STATE_SETTLE_ATTEMPTS)/1 no-count=lock-path:unjudged/[]/1"
+
 # covered-follows whose put-back fails (a stand-in jq refuses the put-back's program alone, after the block and the
 # step's asks): the step says so in its own words, could not judge, and its kept copy stays in the run; the reveal,
 # told it runs on a fixture with a session more blocked, could not judge either, and its row-name saw that fixture.
@@ -510,7 +555,7 @@ covered_follows_put_back_fails_case() {
   make_check_run yes gc-log=1 replay=1
   CHECK_STUB_OVERRIDES="$PUT_BACK_FAILS_OVERRIDE" check_cockpit_stubbed "$CHECK_ANSWERS" again
   printf 'covered-follows=%s/%s/%s/%s' "$(check_step_verdicts covered-follows)" \
-    "$(check_stub_call_count '^resourcePulseCockpitCheck top-bar-mark$')" \
+    "$(covered_follows_mark_asks)" \
     "$(grep '^could not judge covered-follows: ' <<<"$CHECK_STUB_OUTPUT" | sed 's/^could not judge covered-follows: //')" \
     "$(find "$CHECK_RUN/state" -name 'cockpit-fixture.covered-follows.json*' | wc -l)"
   printf ' reveal=%s/%s' "$(check_step_verdicts reveal)" \
@@ -1150,7 +1195,7 @@ check "nested: check cockpit's first layer and grid steps ask again while their 
   "settles=layer:ok grid:ok/placement-asked=$((FIRST_PASS_SETTLE_PLACEMENT_ASKS + LAYER_READD_PLACEMENT_ASKS))/geometry-asked=3 never=layer:bad/1/first-pass-placement-asked=$CHECK_STATE_SETTLE_ATTEMPTS"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=42
+EXPECTED_ROWS=43
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

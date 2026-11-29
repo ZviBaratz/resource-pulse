@@ -1801,6 +1801,29 @@ test('cockpit check: top-bar-mark is ok for the disc showing the count, the ring
     });
 });
 
+/** The classes machineMark.js gives the disc lit at once, and faded in. */
+const DISC_LIT_STYLE_CLASSES = ['rp-machine-mark-disc'];
+const DISC_FADED_IN_STYLE_CLASSES = ['rp-machine-mark-disc', 'rp-machine-mark-fade-in'];
+
+test('cockpit check: top-bar-mark asked for a disc lit at once (as the mark is first drawn after an enable) is ok ' +
+    'for the disc with its own class alone and bad for one faded in, naming it; asked without it, a disc faded in ' +
+    'is ok', async () => {
+    const litAtOnceOptions = {countText: FIXTURE_WAITING_COUNT_TEXT, isLitAtOnce: true};
+    const discOf = shell => shell.stateObj._indicator._machineMark._disc;
+    assertEqual(await verdictsOfCases('top-bar-mark', {
+        'lit-at-once': {breakShell: shell => {
+            discOf(shell)._styleClasses = DISC_LIT_STYLE_CLASSES;
+        }, options: litAtOnceOptions},
+        'faded-in': {breakShell: shell => {
+            discOf(shell)._styleClasses = DISC_FADED_IN_STYLE_CLASSES;
+        }, options: litAtOnceOptions,
+        needle: 'the disc was faded in, not lit at once, as the mark was first drawn after an enable'},
+        'faded-in-not-asked': {breakShell: shell => {
+            discOf(shell)._styleClasses = DISC_FADED_IN_STYLE_CLASSES;
+        }, options: {countText: FIXTURE_WAITING_COUNT_TEXT}},
+    }), {'lit-at-once': OK, 'faded-in': `${BAD}+needle`, 'faded-in-not-asked': OK});
+});
+
 /**
  * Tells the clients' listeners what the shell would: a Sample, and the sessions' change.
  *

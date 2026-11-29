@@ -75,8 +75,10 @@
 //   windows-placed {placements}         each window's frame is its placement's rect, pending while one is not (the
 //                                       move may not have landed yet)
 //   row-name {surface, name}            the first session row of that surface shows that name
-//   top-bar-mark {countText}            the top bar's mark is the disc showing that count, the ring hidden, and the
-//                                       dropdown's caption line starts with "<countText> WAITING ON YOU"
+//   top-bar-mark {countText,            the top bar's mark is the disc showing that count, the ring hidden, and the
+//     isLitAtOnce?}                     dropdown's caption line starts with "<countText> WAITING ON YOU"; with
+//                                       isLitAtOnce, the disc was lit at once (it has no fading class), as the mark
+//                                       is first drawn after an enable
 //   draw-watch-arm {surface, name},     watches for that name drawn on that surface (the dropdown's only while its
 //     draw-watch-read                   menu is open): drawn on the first Sample after the sessions' change came is ok,
 //                                       at the change itself or later is bad, with no Sample at all (the pacing's
@@ -176,6 +178,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const NO_DATA_SINCE_PREFIX = 'no data since ';
     /** lib/cockpitCaptions.js WAITING_WORDS_AFTER_COUNT: the waiting caption's words after its count. */
     const WAITING_CAPTION_WORDS = 'waiting on you';
+    /** The class a mark of the top bar's is given when it fades in (machineMark.js), and keeps while it is lit. */
+    const MARK_FADE_IN_STYLE_CLASS = 'rp-machine-mark-fade-in';
     const ONLY_MONITOR_INDEX = 0;
     const POSITION_TOLERANCE_PX = 1;
     const TOOLTIP_LINE_SEPARATOR = '\n';
@@ -1092,10 +1096,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * @param {{countText: string}} expectation - The count the disc must show.
+     * @param {{countText: string, isLitAtOnce?: boolean}} expectation - The count the disc must show, and whether it
+     *     must have been lit at once (no fading class), as the mark is first drawn after an enable.
      * @returns {object} top-bar-mark's answer.
      */
-    function judgeTopBarMark({countText}) {
+    function judgeTopBarMark({countText, isLitAtOnce = false}) {
         if (typeof countText !== 'string' || countText === '')
             throw new CouldNotJudgeError('top-bar-mark expects the count the disc shows (countText)');
         const indicator = topBarIndicator(extensionObject());
@@ -1116,7 +1121,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push(`the disc shows ${shownCountText}, not ${countText}`);
         if (firstCellWords !== expectedCellWords)
             faults.push(`the dropdown's line starts with ${firstCellWords}, not ${expectedCellWords}`);
-        return judged(faults, `the disc shows ${countText}; the dropdown's line starts with ${expectedCellWords}`);
+        if (isLitAtOnce && disc.has_style_class_name(MARK_FADE_IN_STYLE_CLASS))
+            faults.push('the disc was faded in, not lit at once, as the mark was first drawn after an enable');
+        const litClause = isLitAtOnce ? ', lit at once' : '';
+        return judged(faults,
+            `the disc shows ${countText}${litClause}; the dropdown's line starts with ${expectedCellWords}`);
     }
 
     /** Removes the draw watch's handlers, if one is armed. */
