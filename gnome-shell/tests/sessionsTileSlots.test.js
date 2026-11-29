@@ -1,5 +1,5 @@
-// lib/sessionsTileSlots.js: which row each session of the Sessions tile takes, which slot each line takes, and how
-// the header's state counts and a row's context tag are shown, as pure functions.
+// lib/sessionsTileSlots.js: which row each session of the Sessions tile takes, how many rows a draw builds, which slot
+// each line takes, and how the header's state counts and a row's context tag are shown, as pure functions.
 import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as sessionsTileSlots from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileSlots.js';
@@ -24,6 +24,22 @@ test('sessionsTileSlots: two listed sessions with one id take a row each, and of
         twoListed: sessionsTileSlots.rowIndexesForSessions(['a', null], ['a', 'a']),
         twoRows: sessionsTileSlots.rowIndexesForSessions(['a', 'a', null], ['a', 'z']),
     }, {twoListed: [0, 1], twoRows: [1, 2]}));
+
+test('sessionsTileSlots: a draw builds a row for each session it lists past the rows built, never past what its ' +
+    'placement can list; none in the steady state, none below 0, and none for a count that is not a whole number', () =>
+    assertEqual([
+        {builtRowCount: 0, listedRowCount: 42, mostRowCount: 68},
+        {builtRowCount: 42, listedRowCount: 43, mostRowCount: 68},
+        {builtRowCount: 42, listedRowCount: 42, mostRowCount: 68},
+        {builtRowCount: 42, listedRowCount: 12, mostRowCount: 68},
+        {builtRowCount: 10, listedRowCount: 30, mostRowCount: 22},
+        {builtRowCount: 40, listedRowCount: 30, mostRowCount: 22},
+        {builtRowCount: 0, listedRowCount: 2.5, mostRowCount: 68},
+        {builtRowCount: 0, listedRowCount: -3, mostRowCount: 68},
+        {builtRowCount: 0, listedRowCount: 5, mostRowCount: Infinity},
+        {builtRowCount: 0, listedRowCount: 5},
+        undefined,
+    ].map(counts => sessionsTileSlots.rowsToBuildCount(counts)), [42, 1, 0, 0, 12, 0, 0, 0, 0, 0, 0]));
 
 test('sessionsTileSlots: a heading and a "+N more" line take their state\'s slot, a run-on heading its column\'s; ' +
     'a row, or a run-on heading in the first column, takes no line slot', () =>

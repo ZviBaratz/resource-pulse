@@ -10,9 +10,12 @@
 // - Rows stay with their session: a session still listed keeps its row, so a reorder only moves rows, with no text
 //   set and no strip repainted. A session newly listed takes a row never used, or one whose session is not listed
 //   (lib/sessionsTileSlots.js rowIndexesForSessions, as which slot a line takes is lineSlotOf).
-// - Slots are built at construction and at a placement that needs more (ensureSlotsFor), never at an update: a row
-//   for each session the tile can list, a heading and a "+N more" line for each state, and the labels and the
-//   run-on heading for each column. None is destroyed before the tile is.
+// - The line slots are built at construction and at a placement that needs more (ensureColumnSlotsFor): a heading
+//   and a "+N more" line for each state, and the labels and the run-on heading for each column. The rows are built
+//   as the tile records a render that lists more sessions than there are rows, never past the bound on what its
+//   placement can list (ensureRowsFor, lib/sessionsTileSlots.js rowsToBuildCount), so a draw, now or at a reveal,
+//   only shows rows. A render that lists no more than the tile ever has builds none. None is destroyed before the
+//   tile is.
 // - A slot is shown and hidden by visibility, whole; a cell inside one that comes and goes while the slot stays (a
 //   labels row's strip axis) does so by opacity, with no room while absent (sessionsTileCells.js).
 // - A shown row whose place changes hides the shared tooltip if it is hovered (the base's _hideTooltipIfHovered,
@@ -31,7 +34,7 @@ import {SESSIONS_FLOW_ITEM_KIND} from './lib/sessionsFlow.js';
 import {
     SESSIONS_TILE_COLUMN_LABELS, continuedHeadingText, groupHeadingText, moreLineText, sessionRowContent,
 } from './lib/sessionsTileContent.js';
-import {LineSlotKind, lineSlotOf, rowIndexesForSessions} from './lib/sessionsTileSlots.js';
+import {LineSlotKind, lineSlotOf, rowIndexesForSessions, rowsToBuildCount} from './lib/sessionsTileSlots.js';
 import {cellGapStyle, showCell} from './sessionsTileCells.js';
 import {SessionsTileRow} from './sessionsTileRow.js';
 
@@ -147,8 +150,8 @@ function newLabelsRowSlot() {
  */
 export class SessionsTileColumns {
     /**
-     * Builds the area with a heading and a "+N more" line for each state; rows, labels and run-on headings come with
-     * ensureSlotsFor.
+     * Builds the area with a heading and a "+N more" line for each state; the labels and run-on headings come with
+     * ensureColumnSlotsFor, and the rows with ensureRowsFor.
      *
      * @param {object} tile - What the area needs of its tile.
      * @param {function(St.Widget): object} tile.addHoverRow - Makes an actor one of the tile's hover rows.
@@ -180,34 +183,53 @@ export class SessionsTileColumns {
     }
 
     /**
-     * Builds the slots a placement needs over those built: a row for each session it can list, and the labels and
-     * run-on heading of each of its columns. Builds nothing where enough are built; never removes one.
+     * Builds the slots a placement's columns need over those built: the labels and the run-on heading of each. Builds
+     * nothing where enough are built; never removes one. The caller sets the text widths next (setTextWidths).
      *
-     * @param {{columnCount: number, rowCount: number}} counts - The placement's columns, and the most sessions it
-     *     lists (lib/sessionsFlow.js mostSessionsATileLists).
+     * @param {number} columnCount - The placement's columns.
      * @returns {void}
      */
-    ensureSlotsFor({columnCount, rowCount}) {
-        while (this._rows.length < rowCount)
-            this._addRow();
+    ensureColumnSlotsFor(columnCount) {
         while (this._labelsRows.length < columnCount)
             this._addSlot(this._labelsRows, newLabelsRowSlot());
         while (this._continuedSlots.length < columnCount - 1)
             this._addSlot(this._continuedSlots, newLineSlot(CONTINUED_HEADING_STYLE_CLASS));
-        if (this._textWidthsPx !== null)
-            this.setTextWidths(this._textWidthsPx);
     }
 
     /**
-     * Builds one row, hidden, as one of the tile's hover rows.
+     * Builds a row for each session a render lists past the rows built, up to the bound on what its placement can
+     * list (lib/sessionsTileSlots.js rowsToBuildCount). The tile calls it as it records the render, so the draw that
+     * follows, now or at the reveal, only shows rows. Builds nothing where enough are built; never removes one.
+     *
+     * @param {{listedRowCount: number, mostRowCount: number}} counts - The sessions the render lists, and the bound
+     *     (lib/sessionsFlow.js mostSessionsATileLists).
+     * @returns {void}
+     */
+    ensureRowsFor({listedRowCount, mostRowCount}) {
+        const newRowCount = rowsToBuildCount({builtRowCount: this._rows.length, listedRowCount, mostRowCount});
+        for (let builtCount = 0; builtCount < newRowCount; builtCount++)
+            this._addRow();
+    }
+
+    /** @returns {number} The rows built. */
+    get builtRowCount() {
+        return this._rows.length;
+    }
+
+    /**
+     * Builds one row, hidden, as one of the tile's hover rows, at the columns' text widths once they are set. It is
+     * counted among the rows as soon as it is in the area, so a step after that which throws leaves no row outside
+     * them for the next render to build again.
      *
      * @returns {void}
      */
     _addRow() {
         const row = new SessionsTileRow();
         this.actor.add_child(row.actor);
-        row.hoverRow = this._tile.addHoverRow(row.actor);
         this._rows.push(row);
+        row.hoverRow = this._tile.addHoverRow(row.actor);
+        if (this._textWidthsPx !== null)
+            row.setTextWidths(this._textWidthsPx);
     }
 
     /**
@@ -344,6 +366,7 @@ export class SessionsTileColumns {
 
     /**
      * Shows each listed session in a row, a session still listed in the row it had, and hides the rows left over.
+     * Builds none: the tile built them as it recorded the render (ensureRowsFor).
      *
      * @param {Array<{session: object, slotPlace: object}>} listedRows - The sessions listed, with their places.
      * @param {boolean} hasStripColumn - Whether the columns have strips.

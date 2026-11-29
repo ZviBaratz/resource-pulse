@@ -1,12 +1,11 @@
 // lib/dropdownSessionsLayout.js: the top-bar dropdown's Sessions tile as numbers: its height from its list and the
-// room the menu leaves, its floor and its cap, the rows it builds first, and the placement the tile takes.
+// room the menu leaves, its floor and its cap, and the placement the tile takes.
 import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as dropdownSessionsLayout from '../extensions/resource-pulse@zvibaratz.github.io/lib/dropdownSessionsLayout.js';
 import {
-    DEFAULT_SESSIONS_TILE_LENGTHS, mostSessionsATileLists, sessionsListHeightPx, unlistedSessionCount,
+    DEFAULT_SESSIONS_TILE_LENGTHS, sessionsListHeightPx, unlistedSessionCount,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsFlow.js';
-import {SESSIONS_TILE_FIRST_ROW_COUNT} from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {DEFAULT_COCKPIT_SIZES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
 import {
     wrappedRowPlacements, wrappedRowsRequestedWidth,
@@ -223,18 +222,4 @@ test('dropdownSessionsLayout: the tile is placed as one column at the system car
         widthPx: 416, heightPx: 356, columnCount: 1, lengths: LENGTHS_AT_1_25, lineBoxesPx, textWidthsPx,
         columnGapPx: DEFAULT_COCKPIT_SIZES.sessions.columnGapPx,
     });
-});
-
-test('dropdownSessionsLayout: the tile first builds the rows one column 560 px high can list at the lengths it is ' +
-    'made with, 22 at the defaults and 18 at 1.25\'s (lengths that cannot be read are the defaults\'), under the ' +
-    'cockpit tile\'s 48', () => {
-    const firstRowCounts = [DEFAULT_SESSIONS_TILE_LENGTHS, LENGTHS_AT_1_25, null]
-        .map(lengths => dropdownSessionsLayout.dropdownSessionsFirstRowCount(lengths));
-    assertEqual({
-        firstRowCounts,
-        fromTheFlow: firstRowCounts[0] === mostSessionsATileLists({
-            columnCount: 1, tileHeightPx: MOST_HEIGHT_PX, lengths: DEFAULT_SESSIONS_TILE_LENGTHS,
-        }),
-        underTheCockpitTiles: firstRowCounts.every(rowCount => rowCount < SESSIONS_TILE_FIRST_ROW_COUNT),
-    }, {firstRowCounts: [22, 18, 22], fromTheFlow: true, underTheCockpitTiles: true});
 });

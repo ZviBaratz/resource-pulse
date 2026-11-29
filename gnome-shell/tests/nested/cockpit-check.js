@@ -1062,7 +1062,15 @@ function resourcePulseCockpitCheck(request, options = {}) {
             `rectangles of the kept composition (${composition.arrangement}); captions ${expectedCaptions.join(', ')}`);
     }
 
-    /** @returns {object} layer-interactive's answer. */
+    /**
+     * The layer takes the pointer, no DESKTOP window shows, and the Sessions tile's shown rows are reactive, each row
+     * it built given a session. A tile builds a row only as it records a render that lists more sessions than it has
+     * rows, and the draw that follows gives the row its session; a hidden row keeps its session's id. So a layer seen
+     * from its first render has a session in every row it built, where one built ahead of its sessions has some
+     * with none.
+     *
+     * @returns {object} layer-interactive's answer.
+     */
     function judgeLayerInteractive() {
         const stateObj = extensionObject();
         const layer = cockpitLayer(stateObj);
@@ -1073,12 +1081,17 @@ function resourcePulseCockpitCheck(request, options = {}) {
             .filter(window => window.get_window_type() === Meta.WindowType.DESKTOP);
         if (desktopWindows.length > 0)
             faults.push(`a DESKTOP window shows (${desktopWindows.length}): the tiles cannot take the pointer`);
-        const shownRows = sessionRowsOf(stateObj, LAYER_SURFACE).filter(row => row.actor.visible);
+        const rows = sessionRowsOf(stateObj, LAYER_SURFACE);
+        const shownRows = rows.filter(row => row.actor.visible);
         if (shownRows.length === 0)
             faults.push('the Sessions tile shows no row');
         else if (!shownRows.every(row => row.actor.reactive))
             faults.push('a shown session row does not take the pointer');
-        return judged(faults, 'the layer takes the pointer; no DESKTOP window; the session rows are reactive');
+        const unusedRowCount = rows.filter(row => row.sessionId === null).length;
+        if (unusedRowCount > 0)
+            faults.push(`${unusedRowCount} row(s) built that no draw gave a session`);
+        return judged(faults, 'the layer takes the pointer; no DESKTOP window; the session rows are reactive, each ' +
+            'built for a session');
     }
 
     /**

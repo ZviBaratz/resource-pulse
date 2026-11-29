@@ -377,9 +377,9 @@ export function unlistedSessionCount(tile) {
 
 /**
  * A bound on the sessions a Sessions tile lists, whatever its sessions: each column's height in its shortest rows, up
- * to a full column of MOST_ROWS_IN_A_COLUMN, over the tile's columns. The tile can build its rows to it once, for the
- * most columns it may hold. It is a bound and not the most the tile lists, since headings and "+N more" lines take
- * room too: a column 800 px high is bounded at 34, where a column of idle sessions lists 32 or 33.
+ * to a full column of MOST_ROWS_IN_A_COLUMN, over the tile's columns. The tile builds no row past it. It is a bound
+ * and not the most the tile lists, since headings and "+N more" lines take room too: a column 800 px high is bounded
+ * at 34, where a column of idle sessions lists 32 or 33.
  *
  * @param {object} tile - The tile, as sessionsFlow takes it: its `columnCount`, `tileHeightPx` and `lengths`, each
  *     read once. Its sessions are not read.

@@ -2161,7 +2161,8 @@ test('cockpit check: layer-note notes the layer, and composition-geometry with i
 });
 
 test('cockpit check: layer-interactive is ok while the layer takes the pointer with no DESKTOP window and reactive ' +
-    'rows; bad for each of those; could-not-judge without the interactive mark', async () => {
+    'rows, each row built for a session; bad for each of those; could-not-judge without the interactive mark',
+async () => {
     assertEqual(await verdictsOfCases('layer-interactive', {
         healthy: {},
         'not-interactive': {breakShell: shell => {
@@ -2180,12 +2181,16 @@ test('cockpit check: layer-interactive is ok while the layer takes the pointer w
                 row.actor.visible = false;
             });
         }, needle: 'the Sessions tile shows no row'},
+        'row-with-no-session': {breakShell: shell => {
+            layerSessionRows(shell)[0].sessionId = null;
+        }, needle: '1 row(s) built that no draw gave a session'},
         'no-mark': {breakShell: shell => {
             delete shell.stateObj._layer._isInteractive;
         }},
     }), {
         healthy: OK, 'not-interactive': `${BAD}+needle`, 'desktop-window': `${BAD}+needle`,
-        'row-not-reactive': `${BAD}+needle`, 'no-row': `${BAD}+needle`, 'no-mark': COULD_NOT_JUDGE,
+        'row-not-reactive': `${BAD}+needle`, 'no-row': `${BAD}+needle`, 'row-with-no-session': `${BAD}+needle`,
+        'no-mark': COULD_NOT_JUDGE,
     });
 });
 
