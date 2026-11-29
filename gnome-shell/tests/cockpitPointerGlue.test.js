@@ -5,8 +5,10 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {
-    MonitorLane, laneTooltipLines,
+    MonitorLane, laneTooltipLines, moreLineTooltipLines,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import {LineSlotKind, lineSlotOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileSlots.js';
+import {moreLineText} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
 
 const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
@@ -15,6 +17,8 @@ const JS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
 const MONITOR_TILE_SOURCE_FILE = 'monitorTile.js';
 const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
+const SESSIONS_COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
+const SESSIONS_TILE_SOURCE_FILE = 'sessionsTile.js';
 /** The monitor's lanes in the order its parts stand: the two traces, the three strips, the agents strip. */
 const LANES_IN_PART_ORDER = ['cpu', 'memory', 'cpu-wait', 'mem-wait', 'io-wait', 'agents'];
 /** What the stand-in Clutter answers for the two event results, so a row reads which one a handler gave. */
@@ -393,4 +397,122 @@ test('monitorTile.js: a release on a lane goes on to the tile, whose own release
         tile: tileReleased.call(tileStandIn, primaryRelease),
         activations,
     }, {lane: 'propagate', tile: 'stop', activations: ['opened']});
+});
+
+/**
+ * @param {string} name - The session's name.
+ * @returns {object} A session row, as the tile lists it.
+ */
+function listedSessionRow(name) {
+    return {id: `${name}:p1`, name, paneId: 'p1', state: 'working'};
+}
+
+test('sessionsTileColumns.js: "+N more" names the group\'s sessions past the ones listed, from the rows as last ' +
+    'placed, built only when asked (its row\'s builder)', () => {
+    const moreLineTooltipLinesNow = compiledMethodOf(SESSIONS_COLUMNS_SOURCE_FILE, '_moreLineTooltipLinesNow(state) {',
+        ['state'], {moreLineTooltipLines});
+    const columnsStandIn = {
+        _rowsByState: {working: ['w0', 'w1', 'w2', 'w3'].map(listedSessionRow), idle: [listedSessionRow('i0')]},
+        _hiddenCountByState: {working: 2},
+    };
+    assertEqual({
+        working: moreLineTooltipLinesNow.call(columnsStandIn, 'working'),
+        idleNeverCut: moreLineTooltipLinesNow.call(columnsStandIn, 'idle'),
+        beforeAnyPlacement: moreLineTooltipLinesNow.call({_rowsByState: null, _hiddenCountByState: {}}, 'done'),
+    }, {working: ['w2 · pane p1', 'w3 · pane p1'], idleNeverCut: [], beforeAnyPlacement: []});
+});
+
+test('sessionsTileColumns.js: each group\'s "+N more" line is hover-tracked and made one of the tile\'s hover rows ' +
+    'as the columns are built, with a builder and no id, so it takes no click; the tile hands the columns the ' +
+    'base\'s builder and refresh', () => {
+    const constructorStatements = methodStatements(SESSIONS_COLUMNS_SOURCE_FILE,
+        'constructor({addHoverRow, showHoverRow, hideHoverRow, hideTooltipIfHovered, setTooltipLinesWhenHovered,');
+    const tileInitStatements = methodStatements(SESSIONS_TILE_SOURCE_FILE, '_init({');
+    assertEqual({
+        moreSlots: constructorStatements.filter(statement => statement.includes('MORE_LINE_STYLE_CLASS')),
+        madeHoverRows: constructorStatements.filter(statement => /hoverRow/.test(statement)),
+        handedByTheTile: tileInitStatements.filter(statement => /setTooltipLinesWhenHovered|refreshHoveredRow/
+            .test(statement)),
+    }, {
+        moreSlots: ['[state, newLineSlot(MORE_LINE_STYLE_CLASS, {isHoverTracked: true})]));'],
+        madeHoverRows: [
+            'slot.hoverRow = this._tile.addHoverRow(slot.actor);',
+            'this._tile.setTooltipLinesWhenHovered(slot.hoverRow, () => this._moreLineTooltipLinesNow(state));',
+        ],
+        handedByTheTile: [
+            'setTooltipLinesWhenHovered: (hoverRow, tooltipLinesWhenHovered) =>',
+            'this._setTooltipLinesWhenHovered(hoverRow, tooltipLinesWhenHovered),',
+            'refreshHoveredRow: hoverRow => this._refreshHoveredRow(hoverRow),',
+        ],
+    });
+});
+
+test('sessionsTileColumns.js: a "+N more" line shown keeps how many it stands for, refreshes its tooltip while ' +
+    'hovered, and hides it where the line moved; a heading shown touches no tooltip', () => {
+    const calls = [];
+    const setActorVisible = (actor, isVisible) => {
+        actor.visible = isVisible;
+    };
+    const showSlotAt = compiledMethodOf(SESSIONS_COLUMNS_SOURCE_FILE,
+        'function showSlotAt(slot, {xPx, yPx, widthPx, heightPx}) {', ['slot', '{xPx, yPx, widthPx, heightPx}'],
+        {setActorVisible});
+    const scope = {
+        lineSlotOf, LineSlotKind, moreLineText, showSlotAt, setLabelText: (label, text) => {
+            label.text = text;
+        },
+        continuedHeadingText: state => `${state} continued`,
+    };
+    const slotOf = name => ({
+        actor: {name, set_position: () => {}, set_size: () => {}, visible: false}, label: {text: ''}, count: {text: ''},
+        place: {xPx: null, yPx: null, widthPx: null, heightPx: null}, hoverRow: name.endsWith('more') ? name : null,
+    });
+    const columnsStandIn = {
+        _hiddenCountByState: {},
+        _moreSlotByState: {working: slotOf('working more')},
+        _headingSlotByState: {working: slotOf('working heading')},
+        _tile: {
+            refreshHoveredRow: hoverRow => calls.push(`refresh ${hoverRow}`),
+            hideTooltipIfHovered: hoverRow => calls.push(`hide if hovered ${hoverRow}`),
+        },
+    };
+    const showLine = compiledMethodOf(SESSIONS_COLUMNS_SOURCE_FILE, '_showLine(item, columnIndex, slotPlace) {',
+        ['item', 'columnIndex', 'slotPlace'], scope);
+    columnsStandIn._showMoreLine = compiledMethodOf(SESSIONS_COLUMNS_SOURCE_FILE,
+        '_showMoreLine(state, hiddenCount, slotPlace) {', ['state', 'hiddenCount', 'slotPlace'], scope);
+    const placeAt = yPx => ({xPx: 0, yPx, widthPx: 100, heightPx: 20});
+    showLine.call(columnsStandIn, {kind: 'more', state: 'working', hiddenCount: 3}, 0, placeAt(40));
+    const callsAtFirstShow = calls.splice(0);
+    showLine.call(columnsStandIn, {kind: 'more', state: 'working', hiddenCount: 2}, 0, placeAt(40));
+    const callsInPlace = calls.splice(0);
+    showLine.call(columnsStandIn, {kind: 'more', state: 'working', hiddenCount: 2}, 0, placeAt(60));
+    const callsMoved = calls.splice(0);
+    showLine.call(columnsStandIn, {kind: 'heading', state: 'working', count: 5}, 0, placeAt(0));
+    assertEqual({
+        callsAtFirstShow, callsInPlace, callsMoved, callsForAHeading: calls,
+        hiddenCount: columnsStandIn._hiddenCountByState.working,
+        moreText: columnsStandIn._moreSlotByState.working.label.text,
+    }, {
+        callsAtFirstShow: ['refresh working more', 'hide if hovered working more'],
+        callsInPlace: ['refresh working more'],
+        callsMoved: ['refresh working more', 'hide if hovered working more'],
+        callsForAHeading: [], hiddenCount: 2, moreText: '+2 more',
+    });
+});
+
+test('sessionsTileColumns.js: a line slot left unused is hidden, a "+N more" line through the base\'s hideHoverRow, ' +
+    'which hides the tooltip while it is hovered; place and hideAll hide every unused slot so', () => {
+    const calls = [];
+    const hideLineSlot = compiledMethodOf(SESSIONS_COLUMNS_SOURCE_FILE, '_hideLineSlot(slot) {', ['slot'], {
+        setActorVisible: (actor, isVisible) => calls.push(`${actor.name} visible ${isVisible}`),
+    });
+    const columnsStandIn = {_tile: {hideHoverRow: hoverRow => calls.push(`hide row ${hoverRow}`)}};
+    hideLineSlot.call(columnsStandIn, {actor: {name: 'heading'}, hoverRow: null});
+    hideLineSlot.call(columnsStandIn, {actor: {name: 'more'}, hoverRow: 'more row'});
+    const hidesThroughIt = ['place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn}) {',
+        'hideAll() {'].map(declarationLine => methodStatements(SESSIONS_COLUMNS_SOURCE_FILE, declarationLine)
+        .filter(statement => /setActorVisible\(slot|_hideLineSlot/.test(statement)));
+    assertEqual({calls, hidesThroughIt},
+        {calls: ['heading visible false', 'hide row more row'], hidesThroughIt: [
+            ['this._hideLineSlot(slot);'], ['this._hideLineSlot(slot);'],
+        ]});
 });

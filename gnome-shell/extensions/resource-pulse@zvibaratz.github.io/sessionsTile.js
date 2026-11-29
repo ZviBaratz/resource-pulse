@@ -147,6 +147,9 @@ class SessionsTile extends CockpitTileBase {
             showHoverRow: (hoverRow, tooltipLines, sessionId) => this._showHoverRow(hoverRow, tooltipLines, sessionId),
             hideHoverRow: hoverRow => this._hideHoverRow(hoverRow),
             hideTooltipIfHovered: hoverRow => this._hideTooltipIfHovered(hoverRow),
+            setTooltipLinesWhenHovered: (hoverRow, tooltipLinesWhenHovered) =>
+                this._setTooltipLinesWhenHovered(hoverRow, tooltipLinesWhenHovered),
+            refreshHoveredRow: hoverRow => this._refreshHoveredRow(hoverRow),
         });
         this._dataBox.add_child(this._columns.actor);
         /** @type {object|null} The latest placement, in the figures each render reads. */
