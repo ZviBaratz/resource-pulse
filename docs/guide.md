@@ -842,10 +842,11 @@ for 300 ms.
   - A waiting session with no transcript is ordered by its Claude process's age, which is an upper bound on its
     wait, so for it "the longest wait first" may not hold. A session missing the one value its group is ordered by
     (memory for working, idle age for the others) goes last in that group, and ties are by name.
-  - The tooltip gives the state (a blocked one's as `waiting on you`), the herdr pane, the account and the context
-    used when they are known, and says the memory is the Claude process's alone (MCP servers and tool shells not
-    counted). Without herdr the tile says `herdr not running` under its title; with herdr and no session,
-    `no sessions`.
+  - The tooltip opens with the session's name and its herdr pane (`resource-pulse · pane p2`), which tell two
+    sessions of one workspace apart, then its state and age (`waiting on you, 12m`, or `working, idle 5s`), the
+    account and the context used when they are known, and says the memory is the Claude process's alone (MCP
+    servers and tool shells not counted). Without herdr the tile says `herdr not running` under its title; with
+    herdr and no session, `no sessions`.
   - Where the header does not fit its width, the memory gives way first, then the title's word, each whole; no
     count gives way.
 - **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only where
@@ -1918,7 +1919,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1650 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1666 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

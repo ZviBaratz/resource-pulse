@@ -861,7 +861,7 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# ninety-five modules and the cockpit service's twenty-one (below), five of them
+# ninety-six modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
 # The shell's eight cockpit modules are its client
 # (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
@@ -879,7 +879,9 @@ sorted_closure() {
 # base, cockpitTileBase.js) and ten of lib/ (cockpitCompositionGroups,
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
 # sessionsTileContent, sessionsTileGeometry, sessionsTileSlots, tileLineBoxes,
-# tileRenderGate), with lib/dropdownSessionsLayout.js; the extension's
+# tileRenderGate), with lib/dropdownSessionsLayout.js, and through
+# sessionsTileContent lib/cockpitTooltipLines.js, the words of every tooltip;
+# the extension's
 # cockpitLengthsMeasurer.js brings five more of lib/ (connectionsFit,
 # heaviestRankings, measuredMonitorHeights, measuredTextWidths and
 # monitorGeometry, whose widths and height need it measures the monitor with).
@@ -903,7 +905,8 @@ EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionG
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitHeldBackLine.js lib/cockpitInteraction.js lib/cockpitLayerParts.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitLeastWorkAreas.js lib/cockpitMonitor.js lib/cockpitProtocol.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitWiring.js lib/compactCardGeometry.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitTooltipLines.js lib/cockpitWiring.js '
+EXPECTED_SHELL_CLOSURE+='lib/compactCardGeometry.js '
 EXPECTED_SHELL_CLOSURE+='lib/connectionsFit.js lib/connectionsLinks.js lib/constants.js '
 EXPECTED_SHELL_CLOSURE+='lib/drawingConstants.js lib/dropdownSessionsLayout.js lib/errorLog.js lib/format.js '
 EXPECTED_SHELL_CLOSURE+='lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js lib/jsonFields.js '
