@@ -3,6 +3,7 @@ import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as sessionOrder from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 import {SESSION_STATES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
+import {sessionsInGroups} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
 import GLib from 'gi://GLib';
 
 const MIB = 1024 * 1024;
@@ -122,3 +123,47 @@ test('sessionOrder: a cell that is not a finite number (a string, NaN, missing) 
         {id: 'i-missing', name: 'i-missing', state: 'idle'}, row('i-nan', 'idle', {idleSeconds: NaN}),
         row('i-known', 'idle', {idleSeconds: 5}),
     ]), ['w-known', 'w-text', 'i-known', 'i-missing', 'i-nan']));
+
+/**
+ * @param {Array<object>} rows - Session rows, in the service's order.
+ * @returns {string|null} The id of the session that has waited longest, or null with none waiting.
+ */
+function longestWaitingId(rows) {
+    return sessionOrder.longestWaitingSessionOf(rows)?.id ?? null;
+}
+
+test('sessionOrder: the longest wait is the waiting session with the longest idle age, whatever the service\'s ' +
+    'order and whatever waits in no other group', () =>
+    assertEqual(longestWaitingId([
+        row('w-oldest', 'working', {idleSeconds: 9000}), row('b-short', 'blocked', {idleSeconds: 30}),
+        row('i-oldest', 'idle', {idleSeconds: 8000}), row('b-long', 'blocked', {idleSeconds: 3600}),
+        row('b-middle', 'blocked', {idleSeconds: 600}),
+    ]), 'b-long'));
+
+test('sessionOrder: an idle age read from the process counts at its value; one not known is taken only where no ' +
+    'waiting session knows its age, and then by name', () =>
+    assertEqual([
+        longestWaitingId([
+            {...row('b-transcript', 'blocked', {idleSeconds: 600}), idleFromProcessAge: false},
+            {...row('b-process', 'blocked', {idleSeconds: 7200}), idleFromProcessAge: true},
+            row('b-unknown', 'blocked', {idleSeconds: null}),
+        ]),
+        longestWaitingId([
+            row('b-zeta', 'blocked', {idleSeconds: null}), row('b-alpha', 'blocked', {idleSeconds: null}),
+        ]),
+    ], ['b-process', 'b-alpha']));
+
+test('sessionOrder: with no session waiting, or no session, there is no longest wait', () =>
+    assertEqual([
+        longestWaitingId([row('w', 'working'), row('d', 'done'), row('i', 'idle'), row('u', 'unknown')]),
+        longestWaitingId([]),
+    ], [null, null]));
+
+test('sessionOrder: the longest wait is the first row the waiting bay lists, over the shared synthetic rows and ' +
+    'over rows with no session waiting', () => {
+    const [, fixtureBytes] = GLib.file_get_contents(GLib.filename_from_uri(SHARED_ORDER_FIXTURE_URI)[0]);
+    const {rows} = JSON.parse(new TextDecoder().decode(fixtureBytes));
+    const noneWaiting = rows.filter(session => session.state !== 'blocked');
+    assertEqual([rows, noneWaiting].map(sessions => longestWaitingId(sessions)),
+        [rows, noneWaiting].map(sessions => sessionsInGroups(sessions).rowsByState.blocked[0]?.id ?? null));
+});

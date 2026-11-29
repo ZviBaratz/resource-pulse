@@ -1,6 +1,7 @@
 // The order the cockpit draws sessions in: by urgency, the sessions waiting on you first. The cockpit service
 // publishes its rows by memory, and keeps that order so that an older extension draws what it drew; the Sessions tile,
-// on the desktop and in the dropdown, takes its rows through here. Sessions fall into groups by state, as the guide
+// on the desktop and in the dropdown, takes its rows through here, and a click on "N waiting on you" takes the user
+// to the first row the waiting bay lists (longestWaitingSessionOf). Sessions fall into groups by state, as the guide
 // describes them; each group has an order of its own. Pure: no Gio, no GLib and no Shell import, so it runs under
 // plain gjs, and total over any rows: a value that is not a finite number is not known.
 
@@ -8,8 +9,10 @@
 export const SESSION_GROUP_ORDER = Object.freeze(['blocked', 'working', 'done', 'idle', 'unknown']);
 /** The groups whose sessions are ordered by memory, the largest first. */
 const GROUPS_BY_LARGEST_MEMORY = Object.freeze(['working']);
+/** herdr's state for a session waiting on you: the first group, whose order is how long each has waited. */
+const WAITING_ON_YOU_STATE = 'blocked';
 /** The groups whose sessions are ordered by idle age, the longest first: how long each has waited. */
-const GROUPS_BY_LONGEST_IDLE = Object.freeze(['blocked']);
+const GROUPS_BY_LONGEST_IDLE = Object.freeze([WAITING_ON_YOU_STATE]);
 
 /**
  * @param {*} state - A session's state.
@@ -93,4 +96,17 @@ function compareByUrgency(session, otherSession) {
  */
 export function sessionsByUrgency(sessions) {
     return [...sessions].sort(compareByUrgency);
+}
+
+/**
+ * The session that has waited on you longest, which a click on "N waiting on you" takes the user to: the first row the
+ * waiting bay lists, in sessionsByUrgency's order. So its idle age is the longest among the waiting (an age read from
+ * the process counts at its value), and a session whose age is not known is taken only where no waiting session knows
+ * its own, then by name.
+ *
+ * @param {Array<{state: string, name: string, idleSeconds: number|null}>} sessions - The sessions source's rows.
+ * @returns {object|null} That session's row, or null with no session waiting.
+ */
+export function longestWaitingSessionOf(sessions) {
+    return sessionsByUrgency(sessions).find(session => session.state === WAITING_ON_YOU_STATE) ?? null;
 }
