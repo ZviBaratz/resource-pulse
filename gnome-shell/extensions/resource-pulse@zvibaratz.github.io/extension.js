@@ -19,20 +19,20 @@
 // (lib/cockpitInteraction.js isCockpitWatchWanted); the overview hides them all, and so does a window covering them,
 // which is most of the day. Its Changed subscription is held from enable to disable, so the top bar follows the cockpit
 // unseen, at the service's unwatched pace, while the layer holds what it hears until a card is seen. Each drawn card is
-// checked on its own (lib/visibility.js cardsCover); while a window covers it, it is frozen: dimmed, told nothing new
-// and repainting nothing until the reveal, which draws it at once from the latest, except once every
-// FROZEN_REPAINT_INTERVAL_SECONDS, still dimmed, so a card misjudged as covered never shows stale numbers as live. The
-// cover is checked on the window-manager and display signals, and, while a card is covered, on the moves, resizes,
-// closing and workspace changes of the windows that cover it (so a window moved from the keyboard, or sent to another
-// workspace, is seen); those come in bursts, so they are coalesced into one check before the next frame. The Samples
-// that append to the histories check it at once, with no later of their own: every one while a card is visible, every
-// COVER_BACKSTOP_TICKS-th while all are covered (a backstop for what no signal reports), and each one asks whether a
-// frozen repaint is due and hands the cockpit's layer its Sample (a Changed is drawn on the next Sample). Nothing here
-// runs on a timer while Samples flow. Only with every card covered and the service silent (the client's stall watchdog
-// has published no data, so no Sample comes) does a COVER_FALLBACK_INTERVAL_SECONDS timeout check the cover and make
-// the frozen repaint, and the next Sample removes it. The same check reads whether ding's DESKTOP window shows on the
-// cockpit monitor: the cockpit's cards take the pointer only while none does. The shell's budgets are per state:
-// docs/guide.md, "What it costs".
+// checked on its own (lib/visibility.js cardsCover); while the windows over it together hide all of it, whether one
+// window does or several between them, it is frozen: dimmed, told nothing new and repainting nothing until the reveal,
+// which draws it at once from the latest, except once every FROZEN_REPAINT_INTERVAL_SECONDS, still dimmed, so a card
+// misjudged as covered never shows stale numbers as live. The cover is checked on the window-manager and display
+// signals, and, while a card is covered, on the moves, resizes, closing and workspace changes of every window over it
+// (so a window moved from the keyboard, or sent to another workspace, is seen); those come in bursts, so they are
+// coalesced into one check before the next frame. The Samples that append to the histories check it at once, with no
+// later of their own: every one while a card is visible, every COVER_BACKSTOP_TICKS-th while all are covered (a
+// backstop for what no signal reports), and each one asks whether a frozen repaint is due and hands the cockpit's layer
+// its Sample (a Changed is drawn on the next Sample). Nothing here runs on a timer while Samples flow. Only with every
+// card covered and the service silent (the client's stall watchdog has published no data, so no Sample comes) does a
+// COVER_FALLBACK_INTERVAL_SECONDS timeout check the cover and make the frozen repaint, and the next Sample removes it.
+// The same check reads whether ding's DESKTOP window shows on the cockpit monitor: the cockpit's cards take the pointer
+// only while none does. The shell's budgets are per state: docs/guide.md, "What it costs".
 //
 // The cockpit's text is measured by one CockpitLengthsMeasurer (cockpitLengthsMeasurer.js), made in enable() before
 // the indicator, which draws the dropdown's Sessions tile at its lengths. Making it reads nothing: the tile's build,
@@ -243,7 +243,7 @@ export default class ResourcePulseExtension extends Extension {
         this._cockpitListenerId = null;
         this._cardCoverCheckLaterId = null;
         this._coverFallbackSourceId = null;
-        // The windows that covered a card at the last check, each followed (_followCoveringWindows).
+        // The windows over a covered card at the last check, each followed (_followCoveringWindows).
         this._coveringWindows = new Set();
         // History notifications since the cover was last checked, for the backstop (lib/visibility.js
         // isCoverBackstopDue).
@@ -609,9 +609,10 @@ export default class ResourcePulseExtension extends Extension {
      *   whether the cockpit takes the pointer), a monitor entering or leaving fullscreen, a minimize, an unminimize, a
      *   maximize, unmaximize or tile (size-changed), the end of a drag (grab-op-end), a workspace switch, and "show
      *   desktop" (Super+D) being toggled, which hides windows without minimizing them.
-     * - While a card is covered, each window that covers it is followed too: a move or a resize of it (even from the
-     *   keyboard, which no other signal reports) or its being sent to another workspace queues the same check, and its
-     *   closing drops it and queues the check (_followCoveringWindows).
+     * - While a card is covered, each window over it is followed too (any of them can open part of it, whether it
+     *   covers the card alone or with others): a move or a resize of it (even from the keyboard, which no other
+     *   signal reports) or its being sent to another workspace queues the same check, and its closing drops it and
+     *   queues the check (_followCoveringWindows).
      * - Every history update (a Sample that appends to the histories, about every 2 s, a state, or no data) is a tick
      *   (_onCardCoverTick, a client history listener). While a card is visible each tick checks at once, with no
      *   later: it comes at most once a tick, and a later would schedule a frame each time. While every card is covered
@@ -853,8 +854,8 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * Reads the cover of every drawn card on its monitor (lib/visibility.js cardsCover: a card is covered when its
-     * monitor is fullscreen or one window that can cover it contains its whole rectangle), the windows that contain a
-     * card, which _followCoveringWindows follows, and whether the cockpit's cards may take the pointer
+     * monitor is fullscreen or the windows that can cover it together hide its whole rectangle), the windows over a
+     * covered card, which _followCoveringWindows follows, and whether the cockpit's cards may take the pointer
      * (lib/cockpitInteraction.js isDesktopInteractive: no DESKTOP window shows on that monitor). With no monitor at all
      * every card counts as visible, with no covering window.
      *
@@ -903,11 +904,11 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Follows exactly the windows that cover a card now: connects to those it does not follow yet and disconnects
-     * from those that stopped covering one (lib/visibility.js coveringWindowChanges), so a check that finds the same
-     * windows connects and disconnects nothing.
+     * Follows exactly the windows over a covered card now: connects to those it does not follow yet and disconnects
+     * from those no longer over one (lib/visibility.js coveringWindowChanges), so a check that finds the same windows
+     * connects and disconnects nothing.
      *
-     * @param {Meta.Window[]} coveringWindows - The windows that contain a card now.
+     * @param {Meta.Window[]} coveringWindows - The windows over a covered card now.
      * @returns {void}
      */
     _followCoveringWindows(coveringWindows) {
@@ -922,11 +923,11 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Follows a window that covers a card: its move and its resize (from a drag, the keyboard or the application),
+     * Follows a window over a covered card: its move and its resize (from a drag, the keyboard or the application),
      * and its being sent to another workspace (which no global signal reports when the user does not follow it), queue
      * the coalesced cover check, and its closing drops it at once (_onCoveringWindowUnmanaged).
      *
-     * @param {Meta.Window} metaWindow - A window that contains a card.
+     * @param {Meta.Window} metaWindow - A window over a covered card.
      * @returns {void}
      */
     _startFollowingCoveringWindow(metaWindow) {

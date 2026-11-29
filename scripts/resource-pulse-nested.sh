@@ -211,7 +211,9 @@
 #       windows of its own (a decoy holding the focus, then herdr-probe, the
 #       fixture's one candidate); the clicks (from the decoy's focus, from every
 #       window minimized, a reply naming no window, one not focused, two quick
-#       clicks); cover and reveal; a source made stale and put back; the layout
+#       clicks); cover and reveal; two windows tiled side by side with their
+#       seam across a card, then a one-pixel column opened at the seam and
+#       closed again; a source made stale and put back; the layout
 #       taken away and given back (read once the dropdown opens: with no layer
 #       nothing of the cockpit is seen); the dropdown; the lock path (disable,
 #       enable);
@@ -886,6 +888,10 @@ OPENED_WINDOW_PID=""
 CHECK_ROW_TOOLTIP_TEXT=""
 CHECK_PROBE_PID=""
 CHECK_DECOY_PID=""
+# The card the cover-by-two steps' seam crosses (tile_check_windows_at_card), empty while none.
+CHECK_SEAM_CARD_ID=""
+# The cards the column open at that seam crosses, a JSON array (tile_check_windows_at_card), empty while none.
+CHECK_SEAM_OPEN_CARD_IDS_JSON=""
 CHECK_OK_STEP_COUNT=0
 CHECK_BAD_STEP_COUNT=0
 CHECK_UNJUDGED_STEP_COUNT=0
@@ -4828,6 +4834,100 @@ check_cockpit_cover_steps() {
 }
 
 #######################################
+# Step 6b, cover-by-two: the check's two windows tiled side by side over the
+# work area (tile-at-card), their seam at the middle of the layer's first card
+# wide enough, so that neither window alone hides that card: every card frozen,
+# the watch dropped and both windows followed. Then the right window one pixel
+# right (cover-by-two-sliver): the cards that column crosses (that card, and any
+# stacked above or below it, as tile-at-card names them) alone visible and
+# drawn, the cockpit seen. Then the seam closed again (cover-by-two-closed):
+# every card frozen again; both windows minimized, so the steps after see every
+# card. A grid with no card to tile across could not be judged, and nor could
+# windows that never landed where they were placed: the harness's own setup.
+#######################################
+check_cockpit_cover_by_two_steps() {
+    if [[ -z "$CHECK_PROBE_PID" || -z "$CHECK_DECOY_PID" ]]; then
+        print_unjudged_steps 'no two windows to tile over the cards' cover-by-two cover-by-two-sliver \
+            cover-by-two-closed
+        return 0
+    fi
+    local followed_pids_json
+    followed_pids_json="$(jq -cn --argjson decoy "$CHECK_DECOY_PID" --argjson probe "$CHECK_PROBE_PID" \
+        '[$decoy, $probe]')"
+    CHECK_SEAM_CARD_ID=""
+    begin_check_step
+    tile_check_windows_at_card 0
+    if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+            "$(jq -cn --argjson pids "$followed_pids_json" '{expect: "covered", followedPids: $pids}')"
+        note_answer
+    fi
+    end_check_step cover-by-two "two windows tiled side by side, their seam across the $CHECK_SEAM_CARD_ID card,\
+ froze every card and dropped the watch, both windows followed"
+    begin_check_step
+    tile_check_windows_at_card 1
+    if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+            "$(jq -cn --argjson open_ids "$CHECK_SEAM_OPEN_CARD_IDS_JSON" '{expect: "cards", visible: $open_ids}')"
+        note_answer
+    fi
+    end_check_step cover-by-two-sliver "a one-pixel column opened at the seam showed the cards it crosses\
+ ($(jq -r 'join(", ")' <<<"${CHECK_SEAM_OPEN_CARD_IDS_JSON:-[]}")) alone, drawn, and took the watch"
+    begin_check_step
+    tile_check_windows_at_card 0
+    if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "covered"}'
+        note_answer
+    fi
+    ask_check minimize-window "$(pid_options_json "$CHECK_DECOY_PID")"
+    note_setup_answer
+    ask_check minimize-window "$(pid_options_json "$CHECK_PROBE_PID")"
+    note_setup_answer
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "visible"}'
+    note_setup_answer
+    end_check_step cover-by-two-closed "the seam closed again froze every card; both windows minimized"
+}
+
+#######################################
+# Tile the check's two windows at the seam card (tile-at-card), the decoy on
+# the left and the probe on the right, with a column of the given width open,
+# and wait until both frames are where they were placed (windows-placed). The
+# harness's own setup: anything but ok is a part of the step under way that
+# could not be judged, and leaves CHECK_SEAM_CARD_ID empty; so does a column
+# open that tile-at-card says crosses no card.
+# Globals:
+#   CHECK_SEAM_CARD_ID - set to the card the seam crosses, or emptied
+#   CHECK_SEAM_OPEN_CARD_IDS_JSON - set to the cards the open column crosses, a JSON array
+# Arguments:
+#   $1 - the open column's width, in stage pixels
+#######################################
+tile_check_windows_at_card() {
+    local placements_json seam_card_id open_card_ids_json
+    CHECK_SEAM_CARD_ID=""
+    CHECK_SEAM_OPEN_CARD_IDS_JSON=""
+    ask_check tile-at-card "$(jq -cn --argjson left "$CHECK_DECOY_PID" --argjson right "$CHECK_PROBE_PID" \
+        --argjson sliver "$1" '{leftPid: $left, rightPid: $right, sliverPx: $sliver}')"
+    note_setup_answer
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    seam_card_id="$(check_answer_field cardId)"
+    placements_json="$(jq -c '{placements: (.placements // [])}' <<<"$CHECK_ANSWER")"
+    open_card_ids_json="$(jq -c '[.openCardIds // [] | .[] | strings]' <<<"$CHECK_ANSWER")"
+    if [[ -z "$seam_card_id" ]]; then
+        note_unjudged "tile-at-card named no card"
+        return 0
+    fi
+    if (($1 > 0)) && [[ "$open_card_ids_json" == '[]' ]]; then
+        note_unjudged "tile-at-card named no card the open column crosses"
+        return 0
+    fi
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check windows-placed "$placements_json"
+    note_setup_answer
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    CHECK_SEAM_CARD_ID="$seam_card_id"
+    CHECK_SEAM_OPEN_CARD_IDS_JSON="$open_card_ids_json"
+}
+
+#######################################
 # The cover steps' third, covered-follows: covered, one session more blocked in
 # the run's fixture is heard (the extension holds the Changed subscription
 # whatever is seen) and followed by the top bar's mark, with nothing else seen:
@@ -5498,6 +5598,7 @@ check_cockpit_subcommand() {
     check_cockpit_hover_steps
     check_cockpit_click_steps
     check_cockpit_cover_steps
+    check_cockpit_cover_by_two_steps
     check_cockpit_stale_steps
     check_cockpit_layer_readd_step
     check_cockpit_dropdown_steps

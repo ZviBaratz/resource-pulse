@@ -139,21 +139,22 @@ text, the padding at its sides, the column of figures and the traces' height whe
 room (the memory trace's alone with a pressure history, both traces' without one). The plots' width, the strips and
 the gaps between its parts stay fixed. The heaviest apps' names ellipsize, and numbers are never cut. A condition the
 machine is in is drawn amber: a resource waited on, and swap growing on disk
-([Every number, defined](#every-number-defined)). It counts as covered when one normal or dialog window on the
-primary monitor's active workspace fully contains it, or that monitor is fullscreen (ding's desktop window never
-counts, and partly covered counts as visible). While covered it is **dimmed**, repaints only every 30 s (still
-dimmed, from the latest state) and releases its detail watch, so a card wrongly judged covered reads as stale, never
-as live; on reveal it repaints at once, undimmed, and takes the watch again. `Super+D` reveals it without waiting for
-a sample. With the cockpit drawn, the card sits in the grid's system cell and is judged on the cockpit monitor, as
-each card of the grid is ([Drawing the cockpit](#drawing-the-cockpit)).
+([Every number, defined](#every-number-defined)). It counts as covered when the normal and dialog windows on the
+primary monitor's active workspace together hide all of it (one window, or two tiled side by side), or that monitor
+is fullscreen (ding's desktop window never counts, and any part of it left open, however thin, counts as visible).
+While covered it is **dimmed**, repaints only every 30 s (still dimmed, from the latest state) and releases its
+detail watch, so a card wrongly judged covered reads as stale, never as live; on reveal it repaints at once,
+undimmed, and takes the watch again. `Super+D` reveals it without waiting for a sample. With the cockpit drawn, the
+card sits in the grid's system cell and is judged on the cockpit monitor, as each card of the grid is
+([Drawing the cockpit](#drawing-the-cockpit)).
 
 **Nothing on a timer.** While samples flow the shell side wakes for nothing else: the sample is the tick.
 The top bar's graphs are redrawn only when a column changes by a whole device pixel, and only while the
 top bar is shown. The card is drawn through an offscreen texture, so a window drawing over it does not
-repaint it. Whether the card is covered is checked again on window changes, on the covering window's own
-moves, and on a sample: every one while the card is visible, every fifteenth while it is covered. Only
-while the service is silent and the card covered (with the cockpit, every card of the grid) does a
-10-second check run. The cockpit adds no repeating timer; "Freshness" in
+repaint it. Whether the card is covered is checked again on window changes, on the moves of every window
+over it while it is covered, and on a sample: every one while the card is visible, every fifteenth while
+it is covered. Only while the service is silent and the card covered (with the cockpit, every card of the
+grid) does a 10-second check run. The cockpit adds no repeating timer; "Freshness" in
 [Drawing the cockpit](#drawing-the-cockpit) says when a change is drawn. The budgets, and the request that
 checks them: [What it costs](#what-it-costs).
 
@@ -1215,8 +1216,10 @@ refuses the run before either service starts.
   of its own (from another
   window's focus, from every window minimized, a reply naming no window, one not focused, two quick
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
-  must count with every card still frozen and no watch held; a source made stale and put back; the layout taken away (an unreadable
-  `cockpit.json`, so the card goes back top right) and given back (the grid at its cells again, heard with
+  must count with every card still frozen and no watch held; its two windows tiled side by side with their seam
+  across a card, which together freeze every card, then that seam opened by one pixel, which shows the cards
+  that column crosses and no other, and closed again; a source made stale and put back; the layout taken away (an
+  unreadable `cockpit.json`, so the card goes back top right) and given back (the grid at its cells again, heard with
   nothing of the cockpit seen and no dropdown opened); the dropdown (its Sessions tile judged in the request that
   opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
   count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
@@ -1452,6 +1455,41 @@ The evening's runs read high in states this change does not touch: the card alon
 top bar hidden and 0.362 covered with busy input on 0.2.3, and 0.325 covered with idle input on `main`; the runs at
 the reviewed tip read 0.647 with the top bar hidden on 0.2.3, and 0.501 covered with busy input on `main`.
 
+**Measured in the nested shell, for windows that hide a card together,** on 2026-11-28 and 29, at the default size
+and resource scale 1: the change on `d87f169`, with two windows tiled side by side over the grid and their seam
+across the system card, alternated with `d87f169` itself, with one window maximized over the grid. Three runs a side,
+each `start --gc-log --replay`, two windows opened with `window`, the extension disabled, then enabled and the
+windows placed through `eval`, then 40 s of each scenario and 60 s of `resource-pulse-cost.sh`. Every card read
+covered in every run, and nothing else ran meanwhile. At idle, two windows tiled side by side cost the shell more
+than one maximized window, whatever the extension does, so the figures are given both ways: as read, and over the
+disabled state under the same windows. That state was read in two more runs, the extension disabled throughout:
+0.046 idle and 0.022 busy under the two halves, 0.021 and 0.024 under one maximized window.
+
+| State | the change, two halves, three runs | `main`, one maximized, three runs | Budget |
+|---|---|---|---|
+| **card covered, idle input, as read** | **0.082 to 0.213 (0.101), over its budget** | **0.084 to 0.094 (0.087), over its budget** | 0.08 |
+| card covered, idle input, over the same windows disabled | 0.036 to 0.167 (0.055) | 0.063 to 0.073 (0.066) | 0.08 |
+| card covered, busy input, as read | 0.167 to 0.191 (0.185) | 0.120 to 0.201 (0.134) | 0.20 |
+| card covered, busy input, over the same windows disabled | 0.145 to 0.169 (0.163) | 0.097 to 0.178 (0.111) | 0.20 |
+| the main thread's median per tick: covered and idle, covered and busy | 0.88 and 2.57 ms | 0.68 and 1.87 ms | 1 and 3 ms |
+
+**At idle, most of the difference as read is the windows':** with the extension disabled, the two halves read 0.025 %
+of one core more than one maximized window, more than the 0.014 between the two sides as read. Over the same windows
+disabled, the change reads 0.055 covered and idle against `main`'s 0.066, both within the 0.08; as read, both are
+over it, `main` included. **With busy input the windows cost the same** (0.022 under the halves, 0.024 under one
+maximized window), and the change reads 0.163 against `main`'s 0.111 over the same windows: more, but inside `main`'s
+own spread over its three runs (0.097 to 0.178), and within the 0.20. While every card is covered both sides do the
+same work on a Sample; the pure decision (`cardsCover`) over these four cards takes about 2 µs with two windows and
+11 µs with twenty. The main thread's median per tick reads 0.00 with the extension disabled under either layout, so
+the windows cannot be taken out of it this way; three more runs a side put the same two halves on both sides, the
+seam between the system and apps cards so that each card lies inside one window and `main` too judges every card
+covered. There the change reads, covered and idle, 0.87 ms per tick (0.76 to 1.02) against `main`'s 0.82 (0.69 to
+1.00), and 0.103 % against 0.100; covered and busy, 2.01 ms against 1.96 and 0.136 % against 0.175. The 0.20 ms
+between the change under two halves and `main` under one maximized window was the windows': `main` itself reads 0.82
+ms under the two halves against 0.68 under one window. Under the same two halves with the seam across the system
+card, `main` judged the system and connections cards visible and kept drawing them: one run read 0.129 idle and 0.230
+busy over the same windows disabled, with 2.90 and 3.51 ms per tick.
+
 **The services and memory,** at idle:
 
 | What | Budget |
@@ -1515,7 +1553,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1545 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1556 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -1531,7 +1569,7 @@ CI's steps, to every table.
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (41 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (42 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

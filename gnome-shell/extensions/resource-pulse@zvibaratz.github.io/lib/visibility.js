@@ -1,10 +1,10 @@
 // The pure decisions behind the desktop cards' covered check (extension.js): which windows can cover a card, whether
-// one does and which ones do, each drawn card on its own (the v2 card top right, or each card of the cockpit's grid),
-// how the windows it follows change, on which Sample covered cards are checked again (the backstop), when the fallback
-// timeout runs (only while every card is covered and the service is silent), and when a frozen card is repainted. The
-// cards sit above the wallpaper and below every window, so windows hide them most of the day; while one does, the
-// extension freezes the card (dimmed, repainted only every FROZEN_REPAINT_INTERVAL_SECONDS) and releases the watches
-// nothing seen needs.
+// the windows over it together hide all of it and which ones are over it, each drawn card on its own (the v2 card top
+// right, or each card of the cockpit's grid), how the windows it follows change, on which Sample covered cards are
+// checked again (the backstop), when the fallback timeout runs (only while every card is covered and the service is
+// silent), and when a frozen card is repainted. The cards sit above the wallpaper and below every window, so windows
+// hide them most of the day; while they do, the extension freezes the card (dimmed, repainted only every
+// FROZEN_REPAINT_INTERVAL_SECONDS) and releases the watches nothing seen needs.
 //
 // Rectangles are {x, y, width, height} in stage (logical) pixels: a window's frame rect and the card's placed position
 // both are, under fractional scaling too, so they are compared directly. Pure: no Shell, St, Clutter or Meta import,
@@ -33,22 +33,6 @@ function hasArea(rect) {
 }
 
 /**
- * Says whether one rectangle contains the whole of another, edges included: a window exactly the card's size and
- * place contains it.
- *
- * @param {Rect} outerRect - The containing rectangle (a window).
- * @param {Rect} innerRect - The contained one (the card).
- * @returns {boolean} True when no part of innerRect lies outside outerRect.
- */
-function rectContains(outerRect, innerRect) {
-    const isInsideHorizontally = outerRect.x <= innerRect.x &&
-        outerRect.x + outerRect.width >= innerRect.x + innerRect.width;
-    const isInsideVertically = outerRect.y <= innerRect.y &&
-        outerRect.y + outerRect.height >= innerRect.y + innerRect.height;
-    return isInsideHorizontally && isInsideVertically;
-}
-
-/**
  * Says whether two rectangles share some area. Rectangles that only touch, along an edge or at a corner, do not, and
  * neither does one with no area.
  *
@@ -67,33 +51,80 @@ export function doRectsOverlap(firstRect, secondRect) {
 }
 
 /**
- * Which rectangles contain the whole card, edges included: the windows that cover it, which the extension follows
- * (their moves, resizes, workspace changes and closing) while the card is covered. A card with no area yet (not sized)
- * has none.
+ * Which rectangles share area with a card: the windows over it, whether or not one alone contains it. While the card
+ * is covered the extension follows them (their moves, resizes, workspace changes and closing), since a move of any of
+ * them can open part of it. A window that only touches the card is not over it, and a card with no area yet (not
+ * sized) has none.
  *
  * @param {object} layout - The card and the windows.
- * @param {Rect} layout.cardRect - The card.
+ * @param {Rect} layout.rect - The card.
  * @param {Rect[]} layout.windowRects - The frames of the windows that can cover it (canWindowCoverCard).
- * @returns {number[]} The indexes in windowRects of those that contain the card, in order.
+ * @returns {number[]} The indexes in windowRects of those over the card, in order.
  */
-export function indexesOfRectsCoveringCard({cardRect, windowRects}) {
-    if (!hasArea(cardRect))
-        return [];
-    return windowRects.flatMap((windowRect, windowIndex) => (rectContains(windowRect, cardRect) ? [windowIndex] : []));
+export function indexesOfRectsOverlappingRect({rect, windowRects}) {
+    return windowRects.flatMap((windowRect, windowIndex) => (doRectsOverlap(windowRect, rect) ? [windowIndex] : []));
 }
 
 /**
- * Says whether the card is fully covered: true only when ONE window's rectangle contains the whole card, edges
- * included (indexesOfRectsCoveringCard finds at least one). A card partly covered, or covered only by several windows
- * together, counts as visible: the safe direction, since it keeps painting a card nobody may see rather than freezing
- * one somebody can. A card with no area yet (not sized) is never covered.
+ * What a window leaves open of one part of a card: the part less the window, as at most four rectangles inside the
+ * part, each kept only if it has area: the band above the window and the band below it, each the part's full width,
+ * and between them what lies left and right of it.
+ *
+ * @param {Rect} partRect - A part of the card still open; the window overlaps it.
+ * @param {Rect} windowRect - The window.
+ * @returns {Rect[]} What stays open of the part.
+ */
+function partLessWindow(partRect, windowRect) {
+    const partRight = partRect.x + partRect.width;
+    const partBottom = partRect.y + partRect.height;
+    const windowRight = windowRect.x + windowRect.width;
+    const windowBottom = windowRect.y + windowRect.height;
+    const middleTop = Math.max(partRect.y, windowRect.y);
+    const middleBottom = Math.min(partBottom, windowBottom);
+    const middleHeight = middleBottom - middleTop;
+    const pieces = [
+        {x: partRect.x, y: partRect.y, width: partRect.width, height: windowRect.y - partRect.y},
+        {x: partRect.x, y: windowBottom, width: partRect.width, height: partBottom - windowBottom},
+        {x: partRect.x, y: middleTop, width: windowRect.x - partRect.x, height: middleHeight},
+        {x: windowRight, y: middleTop, width: partRight - windowRight, height: middleHeight},
+    ];
+    return pieces.filter(hasArea);
+}
+
+/**
+ * The parts of a card no window hides: the card cut by each window in turn, every part it overlaps replaced by what
+ * it leaves open (partLessWindow). Only comparisons and differences of edges, no sum of areas and no tolerance, so a
+ * card at fractional stage pixels is judged exactly, and any area left open, however thin, is a part: the safe
+ * direction, which would rather paint a card nobody sees than freeze one somebody can. It stops as soon as nothing is
+ * left. The stacking order plays no part: the cards lie below every window. A card with no area has no part.
  *
  * @param {Rect} cardRect - The card.
  * @param {Rect[]} windowRects - The frames of the windows that can cover it (canWindowCoverCard).
- * @returns {boolean} True when one of them contains the card.
+ * @returns {Rect[]} The parts left open, in no promised order; none when the windows together hide the card.
+ */
+export function uncoveredPartsOfRect(cardRect, windowRects) {
+    let openParts = hasArea(cardRect) ? [cardRect] : [];
+    for (const windowRect of windowRects) {
+        if (openParts.length === 0)
+            break;
+        openParts = openParts.flatMap(partRect =>
+            (doRectsOverlap(partRect, windowRect) ? partLessWindow(partRect, windowRect) : [partRect]));
+    }
+    return openParts;
+}
+
+/**
+ * Says whether the card is fully covered: the windows over it together hide all of it, edges included
+ * (uncoveredPartsOfRect leaves nothing), whether one window does or several between them, such as two tiled side by
+ * side. Any part left open, however thin, counts as visible: the safe direction. A card with no area yet (not sized)
+ * is never covered.
+ *
+ * @param {Rect} cardRect - The card.
+ * @param {Rect[]} windowRects - The frames of the windows that can cover it (canWindowCoverCard).
+ * @returns {boolean} True when they leave no part of it open.
  */
 export function isRectFullyCovered(cardRect, windowRects) {
-    return indexesOfRectsCoveringCard({cardRect, windowRects}).length > 0;
+    return hasArea(cardRect) && uncoveredPartsOfRect(cardRect, windowRects).length === 0;
 }
 
 /**
@@ -191,8 +222,8 @@ export function isFrozenRepaintDue({lastFrozenPaintAtUsec, nowUsec}) {
 }
 
 /**
- * Says whether a card is covered: a fullscreen window fills the monitor the card is on, or one window contains the
- * whole card (isRectFullyCovered).
+ * Says whether a card is covered: a fullscreen window fills the monitor the card is on, or the windows over the card
+ * together hide all of it (isRectFullyCovered).
  *
  * @param {object} surroundings - What the Shell glue read.
  * @param {boolean} surroundings.isMonitorInFullscreen - The card's monitor (the primary one for the v2 card, the
@@ -207,9 +238,11 @@ export function isCardCovered({isMonitorInFullscreen, cardRect, windowRects}) {
 
 /**
  * Checks every drawn card on its own against the same monitor and windows (isCardCovered), and finds the windows to
- * follow: those that contain any card (indexesOfRectsCoveringCard), once each. "Covered", for the backstop and the
- * fallback timeout, means every drawn card is covered, which no card drawn (a layout naming none this release knows)
- * counts as: nothing is then checked on every tick, and no watch is held for it.
+ * follow: those over any covered card (indexesOfRectsOverlappingRect), once each, since a move of any of them can
+ * open part of it. A window over a visible card only is not followed: a visible card is checked on every tick.
+ * "Covered", for the backstop and the fallback timeout, means every drawn card is covered, which no card drawn (a
+ * layout naming none this release knows) counts as: nothing is then checked on every tick, and no watch is held for
+ * it.
  *
  * @param {object} surroundings - What the Shell glue read.
  * @param {Array<{cardId: string, rect: Rect}>} surroundings.cards - Each drawn card and its rectangle.
@@ -217,7 +250,7 @@ export function isCardCovered({isMonitorInFullscreen, cardRect, windowRects}) {
  * @param {Rect[]} surroundings.windowRects - The frames of the windows that can cover a card on that monitor.
  * @returns {{isEveryCardCovered: boolean, coveredCardIds: string[], visibleCardIds: string[],
  *     coveringWindowIndexes: number[]}} The cover of each card, in the cards' order, and the indexes in windowRects of
- *     the windows that contain any card, ascending.
+ *     the windows over any covered card, ascending.
  */
 export function cardsCover({cards, isMonitorInFullscreen, windowRects}) {
     const coveredCardIds = [];
@@ -226,7 +259,9 @@ export function cardsCover({cards, isMonitorInFullscreen, windowRects}) {
     for (const {cardId, rect: cardRect} of cards) {
         const isCovered = isCardCovered({isMonitorInFullscreen, cardRect, windowRects});
         (isCovered ? coveredCardIds : visibleCardIds).push(cardId);
-        for (const windowIndex of indexesOfRectsCoveringCard({cardRect, windowRects}))
+        if (!isCovered)
+            continue;
+        for (const windowIndex of indexesOfRectsOverlappingRect({rect: cardRect, windowRects}))
             coveringWindowIndexSet.add(windowIndex);
     }
     return {

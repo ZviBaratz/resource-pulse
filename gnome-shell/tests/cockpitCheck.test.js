@@ -398,6 +398,22 @@ class FakeWindow {
         this.frame = {...this.frame, x, y};
     }
 
+    move_resize_frame(_isUserAction, x, y, width, height) {
+        // Mutter moves no maximized window's frame: tile-at-card must unmaximize it first.
+        if (!this.isMaximized)
+            this.frame = {x, y, width, height};
+    }
+
+    is_maximized() {
+        return this.isMaximized;
+    }
+
+    unmaximize(...unmaximizeArguments) {
+        this.unmaximizeArgumentLists ??= [];
+        this.unmaximizeArgumentLists.push(unmaximizeArguments);
+        this.isMaximized = false;
+    }
+
     minimize() {
         if (!this.isMinimizable)
             return;
@@ -1627,6 +1643,123 @@ test('cockpit check: cover-state is ok covered (nothing visible, every card froz
         'visible-one-frozen': `${BAD}+needle`, 'visible-one-not-seen': `${BAD}+needle`,
         'unknown-expectation': COULD_NOT_JUDGE,
     });
+});
+
+/**
+ * The cover two tiled windows leave with a one-pixel column open across the system card: the system card alone
+ * visible and unfrozen, every other card frozen, the cockpit seen.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @returns {void}
+ */
+function openOnlyTheSystemCard(shell) {
+    coverEveryCard(shell);
+    Object.assign(shell.stateObj, {_isCardVisible: true, _visibleCardIds: ['system'], _isCockpitSeen: true});
+    shell.stateObj._cockpitClient._isWatchWanted = true;
+    shell.stateObj._layer._frozenCardIds.delete('system');
+}
+
+test('cockpit check: cover-state cards is ok with exactly the named cards visible and unfrozen, every other card ' +
+    'frozen and the cockpit seen; bad for a card left frozen, another visible, or the watch dropped; with ' +
+    'followedPids it is bad unless the windows followed are exactly those', async () => {
+    const onlySystem = {expect: 'cards', visible: ['system']};
+    const coveredFollowingBoth = {expect: 'covered', followedPids: [PROBE_PID, DECOY_PID]};
+    const followBoth = shell => {
+        coverEveryCard(shell);
+        shell.stateObj._coveringWindows = new Set([shell.decoyWindow, shell.probeWindow]);
+    };
+    assertEqual(await verdictsOfCases('cover-state', {
+        onlySystem: {breakShell: openOnlyTheSystemCard, options: onlySystem},
+        'system-still-frozen': {breakShell: shell => {
+            openOnlyTheSystemCard(shell);
+            shell.stateObj._layer._frozenCardIds.add('system');
+        }, options: onlySystem, needle: 'system still frozen'},
+        'apps-visible-too': {breakShell: shell => {
+            openOnlyTheSystemCard(shell);
+            shell.stateObj._visibleCardIds = ['system', 'apps'];
+            shell.stateObj._layer._frozenCardIds.delete('apps');
+        }, options: onlySystem, needle: 'apps not frozen'},
+        'watch-dropped': {breakShell: shell => {
+            openOnlyTheSystemCard(shell);
+            shell.stateObj._cockpitClient._isWatchWanted = false;
+        }, options: onlySystem, needle: 'the cockpit is not seen, its watch dropped'},
+        'every-card-covered': {breakShell: coverEveryCard, options: onlySystem, needle: '_isCardVisible is false'},
+        followingBoth: {breakShell: followBoth, options: coveredFollowingBoth},
+        'following-one': {breakShell: shell => {
+            followBoth(shell);
+            shell.stateObj._coveringWindows = new Set([shell.probeWindow]);
+        }, options: coveredFollowingBoth, needle: `the windows followed are pids [${PROBE_PID}], not`},
+        'no-followed-field': {breakShell: coverEveryCard, options: coveredFollowingBoth},
+    }), {
+        onlySystem: OK, 'system-still-frozen': `${BAD}+needle`, 'apps-visible-too': `${BAD}+needle`,
+        'watch-dropped': `${BAD}+needle`, 'every-card-covered': `${BAD}+needle`, followingBoth: OK,
+        'following-one': `${BAD}+needle`, 'no-followed-field': COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and tiles them over the work area, the ' +
+    'seam at the middle of the first card wide enough and the right window the sliver right of it, and names the ' +
+    'cards the open column crosses (none while closed, not one that only touches it); with no card, or none wide ' +
+    'enough, it could not judge', () => {
+    const tiling = sliverPx => ({leftPid: DECOY_PID, rightPid: PROBE_PID, sliverPx});
+    const shell = makeHealthyShell();
+    shell.decoyWindow.minimized = true;
+    shell.probeWindow.isMaximized = true;
+    const closedAnswer = check(shell, 'tile-at-card', tiling(0));
+    const closedFrames = [shell.decoyWindow.get_frame_rect(), shell.probeWindow.get_frame_rect()];
+    const unmaximizeArgumentLists = shell.probeWindow.unmaximizeArgumentLists;
+    const shownAgain = !shell.decoyWindow.minimized && !shell.probeWindow.isMaximized;
+    const sliverAnswer = check(shell, 'tile-at-card', tiling(1));
+    const sliverFrames = [shell.decoyWindow.get_frame_rect(), shell.probeWindow.get_frame_rect()];
+    const narrowShell = makeHealthyShell();
+    narrowShell.stateObj._layer.cardRects = () => [
+        {cardId: 'apps', rect: {x: 680, y: 80, width: 7, height: 500}},
+        {cardId: 'sessions', rect: {...CELLS_BY_CARD_ID.sessions}},
+    ];
+    // Cells either side of the open column x 340 to 341, each touching it: neither is open.
+    const touchingShell = makeHealthyShell();
+    touchingShell.stateObj._layer.cardRects = () => [
+        {cardId: 'system', rect: {...CELLS_BY_CARD_ID.system}},
+        {cardId: 'apps', rect: {x: 341, y: 620, width: 600, height: 500}},
+        {cardId: 'connections', rect: {x: 300, y: 620, width: 40, height: 500}},
+    ];
+    const noCardShell = makeHealthyShell();
+    noCardShell.stateObj._layer.cardRects = () => [];
+    const tooNarrowShell = makeHealthyShell();
+    tooNarrowShell.stateObj._layer.cardRects = () => [{cardId: 'apps', rect: {x: 680, y: 80, width: 7, height: 500}}];
+    assertEqual({
+        closed: [closedAnswer.verdict, closedAnswer.cardId, closedAnswer.seamX, closedAnswer.placements],
+        closedFrames, unmaximizeArgumentLists, shownAgain, sliverFrames,
+        openCardIds: [closedAnswer.openCardIds, sliverAnswer.openCardIds,
+            check(touchingShell, 'tile-at-card', tiling(1)).openCardIds],
+        skipsANarrowCard: check(narrowShell, 'tile-at-card', tiling(0)).cardId,
+        noCard: Object.values(check(noCardShell, 'tile-at-card', tiling(0))),
+        tooNarrow: check(tooNarrowShell, 'tile-at-card', tiling(0)).verdict,
+    }, {
+        closed: [OK, 'system', 340, [
+            {pid: DECOY_PID, rect: {x: 0, y: 32, width: 340, height: 1888}},
+            {pid: PROBE_PID, rect: {x: 340, y: 32, width: 2732, height: 1888}},
+        ]],
+        closedFrames: [{x: 0, y: 32, width: 340, height: 1888}, {x: 340, y: 32, width: 2732, height: 1888}],
+        unmaximizeArgumentLists: [[]],
+        shownAgain: true,
+        sliverFrames: [{x: 0, y: 32, width: 340, height: 1888}, {x: 341, y: 32, width: 2731, height: 1888}],
+        openCardIds: [[], ['system', 'connections'], ['system']],
+        skipsANarrowCard: 'sessions',
+        noCard: [COULD_NOT_JUDGE, 'the layer draws no card to tile the windows across'],
+        tooNarrow: COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: windows-placed is ok once every window\'s frame is its placement, pending naming one that is ' +
+    'not', () => {
+    const shell = makeHealthyShell();
+    const placements = [{pid: PROBE_PID, rect: {x: 340, y: 32, width: 2732, height: 1888}}];
+    const beforeTheMove = check(shell, 'windows-placed', {placements});
+    shell.probeWindow.frame = {x: 340, y: 32, width: 2732, height: 1888};
+    assertEqual([beforeTheMove.verdict, beforeTheMove.detail, check(shell, 'windows-placed', {placements}).verdict], [
+        'pending', `pid ${PROBE_PID}'s window is at 320x200+1000+700, not 2732x1888+340+32`, OK,
+    ]);
 });
 
 test('cockpit check: row-name is ok when the first session row shows the name, bad naming what it shows', () => {

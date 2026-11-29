@@ -60,9 +60,20 @@
 //   remember-windows, windows-unchanged the focus and the minimized windows now, then judged unchanged since
 //   focus-calls-arm, focus-calls-read   counts the extension's FocusSession calls between the two (the client's
 //     {expectedCount}                   method wrapped on its object, then put back)
-//   cover-state {expect}                'covered': no card visible, every drawn card frozen, the cockpit unseen,
-//                                       its watch dropped and its subscription held; 'visible': every drawn card
-//                                       visible, none frozen, the watch and the subscription held
+//   cover-state {expect, visible,       'covered': no card visible, every drawn card frozen, the cockpit unseen,
+//     followedPids}                     its watch dropped and its subscription held; 'visible': every drawn card
+//                                       visible, none frozen, the watch and the subscription held; 'cards': exactly
+//                                       the cards named in visible are visible and unfrozen, every other drawn card
+//                                       frozen, the cockpit seen. With followedPids, the windows the extension
+//                                       follows are exactly those processes' windows
+//   tile-at-card {leftPid, rightPid,    unminimizes and unmaximizes both windows and tiles them over the work area
+//     sliverPx}                         side by side, the seam at the middle of the layer's first card at least
+//                                       SEAM_CARD_MIN_WIDTH_PX wide, the right window sliverPx right of it; answers
+//                                       the card, the seam, the two placements and openCardIds, the cards the open
+//                                       column crosses (it runs the work area's full height, so a card stacked
+//                                       above or below the seam card is open too). No card to cross: could not judge
+//   windows-placed {placements}         each window's frame is its placement's rect, pending while one is not (the
+//                                       move may not have landed yet)
 //   row-name {surface, name}            the first session row of that surface shows that name
 //   top-bar-mark {countText}            the top bar's mark is the disc showing that count, the ring hidden, and the
 //                                       dropdown's caption line starts with "<countText> WAITING ON YOU"
@@ -152,6 +163,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const DROPDOWN_SURFACE = 'dropdown';
     const COVERED_EXPECTATION = 'covered';
     const VISIBLE_EXPECTATION = 'visible';
+    const CARDS_EXPECTATION = 'cards';
+    /** The narrowest card tile-at-card lays its seam across: a sliver at its middle leaves card on either side. */
+    const SEAM_CARD_MIN_WIDTH_PX = 8;
     const STALE_EXPECTATION = 'stale';
     const FRESH_EXPECTATION = 'fresh';
     const COCKPIT_LIVE_STATE = 'live';
@@ -900,12 +914,19 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * @param {{expect: string}} expectation - COVERED_EXPECTATION or VISIBLE_EXPECTATION.
+     * Judges the cover's state against one of three expectations: every card covered, every card visible, or exactly
+     * the named cards visible (the rest frozen); with followedPids, also that the windows followed are exactly those
+     * processes' windows.
+     *
+     * @param {{expect: string, visible?: string[], followedPids?: number[]|null}} expectation - COVERED_EXPECTATION,
+     *     VISIBLE_EXPECTATION or CARDS_EXPECTATION; for CARDS_EXPECTATION, the ids of the cards that must be visible;
+     *     and, when given, the processes whose windows must be the ones followed.
      * @returns {object} cover-state's answer.
      */
-    function judgeCoverState({expect}) {
-        if (expect !== COVERED_EXPECTATION && expect !== VISIBLE_EXPECTATION)
-            throw new CouldNotJudgeError(`cover-state expects '${COVERED_EXPECTATION}' or '${VISIBLE_EXPECTATION}'`);
+    function judgeCoverState({expect, visible = [], followedPids = null}) {
+        const expectations = [COVERED_EXPECTATION, VISIBLE_EXPECTATION, CARDS_EXPECTATION];
+        if (!expectations.includes(expect))
+            throw new CouldNotJudgeError(`cover-state expects one of '${expectations.join("', '")}'`);
         const stateObj = extensionObject();
         const layer = cockpitLayer(stateObj);
         const isCardVisible = readField(stateObj, '_isCardVisible', "the extension's visible mark");
@@ -919,22 +940,134 @@ function resourcePulseCockpitCheck(request, options = {}) {
         ];
         const isSubscriptionWanted = readField(cockpitClient, '_isSubscriptionWanted',
             "the cockpit client's subscription mark");
-        const isCovered = expect === COVERED_EXPECTATION;
+        const wantedVisibleIdsByExpectation = {
+            [COVERED_EXPECTATION]: [],
+            [VISIBLE_EXPECTATION]: drawnCardIds,
+            [CARDS_EXPECTATION]: [...visible].sort(),
+        };
+        const wantedVisibleIds = wantedVisibleIdsByExpectation[expect];
+        const wantedVisibleIdSet = new Set(wantedVisibleIds);
+        const isAnyCardWantedVisible = wantedVisibleIds.length > 0;
         const faults = [];
-        if (isCardVisible === isCovered)
+        if (isCardVisible !== isAnyCardWantedVisible)
             faults.push(`_isCardVisible is ${isCardVisible}`);
-        const wantedVisibleIds = isCovered ? [] : drawnCardIds;
         if (JSON.stringify(visibleCardIds) !== JSON.stringify(wantedVisibleIds))
             faults.push(`the visible cards are [${visibleCardIds.join(', ')}], not [${wantedVisibleIds.join(', ')}]`);
-        const wronglyFrozenIds = drawnCardIds.filter(cardId => frozenCardIds.has(cardId) !== isCovered);
-        if (wronglyFrozenIds.length > 0)
-            faults.push(`${wronglyFrozenIds.join(', ')} ${isCovered ? 'not frozen' : 'still frozen'}`);
-        if (seenMarks.some(isSeen => isSeen === isCovered))
-            faults.push(`the cockpit is ${isCovered ? 'still seen, its watch wanted' : 'not seen, its watch dropped'}`);
+        const notFrozenIds = drawnCardIds.filter(cardId =>
+            !wantedVisibleIdSet.has(cardId) && !frozenCardIds.has(cardId));
+        if (notFrozenIds.length > 0)
+            faults.push(`${notFrozenIds.join(', ')} not frozen`);
+        const stillFrozenIds = drawnCardIds.filter(cardId =>
+            wantedVisibleIdSet.has(cardId) && frozenCardIds.has(cardId));
+        if (stillFrozenIds.length > 0)
+            faults.push(`${stillFrozenIds.join(', ')} still frozen`);
+        if (seenMarks.some(isSeen => isSeen !== isAnyCardWantedVisible)) {
+            faults.push(isAnyCardWantedVisible ? 'the cockpit is not seen, its watch dropped'
+                : 'the cockpit is still seen, its watch wanted');
+        }
         if (isSubscriptionWanted !== true)
             faults.push('the cockpit subscription is not held');
-        return judged(faults, isCovered ? 'every card frozen, the watch dropped, the subscription held'
-            : 'every card visible and drawn, the watch and the subscription held');
+        if (followedPids !== null) {
+            const followedWindows = readField(stateObj, '_coveringWindows', "the extension's followed windows");
+            const byPid = (first, second) => first - second;
+            const shownPids = [...followedWindows].map(window => window.get_pid()).sort(byPid);
+            const wantedPids = [...followedPids].sort(byPid);
+            if (JSON.stringify(shownPids) !== JSON.stringify(wantedPids))
+                faults.push(`the windows followed are pids [${shownPids.join(', ')}], not [${wantedPids.join(', ')}]`);
+        }
+        const okDetailsByExpectation = {
+            [COVERED_EXPECTATION]: 'every card frozen, the watch dropped, the subscription held',
+            [VISIBLE_EXPECTATION]: 'every card visible and drawn, the watch and the subscription held',
+            [CARDS_EXPECTATION]: `${wantedVisibleIds.join(', ')} visible and drawn, every other card frozen, the ` +
+                'watch and the subscription held',
+        };
+        return judged(faults, okDetailsByExpectation[expect]);
+    }
+
+    /**
+     * The card tile-at-card lays its seam across: the layer's first card at least SEAM_CARD_MIN_WIDTH_PX wide.
+     *
+     * @param {object} layer - The cockpit's layer.
+     * @returns {{cardId: string, rect: {x: number, y: number, width: number, height: number}}} The card and its cell.
+     * @throws {CouldNotJudgeError} When the layer draws no card, or none so wide.
+     */
+    function seamCard(layer) {
+        const cardRects = layer.cardRects();
+        if (cardRects.length === 0)
+            throw new CouldNotJudgeError('the layer draws no card to tile the windows across');
+        const wideCard = cardRects.find(({rect}) => rect.width >= SEAM_CARD_MIN_WIDTH_PX);
+        if (!wideCard)
+            throw new CouldNotJudgeError(`no card of the layer is ${SEAM_CARD_MIN_WIDTH_PX} px wide`);
+        return wideCard;
+    }
+
+    /**
+     * The cards a column of the work area's full height crosses, in the layer's order: those whose cell overlaps it
+     * horizontally. Empty for a column with no width.
+     *
+     * @param {Array<{cardId: string, rect: object}>} cardRects - The layer's cards and their cells.
+     * @param {{x: number, width: number}} column - The column's left edge and width, in stage pixels.
+     * @returns {string[]} The ids of the cards it crosses.
+     */
+    function cardIdsCrossingColumn(cardRects, {x, width}) {
+        const columnRight = x + width;
+        return cardRects
+            .filter(({rect}) => width > 0 && rect.x < columnRight && rect.x + rect.width > x)
+            .map(({cardId}) => cardId);
+    }
+
+    /**
+     * Tiles two windows side by side over the work area, as Super+Left and Super+Right would, with their seam across a
+     * card: the left one from the work area's left edge to the seam, the right one from sliverPx right of the seam to
+     * the work area's right edge, both its full height. Each is unminimized and unmaximized first, since Mutter does
+     * not move a maximized window's frame.
+     *
+     * @param {{leftPid: number, rightPid: number, sliverPx: number}} tiling - The two windows' processes, and how
+     *     wide a column to leave open at the seam.
+     * @returns {object} tile-at-card's answer, with the card, the seam's x, each window's placement and the cards the
+     *     open column crosses.
+     */
+    function tileAtCard({leftPid, rightPid, sliverPx}) {
+        const layer = cockpitLayer(extensionObject());
+        const {cardId, rect: cardRect} = seamCard(layer);
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(ONLY_MONITOR_INDEX);
+        const seamX = Math.round(cardRect.x + cardRect.width / 2);
+        const rightWindowX = seamX + sliverPx;
+        const workAreaRight = workArea.x + workArea.width;
+        const placements = [
+            {pid: leftPid, rect: {x: workArea.x, y: workArea.y, width: seamX - workArea.x, height: workArea.height}},
+            {pid: rightPid, rect: {x: rightWindowX, y: workArea.y, width: workAreaRight - rightWindowX,
+                height: workArea.height}},
+        ];
+        for (const {pid, rect} of placements) {
+            const window = windowOfPid(pid);
+            window.unminimize();
+            // Mutter 50.1's meta_window_unmaximize takes no flags, as its maximize takes none (Meta-18.typelib).
+            if (window.is_maximized())
+                window.unmaximize();
+            window.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
+        }
+        const openCardIds = cardIdsCrossingColumn(layer.cardRects(), {x: seamX, width: sliverPx});
+        return okAnswer(`tiled with the seam at x ${seamX}, across the ${cardId} card, ${sliverPx} px open`,
+            {cardId, seamX, placements, openCardIds});
+    }
+
+    /**
+     * Whether each window's frame is where tile-at-card placed it: pending while one is not, since the move may not
+     * have landed yet (the harness asks again; still elsewhere at the end is could-not-judge, its own setup).
+     *
+     * @param {{placements: Array<{pid: number, rect: object}>}} placed - tile-at-card's placements.
+     * @returns {object} windows-placed's answer: ok or pending.
+     */
+    function judgeWindowsPlaced({placements}) {
+        const misplacedTexts = placements.flatMap(({pid, rect}) => {
+            const frameText = describeRect(windowOfPid(pid).get_frame_rect());
+            const placementText = describeRect(rect);
+            return frameText === placementText ? [] : [`pid ${pid}'s window is at ${frameText}, not ${placementText}`];
+        });
+        if (misplacedTexts.length > 0)
+            return pendingAnswer(misplacedTexts.join('; '));
+        return okAnswer('every window where it was placed');
     }
 
     /**
@@ -2373,6 +2506,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'focus-calls-arm': armFocusCount,
         'focus-calls-read': readFocusCount,
         'cover-state': judgeCoverState,
+        'tile-at-card': tileAtCard,
+        'windows-placed': judgeWindowsPlaced,
         'row-name': judgeRowName,
         'top-bar-mark': judgeTopBarMark,
         'draw-watch-arm': armDrawWatch,
