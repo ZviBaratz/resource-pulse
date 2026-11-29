@@ -1660,18 +1660,25 @@ At resource scale 2:
 | the cockpit visible, busy input | 0.187 to 0.438 (0.212) | 0.200 to 0.284 (0.229) | 0.5 |
 | the main thread's median per tick: covered and idle, covered and busy, visible | 0.73, 1.96 and 3.75 ms | 0.78, 1.74 and 3.39 ms | 1 and 3 ms covered |
 
-**Every state of 0.3.0 is within its budget at both scales,** by its median. Visible with busy input at scale 1 it
-reads 0.264 % of one core against `main`'s 0.196, and 4.07 ms a tick against 3.32. It draws more there: four tiles
-and two caption plates where `main` drew four cards, the Sessions tile listing each of the fixture's 42 sessions
-where the card listed six. At scale 2 the two read alike, 0.212 against 0.229. Covered, 0.3.0 reads no more than
-`main` beyond `main`'s own spread: 0.073 against 0.065 with idle input at scale 1, where `main`'s three runs span
-0.012. Single runs read over a budget on both sides: 0.3.0 covered with idle input, 0.084 at scale 1 against the
-0.08, and covered with busy input, 0.202 at scale 1 and 0.206 at scale 2 against the 0.20; `main` covered with idle
-input at scale 2, in two of its three runs.
+**Every state these two tables give a budget is within it at both scales,** by 0.3.0's median. The state under a
+window redrawing 60 times a second, which the first table budgets at 0.3, is not among them: `perf` does not measure
+it, and it was not read here. Visible with busy input at scale 1, 0.3.0 reads 0.264 % of one core against `main`'s
+0.196, and 4.07 ms a tick against 3.32. It draws more there: four tiles and two caption plates where `main` drew
+four cards, the Sessions tile listing each of the fixture's 42 sessions where the card listed six. At scale 2 the
+two read alike, 0.212 against 0.229. Covered, 0.3.0's median is under `main`'s, or above it by less than `main`'s
+own three runs span, in five of the six readings: with idle input at scale 1, 0.073 against 0.065, where `main`'s
+runs span 0.012. The sixth is above it by more: with the top bar hidden at scale 1, 0.089 against 0.080, where
+`main`'s runs span 0.005. That state has no budget yet, and at scale 2 it reads 0.044 against 0.123. Single runs read
+over a budget on both sides: 0.3.0 covered with idle input, 0.084 at scale 1 against the 0.08; covered with busy
+input, 0.202 at scale 1 and 0.206 at scale 2 against the 0.20, and 3.08 ms a tick in one run at scale 2 against the
+3 ms; `main` covered with idle input at scale 2, in two of its three runs, and covered with busy input at scale 1,
+3.44 ms a tick in one run.
 
-**What an enable costs, timed inside the shell.** `enable()` runs at every unlock, and has no budget. Timed from its
-call to its return with the fixture's 42 sessions, twenty enables a batch, each after a disable, three batches a
-run, on the same two commits; the figures are the batches' medians, lowest to highest.
+**What an enable costs, timed inside the shell.** `enable()` runs at every unlock and after every idle blank. No
+budget is set for it, here or before this change. Timed from its call to its return with the fixture's 42 sessions,
+on the same two commits: twenty-one enables a batch, each 200 ms after a disable, three batches a run, a forced
+collection before each batch. The first enable of a batch is left out of the batch's figures and given apart below.
+The table's figures are the batches' medians over the other twenty, lowest to highest.
 
 | Monitor | 0.3.0 | `main` |
 |---|---|---|
@@ -1679,28 +1686,36 @@ run, on the same two commits; the figures are the batches' medians, lowest to hi
 | 3072 × 1920 at scale 1, one run a side | 38.6 to 42.1 ms | 11.1 to 11.8 ms |
 | 3840 × 2224 at scale 2, three runs a side | 35.4 to 60.3 ms | 11.2 to 19.5 ms |
 
-- **An enable takes three to four times as long as `main`'s,** two to four frames at 60 Hz. At scale 2 the three
-  runs read 54.5, 41.9 and 60.3 ms, then 50.4, 42.9 and 43.2, then 35.6, 35.4 and 36.2, with `main` beside each:
-  19.1, 19.1 and 19.0, then 19.5, 18.2 and 16.4, then 11.5, 11.2 and 11.4. The slowest single enable took 188 ms.
-- **Most of it is the tiles being built.** At 1920 × 1112 the layer's add takes 22.6 to 26.3 ms of an enable,
-  against 5.6 to 5.9 on `main`: the Sessions tile 14.7 to 16.5 ms, Heaviest 3.5 to 3.8, Connections 3.4 to 3.6, the
-  monitor 2.0 to 2.4 and the two plates 1.2 to 1.3. The cockpit's first placement takes 6 to 7 ms more, most of it
-  the Sessions tile growing to the 68 rows that two columns of that height can list. The tile builds a row for
-  each line its height can list, not for each session there is, so that no update makes an actor. The rest of an
-  enable was not split. The Sessions tile's first draw, 7.2 to 8.5 ms, comes with the cockpit service's first
-  answer, after `enable()` has returned.
+- **An enable takes three to four times as long as `main`'s at scale 1, and two to three times at scale 2:** by
+  the batch, 3.4 to 4.2 times and 2.2 to 3.2 times, two to four frames at 60 Hz. At scale 2 the three runs read
+  54.5, 41.9 and 60.3 ms, then 50.4, 42.9 and 43.2, then 35.6, 35.4 and 36.2, with `main` beside each: 19.1, 19.1
+  and 19.0, then 19.5, 18.2 and 16.4, then 11.5, 11.2 and 11.4.
+- **A single enable can take much longer.** The slowest of a batch's twenty read 60 to 97 ms at scale 1, against
+  `main`'s 19 to 28, and 42 to 188 ms at scale 2, against 15 to 33.
+- **The first enable of a batch is the nearer figure for an unlock,** which is one enable after a pause: 45.6 to
+  78.1 ms at scale 1 against `main`'s 13.2 to 24.4, and 42.2 to 95.6 ms at scale 2 against 20.4 to 37.5.
+- **Most of it is the tiles being built.** At 1920 × 1112, over the six batches of the two runs, the layer's add
+  takes 22.6 to 26.3 ms of an enable against 5.6 to 5.9 on `main`. Of it, by a batch's mean an enable: the
+  Sessions tile 13.9 to 17.0 ms, Heaviest 3.2 to 4.0, Connections 3.2 to 3.8, the monitor 1.9 to 2.4 and the two
+  plates 1.1 to 1.4. The cockpit's first placement takes 6.1 to 7.4 ms more, most of it the Sessions tile growing to
+  the 68 rows that two columns of that height can list. The tile builds a row for each line its height can list,
+  not for each session there is, so that no update makes an actor. The rest of an enable was not split. The
+  Sessions tile's first draw, 7.2 to 9.3 ms, comes with the cockpit service's first answer, after `enable()` has
+  returned.
 - **A placement already made is not made again.** After an enable two more placements are queued, by the desktop
   card's width being followed and by DisplayConfig's answer; each finds the placement made and returns in about
   0.02 ms.
-- **After the commits that followed,** at `84cd6a3`, one run at 1920 × 1112 read 35.2 to 35.4 ms.
+- **After the commits that followed,** at `84cd6a3`, one run at 1920 × 1112 read 35.2 to 35.4 ms, and its batches'
+  first enables 40.9 to 44.3.
 
 **The composition, and memory.** One composition of the template takes 0.03 to 0.04 ms at the median in the shell,
 and one decision of the Sessions tile's column count 0.06 to 0.15 ms; neither runs on a Sample, since the
 composition is kept until one of its inputs changes. With the cockpit drawn, the nested shell's resident memory read
-254 to 265 MiB in six runs of 0.3.0 against 243 to 256 MiB of `main`, at either scale. After sixty enables in a row,
-each batch of twenty followed by a forced collection, it stood at 296 to 353 MiB against 279 to 288. The growth
-comes in the first batch, 62 to 79 MiB against 21 to 31; the third added 3 MiB at most on 0.3.0, and 1 to 8 on
-`main`.
+254 to 265 MiB in the six timed runs at `ae4384a` against 243 to 256 MiB in `main`'s six, at either scale. After a
+run's sixty-three enables, each batch of twenty-one followed by a forced collection, those runs stood at 296 to
+353 MiB against 279 to 288. The growth comes in the first batch, 62 to 79 MiB against 21 to 31; the third added
+2 MiB at most on 0.3.0, where it fell in four of the six runs, and 1 to 9 on `main`. The one run at `84cd6a3` stood
+at 356 MiB, its third batch adding 8.
 
 **The services and memory,** at idle:
 

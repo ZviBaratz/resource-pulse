@@ -30,7 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **A layout that names no known card** gives the desktop card top right and a journal line, where the grid drew
     empty cells and no card.
   - **A layout of one group** can need more room than before: one group of all four cards is drawn from 1221 × 664
-    or 619 × 942 stacked, where the grid drew it from 835 × 636.
+    or 619 × 942 stacked, where the grid drew it from 835 × 644.
 - The system card's place in the cockpit is taken by the monitor tile: CPU and memory as traces on one five-minute
   plot with the pressure strips under them, the figures beside the present, and, where the layout has a sessions
   card, how many agents were working over the same five minutes. A click on it opens Resources, as a click on the
@@ -47,6 +47,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   619x984 with its groups stacked, for this layout (it is 1024x736), so the card is drawn top right`.
 - At a login the cockpit is drawn once the shell has finished starting up, with its panels in the work area; until
   then the desktop card sits top right.
+- The cockpit in view costs more CPU than the grid did, within its budget: in the nested shell at 100 % scaling,
+  visible with busy input, it reads 0.264 % of one core over the disabled shell, the median of three runs, where
+  0.2.5's grid reads 0.196 %, against the cockpit's 0.5 %; at 200 % the two read alike, 0.212 % and 0.229 %. Covered,
+  every state with a budget that was measured is within it by its median.
+- An enable, which GNOME runs at every unlock and after every idle blank, takes three to four times as long as
+  0.2.5's: timed inside the shell with 42 sessions on a 1920 × 1112 monitor, 40 to 46 ms by the median of twenty
+  against 11 to 12 ms, and 49 to 78 ms for the first after a pause against 14 to 24 ms. Most of it is the Sessions
+  tile building its rows. The guide's "What it costs" has every figure.
 - The new cockpit is drawn from the next login, since the shell loads an extension's code once a login. Until
   then a running session keeps the grid as it looked: the stylesheet keeps the grid's rules, which no code sets
   any more, and a note at its end names them, to be cut in a later release.
