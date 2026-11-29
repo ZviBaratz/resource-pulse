@@ -914,7 +914,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * @param {{expect: string}} expectation - COVERED_EXPECTATION or VISIBLE_EXPECTATION.
+     * Judges the cover's state against one of three expectations: every card covered, every card visible, or exactly
+     * the named cards visible (the rest frozen); with followedPids, also that the windows followed are exactly those
+     * processes' windows.
+     *
+     * @param {{expect: string, visible?: string[], followedPids?: number[]|null}} expectation - COVERED_EXPECTATION,
+     *     VISIBLE_EXPECTATION or CARDS_EXPECTATION; for CARDS_EXPECTATION, the ids of the cards that must be visible;
+     *     and, when given, the processes whose windows must be the ones followed.
      * @returns {object} cover-state's answer.
      */
     function judgeCoverState({expect, visible = [], followedPids = null}) {

@@ -20,20 +20,19 @@
 // which is most of the day. Its Changed subscription is held from enable to disable, so the top bar follows the cockpit
 // unseen, at the service's unwatched pace, while the layer holds what it hears until a card is seen. Each drawn card is
 // checked on its own (lib/visibility.js cardsCover); while the windows over it together hide all of it, whether one
-// window does or several between them, it is frozen: dimmed, told nothing new
-// and repainting nothing until the reveal, which draws it at once from the latest, except once every
-// FROZEN_REPAINT_INTERVAL_SECONDS, still dimmed, so a card misjudged as covered never shows stale numbers as live. The
-// cover is checked on the window-manager and display signals, and, while a card is covered, on the moves, resizes,
-// closing and workspace changes of every window over it (so a window moved from the keyboard, or sent to another
-// workspace, is seen); those come in bursts, so they are coalesced into one check before the next frame. The Samples
-// that append to the histories check it at once, with no later of their own: every one while a card is visible, every
-// COVER_BACKSTOP_TICKS-th while all are covered (a backstop for what no signal reports), and each one asks whether a
-// frozen repaint is due and hands the cockpit's layer its Sample (a Changed is drawn on the next Sample). Nothing here
-// runs on a timer while Samples flow. Only with every card covered and the service silent (the client's stall watchdog
-// has published no data, so no Sample comes) does a COVER_FALLBACK_INTERVAL_SECONDS timeout check the cover and make
-// the frozen repaint, and the next Sample removes it. The same check reads whether ding's DESKTOP window shows on the
-// cockpit monitor: the cockpit's cards take the pointer only while none does. The shell's budgets are per state:
-// docs/guide.md, "What it costs".
+// window does or several between them, it is frozen: dimmed, told nothing new and repainting nothing until the reveal,
+// which draws it at once from the latest, except once every FROZEN_REPAINT_INTERVAL_SECONDS, still dimmed, so a card
+// misjudged as covered never shows stale numbers as live. The cover is checked on the window-manager and display
+// signals, and, while a card is covered, on the moves, resizes, closing and workspace changes of every window over it
+// (so a window moved from the keyboard, or sent to another workspace, is seen); those come in bursts, so they are
+// coalesced into one check before the next frame. The Samples that append to the histories check it at once, with no
+// later of their own: every one while a card is visible, every COVER_BACKSTOP_TICKS-th while all are covered (a
+// backstop for what no signal reports), and each one asks whether a frozen repaint is due and hands the cockpit's layer
+// its Sample (a Changed is drawn on the next Sample). Nothing here runs on a timer while Samples flow. Only with every
+// card covered and the service silent (the client's stall watchdog has published no data, so no Sample comes) does a
+// COVER_FALLBACK_INTERVAL_SECONDS timeout check the cover and make the frozen repaint, and the next Sample removes it.
+// The same check reads whether ding's DESKTOP window shows on the cockpit monitor: the cockpit's cards take the pointer
+// only while none does. The shell's budgets are per state: docs/guide.md, "What it costs".
 //
 // The cockpit's text is measured by one CockpitLengthsMeasurer (cockpitLengthsMeasurer.js), made in enable() before
 // the indicator, which draws the dropdown's Sessions tile at its lengths. Making it reads nothing: the tile's build,
@@ -611,9 +610,9 @@ export default class ResourcePulseExtension extends Extension {
      *   maximize, unmaximize or tile (size-changed), the end of a drag (grab-op-end), a workspace switch, and "show
      *   desktop" (Super+D) being toggled, which hides windows without minimizing them.
      * - While a card is covered, each window over it is followed too (any of them can open part of it, whether it
-     *   covers the card alone or with others): a move or a resize of it (even from the
-     *   keyboard, which no other signal reports) or its being sent to another workspace queues the same check, and its
-     *   closing drops it and queues the check (_followCoveringWindows).
+     *   covers the card alone or with others): a move or a resize of it (even from the keyboard, which no other
+     *   signal reports) or its being sent to another workspace queues the same check, and its closing drops it and
+     *   queues the check (_followCoveringWindows).
      * - Every history update (a Sample that appends to the histories, about every 2 s, a state, or no data) is a tick
      *   (_onCardCoverTick, a client history listener). While a card is visible each tick checks at once, with no
      *   later: it comes at most once a tick, and a later would schedule a frame each time. While every card is covered

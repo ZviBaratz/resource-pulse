@@ -1,9 +1,10 @@
-// The desktop card while windows cover it: lib/visibility.js, which decides whether one window covers the card, and
-// lib/cardRepaint.js, which decides what the card repaints (nothing while it is frozen, everything at once on the
-// reveal, and a meter or the memory bar only when what it draws changed). card.js, stylesheet.css and extension.js are
-// Shell glue that plain gjs cannot run, so the last rows read their sources for the rules the glue must keep: only app
-// names ellipsize, the stylesheet keeps every class the card's earlier code sets, the card's fixed width fits its
-// widest rows (measured with Pango, in the card's font), and extension.js wires the covered check and tears it down.
+// The desktop card while windows cover it: lib/visibility.js, which decides whether the windows over the card together
+// hide all of it, and lib/cardRepaint.js, which decides what the card repaints (nothing while it is frozen, everything
+// at once on the reveal, and a meter or the memory bar only when what it draws changed). card.js, stylesheet.css and
+// extension.js are Shell glue that plain gjs cannot run, so the last rows read their sources for the rules the glue
+// must keep: only app names ellipsize, the stylesheet keeps every class the card's earlier code sets, the card's fixed
+// width fits its widest rows (measured with Pango, in the card's font), and extension.js wires the covered check and
+// tears it down.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
@@ -573,6 +574,22 @@ test('visibility: a card at fractional stage pixels (fractional scaling) under t
     }, {
         meeting: UNION_COVERED,
         aPixelApart: {isCovered: false, openParts: [{x: 60, y: 20.25, width: 1, height: 60}]},
+    });
+});
+
+test('visibility: an open part under a pixel, however thin, leaves the card visible: a fractional card half a pixel ' +
+    'short of a window at a whole pixel (one physical pixel at scale 2), and a quarter-pixel gap between two windows ' +
+    'at fractional pixels', () => {
+    const card = {x: 10.5, y: 20.25, width: 100, height: 60};
+    const windowFromAWholePixel = {x: 11, y: 0, width: 150, height: 100};
+    const upperWindow = {x: 0, y: 0, width: 200, height: 50};
+    const lowerWindowAQuarterPixelBelow = {x: 0, y: 50.25, width: 200, height: 100};
+    assertEqual({
+        halfAPixelShort: unionCover(card, [windowFromAWholePixel]),
+        aQuarterPixelGap: unionCover(card, [upperWindow, lowerWindowAQuarterPixelBelow]),
+    }, {
+        halfAPixelShort: {isCovered: false, openParts: [{x: 10.5, y: 20.25, width: 0.5, height: 60}]},
+        aQuarterPixelGap: {isCovered: false, openParts: [{x: 10.5, y: 50, width: 100, height: 0.25}]},
     });
 });
 
