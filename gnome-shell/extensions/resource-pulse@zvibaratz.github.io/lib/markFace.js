@@ -6,6 +6,14 @@
 //   two digits at most. From TWO_DIGIT_COUNT its words are a size smaller.
 // - With the cockpit service gone the count is no longer known (lib/cockpitCaptions.js gives none), so the disc gives
 //   way to the ring, which the Stale captions light.
+// - A mark that starts needing you fades in over FADE_IN_DURATION_MS, once: nothing, or the ring, becoming the disc,
+//   and nothing becoming the ring (markLightingOf). Nothing else fades: the disc giving way to the ring (whose caption
+//   was lit under it), a mark going dark and a new count are at once. The fade is St's own cross-fade of a style
+//   change (the stylesheet's transition-duration), so nothing here or in the shell runs a timer for it.
+// - Nothing fades as the mark is first drawn after an enable, which is a reveal (mayMarkFade): a change that comes
+//   with a half of the captions giving its first state since the enable, or from a half that has given none, shows
+//   at once. The error goes the safe way: a real lighting that arrives with a half's first state is at once, never a
+//   late fade.
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 
@@ -61,4 +69,92 @@ export function markFaceOf({isRingLit, waitingCount}) {
  */
 export function isSameMarkFace(shownFace, nextFace) {
     return shownFace !== null && shownFace.kind === nextFace.kind && shownFace.countText === nextFace.countText;
+}
+
+/** How the ring or the disc changes with the face (markLightingOf). */
+export const MarkLighting = Object.freeze({
+    /** Shown unlit, then lit: St cross-fades it in over FADE_IN_DURATION_MS. */
+    FADE_IN: 'fade-in',
+    /** Lit, then shown: with no earlier style to fade from, St lights it at once. */
+    AT_ONCE: 'at-once',
+    /** Hidden at once: nothing going dark fades. */
+    DARK: 'dark',
+    /** As it was. */
+    UNCHANGED: 'unchanged',
+});
+
+/** How long a mark takes to fade in, in ms: the transition-duration St reads from the stylesheet's fading class. */
+export const FADE_IN_DURATION_MS = 200;
+
+/** Each kind's rank in what it asks of you: a change to a higher rank starts needing you. */
+const KIND_RANKS = Object.freeze({[MarkKind.NONE]: 0, [MarkKind.RING]: 1, [MarkKind.DISC]: 2});
+
+/**
+ * @typedef {object} MarkLightingChange
+ * @property {string} ring - The ring's MarkLighting.
+ * @property {string} disc - The disc's MarkLighting.
+ */
+
+/**
+ * Whether a change of the mark may fade: only when each half of the captions that changed in it had given its first
+ * state since the enable before this change. A change that comes with a half's first state, or from a half that has
+ * given none (the cockpit's clock-judged staleness with no cockpit event yet, say), is part of the mark's first draw
+ * after an enable, which is a reveal, and shows at once.
+ *
+ * @param {object} join - What changed in the captions' join, and what each half had given before it.
+ * @param {boolean} join.isMachineHalfChanged - The machine's lit captions changed.
+ * @param {boolean} join.hasMachineHalfReported - The client had given a Sample or a state since the enable.
+ * @param {boolean} join.isCockpitHalfChanged - The cockpit's half changed.
+ * @param {boolean} join.hasCockpitHalfReported - The cockpit client had given an event since the enable.
+ * @returns {boolean} True when the change may fade.
+ */
+export function mayMarkFade({isMachineHalfChanged, hasMachineHalfReported, isCockpitHalfChanged,
+    hasCockpitHalfReported}) {
+    const isMachineHalfSettled = !isMachineHalfChanged || hasMachineHalfReported;
+    const isCockpitHalfSettled = !isCockpitHalfChanged || hasCockpitHalfReported;
+    return isMachineHalfSettled && isCockpitHalfSettled;
+}
+
+/**
+ * How each mark changes from the face shown to the next. A mark that starts needing you fades in, where the change
+ * may fade: nothing, or the ring, becoming the disc, and nothing becoming the ring. A mark shown by any other change,
+ * the disc giving way to the ring whose caption was lit under it, or by a change that may not fade (mayMarkFade), is
+ * lit at once. A mark no longer shown goes dark at once, and a new count changes neither mark's lighting (only the
+ * disc's words).
+ *
+ * @param {MarkFace} shownFace - The face shown.
+ * @param {MarkFace} nextFace - The face to show.
+ * @param {object} options - How the change came.
+ * @param {boolean} options.mayFade - The change may fade (mayMarkFade).
+ * @returns {MarkLightingChange} Each mark's lighting, frozen.
+ */
+export function markLightingOf(shownFace, nextFace, {mayFade}) {
+    const isStartingToNeedYou = mayFade === true && KIND_RANKS[nextFace.kind] > KIND_RANKS[shownFace.kind];
+    return Object.freeze({
+        ring: lightingOfMark({
+            wasShown: shownFace.kind === MarkKind.RING, isShown: nextFace.kind === MarkKind.RING, isStartingToNeedYou,
+        }),
+        disc: lightingOfMark({
+            wasShown: shownFace.kind === MarkKind.DISC, isShown: nextFace.kind === MarkKind.DISC, isStartingToNeedYou,
+        }),
+    });
+}
+
+/**
+ * One mark's lighting: as it was while it stays shown or hidden; dark once hidden; faded in where it is shown because
+ * the face starts needing you and the change may fade, else lit at once.
+ *
+ * @param {object} change - The mark's change.
+ * @param {boolean} change.wasShown - The mark is shown now.
+ * @param {boolean} change.isShown - The mark is shown with the next face.
+ * @param {boolean} change.isStartingToNeedYou - The next face asks more of you than the one shown, in a change that
+ *     may fade.
+ * @returns {string} A MarkLighting.
+ */
+function lightingOfMark({wasShown, isShown, isStartingToNeedYou}) {
+    if (wasShown === isShown)
+        return MarkLighting.UNCHANGED;
+    if (!isShown)
+        return MarkLighting.DARK;
+    return isStartingToNeedYou ? MarkLighting.FADE_IN : MarkLighting.AT_ONCE;
 }

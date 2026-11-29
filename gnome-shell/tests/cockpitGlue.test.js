@@ -11,6 +11,7 @@ import {
     COCKPIT_ICON_NAMES, COCKPIT_LONG_IDLE_ROW_OPACITY, COCKPIT_ROW_ICON_SIZE_PX, CPU_GRAPH_RGBA,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {ERROR_LOG_REPEAT_INTERVAL_USEC} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import {FADE_IN_DURATION_MS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/markFace.js';
 import {LineKind, TILE_TEXT_CLASS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
 import {wrappedRowPlacements} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wrappedRows.js';
 import {
@@ -96,6 +97,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: '1ef24d9100ee9d9926cfd05f4a6fd7f8fc72885d99980d237ef4412d90838f15'},
     {block: 'the caption plates', length: 29802,
         sha256: 'd8b7a69c6ca69a0f72f7fff7bcf6f94c2cdb71cdf7176edef7dbeeacd81cfeff'},
+    {block: 'the mark\'s fade', length: 30914,
+        sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
 ];
 /** The length the first pin covers: the two blocks from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -2809,7 +2812,8 @@ test('dropdownSessions.js: the item is shown only once the cockpit has answered 
 
 test('indicator.js: the cockpit\'s half of the captions has a follower and a client listener of its own, added and ' +
     'first judged under its guard before the first show, and removed at destroy; a state or sources event judges it ' +
-    'again and shows the captions, a layout event nothing; each Sample first follows it for the clock, under the ' +
+    'again and shows the captions, and then notes that the cockpit\'s half has given its first state, a layout ' +
+    'event nothing; each Sample first follows it for the clock, under the ' +
     'same guard, only once the follower says its client is live (no closure made otherwise); the guard logs a ' +
     'failure under the captions\' own context and never throws; and the indicator holds what they read itself, ' +
     'the dropdown\'s cockpit part being handed its own: the cockpit client and the error log set in _init (the ' +
@@ -2855,6 +2859,7 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
             'this._cockpitCaptionsFollower.judge();',
             'this._showCaptions();',
             '});',
+            'this._hasCockpitHalfReported = true;',
         ],
         firstOfTheTick: [
             'if (this._cockpitCaptionsFollower.isClockFollowed)',
@@ -3144,8 +3149,9 @@ function fileMethodStatements(fileName, declarationLine) {
 test('indicator.js: the machine\'s mark stands first in the graphs\' box, left of the two graphs; each Sample (the ' +
     'history listener) shows the captions right after following the cockpit\'s half: the machine\'s lit captions ' +
     'and the cockpit\'s half as last followed are joined in the one order only when either changed, the answer kept ' +
-    'held while unchanged, and handed to the mark (with the waiting count) and the dropdown\'s caption line; the ' +
-    'hover label names their words after its summary', () => {
+    'held while unchanged, and handed to the mark (with the waiting count, and whether its change may fade by ' +
+    'which half changed and which had reported) and the dropdown\'s caption line; the hover label names their words ' +
+    'after its summary', () => {
     const initStatements = indicatorMethodStatements(INDICATOR_INIT_DECLARATION);
     assertEqual({
         graphBox: initStatements.filter(statement => statement.includes('graphBox')),
@@ -3168,14 +3174,20 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
         show: [
             'const machineCaptions = this._client.litMachineCaptions;',
             'const cockpitCaptions = this._cockpitCaptionsFollower.captions;',
-            'if (machineCaptions === this._joinedMachineCaptions && cockpitCaptions === this._joinedCockpitCaptions)',
+            'const isMachineHalfChanged = machineCaptions !== this._joinedMachineCaptions;',
+            'const isCockpitHalfChanged = cockpitCaptions !== this._joinedCockpitCaptions;',
+            'if (!isMachineHalfChanged && !isCockpitHalfChanged)',
             'return;',
             'this._joinedMachineCaptions = machineCaptions;',
             'this._joinedCockpitCaptions = cockpitCaptions;',
             'const judgedCaptions = litCaptionsOf({machineCaptions, cockpitCaptions});',
             'this._litCaptions = keptCaptionsLit(this._litCaptions, judgedCaptions);',
+            'const mayFade = mayMarkFade({',
+            'isMachineHalfChanged, hasMachineHalfReported: this._hasMachineHalfReported,',
+            'isCockpitHalfChanged, hasCockpitHalfReported: this._hasCockpitHalfReported,',
+            '});',
             'this._machineMark.setMark({',
-            'isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount,',
+            'isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount, mayFade,',
             '});',
             'this._captionsRow.setCaptions(this._litCaptions);',
         ],
@@ -3184,6 +3196,42 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
             'this._hoverLabel.text = hoverLabel(client.latestSnapshot, client.lastGoodClockLabel, ' +
                 'this._litCaptions.words);',
         ],
+    });
+});
+
+test('indicator.js: the mark is never faded as it is first drawn after an enable: each enable\'s indicator starts ' +
+    'with neither half of the captions reported; the machine\'s half is noted at a Sample or a state (not no data) ' +
+    'right after that tick\'s show, the cockpit\'s after an event\'s show, each in that one place; the pure parts ' +
+    'come from lib/markFace.js and lib/pulseSnapshots.js', () => {
+    const indicatorSource = readExtensionFile(INDICATOR_SOURCE_FILE);
+    const indicatorCode = codeOf(INDICATOR_SOURCE_FILE);
+    assertEqual({
+        startsUnreported: occurrenceCount(indicatorMethodStatements(INDICATOR_INIT_DECLARATION).join('\n'), [
+            'this._joinedCockpitCaptions = null;',
+            'this._hasMachineHalfReported = false;',
+            'this._hasCockpitHalfReported = false;',
+        ].join('\n')),
+        machineNotedAfterTheShow: indicatorMethodStatements('_onHistoriesChanged() {').slice(2, 6),
+        cockpitNotedLast: indicatorMethodStatements('_onCockpitCaptionsEvent(event) {').at(-1),
+        notedOnce: [
+            occurrenceCount(indicatorCode, 'this._hasMachineHalfReported = true;'),
+            occurrenceCount(indicatorCode, 'this._hasCockpitHalfReported = true;'),
+        ],
+        imports: [
+            importedNames(indicatorSource, './lib/markFace.js'),
+            importedNames(indicatorSource, './lib/pulseSnapshots.js'),
+        ],
+    }, {
+        startsUnreported: 1,
+        machineNotedAfterTheShow: [
+            'this._showCaptions();',
+            'if (isDataHistoryChange(this._client.newestHistoryChange))',
+            'this._hasMachineHalfReported = true;',
+            'this._queueRepaintsOfChangedGraphs();',
+        ],
+        cockpitNotedLast: 'this._hasCockpitHalfReported = true;',
+        notedOnce: [1, 1],
+        imports: [['mayMarkFade'], ['isDataHistoryChange']],
     });
 });
 
@@ -3230,15 +3278,25 @@ test('card.js: the card draws Swapping as the client judges it over every Sample
         'this._applyRepaintPlan(this._repaintPlanner.show({snapshot, lastGoodClockLabel, isSwapping}));',
     ]));
 
-test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slot swaps its class, and shows or ' +
-    'hides a mark, only when the face\'s kind changes, and gives the disc its words only while it shows; a ' +
-    'caption\'s words are upper-cased in code and never ellipsized; the cells are rebuilt only for a new answer, ' +
-    'the waiting caption\'s filled, and the line is hidden with none', () =>
+test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slot swaps its class, and lights or ' +
+    'darkens each mark as lib/markFace.js markLightingOf says, only when the face\'s kind changes, and gives the ' +
+    'disc its words only while it shows; a mark fades in shown unlit and then given the fading class, is lit at ' +
+    'once given its own class while hidden and then shown, and goes dark hidden and then given its own class ' +
+    'again; a caption\'s words are upper-cased in code and never ellipsized; the cells are rebuilt only for a new ' +
+    'answer, the waiting caption\'s filled, and the line is hidden with none', () =>
     assertEqual({
         marksStartHidden: occurrenceCount(codeOf('machineMark.js'), 'visible: false,'),
         startsAsNothing: occurrenceCount(codeOf('machineMark.js'),
             'this._shownFace = markFaceOf({isRingLit: false, waitingCount: 0});'),
-        setMark: fileMethodStatements('machineMark.js', 'setMark({isRingLit, waitingCount}) {'),
+        setMark: fileMethodStatements('machineMark.js', 'setMark({isRingLit, waitingCount, mayFade}) {'),
+        lightMark: fileMethodStatements('machineMark.js', 'function lightMark(mark, styleClasses, lighting) {'),
+        styleClassSets: ['RING', 'DISC'].map(markName => occurrenceCount(codeOf('machineMark.js'), [
+            `const ${markName}_STYLE_CLASSES = Object.freeze({`,
+            `    lit: MARK_${markName}_STYLE_CLASS,`,
+            `    beforeFade: \`\${MARK_${markName}_STYLE_CLASS} \${BEFORE_FADE_STYLE_CLASS}\`,`,
+            `    fadingIn: \`\${MARK_${markName}_STYLE_CLASS} \${FADE_IN_STYLE_CLASS}\`,`,
+            '});',
+        ].join('\n'))),
         upperCased: occurrenceCount(codeOf('machineCaptionsRow.js'), 'text: caption.toUpperCase(),'),
         neverEllipsized: occurrenceCount(codeOf('machineCaptionsRow.js'),
             'label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;'),
@@ -3253,8 +3311,9 @@ test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slo
             'const isDisc = face.kind === MarkKind.DISC;',
             'if (face.kind !== this._shownFace.kind) {',
             'this.style_class = isDisc ? DISC_SLOT_STYLE_CLASS : MARK_SLOT_STYLE_CLASS;',
-            'this._ring.visible = face.kind === MarkKind.RING;',
-            'this._disc.visible = isDisc;',
+            'const {ring, disc} = markLightingOf(this._shownFace, face, {mayFade});',
+            'lightMark(this._ring, RING_STYLE_CLASSES, ring);',
+            'lightMark(this._disc, DISC_STYLE_CLASSES, disc);',
             '}',
             'if (isDisc) {',
             'this._countLabel.text = face.countText;',
@@ -3264,6 +3323,20 @@ test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slo
             '}',
             'this._shownFace = face;',
         ],
+        lightMark: [
+            'if (lighting === MarkLighting.FADE_IN) {',
+            'mark.style_class = styleClasses.beforeFade;',
+            'mark.visible = true;',
+            'mark.style_class = styleClasses.fadingIn;',
+            '} else if (lighting === MarkLighting.AT_ONCE) {',
+            'mark.style_class = styleClasses.lit;',
+            'mark.visible = true;',
+            '} else if (lighting === MarkLighting.DARK) {',
+            'mark.visible = false;',
+            'mark.style_class = styleClasses.lit;',
+            '}',
+        ],
+        styleClassSets: [1, 1],
         upperCased: 1,
         neverEllipsized: 1,
         setCaptions: [
@@ -4972,4 +5045,64 @@ test('cockpitCaptionPlate.js: nothing in the plate takes the pointer: no reactiv
         reactive: (plateCode.match(/reactive:\s*(\w+)/g) ?? []),
         events: /'(?:button|touch|enter|leave|motion|scroll)-[\w-]*event'|\.reactive\s*=/.test(plateCode),
     }, {reactive: ['reactive: false'], events: false});
+});
+
+/** The pin of the mark's fade's block, and the words its comment opens with. */
+const MARK_FADE_BLOCK_NAME = 'the mark\'s fade';
+const MARK_FADE_BLOCK_MARKER = 'Added with the mark\'s fade.';
+/** One CSS rule, comments removed: its selector, then its declarations. */
+const CSS_RULE_PATTERN = /([^{}]+)\{([^{}]*)\}/g;
+/** The fade's own classes, as machineMark.js names them. */
+const MARK_FADE_CLASS_NAMES = ['rp-machine-mark-before-fade', 'rp-machine-mark-fade-in'];
+
+/**
+ * Each rule of a stylesheet's text, comments removed: its selector, and its declarations one per line.
+ *
+ * @param {string} stylesheetText - The text.
+ * @returns {Array<{selector: string, declarations: string[]}>} The rules, in order.
+ */
+function stylesheetRulesOf(stylesheetText) {
+    const uncommentedText = stylesheetText.replace(CSS_COMMENT_PATTERN, '');
+    return [...uncommentedText.matchAll(CSS_RULE_PATTERN)].map(([, selectorText, declarationText]) => ({
+        selector: selectorText.trim(), declarations: statementsOf(declarationText),
+    }));
+}
+
+test('stylesheet.css: the mark\'s fade\'s block opens with its comment after every rule of the plates block, and ' +
+    'its rules select the fade\'s own classes: before the fade the ring\'s border and the disc\'s ground are ' +
+    'transparent, and the fading class fades over lib/markFace.js FADE_IN_DURATION_MS', () => {
+    const stylesheet = readExtensionFile(STYLESHEET_FILE);
+    const platesBlockEnd = STYLESHEET_BLOCK_PINS.find(({block}) => block === PLATES_BLOCK_NAME).length;
+    assertEqual({
+        isAfterPlates: stylesheet.indexOf(MARK_FADE_BLOCK_MARKER) > platesBlockEnd,
+        rules: stylesheetRulesOf(pinnedBlockText(MARK_FADE_BLOCK_NAME)),
+    }, {
+        isAfterPlates: true,
+        rules: [
+            {selector: '.rp-machine-mark-ring.rp-machine-mark-before-fade',
+                declarations: ['border-color: transparent;']},
+            {selector: '.rp-machine-mark-disc.rp-machine-mark-before-fade',
+                declarations: ['background-color: transparent;']},
+            {selector: '.rp-machine-mark-fade-in', declarations: [`transition-duration: ${FADE_IN_DURATION_MS}ms;`]},
+        ],
+    });
+});
+
+test('stylesheet.css and machineMark.js: the fading class holds the stylesheet\'s only transition, so nothing else ' +
+    'the extension draws fades; machineMark.js names each of the fade\'s classes once', () => {
+    const transitionRules = stylesheetRulesOf(readExtensionFile(STYLESHEET_FILE))
+        .map(({selector, declarations}) => ({
+            selector, declarations: declarations.filter(declaration => TRANSITION_PROPERTY_PATTERN.test(declaration)),
+        }))
+        .filter(({declarations}) => declarations.length > 0);
+    const markCode = codeOf('machineMark.js');
+    assertEqual({
+        transitionRules,
+        namedOnce: MARK_FADE_CLASS_NAMES.map(className => occurrenceCount(markCode, `'${className}'`)),
+    }, {
+        transitionRules: [
+            {selector: '.rp-machine-mark-fade-in', declarations: [`transition-duration: ${FADE_IN_DURATION_MS}ms;`]},
+        ],
+        namedOnce: [1, 1],
+    });
 });

@@ -13,7 +13,9 @@
 // event through a listener of their own and, at a Sample, only once a source's stale verdict moved with the clock.
 // This history listener joins them only when either half changed, and each touches an actor only when a caption
 // lights or unlights, or the count changes. Following the cockpit's half is guarded like the rest of the cockpit's
-// part, so it never stops the graphs.
+// part, so it never stops the graphs. The mark fades in what starts needing you, but never as it is first drawn after
+// an enable: the indicator notes when each half has given its first state (the client a Sample or a state, the
+// cockpit client an event), and a change from a half that had given none shows at once (lib/markFace.js mayMarkFade).
 //
 // Shell glue only: every number comes from the client, every string from lib/format.js, every shape from graph.js
 // and every column from lib/topbarColumns.js. A graph asks for a repaint only when its columns, in whole device
@@ -47,6 +49,8 @@ import {CockpitCaptionsFollower, keptCaptionsLit, litCaptionsOf} from './lib/coc
 import {describeErrorWithStack} from './lib/errorLog.js';
 import {hoverLabel} from './lib/format.js';
 import {hoverLabelPosition} from './lib/layout.js';
+import {mayMarkFade} from './lib/markFace.js';
+import {isDataHistoryChange} from './lib/pulseSnapshots.js';
 import {columnFractions, deviceLevelCount, isGraphRepaintNeeded, quantisedColumns} from './lib/topbarColumns.js';
 import {MachineCaptionsRow} from './machineCaptionsRow.js';
 import {MachineMarkSlot} from './machineMark.js';
@@ -148,6 +152,10 @@ class PulseIndicator extends PanelMenu.Button {
         this._cockpitCaptionsListenerId = null;
         this._joinedMachineCaptions = null;
         this._joinedCockpitCaptions = null;
+        // Whether each half has given its first state since this enable: the client a Sample or a state, the cockpit
+        // client an event. Until a half has, a change of the mark from it shows at once (lib/markFace.js mayMarkFade).
+        this._hasMachineHalfReported = false;
+        this._hasCockpitHalfReported = false;
         // The dropdown's cockpit part, null until it is made, last.
         this._dropdownSessions = null;
         this._openResourcesItem = null;
@@ -219,8 +227,9 @@ class PulseIndicator extends PanelMenu.Button {
 
     /**
      * A cockpit client event, for the captions: a state or sources event judges the cockpit's half again and shows
-     * the captions, open or closed, seen or not, so they follow the cockpit at once. Its own listener, so they follow
-     * it whether or not the dropdown's sessions item was built. Never thrown into the client's listener loop.
+     * the captions, open or closed, seen or not, so they follow the cockpit at once, and then notes that the cockpit's
+     * half has given its first state, so its later changes of the mark may fade. Its own listener, so they follow it
+     * whether or not the dropdown's sessions item was built. Never thrown into the client's listener loop.
      *
      * @param {object} event - The client's event.
      * @returns {void}
@@ -232,6 +241,7 @@ class PulseIndicator extends PanelMenu.Button {
             this._cockpitCaptionsFollower.judge();
             this._showCaptions();
         });
+        this._hasCockpitHalfReported = true;
     }
 
     /**
@@ -387,7 +397,8 @@ class PulseIndicator extends PanelMenu.Button {
 
     /**
      * Shows the lit captions (the cockpit's half first followed, guarded, for a stale verdict the clock alone moved,
-     * and only while the cockpit client is live, so with none nothing is made or run for it),
+     * and only while the cockpit client is live, so with none nothing is made or run for it), and then, at a Sample
+     * or a state, notes that the machine's half has given its first state, so its later changes of the mark may fade;
      * redraws the graphs whose columns changed once the client's histories have changed (a Sample, a state, or no
      * data), refreshes the hover label while it is up, from the latest snapshot, so it never shows an older sample
      * than the graphs do, and last gives the dropdown's Sessions tile its Sample (dropdownSessions.js onSample),
@@ -399,6 +410,8 @@ class PulseIndicator extends PanelMenu.Button {
         if (this._cockpitCaptionsFollower.isClockFollowed)
             this._followCockpitCaptions(() => this._cockpitCaptionsFollower.followClock());
         this._showCaptions();
+        if (isDataHistoryChange(this._client.newestHistoryChange))
+            this._hasMachineHalfReported = true;
         this._queueRepaintsOfChangedGraphs();
         if (this._isHoverLabelShown) {
             this._updateHoverLabelText();
@@ -505,22 +518,29 @@ class PulseIndicator extends PanelMenu.Button {
      * Joins the machine's lit captions and the cockpit's half as last followed, in the one order
      * (lib/cockpitCaptions.js litCaptionsOf), keeps the answer held while the next lights the same (keptCaptionsLit),
      * and hands it to the mark (the disc with the waiting count, else the ring) and the dropdown's caption line; each
-     * touches an actor only when a caption lit or unlit, or the count changed. With neither half changed since the
-     * last join (each keeps its object while unchanged) it does nothing.
+     * touches an actor only when a caption lit or unlit, or the count changed. The mark's change may fade only when
+     * each half that changed had given its first state before this join (lib/markFace.js mayMarkFade). With neither
+     * half changed since the last join (each keeps its object while unchanged) it does nothing.
      *
      * @returns {void}
      */
     _showCaptions() {
         const machineCaptions = this._client.litMachineCaptions;
         const cockpitCaptions = this._cockpitCaptionsFollower.captions;
-        if (machineCaptions === this._joinedMachineCaptions && cockpitCaptions === this._joinedCockpitCaptions)
+        const isMachineHalfChanged = machineCaptions !== this._joinedMachineCaptions;
+        const isCockpitHalfChanged = cockpitCaptions !== this._joinedCockpitCaptions;
+        if (!isMachineHalfChanged && !isCockpitHalfChanged)
             return;
         this._joinedMachineCaptions = machineCaptions;
         this._joinedCockpitCaptions = cockpitCaptions;
         const judgedCaptions = litCaptionsOf({machineCaptions, cockpitCaptions});
         this._litCaptions = keptCaptionsLit(this._litCaptions, judgedCaptions);
+        const mayFade = mayMarkFade({
+            isMachineHalfChanged, hasMachineHalfReported: this._hasMachineHalfReported,
+            isCockpitHalfChanged, hasCockpitHalfReported: this._hasCockpitHalfReported,
+        });
         this._machineMark.setMark({
-            isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount,
+            isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount, mayFade,
         });
         this._captionsRow.setCaptions(this._litCaptions);
     }
