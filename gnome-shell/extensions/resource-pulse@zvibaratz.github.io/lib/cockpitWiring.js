@@ -299,20 +299,21 @@ export function sessionsFirstAnswerStep({isFirstAnswerAwaited, isCockpitLayerSho
 }
 
 /**
- * Which surfaces the cover leaves seen: a cockpit card (the layer shown, a card of it visible), which the cockpit's
- * watch and the layer's seen mark follow (the subscription is held whatever is seen); and a card that draws the
- * sampler's snapshot (the system or apps cell, or with no layer the v2 card top right, checked under the system
- * card's id), which the detail watch follows.
+ * Which surfaces the cover leaves seen: something of the cockpit (the layer shown, a part of it visible: a tile, or
+ * a caption plate, whose lit captions are on screen), which the cockpit's watch and the layer's seen mark follow
+ * (the subscription is held whatever is seen); and a card that draws the sampler's snapshot (the system or apps
+ * tile, or with no layer the v2 card top right, checked under the system card's id), which the detail watch follows.
+ * A plate draws no snapshot, so it never holds the detail watch: its machine captions come from every Sample.
  *
  * @param {object} cover - The layer and the cover.
  * @param {boolean} cover.isCockpitLayerShown - The layer exists now.
- * @param {string[]} cover.visibleCardIds - The drawn cards the cover check found visible.
- * @returns {{isAnyCockpitCardVisible: boolean, isSnapshotCardVisible: boolean}} The two answers.
+ * @param {string[]} cover.visiblePartIds - The drawn parts the cover check found visible: card ids and plate ids.
+ * @returns {{isAnyCockpitPartSeen: boolean, isSnapshotCardVisible: boolean}} The two answers.
  */
-export function cockpitSurfacesSeen({isCockpitLayerShown, visibleCardIds}) {
+export function cockpitSurfacesSeen({isCockpitLayerShown, visiblePartIds}) {
     return {
-        isAnyCockpitCardVisible: isCockpitLayerShown && visibleCardIds.length > 0,
-        isSnapshotCardVisible: visibleCardIds.some(cardId => COCKPIT_SNAPSHOT_CARD_IDS.includes(cardId)),
+        isAnyCockpitPartSeen: isCockpitLayerShown && visiblePartIds.length > 0,
+        isSnapshotCardVisible: visiblePartIds.some(partId => COCKPIT_SNAPSHOT_CARD_IDS.includes(partId)),
     };
 }
 
@@ -436,10 +437,12 @@ export function cockpitSourceNamesToPull({drawnCardIds}) {
 }
 
 /**
- * The frozen cards whose dimmed repaint is due: FROZEN_REPAINT_INTERVAL_SECONDS after each one's last
+ * The frozen parts whose dimmed repaint is due: FROZEN_REPAINT_INTERVAL_SECONDS after each one's last
  * paint (lib/visibility.js isFrozenRepaintDue). A card that draws the sampler's snapshot is repainted from the pulse
  * client's latest; a card that draws cockpit sources only while something of the cockpit is seen, since while nothing
- * is the layer holds what the service sends, so nothing it draws changed since the freeze.
+ * is the layer holds what the service sends, so nothing it draws changed since the freeze. A caption plate draws no
+ * source of its own: its lights are the indicator's answer, which follows the cockpit while covered too, so it is
+ * repainted whatever is seen.
  *
  * @param {object} situation - The frozen cards, the clock and whether the cockpit is seen.
  * @param {Object<string, number>} situation.frozenPaintedAtUsecByCardId - Each frozen card's last paint, monotonic µs.

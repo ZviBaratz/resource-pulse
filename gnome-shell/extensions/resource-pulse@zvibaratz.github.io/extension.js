@@ -653,10 +653,10 @@ export default class ResourcePulseExtension extends Extension {
      * Which surfaces the last cover check left seen (lib/cockpitWiring.js cockpitSurfacesSeen): a card of the cockpit,
      * and a card that draws the sampler's snapshot.
      *
-     * @returns {{isAnyCockpitCardVisible: boolean, isSnapshotCardVisible: boolean}} The two answers.
+     * @returns {{isAnyCockpitPartSeen: boolean, isSnapshotCardVisible: boolean}} The two answers.
      */
     _surfacesSeen() {
-        return cockpitSurfacesSeen({isCockpitLayerShown: this._layer !== null, visibleCardIds: this._visibleCardIds});
+        return cockpitSurfacesSeen({isCockpitLayerShown: this._layer !== null, visiblePartIds: this._visibleCardIds});
     }
 
     /**
@@ -685,9 +685,9 @@ export default class ResourcePulseExtension extends Extension {
      * @returns {void}
      */
     _syncCockpitWatch() {
-        const {isAnyCockpitCardVisible} = this._surfacesSeen();
+        const {isAnyCockpitPartSeen} = this._surfacesSeen();
         const isSeen = isCockpitWatchWanted({
-            isAnyCockpitCardVisible,
+            isAnyCockpitPartSeen,
             isDropdownOpen: this._isDropdownOpen,
             isOverviewVisible: this._isOverviewVisible,
         });

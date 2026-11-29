@@ -414,24 +414,33 @@ test('cockpitWiring: the sessions\' first answer after an enable that drew the l
     });
 });
 
-test('cockpitWiring: a cockpit card is seen while the layer is shown with a card visible; a card that draws the ' +
-    'sampler\'s snapshot (the system or apps cell, or top right the v2 card) is seen for the detail watch', () => {
-    const seen = (isCockpitLayerShown, visibleCardIds) =>
-        wiring.cockpitSurfacesSeen({isCockpitLayerShown, visibleCardIds});
+test('cockpitWiring: something of the cockpit is seen while the layer is shown with a part of it visible, a tile ' +
+    'or a caption plate; a card that draws the sampler\'s snapshot (the system or apps cell, or top right the v2 ' +
+    'card) is seen for the detail watch, and a plate never is', () => {
+    const seen = (isCockpitLayerShown, visiblePartIds) =>
+        wiring.cockpitSurfacesSeen({isCockpitLayerShown, visiblePartIds});
     assertEqual({
         v2CardVisible: seen(false, ['system']),
         v2CardCovered: seen(false, []),
         onlySessionsVisible: seen(true, ['sessions']),
         onlyAppsVisible: seen(true, ['apps']),
         systemAndConnectionsVisible: seen(true, ['system', 'connections']),
-        everyCardCovered: seen(true, []),
+        everyPartCovered: seen(true, []),
+        onlyAPlateVisible: seen(true, ['plate:0']),
+        bothPlatesVisible: seen(true, ['plate:0', 'plate:1']),
+        aPlateAndTheSystemTileVisible: seen(true, ['system', 'plate:0']),
+        aPlateWithNoLayer: seen(false, ['plate:0']),
     }, {
-        v2CardVisible: {isAnyCockpitCardVisible: false, isSnapshotCardVisible: true},
-        v2CardCovered: {isAnyCockpitCardVisible: false, isSnapshotCardVisible: false},
-        onlySessionsVisible: {isAnyCockpitCardVisible: true, isSnapshotCardVisible: false},
-        onlyAppsVisible: {isAnyCockpitCardVisible: true, isSnapshotCardVisible: true},
-        systemAndConnectionsVisible: {isAnyCockpitCardVisible: true, isSnapshotCardVisible: true},
-        everyCardCovered: {isAnyCockpitCardVisible: false, isSnapshotCardVisible: false},
+        v2CardVisible: {isAnyCockpitPartSeen: false, isSnapshotCardVisible: true},
+        v2CardCovered: {isAnyCockpitPartSeen: false, isSnapshotCardVisible: false},
+        onlySessionsVisible: {isAnyCockpitPartSeen: true, isSnapshotCardVisible: false},
+        onlyAppsVisible: {isAnyCockpitPartSeen: true, isSnapshotCardVisible: true},
+        systemAndConnectionsVisible: {isAnyCockpitPartSeen: true, isSnapshotCardVisible: true},
+        everyPartCovered: {isAnyCockpitPartSeen: false, isSnapshotCardVisible: false},
+        onlyAPlateVisible: {isAnyCockpitPartSeen: true, isSnapshotCardVisible: false},
+        bothPlatesVisible: {isAnyCockpitPartSeen: true, isSnapshotCardVisible: false},
+        aPlateAndTheSystemTileVisible: {isAnyCockpitPartSeen: true, isSnapshotCardVisible: true},
+        aPlateWithNoLayer: {isAnyCockpitPartSeen: false, isSnapshotCardVisible: false},
     });
 });
 
@@ -445,7 +454,11 @@ test('cockpitWiring: the cockpit is wholly unseen with no layer, with the overvi
         noPartVisible: isWhollyUnseen(true, [], false),
         aTileVisible: isWhollyUnseen(true, ['sessions'], false),
         aPlateAloneVisible: isWhollyUnseen(true, ['plate:0'], false),
-    }, {noLayer: true, overviewShowing: true, noPartVisible: true, aTileVisible: false, aPlateAloneVisible: false});
+        aPlateUnderTheOverview: isWhollyUnseen(true, ['plate:0'], true),
+    }, {
+        noLayer: true, overviewShowing: true, noPartVisible: true, aTileVisible: false, aPlateAloneVisible: false,
+        aPlateUnderTheOverview: true,
+    });
 });
 
 test('cockpitWiring: the cockpit returns from wholly unseen when a check finds a part visible where the last ' +
@@ -464,10 +477,14 @@ test('cockpitWiring: the cockpit returns from wholly unseen when a check finds a
         layerAddedWithATileSeen: isReturn(state(false, [], false), state(true, ['system'], false)),
         layerRemoved: isReturn(state(true, [], false), state(false, ['system'], false)),
         noLayerAtEither: isReturn(state(false, [], false), state(false, ['system'], false)),
+        noneSeenToAPlateSeen: isReturn(state(true, [], false), state(true, ['plate:1'], false)),
+        aPlateSeenToATileSeen: isReturn(state(true, ['plate:1'], false), state(true, ['plate:1', 'sessions'], false)),
+        overviewClosesOverASeenPlate: isReturn(state(true, ['plate:0'], true), state(true, ['plate:0'], false)),
     }, {
         noneSeenToOneSeen: true, oneSeenToTwo: false, overviewClosesOverASeenTile: true,
         overviewClosesOverCoveredTiles: false, overviewOpens: false, oneSeenToNone: false,
         layerAddedWithATileSeen: false, layerRemoved: false, noLayerAtEither: false,
+        noneSeenToAPlateSeen: true, aPlateSeenToATileSeen: false, overviewClosesOverASeenPlate: true,
     });
 });
 
@@ -563,10 +580,13 @@ test('cockpitWiring: a seen surface\'s tick pulls on suspicion every cockpit sou
     });
 });
 
-test('cockpitWiring: a frozen card is due its dimmed repaint 30 s after its last paint, not before; a card drawing ' +
-    'cockpit sources only while something of the cockpit is seen, the sampler\'s cards always', () => {
+test('cockpitWiring: a frozen part is due its dimmed repaint 30 s after its last paint, not before; a tile drawing ' +
+    'cockpit sources only while something of the cockpit is seen, the sampler\'s tiles and every caption plate ' +
+    '(its lights come from the indicator, live while covered) always', () => {
     const due = (secondsSincePaint, isCockpitSeen, extraUsec = 0) => wiring.frozenCardsDueRepaint({
-        frozenPaintedAtUsecByCardId: {system: FROZEN_AT_USEC, apps: FROZEN_AT_USEC, sessions: FROZEN_AT_USEC},
+        frozenPaintedAtUsecByCardId: {
+            'system': FROZEN_AT_USEC, 'apps': FROZEN_AT_USEC, 'sessions': FROZEN_AT_USEC, 'plate:0': FROZEN_AT_USEC,
+        },
         nowUsec: FROZEN_AT_USEC + secondsSincePaint * USEC_PER_SECOND + extraUsec,
         isCockpitSeen,
     });
@@ -578,8 +598,8 @@ test('cockpitWiring: a frozen card is due its dimmed repaint 30 s after its last
             frozenPaintedAtUsecByCardId: {}, nowUsec: FROZEN_AT_USEC, isCockpitSeen: true,
         }),
     }, {
-        justBefore: [], atInterval: ['system', 'apps', 'sessions'], atIntervalUnseen: ['system', 'apps'],
-        noneFrozen: [],
+        justBefore: [], atInterval: ['system', 'apps', 'sessions', 'plate:0'],
+        atIntervalUnseen: ['system', 'apps', 'plate:0'], noneFrozen: [],
     });
 });
 

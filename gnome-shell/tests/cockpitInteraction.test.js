@@ -4,9 +4,10 @@ import {test, assertEqual} from './harness.js';
 import * as interaction from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitInteraction.js';
 import {COCKPIT_FOCUS_ERROR_CODES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
 
-test('cockpitInteraction: the watch is wanted while a card is visible outside the overview or the dropdown is open', () => {
-    const watchWanted = (isAnyCockpitCardVisible, isDropdownOpen, isOverviewVisible) =>
-        interaction.isCockpitWatchWanted({isAnyCockpitCardVisible, isDropdownOpen, isOverviewVisible});
+test('cockpitInteraction: the watch is wanted while a part of the cockpit, a tile or a caption plate, is seen ' +
+    'outside the overview, or the dropdown is open', () => {
+    const watchWanted = (isAnyCockpitPartSeen, isDropdownOpen, isOverviewVisible) =>
+        interaction.isCockpitWatchWanted({isAnyCockpitPartSeen, isDropdownOpen, isOverviewVisible});
     assertEqual(watchWanted(true, false, false), true);
     assertEqual(watchWanted(true, false, true), false);
     assertEqual(watchWanted(false, true, false), true);

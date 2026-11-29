@@ -4034,9 +4034,9 @@ test('extension.js: whether the held-back line was written is kept across enable
 });
 
 test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same answer, isCockpitWatchWanted\'s, ' +
-    'from whether a cockpit card is seen, the dropdown and the overview, synced wherever the detail watch is (right ' +
-    'after it, but in the cover check, where it comes before the reveals), and a layer is told it once made; the ' +
-    'Changed subscription is wanted once, right after the client is made, and ' +
+    'from whether a part of the cockpit is seen, the dropdown and the overview, synced wherever the detail watch is ' +
+    '(right after it, but in the cover check, where it comes before the reveals), and a layer is told it once made; ' +
+    'the Changed subscription is wanted once, right after the client is made, and ' +
     'nowhere else; the detail watch counts a card that draws the sampler\'s snapshot (cockpitSurfacesSeen)', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     const detailSyncs = occurrenceCount(extensionCode, '\n        this._syncDetailWatch();\n');
@@ -4065,9 +4065,9 @@ test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same
         subscription: {rightAfterTheClient: 'this._cockpitClient.setSubscriptionWanted(true);', wherever: 1},
         layerToldOnceMade: 'this._layer.setSeen(this._isCockpitSeen);',
         cockpitWatch: [
-            'const {isAnyCockpitCardVisible} = this._surfacesSeen();',
+            'const {isAnyCockpitPartSeen} = this._surfacesSeen();',
             'const isSeen = isCockpitWatchWanted({',
-            'isAnyCockpitCardVisible,',
+            'isAnyCockpitPartSeen,',
             'isDropdownOpen: this._isDropdownOpen,',
             'isOverviewVisible: this._isOverviewVisible,',
             '});',
@@ -4075,7 +4075,7 @@ test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same
             'this._cockpitClient?.setWatchWanted(isSeen);',
             'this._layer?.setSeen(isSeen);',
         ],
-        surfaces: ['return cockpitSurfacesSeen({isCockpitLayerShown: this._layer !== null, visibleCardIds: ' +
+        surfaces: ['return cockpitSurfacesSeen({isCockpitLayerShown: this._layer !== null, visiblePartIds: ' +
             'this._visibleCardIds});'],
         detailWatchCountsTheSnapshotCards: [
             'const {isSnapshotCardVisible} = this._surfacesSeen();', 'const isWanted = isDetailWatchWanted({',
