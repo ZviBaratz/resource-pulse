@@ -1743,15 +1743,44 @@ The table's figures are the batches' medians over the other twenty, lowest to hi
   takes 22.6 to 26.3 ms of an enable against 5.6 to 5.9 on `main`. Of it, by a batch's mean an enable: the
   Sessions tile 13.9 to 17.0 ms, Heaviest 3.2 to 4.0, Connections 3.2 to 3.8, the monitor 1.9 to 2.4 and the two
   plates 1.1 to 1.4. The cockpit's first placement takes 6.1 to 7.4 ms more, most of it the Sessions tile growing to
-  the 68 rows that two columns of that height can list. The tile builds a row for each line its height can list,
-  not for each session there is, so that no update makes an actor. The rest of an enable was not split. The
-  Sessions tile's first draw, 7.2 to 9.3 ms, comes with the cockpit service's first answer, after `enable()` has
-  returned.
+  the 68 rows that two columns of that height can list. 0.3.0's tile built a row for each line its height could
+  list, not for each session there was, so that no update made an actor; its rows are now built as they are listed
+  (below). The rest of an enable was not split. The Sessions tile's first draw, 7.2 to 9.3 ms, comes with the
+  cockpit service's first answer, after `enable()` has returned.
 - **A placement already made is not made again.** After an enable two more placements are queued, by the desktop
   card's width being followed and by DisplayConfig's answer; each finds the placement made and returns in about
   0.02 ms.
 - **After the commits that followed,** at `84cd6a3`, one run at 1920 × 1112 read 35.2 to 35.4 ms, and its batches'
   first enables 40.9 to 44.3.
+
+**What building the Sessions tile's rows as they are listed changed, timed inside the shell,** on 2026-11-29, with
+the fixture's 42 sessions, against 0.3.0 (`270cc3e`), one run a side: twenty-one enables as above, the first left
+out; then eleven enables with the layer's Sessions tile held frozen through the cockpit service's first answer, and
+its reveal timed; then eleven with the dropdown opened after the first answer. The figures are the batches' medians.
+
+| At 1920 × 1112, scale 1 | 0.3.0 | Rows built as listed |
+|---|---|---|
+| `enable()` | 39.7 ms | 22.4 ms |
+| The first answer's turn, the cockpit seen | 16.0 ms | 23.4 ms |
+| The first answer's turn, the Sessions tile covered | 8.8 ms | 18.3 ms |
+| The reveal of a tile covered from the enable on | 6.2 ms | 6.9 ms |
+| The dropdown's first open | 6.2 ms | 7.3 ms |
+
+- **Two turns build rows, both after `enable()` has returned, and neither is a reveal or a menu's open.** The
+  layer's Sessions tile builds a row for each session it lists at the cockpit service's first answer after an
+  enable, seen or covered: 42 for the fixture, where 0.3.0 built 68 inside `enable()`. Its first draw there takes
+  15.4 ms by the batch's mean, where 0.3.0's took 6.5. The dropdown's tile builds the rows its list shows at its
+  own build, in the same turn, with the menu closed: 9 at this size, where 0.3.0 built 22, in 4.6 ms where 0.3.0's
+  build took 6.2. After that, a row is built only as the list grows past the most it has listed.
+- **An unlock seen costs about 46 ms in place of 56,** `enable()` and the first answer's turn together.
+- **The reveal only draws:** the tile holds its 42 rows before it and after. The batch's first reveal read 15.1 ms,
+  where 0.3.0's read 7.8: one sample each.
+- **The dropdown's first open builds no row.** The tile's part of it reads 0.82 ms, where 0.3.0's read 2.40 and
+  also placed the tile; the open as a whole reads 1.1 ms more, not split.
+- **At 3840 × 2224, scale 2,** 0.3.0 reads 37.2 ms for `enable()`, 16.8 for the first answer seen, 8.7 covered, 6.4
+  for the reveal and 5.7 for the dropdown's first open. The runs with rows built as listed are not given: in both,
+  the machine came under load, and every step read about twice what the same code read there before. In them too
+  the reveal and the dropdown's first open built no row.
 
 **What a read of the text costs, timed inside the shell,** at the default size and scale 1 with the fixture's
 layout, each read from its start to its return, one nested run a column (the first column's `enable()` row has

@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- An unlock, and the end of an idle blank, pause the shell for less. The cockpit's Sessions tile builds a row only
+  for a session it lists, as its sessions arrive, where it built one inside `enable()` for every line its height
+  could list. In the isolated nested shell at 1920 × 1112, with 42 sessions, `enable()` takes 22.4 ms in place of
+  39.7, and the enable and the cockpit's first draw together about 46 ms in place of 56. A cockpit covered at the
+  unlock builds its rows out of sight, and its reveal only draws, as before.
+- The dropdown's Sessions tile is laid out and given its rows as the cockpit service first answers, with the menu
+  closed, so its first open builds nothing.
+
 ## [0.3.0] - 2026-11-29
 
 ### Changed
