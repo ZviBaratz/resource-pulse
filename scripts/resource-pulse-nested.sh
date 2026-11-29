@@ -211,9 +211,11 @@
 #       never ok), each in-shell step a request of tests/nested/cockpit-check.js:
 #       the extension ACTIVE, and the log so far free of its errors; the layer, and
 #       every tile and caption plate at its rectangle of the composition the
-#       extension keeps, each tile in the form it gives; Heaviest's rows against
-#       the replay's rankings; that composition kept, and no count of the Sessions
-#       tile's columns decided, over three Samples with nothing changed; hover; two
+#       extension keeps, each tile in the form it gives and, the sessions known, a
+#       count of the Sessions tile's columns held; Heaviest's rows against the
+#       replay's rankings; that composition kept, the layer placed by it, and no
+#       count decided, across a session renamed in the fixture (a Changed, which
+#       changes no input of a placement) and three Samples; hover; two
 #       windows of its own (a decoy holding the focus, then herdr-probe, the
 #       fixture's one candidate); the clicks (from the decoy's focus, from every
 #       window minimized, a reply naming no window, one not focused, two quick
@@ -221,7 +223,8 @@
 #       seam across a tile, then a one-pixel column opened at the seam and
 #       closed again; a source made stale and put back; the layout
 #       taken away and given back (read once the dropdown opens: with no layer
-#       nothing of the cockpit is seen); the dropdown, and with its text size the
+#       nothing of the cockpit is seen), then edited and put back, the layer it
+#       finds rebuilt each time; the dropdown, and with its text size the
 #       composition, composed again for it; the lock path (disable, enable, and
 #       the cockpit where it stood);
 #       shots/cockpit-<pass>.png, once window effects are over and the pointer rests
@@ -629,9 +632,11 @@ readonly STATE_SETTLE_ATTEMPTS=20     # 5 s for a cover, a reveal, the menu or t
 readonly REVEAL_DRAW_ATTEMPTS=8       # 2 s, one Sample's interval: a reveal's read draws at once
 readonly DRAW_WATCH_ATTEMPTS=60       # 15 s for a change to reach the shell, and the next Sample
 readonly STALE_ATTEMPTS=120           # 30 s: going stale takes a change, a pull and its answer, each on a Sample
-readonly KEPT_WATCH_ATTEMPTS=48       # 12 s: the kept composition's watch waits three Samples, 2 s apart, and one more
-# How many Samples the composition-kept step lets pass with nothing changed before it judges.
+readonly KEPT_WATCH_ATTEMPTS=60       # 15 s: the kept composition's watch waits a Changed and three Samples
+# How many Samples the composition-kept step lets pass before it judges, and how many events of the cockpit client:
+# the Changed its own rename of a session makes the cockpit service tell.
 readonly KEPT_WATCH_SAMPLES=3
+readonly KEPT_WATCH_EVENTS=1
 # Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
 # activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
 readonly FIXTURE_RELOAD_WAIT_SECONDS=2
@@ -700,6 +705,12 @@ readonly STALE_NETWORK_INTERVALS=4
 readonly COCKPIT_CONFIG_MISSING_ERROR='missing'
 # shellcheck disable=SC2016  # jq programs: jq binds the $ names.
 readonly UNREADABLE_LAYOUT_JQ='.state.layout = null | .state.configError = $config_error'
+# layer-rebuild's rewrite: the layout edited as an edit of cockpit.json would, still one the extension draws. The
+# first group's caption loses its last letter: a plate reads another caption, and its legend is narrower, so a work
+# area that held the cockpit holds it still. EDITABLE_LAYOUT_JQ is true where the fixture has such a caption to
+# shorten, of two letters or more.
+readonly EDITED_LAYOUT_JQ='.state.layout.groups[0].caption |= .[:-1]'
+readonly EDITABLE_LAYOUT_JQ='.state.layout.groups[0].caption | type == "string" and length > 1'
 # apps-rows reads the replay's snapshot as the extension's client does, from GetState of the sampler's name on the
 # run's bus (lib/protocol.js RESOURCE_PULSE_OBJECT_PATH, RESOURCE_PULSE_INTERFACE_NAME, GET_STATE_METHOD_NAME), and
 # never through the extension, whose reading of it is what the step judges: the names of its two rankings.
@@ -710,6 +721,7 @@ readonly REPLAY_APPS_OPTIONS_JQ='.data[0] | fromjson | .snapshot.apps
     | {cpuNames: [(.cpuRanking // error("no cpuRanking"))[].name],
         memoryNames: [(.memoryRanking // error("no memoryRanking"))[].name]}'
 readonly STALE_CARD_ID='connections'
+readonly KEPT_NAME_SUFFIX='-kept'
 readonly COVERED_NAME_SUFFIX='-covered'
 readonly VISIBLE_NAME_SUFFIX='-visible'
 readonly DROPDOWN_NAME_SUFFIX='-dropdown'
@@ -939,8 +951,9 @@ CHECK_PASS_STATE_NOTE=""
 CHECK_PASS_NUMBER_NOTE=""
 # Set when the run's fixture could not be put back: the next step (or the one under way) could not be judged.
 CHECK_FIXTURE_NOT_RESTORED_NOTE=""
-# Set when layer-readd could not put the layout back: the later steps that need the layer (dropdown-text-size for its
-# composition, lock-path, count-budgets) could not be judged, since the layer may not be drawn.
+# Set when layer-readd or layer-rebuild could not put the layout back: the later steps that need the fixture's own
+# layer (layer-rebuild after layer-readd, dropdown-text-size for its composition, lock-path, count-budgets) could not
+# be judged, since the layer may not be drawn, or may draw an edited layout.
 CHECK_LAYER_NOT_BACK_NOTE=""
 # check cockpit's perf pass while it runs in the background (end_check_perf ends it on a signal).
 CHECK_PERF_PID=""
@@ -4698,22 +4711,43 @@ check_cockpit_layout_steps() {
 }
 
 #######################################
-# Step 3c: the composition is kept (composition-kept-arm, then
-# composition-kept-read asked again while it waits): over KEPT_WATCH_SAMPLES
-# Samples with nothing changed the extension keeps the composition it had,
-# composing none again, and decides no count of the Sessions tile's columns,
-# which it may only at a moment. A watch that cannot be armed is the step's
-# answer, and nothing is read.
+# Step 3c: the composition is kept (composition-kept-arm, then, across a
+# Changed, composition-kept-read asked again while it waits). A Sample asks
+# for no composition by itself: every event of the extension's cockpit client
+# asks for the cockpit's placement. So the step renames the fixture's first
+# session, which the cockpit service tells as a Changed of the sessions and
+# which changes no input of a placement (the work area, the layout, the
+# lengths, the count held). Over that event and KEPT_WATCH_SAMPLES Samples the
+# extension keeps the composition it had, composing none again, the layer
+# stays placed by it, and no count of the Sessions tile's columns is decided,
+# which it may be only at a moment. None can come in this stretch: nothing
+# covers the cockpit yet (the check's windows open later), so it cannot
+# return from wholly unseen, and the sessions were known when the composition
+# step judged the count held. A watch that cannot be armed is the step's
+# answer, and nothing is rewritten or read; a fixture that cannot be rewritten
+# could not be judged. The fixture is put back on every path, and the first
+# row waited for until it reads its own name again, so the hover step finds
+# its row at rest.
 #######################################
 check_cockpit_composition_kept_step() {
+    local first_name kept_detail=""
     begin_check_step
     ask_check composition-kept-arm
     note_answer
     if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
-        poll_nested "$KEPT_WATCH_ATTEMPTS" ask_check composition-kept-read "{\"samples\": $KEPT_WATCH_SAMPLES}"
-        note_answer
+        first_name="$(jq -r "$FIRST_SESSION_NAME_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"
+        if rewrite_check_fixture "$SESSION_RENAME_JQ" --arg name "$first_name$KEPT_NAME_SUFFIX"; then
+            poll_nested "$KEPT_WATCH_ATTEMPTS" ask_check composition-kept-read \
+                "{\"samples\": $KEPT_WATCH_SAMPLES, \"events\": $KEPT_WATCH_EVENTS}"
+            note_answer
+            kept_detail="$CHECK_DETAIL"
+        fi
+        restore_check_fixture
+        poll_nested "$DRAW_WATCH_ATTEMPTS" ask_check row-name \
+            "$(jq -cn --arg name "$first_name" '{surface: "layer", name: $name}')"
+        note_setup_answer
     fi
-    end_check_step composition-kept "$CHECK_DETAIL"
+    end_check_step composition-kept "$kept_detail"
 }
 
 #######################################
@@ -5188,6 +5222,75 @@ check_cockpit_layer_readd_step() {
         judge_layout_given_back "$composition_options"
     fi
     end_check_step layer-readd "taken away: no layer, the v2 card top right, the dropdown's sessions item shown; given back with nothing of the cockpit seen (no dropdown opened): one layer, the v2 card drawn nowhere, every tile and plate at its rectangle of the kept composition"
+}
+
+#######################################
+# Print composition-geometry's options for the run's fixture with its layout
+# edited (EDITED_LAYOUT_JQ): the edited captions, and the layer to be the one
+# layer-note noted. Fails when the fixture's layout cannot be read or has no
+# caption to shorten (EDITABLE_LAYOUT_JQ).
+#######################################
+edited_composition_options() {
+    local start_fixture_path="$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" edited_captions
+    jq -e "$EDITABLE_LAYOUT_JQ" "$start_fixture_path" >/dev/null 2>&1 || return 1
+    edited_captions="$(jq -c "$EDITED_LAYOUT_JQ | [.state.layout.groups[].caption]" "$start_fixture_path")" || return 1
+    composition_options_of_run "$(jq -cn --argjson captions "$edited_captions" \
+        '{isLayerNoted: true, expectedCaptions: $captions}')"
+}
+
+#######################################
+# Step 7c: the layout edited inside one enable (layer-rebuild), as an edit of
+# cockpit.json is heard: the run's fixture serves its layout with the first
+# group's caption a letter shorter (EDITED_LAYOUT_JQ), then the layout as
+# start wrote it. The extension draws each with the layer it has, rebuilt
+# (lib/cockpitWiring.js CockpitLayerChange.REBUILD), where layer-readd's two
+# halves are a removal and an add. The layer noted before the edit
+# (layer-note) is still the layer after it (composition-geometry,
+# isLayerNoted); its layout is the cockpit client's new one, its plate reads
+# the new caption, and every tile and plate stands at its rectangle of the
+# composition kept for the edited layout; and the same once the layout is put
+# back. A layer left with its old layout, as by a rebuild that never tells the
+# layer, is bad at the first ask; a layer replaced, at both. Each ask is asked
+# again while bad, as layer-readd's are. A fixture with no caption to shorten,
+# or one that could not be rewritten, could not be judged; one that could not
+# be put back could not be judged either, and nor can the later steps that
+# need the fixture's own layout drawn (CHECK_LAYER_NOT_BACK_NOTE), which this
+# step heeds too where layer-readd set it.
+#######################################
+check_cockpit_layer_rebuild_step() {
+    local edited_options start_options is_layout_edited=0 no_layout_to_edit_note
+    no_layout_to_edit_note="cannot read from the run's fixture a layout to edit:"
+    no_layout_to_edit_note+=" its first group's caption, of two letters or more"
+    begin_check_step
+    if [[ -n "$CHECK_LAYER_NOT_BACK_NOTE" ]]; then
+        note_unjudged "$CHECK_LAYER_NOT_BACK_NOTE"
+        end_check_step layer-rebuild ''
+        return 0
+    fi
+    if ! edited_options="$(edited_composition_options)" ||
+        ! start_options="$(composition_options_of_run '{"isLayerNoted": true}')"; then
+        note_unjudged "$no_layout_to_edit_note"
+        end_check_step layer-rebuild ''
+        return 0
+    fi
+    ask_check layer-note
+    note_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        if rewrite_check_fixture "$EDITED_LAYOUT_JQ"; then
+            is_layout_edited=1
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check composition-geometry "$edited_options"
+            note_answer
+        fi
+        restore_check_fixture
+        if [[ -n "$CHECK_FIXTURE_NOT_RESTORED_NOTE" ]]; then
+            CHECK_LAYER_NOT_BACK_NOTE="layer-rebuild could not put the layout back,"
+            CHECK_LAYER_NOT_BACK_NOTE+=" so the layer this step needs may not draw the fixture's own"
+        elif (( is_layout_edited )); then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check composition-geometry "$start_options"
+            note_answer
+        fi
+    fi
+    end_check_step layer-rebuild "a layout edited (its first caption a letter shorter) and put back rebuilt the layer it found, both times: the same layer, its layout the cockpit client's, its plate reading the caption, every tile and plate at its rectangle of the composition kept for that layout"
 }
 
 #######################################
@@ -5784,6 +5887,7 @@ check_cockpit_subcommand() {
     check_cockpit_cover_by_two_steps
     check_cockpit_stale_steps
     check_cockpit_layer_readd_step
+    check_cockpit_layer_rebuild_step
     check_cockpit_dropdown_steps
     check_cockpit_lock_and_screenshot_steps
     check_cockpit_log_step

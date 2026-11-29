@@ -34,22 +34,31 @@
 //   composition-geometry                the layer holds the layout's groups, its layout the cockpit client's own
 //     {expectedCaptions,                (where the client holds one), and draws a tile for exactly the known card
 //     expectedCardIds, unknownCardIds,  ids, nothing for the unknown ones; the composition the extension keeps is for
-//     mayBeHeldBack?}                   the work area, which the check reads from the shell, and for what the
+//     mayBeHeldBack?, isLayerNoted?}    the work area, which the check reads from the shell, and for what the
 //                                       extension holds beside it (that layout's groups, the sizes and legends of
-//                                       its measurer's last read, the count of the Sessions tile's columns held),
-//                                       and is the one the extension's own module gives for them; each tile and
-//                                       each plate on screen at its rectangle of it, which the layer's tileRects()
-//                                       and plateRects() give too; every rectangle inside the work area and none
-//                                       over another; each tile holding the form the composition gives it (the
-//                                       monitor's form, Heaviest's rows a ranking, the Connections form, the
-//                                       Sessions tile's columns); one plate for each group that draws a card, its
-//                                       caption shown, with a size, reading its group's. With mayBeHeldBack, no
-//                                       layer is ok where the composition kept for the same inputs draws nothing
-//   composition-kept-arm,               notes what the extension keeps of its composition, by its objects, and the
-//     composition-kept-read {samples}   decisions of the Sessions tile's column count so far; the read is pending
-//                                       until that many Samples came, then judges that nothing was composed again
-//                                       (the same objects) and no count decided with nothing changed; its final
-//                                       answer is given again on every read until the watch is armed again
+//                                       its measurer's last read, which is not stale, the count of the Sessions
+//                                       tile's columns held), and is the one the extension's own module gives for
+//                                       them; each tile and each plate on screen at its rectangle of it, which the
+//                                       layer's tileRects() and plateRects() give too; every rectangle inside the
+//                                       work area and none over another; each tile holding the form the composition
+//                                       gives it (the monitor's form, Heaviest's rows a ranking, the Connections
+//                                       form, the Sessions tile's columns); with the sessions known (the cockpit
+//                                       client live, its sessions source not stale, herdr not running or its rows a
+//                                       list) a count of the Sessions tile's columns held, the tile's own; one plate
+//                                       for each group that draws a card, its caption shown, with a size, reading
+//                                       its group's. With mayBeHeldBack, no layer is ok where the composition kept
+//                                       for the same inputs draws nothing and the v2 card is back as layer-removed
+//                                       asks. With isLayerNoted, the layer is the object layer-note noted: rebuilt
+//                                       from an edited layout, not replaced
+//   layer-note                          notes the layer, by its object, for isLayerNoted (forgotten at lock-path)
+//   composition-kept-arm,               notes what the extension keeps of its composition and what the layer was
+//     composition-kept-read             placed by, each by its object, and the decisions of the Sessions tile's
+//     {samples, events?}                column count so far; the read is pending until that many Samples and that
+//                                       many events of the cockpit client came (none unless asked), then judges
+//                                       that nothing was composed again (the same objects), the layer placed by no
+//                                       other composition and no count decided, with no input of a placement
+//                                       changed; its final answer is given again on every read until the watch is
+//                                       armed again
 //   apps-rows {cpuNames, memoryNames}   Heaviest shows the replay's rankings (the names its snapshot holds): of
 //                                       each, as many rows as the kept composition gives a ranking (the entries
 //                                       sent, at most that many), each named, the first the replay's first entry; a
@@ -151,7 +160,8 @@
 //                                       measurer it held destroyed and its anchor out of the shell's uiGroup;
 //                                       enables it: new parts, and the cockpit back at once, from the kept layout,
 //                                       every tile and plate where it stood and the same count of the Sessions
-//                                       tile's columns held (an enable() that throws: bad at once, naming the
+//                                       tile's columns held, which is a count where the sessions were known before
+//                                       the disable (an enable() that throws: bad at once, naming the
 //                                       extension's error)
 //   monotonic-time                      the shell's monotonic clock in µs (GLib.get_monotonic_time, the clock the
 //                                       extension's log limiter keeps time by), as monotonicUsec
@@ -762,6 +772,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const inputs = compositionInputsNow(stateObj, groups, defaultLengths);
         const composition = readField(kept, 'composition', 'the kept composition');
         const faults = keptInputFaults(kept, inputs);
+        // A reader shows while a layout is to be drawn, so a change of text is read by the next frame: a read
+        // still stale at an ask (asked again while bad) was not read for the cockpit.
+        if (stateObj._lengthsMeasurer?._isStale === true)
+            faults.push('the lengths last measured are stale: a change of text was not read for the cockpit');
         if (JSON.stringify(cockpitComposition(inputs)) !== JSON.stringify(composition)) {
             faults.push("the kept composition is not the one the extension's own module gives for what the check " +
                 'reads');
@@ -871,6 +885,22 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
+     * Whether the sessions are known, as the check reads it from the cockpit client for itself: the client live, its
+     * sessions source not stale, and herdr not running or the source's rows a list. A count of the Sessions tile's
+     * columns is then held wherever the tile is drawn: decided as the cockpit was laid out, or at their first answer.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @returns {boolean} True when they are.
+     * @throws {CouldNotJudgeError} When the client cannot be read.
+     */
+    function areSessionsKnown(stateObj) {
+        const client = readField(stateObj, '_cockpitClient', "the extension's cockpit client");
+        const source = readField(client, 'sourcesByName', "the cockpit client's sources")[SESSIONS_SOURCE_NAME];
+        return client.state === COCKPIT_LIVE_STATE && !client.sourceFreshness(SESSIONS_SOURCE_NAME).isStale &&
+            (source?.herdrRunning === false || Array.isArray(source?.rows));
+    }
+
+    /**
      * How each tile holds the form it was placed with, by its card id: the composition's field for it, and the
      * tile's own reading of it (monitorTile.js, heaviestTile.js, connectionsTile.js, sessionsTile.js).
      */
@@ -917,20 +947,31 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const {faults, composition, inputs} = await readKeptComposition(stateObj, clientLayout.groups);
         if (composition?.isDrawn === true)
             faults.push('the kept composition draws the cockpit, and the extension holds no layer');
+        // Held back, the desktop card stands for the cockpit, as when the layout is taken away.
+        const cardBack = judgeLayerRemoved();
+        if (cardBack.verdict !== OK_VERDICT)
+            faults.push(cardBack.detail);
         if (faults.length > 0)
             return badAnswer(faults);
         return okAnswer(`held back: the kept composition draws nothing (${composition.reason}) on the work area ` +
             `${describeRect(inputs.workArea)}, as the extension's own module gives; no layer`);
     }
 
+    /** @returns {object} layer-note's answer: the layer noted, by its object, for composition-geometry. */
+    function noteLayer() {
+        checkState.notedLayer = cockpitLayer(extensionObject());
+        return okAnswer('the layer noted, to tell one rebuilt from one replaced');
+    }
+
     /**
      * @param {{expectedCaptions: string[], expectedCardIds: string[], unknownCardIds: string[],
-     *     mayBeHeldBack?: boolean}} expectation - What the fixture's layout names, and whether no layer is ok where
-     *     the kept composition draws nothing.
+     *     mayBeHeldBack?: boolean, isLayerNoted?: boolean}} expectation - What the fixture's layout names, whether
+     *     no layer is ok where the kept composition draws nothing, and whether the layer is to be the one layer-note
+     *     noted.
      * @returns {Promise<object>} composition-geometry's answer.
      */
     async function judgeCompositionGeometry(expectation) {
-        const {expectedCaptions, expectedCardIds, unknownCardIds, mayBeHeldBack = false} = expectation;
+        const {expectedCaptions, expectedCardIds, unknownCardIds, mayBeHeldBack = false, isLayerNoted} = expectation;
         if (!Array.isArray(expectedCaptions) || !Array.isArray(expectedCardIds) || !Array.isArray(unknownCardIds)) {
             throw new CouldNotJudgeError(
                 'composition-geometry needs expectedCaptions, expectedCardIds and unknownCardIds');
@@ -945,6 +986,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const layout = readField(layer, 'layout', "the layer's layout");
         const groups = layout.groups;
         const faults = [];
+        // An edited layout rebuilds the layer it finds (CockpitLayerChange.REBUILD); a new layer is an add.
+        if (isLayerNoted && layer !== (checkState.notedLayer ?? null))
+            faults.push('the layer is not the one noted before its layout was edited: replaced, not rebuilt');
         // The client holds none before its first answer after an enable, when the layer draws the layout kept.
         if (clientLayout !== null && JSON.stringify(clientLayout) !== JSON.stringify(layout))
             faults.push("the layer's layout is not the one the cockpit client holds");
@@ -989,6 +1033,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
         });
         for (const composedTile of composition.tiles)
             faults.push(...tileFormFaults(composedTile, partsById.get(composedTile.cardId)));
+        const sessionsColumnCount = composition.tiles.find(({cardId}) => cardId === SESSIONS_CARD_ID)?.columnCount;
+        // No count held composes one column, so the tile and the kept composition agree with none held too.
+        if (sessionsColumnCount !== undefined && inputs.sessionsColumnCount !== sessionsColumnCount &&
+            areSessionsKnown(stateObj)) {
+            faults.push(`with the sessions known the extension holds ${inputs.sessionsColumnCount} columns of ` +
+                `Sessions, not the tile's ${sessionsColumnCount}`);
+        }
         for (const plate of composition.plates) {
             const plateActor = partsById.get(`${PLATE_ID_PREFIX}${plate.groupIndex}`);
             if (!plateActor)
@@ -2805,9 +2856,15 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const oldHeldColumnCount = readField(stateObj, '_heldSessionsColumnCount',
             "the count of Sessions' columns held");
         const faults = [];
-        // The tile is destroyed with the rest: its own methods are put back first, and a watch's listener taken off.
+        // None held equals none held after the enable, so none is a fault here where a count should be held.
+        if (typeof oldHeldColumnCount !== 'number' && oldDrawnCardIds.includes(SESSIONS_CARD_ID) &&
+            areSessionsKnown(stateObj))
+            faults.push("before the disable no count of Sessions' columns is held, with the sessions known");
+        // The tile is destroyed with the rest: its own methods are put back first, a watch's listeners taken off and
+        // the layer noted forgotten.
         unwatchClosedTileCalls();
         disarmKeptWatch();
+        checkState.notedLayer = null;
         Main.extensionManager.disableExtension(EXTENSION_UUID);
         if (!await waitUntil(() => extension.state === extensionStates.INACTIVE, timeoutMs))
             throw new CouldNotJudgeError(`the extension did not become INACTIVE within ${timeoutMs} ms`);
@@ -2877,19 +2934,32 @@ function resourcePulseCockpitCheck(request, options = {}) {
             "every tile and plate where it stood and the same count of Sessions' columns held");
     }
 
-    /** Removes the kept composition's watch's Sample listener, if one is armed. */
+    /** Removes the kept composition's watch's listeners (the Samples', the cockpit client's), if one is armed. */
     function disarmKeptWatch() {
         const watch = checkState.keptWatch ?? null;
         if (watch === null)
             return;
         watch.pulseClient.removeHistoryListener(watch.historyListenerId);
+        watch.cockpitClient.removeListener(watch.clientListenerId);
         checkState.keptWatch = null;
     }
 
     /**
-     * Notes what the extension keeps of its composition (the record and its composition, each by its object) and
-     * the decisions of the Sessions tile's column count so far (lib/keptCockpitComposition.js: how many, and the
-     * last one's moment), and counts the Samples from here. Arming forgets the previous watch's final answer.
+     * @param {object} stateObj - The extension's object.
+     * @returns {object|null} The composition the layer was last placed by, which its tiles stand by; null with no
+     *     layer.
+     * @throws {CouldNotJudgeError} When it cannot be read.
+     */
+    function placedCompositionOf(stateObj) {
+        const layer = readField(stateObj, '_layer', "the extension's cockpit layer");
+        return layer === null ? null : readField(layer, '_placedComposition', "the layer's placed composition");
+    }
+
+    /**
+     * Notes what the extension keeps of its composition (the record and its composition, each by its object), what
+     * the layer was placed by, and the decisions of the Sessions tile's column count so far
+     * (lib/keptCockpitComposition.js: how many, and the last one's moment), and counts the Samples and the cockpit
+     * client's events from here. Arming forgets the previous watch's final answer.
      *
      * @returns {object} composition-kept-arm's answer: bad with no composition kept.
      */
@@ -2903,25 +2973,34 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const pulseClient = readField(stateObj, '_client', "the extension's pulse client");
         const decisionCount = readField(stateObj, '_sessionsColumnCountDecisions',
             "the decisions of Sessions' column count").count;
-        const watch = {kept, composition: kept.composition, decisionCount, pulseClient, sampleCount: 0};
+        const cockpitClient = readField(stateObj, '_cockpitClient', "the extension's cockpit client");
+        const watch = {kept, composition: kept.composition, placed: placedCompositionOf(stateObj), decisionCount,
+            pulseClient, cockpitClient, sampleCount: 0, eventCount: 0};
         watch.historyListenerId = pulseClient.addHistoryListener(() => {
             watch.sampleCount++;
+        });
+        watch.clientListenerId = cockpitClient.addListener(() => {
+            watch.eventCount++;
         });
         checkState.keptWatch = watch;
         return okAnswer(`watching the kept composition, and the ${decisionCount} decision(s) of Sessions' columns`);
     }
 
     /**
-     * Judges the watch once enough Samples came with nothing changed: the extension keeps the same record and the
-     * same composition, so nothing was composed again, and decided no count of the Sessions tile's columns, which it
-     * may only at a moment (the cockpit laid out, back from wholly unseen, the sessions first known after an
-     * unlock). The final answer is kept and given again, so a poll that asks once more reads it.
+     * Judges the watch once enough Samples and enough events of the cockpit client came, with no input of a
+     * placement changed: the extension keeps the same record and the same composition, so nothing was composed
+     * again, the layer was placed by no other composition, and no count of the Sessions tile's columns was decided,
+     * which it may be only at a moment (the cockpit laid out, back from wholly unseen, the sessions first known).
+     * A Sample composes nothing by itself: it is a cockpit client event, such as a Changed of the sessions, that
+     * asks for the cockpit's placement, so a watch that is to see the composition kept waits for one. The final
+     * answer is kept and given again, so a poll that asks once more reads it.
      *
-     * @param {{samples: number}} wait - How many Samples the watch waits for.
-     * @returns {object} composition-kept-read's answer: ok, bad, or pending until the Samples came.
-     * @throws {CouldNotJudgeError} When nothing is watched, or samples is not a number.
+     * @param {{samples: number, events?: number}} wait - How many Samples the watch waits for, and how many events
+     *     of the cockpit client (none unless given).
+     * @returns {object} composition-kept-read's answer: ok, bad, or pending until they came.
+     * @throws {CouldNotJudgeError} When nothing is watched, or samples or events is not a number.
      */
-    function readKeptWatch({samples}) {
+    function readKeptWatch({samples, events = 0}) {
         const watch = checkState.keptWatch ?? null;
         if (watch === null) {
             const keptAnswer = checkState.keptWatchAnswer ?? null;
@@ -2929,24 +3008,30 @@ function resourcePulseCockpitCheck(request, options = {}) {
                 throw new CouldNotJudgeError('no kept composition is watched: composition-kept-arm comes first');
             return keptAnswer;
         }
-        if (typeof samples !== 'number')
-            throw new CouldNotJudgeError('composition-kept-read takes samples, the Samples to wait for, as a number');
-        if (watch.sampleCount < samples)
-            return pendingAnswer(`${watch.sampleCount} of ${samples} Samples since the composition was noted`);
+        if (typeof samples !== 'number' || typeof events !== 'number')
+            throw new CouldNotJudgeError('composition-kept-read takes samples and events, each a number to wait for');
+        if (watch.sampleCount < samples || watch.eventCount < events) {
+            return pendingAnswer(`${watch.sampleCount} of ${samples} Samples and ${watch.eventCount} of ${events} ` +
+                'cockpit client event(s) since the composition was noted');
+        }
         const stateObj = extensionObject();
         const kept = keptRecordOf(stateObj);
         const decisions = readField(stateObj, '_sessionsColumnCountDecisions',
             "the decisions of Sessions' column count");
+        const span = `${watch.sampleCount} Samples and ${watch.eventCount} cockpit client event(s) with no input ` +
+            'of a placement changed';
         const faults = [];
         if (kept !== watch.kept || kept.composition !== watch.composition)
-            faults.push(`the cockpit was composed again within ${watch.sampleCount} Samples with nothing changed`);
+            faults.push(`the cockpit was composed again within ${span}`);
+        if (placedCompositionOf(stateObj) !== watch.placed)
+            faults.push(`the layer was placed by another composition within ${span}`);
         if (decisions.count !== watch.decisionCount) {
             faults.push(`the count of Sessions' columns was decided ${decisions.count - watch.decisionCount} time(s) ` +
-                `within ${watch.sampleCount} Samples with nothing changed, last at ${decisions.lastMomentName}`);
+                `within ${span}, last at ${decisions.lastMomentName}`);
         }
-        const finalAnswer = judged(faults, `over ${watch.sampleCount} Samples with nothing changed the extension ` +
-            `kept its composition, the same object, and decided no count of Sessions' columns (${decisions.count} ` +
-            `so far, the last at ${decisions.lastMomentName})`);
+        const finalAnswer = judged(faults, `over ${span} the extension kept its composition, the same object, the ` +
+            `layer placed by the same, and decided no count of Sessions' columns (${decisions.count} so far, the ` +
+            `last at ${decisions.lastMomentName})`);
         disarmKeptWatch();
         checkState.keptWatchAnswer = finalAnswer;
         return finalAnswer;
@@ -2957,6 +3042,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'extension-active': judgeExtensionActive,
         'layer-placement': judgeLayerPlacement,
         'composition-geometry': judgeCompositionGeometry,
+        'layer-note': noteLayer,
         'composition-kept-arm': armKeptWatch,
         'composition-kept-read': readKeptWatch,
         'layer-interactive': judgeLayerInteractive,

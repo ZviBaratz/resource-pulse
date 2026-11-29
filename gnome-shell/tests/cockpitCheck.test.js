@@ -85,8 +85,11 @@ const REPLAY_APPS_OPTIONS = Object.freeze({
     memoryNames: REPLAY_APPS.memoryRanking.map(entry => entry.name),
 });
 /** Where the v2 card sits with no layer: top right of the work area, as the extension places it. */
+const V2_CARD_RIGHT_EDGE_OFFSET_PX = 456;
+const V2_CARD_TOP_MARGIN_PX = 24;
 const V2_CARD_TOP_RIGHT_RECT = Object.freeze({
-    x: WORK_AREA.x + WORK_AREA.width - 456, y: WORK_AREA.y + 24, width: 416, height: 280,
+    x: WORK_AREA.x + WORK_AREA.width - V2_CARD_RIGHT_EDGE_OFFSET_PX, y: WORK_AREA.y + V2_CARD_TOP_MARGIN_PX,
+    width: 416, height: 280,
 });
 const PROBE_PID = 4242;
 const DECOY_PID = 4343;
@@ -482,10 +485,21 @@ class FakeCockpitClient {
         this.state = 'live';
         // The layout it last parsed (cockpitClient.js): the one the layer draws.
         this.layout = LAYOUT;
+        // Its sessions source, known and fresh: herdr running and its rows a list, as the service's answer gives it.
+        this.sessionsSource = {herdrRunning: true, rows: []};
+        this.isSessionsSourceStale = false;
         this._isWatchWanted = true;
         this._isSubscriptionWanted = true;
         this.listeners = new FakeListeners();
         this.focusSessionCalls = 0;
+    }
+
+    get sourcesByName() {
+        return {sessions: this.sessionsSource};
+    }
+
+    sourceFreshness(_sourceName) {
+        return {isStale: this.isSessionsSourceStale};
     }
 
     addListener(callback) {
@@ -856,8 +870,9 @@ function makeKeptComposition() {
 /**
  * Composes the fake's cockpit again, as the extension does when an input changed: for another work area or another
  * count of the Sessions tile's columns held it keeps the extension's own composition of the layout and holds the
- * count. Where that composition draws, each tile and plate stands at its new rectangle holding its new form; where it
- * draws nothing the layer goes, the cockpit held back.
+ * count. Where that composition draws, each tile and plate stands at its new rectangle holding its new form and the
+ * layer is placed by it; where it draws nothing the layer goes and the v2 card is back top right of that work area,
+ * the cockpit held back.
  *
  * @param {object} shell - From makeHealthyShell.
  * @param {{workArea?: object, sessionsColumnCount?: number|null}} changed - The inputs that changed.
@@ -873,11 +888,15 @@ function composeFakeAgain(shell, {workArea = WORK_AREA, sessionsColumnCount = HE
         ...makeKeptComposition(), composition, workArea: {...workArea}, sessionsColumnCount,
     };
     if (!composition.isDrawn) {
-        shell.backgroundGroup.remove_child(stateObj._layer);
-        stateObj._layer = null;
+        takeLayerAway(shell);
+        stateObj._card.rect = {
+            ...V2_CARD_TOP_RIGHT_RECT, x: workArea.x + workArea.width - V2_CARD_RIGHT_EDGE_OFFSET_PX,
+            y: workArea.y + V2_CARD_TOP_MARGIN_PX,
+        };
         return composition;
     }
     const layer = stateObj._layer;
+    layer._placedComposition = composition;
     for (const composedTile of composition.tiles) {
         const tile = layer._partsById.get(composedTile.cardId);
         tile.rect = rectOf(composedTile);
@@ -1093,12 +1112,15 @@ function buildExtensionParts(shell) {
         _machineMark: makeMachineMark(FIXTURE_WAITING_COUNT_TEXT),
         _captionsRow: makeCaptionsRow([`${FIXTURE_WAITING_COUNT_TEXT} WAITING ON YOU`, 'OFFLINE']),
     };
+    const kept = makeKeptComposition();
+    // The layer keeps the composition it was last placed by (cockpitLayer.js placeComposition): the one kept.
+    layer._placedComposition = kept.composition;
     return {
         _layer: layer, _card: v2Card, _client: pulseClient, _cockpitClient: new FakeCockpitClient(),
         _indicator: indicator, _isCardVisible: true, _visibleCardIds: [...KNOWN_CARD_IDS], _lengthsMeasurer: null,
         // The actor the measurer builds its labels under, in the uiGroup; it carries no class.
         _lengthsAnchor: shell.uiGroup.add_child(new FakeActor()),
-        _keptCockpitComposition: {_kept: makeKeptComposition()},
+        _keptCockpitComposition: {_kept: kept},
         _heldSessionsColumnCount: HELD_SESSIONS_COLUMN_COUNT,
         // How often that count was decided, and at which moment last (extension.js): once, as the layer was laid out.
         _sessionsColumnCountDecisions: {count: 1, lastMomentName: 'laid-out'},
@@ -1647,8 +1669,8 @@ async () => {
 test('cockpit check: composition-geometry is bad for a kept composition that was not computed from what the check ' +
     'reads (another work area, layout, sizes, legends or held count), one the extension\'s own module does not ' +
     'give for them, one that draws nothing, none kept, a rectangle outside the work area, two parts that overlap, ' +
-    'a tile or a plate the composition lacks, and with a measurer the sizes and legends are the measurer\'s',
-async () => {
+    'a tile or a plate the composition lacks, and with a measurer the sizes and legends are the measurer\'s, ' +
+    'whose last read is not stale', async () => {
     const keptOf = shell => shell.stateObj._keptCockpitComposition._kept;
     const tallerSheet = {...DEFAULT_COCKPIT_LENGTHS.sheet, marginPx: DEFAULT_COCKPIT_LENGTHS.sheet.marginPx + 10};
     assertEqual(await verdictsOfCases('composition-geometry', {
@@ -1702,6 +1724,15 @@ async () => {
         'a-measurer-with-other-sizes': {breakShell: shell => {
             shell.stateObj._lengthsMeasurer = measurerThatRead(tallerSheet);
         }, options: COMPOSITION_OPTIONS, needle: 'the kept composition is for other sizes than the measured ones'},
+        // A change of text marked the read stale and nothing read again: no reader showed for the cockpit.
+        'a-measurer-whose-read-is-stale': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = measurerThatRead(DEFAULT_COCKPIT_LENGTHS.sheet);
+            shell.stateObj._lengthsMeasurer._isStale = true;
+        }, options: COMPOSITION_OPTIONS, needle: 'the lengths last measured are stale'},
+        'a-measurer-whose-read-is-fresh': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = measurerThatRead(DEFAULT_COCKPIT_LENGTHS.sheet);
+            shell.stateObj._lengthsMeasurer._isStale = false;
+        }, options: COMPOSITION_OPTIONS},
         'a-measurer-without-its-sheet': {breakShell: shell => {
             shell.stateObj._lengthsMeasurer = {_lengths: {plateLegendWidthsPx: []}};
         }, options: COMPOSITION_OPTIONS, needle: '(sheet)'},
@@ -1718,6 +1749,7 @@ async () => {
         'outside-the-work-area': `${BAD}+needle`, 'two-parts-overlap': `${BAD}+needle`,
         'composition-lacks-a-tile': `${BAD}+needle`, 'composition-lacks-a-plate': `${BAD}+needle`,
         'with-a-measurer': OK, 'a-measurer-with-other-sizes': `${BAD}+needle`,
+        'a-measurer-whose-read-is-stale': `${BAD}+needle`, 'a-measurer-whose-read-is-fresh': OK,
         'a-measurer-without-its-sheet': `${COULD_NOT_JUDGE}+needle`,
         'a-measurer-that-read-nothing': `${COULD_NOT_JUDGE}+needle`,
         'a-measurer-with-no-last-read': `${COULD_NOT_JUDGE}+needle`,
@@ -1784,15 +1816,18 @@ test('cockpit check: composition-geometry is bad for a tile that does not hold t
     });
 });
 
-test('cockpit check: composition-geometry takes the count of Sessions\' columns as it is held, none included (the ' +
-    'composition is then the module\'s own for no count), and with mayBeHeldBack is ok with no layer where the ' +
-    'composition kept for what it reads draws nothing; bad for no layer without that option, a kept composition ' +
-    'that is for another work area, one that draws while no layer is held, or none kept; could-not-judge when the ' +
-    'client holds no layout to compose', async () => {
+test('cockpit check: composition-geometry takes the count of Sessions\' columns as it is held, none included while ' +
+    'the sessions are not known (the composition is then the module\'s own for no count), and with mayBeHeldBack ' +
+    'is ok with no layer where the composition kept for what it reads draws nothing and the v2 card is back top ' +
+    'right, not frozen; bad for no layer without that option, a kept composition that is for another work area, ' +
+    'one that draws while no layer is held, none kept, or the card left frozen or drawn nowhere; could-not-judge ' +
+    'when the client holds no layout to compose', async () => {
     const smallWorkArea = {x: 0, y: 32, width: 800, height: 568};
     const heldBackOptions = {...COMPOSITION_OPTIONS, mayBeHeldBack: true};
     const holdBack = shell => composeFakeAgain(shell, {workArea: smallWorkArea});
     const noCountShell = makeHealthyShell();
+    // Before the cockpit service's first answer the client holds no sessions source.
+    noCountShell.stateObj._cockpitClient.sessionsSource = null;
     const noCountComposition = composeFakeAgain(noCountShell, {sessionsColumnCount: null});
     const noCountAnswer = await check(noCountShell, 'composition-geometry', COMPOSITION_OPTIONS);
     assertEqual({
@@ -1821,6 +1856,14 @@ test('cockpit check: composition-geometry takes the count of Sessions\' columns 
                 holdBack(shell);
                 shell.stateObj._keptCockpitComposition._kept = null;
             }, options: heldBackOptions, needle: 'the extension keeps no composition'},
+            'held-back-with-the-card-left-frozen': {breakShell: shell => {
+                holdBack(shell);
+                shell.stateObj._card._repaintPlanner.isFrozen = true;
+            }, options: heldBackOptions, needle: 'the v2 card is frozen, though it is drawn again'},
+            'held-back-with-the-card-drawn-nowhere': {breakShell: shell => {
+                holdBack(shell);
+                shell.backgroundGroup.remove_child(shell.stateObj._card);
+            }, options: heldBackOptions, needle: 'the v2 card is not in the background group'},
             'held-back-with-no-client-layout': {breakShell: shell => {
                 holdBack(shell);
                 shell.stateObj._cockpitClient.layout = null;
@@ -1833,6 +1876,8 @@ test('cockpit check: composition-geometry takes the count of Sessions\' columns 
             'a-count-kept-and-none-held': `${BAD}+needle`, 'drawn-with-the-option': OK, 'held-back': `${OK}+needle`,
             'held-back-without-the-option': `${BAD}+needle`, 'held-back-on-a-stale-composition': `${BAD}+needle`,
             'no-layer-and-a-drawn-composition': `${BAD}+needle`, 'held-back-and-none-kept': `${BAD}+needle`,
+            'held-back-with-the-card-left-frozen': `${BAD}+needle`,
+            'held-back-with-the-card-drawn-nowhere': `${BAD}+needle`,
             'held-back-with-no-client-layout': `${COULD_NOT_JUDGE}+needle`,
         },
     });
@@ -1843,6 +1888,7 @@ test('cockpit check: composition-kept is pending until its Samples came, then ok
     'new record, or a new composition in the same record) or a count decided, with nothing changed; its final ' +
     'answer is given again and its Sample listener removed; could-not-judge with nothing armed', async () => {
     const waitOptions = {samples: 3};
+    const noEventSpan = '3 Samples and 0 cockpit client event(s) with no input of a placement changed';
     /**
      * Arms the watch on a fresh shell, lets the extension do something, plays three Samples and reads.
      *
@@ -1901,17 +1947,216 @@ test('cockpit check: composition-kept is pending until its Samples came, then ok
         samplesNotANumber: check(noSamplesShell, 'composition-kept-read', {}).verdict,
     }, {
         unarmed: COULD_NOT_JUDGE, armed: OK,
-        afterTwo: [PENDING, '2 of 3 Samples since the composition was noted'],
-        afterThree: [OK, 'over 3 Samples with nothing changed the extension kept its composition, the same object, ' +
-            "and decided no count of Sessions' columns (1 so far, the last at laid-out)"],
+        afterTwo: [PENDING, '2 of 3 Samples and 0 of 0 cockpit client event(s) since the composition was noted'],
+        afterThree: [OK, `over ${noEventSpan} the extension kept its composition, the same object, the layer ` +
+            "placed by the same, and decided no count of Sessions' columns (1 so far, the last at laid-out)"],
         readAgain: [OK, true],
         listeners: [1, 0],
-        composedAgain: `${BAD}: the cockpit was composed again within 3 Samples with nothing changed`,
-        newCompositionInTheRecord: `${BAD}: the cockpit was composed again within 3 Samples with nothing changed`,
-        newRecordOfTheComposition: `${BAD}: the cockpit was composed again within 3 Samples with nothing changed`,
-        decided: `${BAD}: the count of Sessions' columns was decided 2 time(s) within 3 Samples with nothing ` +
-            'changed, last at unlock',
+        composedAgain: `${BAD}: the cockpit was composed again within ${noEventSpan}`,
+        newCompositionInTheRecord: `${BAD}: the cockpit was composed again within ${noEventSpan}`,
+        newRecordOfTheComposition: `${BAD}: the cockpit was composed again within ${noEventSpan}`,
+        decided: `${BAD}: the count of Sessions' columns was decided 2 time(s) within ${noEventSpan}, last at ` +
+            'unlock',
         noneKept: BAD, samplesNotANumber: COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: composition-kept asked for events is pending until a cockpit client event came as well as its ' +
+    'Samples, then ok while the extension keeps the same composition, the layer is placed by the same one and no ' +
+    'count was decided; bad where the event composed the cockpit again and laid it out anew, as a kept ' +
+    'composition that never reads as placed does at every Changed, for a layer placed by another composition ' +
+    'with the kept one untouched, and for a layer gone or new; its listener on the cockpit client is removed ' +
+    'once final; could-not-judge for events not a number or a layer whose placed composition cannot be read',
+() => {
+    const waitOptions = {samples: 3, events: 1};
+    const eventSpan = '3 Samples and 1 cockpit client event(s) with no input of a placement changed';
+    /**
+     * Arms the watch on a fresh shell, tells a Changed of the sessions at which the extension does something, plays
+     * three Samples and reads.
+     *
+     * @param {function(object): void} [actAtTheEvent] - What the extension does as it hears the Changed.
+     * @returns {string} The read's verdict and detail.
+     */
+    const watchAcrossAChange = (actAtTheEvent = () => {}) => {
+        const shell = makeHealthyShell();
+        check(shell, 'composition-kept-arm');
+        const events = clientEvents(shell);
+        actAtTheEvent(shell);
+        events.change();
+        [1, 2, 3].forEach(() => events.sample());
+        const answer = check(shell, 'composition-kept-read', waitOptions);
+        return `${answer.verdict}: ${answer.detail}`;
+    };
+    /** Composes anew and lays out anew, as an extension whose kept composition never reads as placed does. */
+    const composeAndLayOutAnew = shell => {
+        const kept = makeKeptComposition();
+        shell.stateObj._keptCockpitComposition._kept = kept;
+        shell.stateObj._layer._placedComposition = kept.composition;
+        shell.stateObj._sessionsColumnCountDecisions = {count: 2, lastMomentName: 'laid-out'};
+    };
+    const shell = makeHealthyShell();
+    const clientListenerCountBefore = shell.stateObj._cockpitClient.listeners.count;
+    check(shell, 'composition-kept-arm');
+    const clientListenerCountArmed = shell.stateObj._cockpitClient.listeners.count;
+    const events = clientEvents(shell);
+    [1, 2, 3].forEach(() => events.sample());
+    const withNoEvent = check(shell, 'composition-kept-read', waitOptions);
+    events.change();
+    const withTheEvent = check(shell, 'composition-kept-read', waitOptions);
+    const unreadableShell = makeHealthyShell();
+    check(unreadableShell, 'composition-kept-arm');
+    clientEvents(unreadableShell).change();
+    [1, 2, 3].forEach(() => clientEvents(unreadableShell).sample());
+    delete unreadableShell.stateObj._layer._placedComposition;
+    const unarmableShell = makeHealthyShell();
+    delete unarmableShell.stateObj._layer._placedComposition;
+    const eventsNotANumberShell = makeHealthyShell();
+    check(eventsNotANumberShell, 'composition-kept-arm');
+    assertEqual({
+        withNoEvent: [withNoEvent.verdict, withNoEvent.detail],
+        withTheEvent: [withTheEvent.verdict, withTheEvent.detail],
+        clientListeners: [clientListenerCountArmed - clientListenerCountBefore,
+            shell.stateObj._cockpitClient.listeners.count - clientListenerCountBefore],
+        keptAcrossTheChange: watchAcrossAChange().split(':')[0],
+        composedAndLaidOutAnew: watchAcrossAChange(composeAndLayOutAnew),
+        placedByAnother: watchAcrossAChange(watched => {
+            const layer = watched.stateObj._layer;
+            layer._placedComposition = JSON.parse(JSON.stringify(layer._placedComposition));
+        }),
+        layerGone: watchAcrossAChange(takeLayerAway),
+        placedUnreadableAtTheRead: check(unreadableShell, 'composition-kept-read', waitOptions).verdict,
+        placedUnreadableAtTheArm: check(unarmableShell, 'composition-kept-arm').verdict,
+        eventsNotANumber: check(eventsNotANumberShell, 'composition-kept-read', {samples: 3, events: 'one'}).verdict,
+    }, {
+        withNoEvent: [PENDING, '3 of 3 Samples and 0 of 1 cockpit client event(s) since the composition was noted'],
+        withTheEvent: [OK, `over ${eventSpan} the extension kept its composition, the same object, the layer ` +
+            "placed by the same, and decided no count of Sessions' columns (1 so far, the last at laid-out)"],
+        clientListeners: [1, 0],
+        keptAcrossTheChange: OK,
+        composedAndLaidOutAnew: `${BAD}: the cockpit was composed again within ${eventSpan}; the layer was placed ` +
+            `by another composition within ${eventSpan}; the count of Sessions' columns was decided 1 time(s) ` +
+            `within ${eventSpan}, last at laid-out`,
+        placedByAnother: `${BAD}: the layer was placed by another composition within ${eventSpan}`,
+        layerGone: `${BAD}: the layer was placed by another composition within ${eventSpan}`,
+        placedUnreadableAtTheRead: COULD_NOT_JUDGE, placedUnreadableAtTheArm: COULD_NOT_JUDGE,
+        eventsNotANumber: COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: composition-geometry wants a count of Sessions\' columns held, the tile\'s own, once the ' +
+    'sessions are known (the cockpit client live, its sessions source not stale, herdr not running or its rows a ' +
+    'list): bad for none held, which composes and draws one column and so agrees with itself, and for a count ' +
+    'that is not the tile\'s; ok with none held while they are not known (no source yet, a stale one, a client ' +
+    'not live, rows that are no list); could-not-judge where the client\'s sources cannot be read', async () => {
+    const narrowWorkArea = {x: 0, y: 32, width: 1280, height: 688};
+    const holdNoCount = shell => composeFakeAgain(shell, {sessionsColumnCount: null});
+    /** Holds no count, with the cockpit client changed first. */
+    const noCountWith = changeClient => shell => {
+        changeClient(shell.stateObj._cockpitClient);
+        holdNoCount(shell);
+    };
+    const narrowComposition = composeFakeAgain(makeHealthyShell(), {workArea: narrowWorkArea});
+    assertEqual({
+        // On the narrow work area two columns held compose one: the tile's count is not the count held.
+        narrowComposition: [narrowComposition.isDrawn, narrowComposition.sessions.columnCount],
+        verdicts: await verdictsOfCases('composition-geometry', {
+            'none-held-with-the-sessions-known': {breakShell: holdNoCount, options: COMPOSITION_OPTIONS,
+                needle: "with the sessions known the extension holds null columns of Sessions, not the tile's 1"},
+            'none-held-with-herdr-not-running': {breakShell: noCountWith(client => {
+                client.sessionsSource = {herdrRunning: false, rows: null};
+            }), options: COMPOSITION_OPTIONS, needle: 'with the sessions known the extension holds null columns'},
+            'a-count-that-is-not-the-tiles': {breakShell: shell => {
+                composeFakeAgain(shell, {workArea: narrowWorkArea});
+            }, options: COMPOSITION_OPTIONS,
+            needle: "with the sessions known the extension holds 2 columns of Sessions, not the tile's 1"},
+            'none-held-before-the-first-answer': {breakShell: noCountWith(client => {
+                client.sessionsSource = null;
+            }), options: COMPOSITION_OPTIONS},
+            'none-held-with-a-stale-source': {breakShell: noCountWith(client => {
+                client.isSessionsSourceStale = true;
+            }), options: COMPOSITION_OPTIONS},
+            'none-held-with-the-client-not-live': {breakShell: noCountWith(client => {
+                client.state = 'vanished';
+            }), options: COMPOSITION_OPTIONS},
+            'none-held-with-rows-that-are-no-list': {breakShell: noCountWith(client => {
+                client.sessionsSource = {herdrRunning: null, rows: null};
+            }), options: COMPOSITION_OPTIONS},
+            'none-held-and-the-sources-unreadable': {breakShell: noCountWith(client => {
+                Object.defineProperty(client, 'sourcesByName', {value: undefined});
+            }), options: COMPOSITION_OPTIONS, needle: '(sourcesByName)'},
+        }),
+    }, {
+        narrowComposition: [true, 1],
+        verdicts: {
+            'none-held-with-the-sessions-known': `${BAD}+needle`,
+            'none-held-with-herdr-not-running': `${BAD}+needle`, 'a-count-that-is-not-the-tiles': `${BAD}+needle`,
+            'none-held-before-the-first-answer': OK, 'none-held-with-a-stale-source': OK,
+            'none-held-with-the-client-not-live': OK, 'none-held-with-rows-that-are-no-list': OK,
+            'none-held-and-the-sources-unreadable': `${COULD_NOT_JUDGE}+needle`,
+        },
+    });
+});
+
+test('cockpit check: layer-note notes the layer, and composition-geometry with isLayerNoted is ok for that layer ' +
+    'holding the layout the cockpit client now holds, as one rebuilt from an edited layout does; bad for another ' +
+    'layer object (replaced, not rebuilt), for none noted, for a layer left with its old layout after the edit, ' +
+    'and after lock-path, which forgets the layer noted, so the check keeps no layer the disable destroyed; ' +
+    'without isLayerNoted another layer is not asked about; layer-note is bad with no layer', async () => {
+    const notedOptions = {...COMPOSITION_OPTIONS, isLayerNoted: true};
+    /** The layout edited as the harness edits it: the first group's caption shortened by its last letter. */
+    const editedLayout = {groups: [{...LAYOUT.groups[0], caption: 'MACHIN'}, LAYOUT.groups[1]]};
+    const editedOptions = {...notedOptions, expectedCaptions: ['MACHIN', 'AGENTS']};
+    /**
+     * Notes the fake's layer, lets the extension answer an edited layout, and asks composition-geometry.
+     *
+     * @param {function(object): void} [answerTheEdit] - What the extension does with the edited layout.
+     * @param {object} [options] - composition-geometry's options.
+     * @returns {Promise<string>} The verdict and detail.
+     */
+    const askAfterNoting = async (answerTheEdit = () => {}, options = notedOptions) => {
+        const shell = makeHealthyShell();
+        const noted = check(shell, 'layer-note');
+        answerTheEdit(shell);
+        const answer = await check(shell, 'composition-geometry', options);
+        return `${noted.verdict}/${answer.verdict}: ${answer.detail}`;
+    };
+    /** Another layer object in the old one's place, reading as it does: an add where a rebuild was due. */
+    const replaceTheLayer = shell => {
+        shell.stateObj._layer = Object.create(shell.stateObj._layer);
+    };
+    const noneNotedShell = makeHealthyShell();
+    const noLayerShell = makeHealthyShell();
+    takeLayerAway(noLayerShell);
+    const lockedShell = makeHealthyShell();
+    lockedShell.oldLayer = lockedShell.stateObj._layer;
+    check(lockedShell, 'layer-note');
+    /** What the check keeps between its requests, in the fake shell's own globalThis. */
+    const checkStateOf = shell => shell.scope.globalThis.__resourcePulseCockpitCheck;
+    const layerNotedBeforeLockPath = checkStateOf(lockedShell).notedLayer;
+    const lockPathAnswer = await check(lockedShell, 'lock-path', {timeoutMs: SHORT_TIMEOUT_MS});
+    assertEqual({
+        sameLayer: (await askAfterNoting()).split(':')[0],
+        replaced: (await askAfterNoting(replaceTheLayer)).split(';')[0],
+        replacedAndNotAskedAbout: (await askAfterNoting(replaceTheLayer, COMPOSITION_OPTIONS)).split(':')[0],
+        // The client holds the edited layout and the layer was never told: its groups, and its plate, are the old.
+        notRebuilt: (await askAfterNoting(shell => {
+            shell.stateObj._cockpitClient.layout = editedLayout;
+        }, editedOptions)).split(';').slice(0, 2).join(';'),
+        noneNoted: (await check(noneNotedShell, 'composition-geometry', notedOptions)).detail.split(';')[0],
+        forgottenAtLockPath: [layerNotedBeforeLockPath === lockedShell.oldLayer, lockPathAnswer.verdict,
+            checkStateOf(lockedShell).notedLayer,
+            (await check(lockedShell, 'composition-geometry', notedOptions)).detail.split(';')[0]],
+        noLayerToNote: check(noLayerShell, 'layer-note').verdict,
+    }, {
+        sameLayer: `${OK}/${OK}`,
+        replaced: `${OK}/${BAD}: the layer is not the one noted before its layout was edited: replaced, not rebuilt`,
+        replacedAndNotAskedAbout: `${OK}/${OK}`,
+        notRebuilt: `${OK}/${BAD}: the layer's layout is not the one the cockpit client holds; the layer's layout ` +
+            'has the groups MACHINE, AGENTS, not MACHIN, AGENTS',
+        noneNoted: 'the layer is not the one noted before its layout was edited: replaced, not rebuilt',
+        forgottenAtLockPath: [true, OK, null,
+            'the layer is not the one noted before its layout was edited: replaced, not rebuilt'],
+        noLayerToNote: BAD,
     });
 });
 
@@ -3465,7 +3710,8 @@ test('cockpit check: captions-room narrows the open dropdown\'s captions\' line 
 
 test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the cockpit back ' +
     'at once, every tile and plate where it stood and the same count of Sessions\' columns held (none before and ' +
-    'none after is the same); bad for a tile elsewhere or no part placed at the activation, a count dropped, ' +
+    'none after is the same while the sessions are not known); bad for none held before the disable with the ' +
+    'sessions known, a tile elsewhere or no part placed at the activation, a count dropped, ' +
     'an actor left behind (the layer, the top bar\'s hover label, a caption plate, the desktop ' +
     'card, the dropdown\'s Sessions tile, the lengths measurer\'s hidden parent), the lengths measurer still held ' +
     'or let go without being destroyed (still listening; one destroyed is ok), the lengths anchor still held or ' +
@@ -3544,7 +3790,12 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         needle: 'after enable null columns of Sessions are held, not the 2 held before the disable'},
         'no-count-held-before-or-after': {breakShell: shell => {
             shell.stateObj._heldSessionsColumnCount = null;
+            shell.stateObj._cockpitClient.isSessionsSourceStale = true;
         }, options: timeoutOptions},
+        'no-count-held-with-the-sessions-known': {breakShell: shell => {
+            shell.stateObj._heldSessionsColumnCount = null;
+        }, options: timeoutOptions,
+        needle: "before the disable no count of Sessions' columns is held, with the sessions known"},
         'no-held-count-field': {breakShell: shell => {
             delete shell.stateObj._heldSessionsColumnCount;
         }, options: timeoutOptions},
@@ -3564,6 +3815,7 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         'old-anchor-kept': `${BAD}+needle`, 'no-anchor-field': COULD_NOT_JUDGE,
         'a-tile-elsewhere-after-enable': `${BAD}+needle`, 'no-part-placed-at-the-activation': `${BAD}+needle`,
         'held-count-dropped': `${BAD}+needle`, 'no-count-held-before-or-after': OK,
+        'no-count-held-with-the-sessions-known': `${BAD}+needle`,
         'no-held-count-field': COULD_NOT_JUDGE,
         'never-inactive': COULD_NOT_JUDGE, 'enable-throws': `${BAD}+needle`,
     });

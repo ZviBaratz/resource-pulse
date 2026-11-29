@@ -73,13 +73,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   place: the composition the extension keeps must be the one its own module gives for what the check reads, and
   every tile and plate must stand at its rectangle of it, each tile in the form it gives. `perf` wants an offscreen
   texture on every tile, the monitor's among them, and on every plate.
-  - **A pass of `check cockpit` has 41 steps, where it had 40.** The new one, `composition-kept`, wants the
-    composition kept, the same object, and no count of the Sessions tile's columns decided, over three Samples with
-    nothing changed.
-  - **Four steps judge more.** `lock-path` wants every tile and plate where it stood before the disable and the
-    same count held, and then judges the layer and the composition again; `layer-removed` wants the desktop card
-    drawn again and not frozen; `apps-rows` takes Heaviest's rows from the composition and is bad at none shown;
-    `dropdown-text-size` judges the composition again at the size it sets and at the size it puts back.
+  - **A pass of `check cockpit` has 42 steps, where it had 40.** `composition-kept` wants the composition kept,
+    the same object, the layer still placed by it and no count of the Sessions tile's columns decided, across a
+    session renamed in the fixture (a `Changed`, which changes no input of a placement) and three Samples.
+    `layer-rebuild` serves the layout edited, its first caption a letter shorter, and then put back, and each time
+    wants the layer it found rebuilt, not replaced: its layout the cockpit client's, its plate reading the caption.
+  - **Five steps judge more.** `composition` wants a count of the Sessions tile's columns held once the sessions
+    are known, the tile's own, and lengths that are not stale; `lock-path` wants every tile and plate where it
+    stood before the disable and the same count held, and then judges the layer and the composition again;
+    `layer-readd` wants the desktop card drawn again and not frozen while the layout is away; `apps-rows` takes
+    Heaviest's rows from the composition and is bad at none shown; `dropdown-text-size` judges the composition
+    again at the size it sets, where a cockpit held back must have the desktop card back, and at the size it puts
+    back.
   - **`perf` says cockpit where it said grid.** A state's line begins `<state>: cockpit`, a state that draws no
     layer reads `no-layer` where it read `no-grid`, and the messages say layer, cockpit or tile. A script that
     reads `perf`'s output by those words needs the new ones. Nothing is judged differently.
