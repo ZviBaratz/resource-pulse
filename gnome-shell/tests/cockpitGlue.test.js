@@ -188,8 +188,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
     {block: KEPT_RULES_BLOCK_NAME, length: 32011,
         sha256: 'bf90a63df74dd3bdc03c7858d0b160aeb8e8cd6674742e7c45aa1513eed677ec'},
-    {block: WAITING_FADES_BLOCK_NAME, length: 32915,
-        sha256: 'a73e37478e690a4f1b58e21d7afa1a14a56208419e043e074d527deb34889f27'},
+    {block: WAITING_FADES_BLOCK_NAME, length: 33372,
+        sha256: '0000698c2f8490cb3e81933ea4880759442dcb0e049074bdf54febcff7e3be8c'},
 ];
 /** The length the first pin covers: the two blocks from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -6585,7 +6585,8 @@ test('the tiles: a bar starts at its track\'s start (a BinLayout centres a child
 
 test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_OPACITY and never its root, and ' +
     'hides the tooltip of a row hovered as it freezes; every render is recorded, and drawn when ' +
-    'lib/tileRenderGate.js says: at once, at the reveal, the frozen repaint or the mapping', () =>
+    'lib/tileRenderGate.js says: at once, live only for an update while unfrozen; and at the reveal, the frozen ' +
+    'repaint, the mapping or a placement\'s redraw, never live', () =>
     assertEqual({
         rootOpacity: TILE_SOURCE_FILES.map(fileName => /this\.opacity\b/.test(codeOf(fileName))),
         mappedConnection: occurrenceCount(methodBody(readExtensionFile(TILE_BASE_SOURCE_FILE), '_init({'),
@@ -6593,35 +6594,43 @@ test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_
         setFrozen: tileMethodStatements(TILE_BASE_SOURCE_FILE, 'setFrozen(isFrozen) {'),
         repaintFrozen: tileMethodStatements(TILE_BASE_SOURCE_FILE, 'repaintFrozen() {'),
         renderUnlessFrozen: tileMethodStatements(TILE_BASE_SOURCE_FILE, '_renderUnlessFrozen(render) {'),
+        recordRender: tileMethodStatements(TILE_BASE_SOURCE_FILE, '_recordRender(render, {isUpdate}) {'),
         onMappedChanged: tileMethodStatements(TILE_BASE_SOURCE_FILE, '_onMappedChanged() {'),
         redrawLatestRender: tileMethodStatements(TILE_BASE_SOURCE_FILE, '_redrawLatestRender() {'),
+        drawnAtOnce: statementsOf(codeOf(TILE_BASE_SOURCE_FILE)).filter(statement =>
+            statement.startsWith('const DRAWN_AT_ONCE')),
     }, {
         rootOpacity: [false, false, false], mappedConnection: 1,
         setFrozen: [
             'setFrozen(isFrozen) {', 'if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;',
             'if (isFrozen)', 'this._hideTooltipIfAnyRowHovered();',
             'this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;',
-            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._latestRender();',
-            'if (!isFrozen)', 'this._showHoveredRowTooltip();', '}',
+            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))',
+            'this._latestRender(DRAWN_AT_ONCE);', 'if (!isFrozen)', 'this._showHoveredRowTooltip();', '}',
         ],
         repaintFrozen: [
             'repaintFrozen() {',
             'if (!this._isDestroyed && this._renderGate.frozenRepaint({isMapped: this.mapped}))',
-            'this._latestRender();', '}',
+            'this._latestRender(DRAWN_AT_ONCE);', '}',
         ],
         renderUnlessFrozen: [
-            '_renderUnlessFrozen(render) {', 'this._latestRender = render;',
-            'if (this._renderGate.recorded({isMapped: this.mapped}))', 'render();', '}',
+            '_renderUnlessFrozen(render) {', 'this._recordRender(render, {isUpdate: true});', '}',
+        ],
+        recordRender: [
+            '_recordRender(render, {isUpdate}) {', 'this._latestRender = render;',
+            'const isLiveDraw = isUpdate && !this._renderGate.isFrozen;',
+            'if (this._renderGate.recorded({isMapped: this.mapped}))', 'render({isLiveDraw});', '}',
         ],
         onMappedChanged: [
             '_onMappedChanged() {', 'if (this._isDestroyed)', 'return;', 'if (!this.mapped)',
             'this._hideTooltipIfAnyRowHovered();', 'if (this._renderGate.mapped({isMapped: this.mapped}))',
-            'this._latestRender();', '}',
+            'this._latestRender(DRAWN_AT_ONCE);', '}',
         ],
         redrawLatestRender: [
             '_redrawLatestRender() {', 'if (!this._isDestroyed && this._latestRender !== null)',
-            'this._renderUnlessFrozen(this._latestRender);', '}',
+            'this._recordRender(this._latestRender, {isUpdate: false});', '}',
         ],
+        drawnAtOnce: ['const DRAWN_AT_ONCE = Object.freeze({isLiveDraw: false});'],
     }));
 
 test('cockpitTileBase.js: the tooltip\'s life: a row entered shows its lines, built at the enter for a row with ' +
@@ -6751,11 +6760,12 @@ test('the tiles: after destroy every call does nothing: destroying lets go of th
             ['if (this._isDestroyed || (widthPx === this._widthPx && heightPx === this._heightPx))', 'return;'],
             ['if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;'],
             ['if (!this._isDestroyed && this._renderGate.frozenRepaint({isMapped: this.mapped}))',
-                'this._latestRender();'],
+                'this._latestRender(DRAWN_AT_ONCE);'],
             RETURN_IF_DESTROYED,
             ['if (!this._isDestroyed)', 'this._renderUnlessFrozen(() => this._renderNoData(text));'],
             RETURN_IF_DESTROYED,
-            ['if (!this._isDestroyed && this._latestRender !== null)', 'this._renderUnlessFrozen(this._latestRender);'],
+            ['if (!this._isDestroyed && this._latestRender !== null)',
+                'this._recordRender(this._latestRender, {isUpdate: false});'],
             RETURN_IF_DESTROYED, RETURN_IF_DESTROYED, RETURN_IF_DESTROYED, RETURN_IF_DESTROYED,
         ],
     }));

@@ -14,6 +14,10 @@
 // - The wait edge, the context tag and the strip come and go by opacity, each left visible (sessionsTileCells.js):
 //   an absent tag or strip takes no room, so the name takes it. The cells' box sets no spacing; each cell after the
 //   mark carries its own gap.
+// - A waiting row of a waiting bay fading in (lib/fadeIn.js) fades its amber edge and its amber age cell in: each is
+//   given its before-fade class (transparent), the row is shown, and then each its fading class (finishFadeIn), which
+//   it keeps while the row waits. Its lift, its words and its mark show at once. A row that stops waiting drops both,
+//   at once.
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
@@ -26,6 +30,7 @@ import {
     SESSION_ROW_PADDING_INLINE_PX, WAIT_EDGE_WIDTH_PX, WAITING_AGE_CELL_PADDING_BLOCK_PX,
     WAITING_AGE_CELL_PADDING_INLINE_PX,
 } from './lib/drawingConstants.js';
+import {WAITING_BEFORE_FADE_STYLE_CLASS, WAITING_FADE_IN_STYLE_CLASS} from './lib/fadeIn.js';
 import {LineKind} from './lib/measuredLengths.js';
 import {contextTagCell} from './lib/sessionsTileSlots.js';
 import {cellGapStyle, showCell} from './sessionsTileCells.js';
@@ -43,6 +48,34 @@ const MEMORY_STYLE_CLASS = `${LineKind.ROW} rp-sessions-memory`;
 const CONTEXT_TAG_STYLE_CLASS = `${LineKind.LABEL} rp-sessions-context-tag`;
 const HIGH_CONTEXT_TAG_STYLE_CLASS = 'rp-sessions-context-tag-high';
 const WAIT_EDGE_STYLE_CLASS = 'rp-sessions-wait-edge';
+
+/** How a row draws its waiting: not at all, lit, shown before its fade, or lit by a fade. */
+const WaitingLook = Object.freeze({
+    NONE: 'none',
+    LIT: 'lit',
+    BEFORE_FADE: 'before-fade',
+    FADING_IN: 'fading-in',
+});
+
+/**
+ * @typedef {object} WaitingLookStyleClasses
+ * @property {string} edge - The wait edge's classes.
+ * @property {string} age - The age's classes.
+ */
+
+/** @type {Object<string, WaitingLookStyleClasses>} The wait edge's and the age's classes in each WaitingLook. */
+const WAITING_LOOK_STYLE_CLASSES = Object.freeze({
+    [WaitingLook.NONE]: Object.freeze({edge: WAIT_EDGE_STYLE_CLASS, age: AGE_STYLE_CLASS}),
+    [WaitingLook.LIT]: Object.freeze({edge: WAIT_EDGE_STYLE_CLASS, age: WAITING_AGE_STYLE_CLASS}),
+    [WaitingLook.BEFORE_FADE]: Object.freeze({
+        edge: `${WAIT_EDGE_STYLE_CLASS} ${WAITING_BEFORE_FADE_STYLE_CLASS}`,
+        age: `${WAITING_AGE_STYLE_CLASS} ${WAITING_BEFORE_FADE_STYLE_CLASS}`,
+    }),
+    [WaitingLook.FADING_IN]: Object.freeze({
+        edge: `${WAIT_EDGE_STYLE_CLASS} ${WAITING_FADE_IN_STYLE_CLASS}`,
+        age: `${WAITING_AGE_STYLE_CLASS} ${WAITING_FADE_IN_STYLE_CLASS}`,
+    }),
+});
 /** A cell's gap after the one before it: every cell's but the mark's, each while it is present. */
 const CELL_GAP_STYLE = cellGapStyle(SESSION_ROW_CELL_GAP_PX);
 /** The amber cell's gap, and its room around a waiting session's age. */
@@ -83,6 +116,24 @@ function newValueLabel(styleClass) {
 function setStyleClassName(actor, styleClass) {
     if (actor.style_class !== styleClass)
         actor.style_class = styleClass;
+}
+
+/**
+ * How a row draws its waiting next: not at all for a session that does not wait; before its fade where the row fades
+ * in; else lit, a row lit by a fade keeping its fading look, so its fade runs on and a new session waiting in the row
+ * draws it unchanged.
+ *
+ * @param {string} shownLook - The WaitingLook the row has.
+ * @param {boolean} isWaiting - The session shown next waits on you.
+ * @param {boolean} isFadingIn - The row fades in: it is a waiting row of a waiting bay fading in.
+ * @returns {string} The next WaitingLook.
+ */
+function nextWaitingLook(shownLook, isWaiting, isFadingIn) {
+    if (!isWaiting)
+        return WaitingLook.NONE;
+    if (isFadingIn)
+        return WaitingLook.BEFORE_FADE;
+    return shownLook === WaitingLook.FADING_IN ? WaitingLook.FADING_IN : WaitingLook.LIT;
 }
 
 /**
@@ -138,7 +189,8 @@ export class SessionsTileRow {
         this._memory = newValueLabel(MEMORY_STYLE_CLASS);
         /** @type {number|null} The column's text width of the age, set by setTextWidths; null for its natural width. */
         this._ageWidthPx = null;
-        this._isWaiting = false;
+        /** How the row draws its waiting: a WaitingLook. */
+        this._waitingLook = WaitingLook.NONE;
         const cellActors = [
             this._mark, this._name, this._contextTag, this._strip.area, this._age, this._memory,
         ];
@@ -169,7 +221,7 @@ export class SessionsTileRow {
      * @returns {void}
      */
     _showAgeCell() {
-        if (this._isWaiting)
+        if (this._waitingLook !== WaitingLook.NONE)
             setActorStyle(this._age, WAITING_AGE_CELL_STYLE);
         else
             setActorStyle(this._age, this._ageWidthPx === null ? CELL_GAP_STYLE
@@ -195,15 +247,19 @@ export class SessionsTileRow {
     }
 
     /**
-     * Shows a session's row content, setting each part only when it changed.
+     * Shows a session's row content, setting each part only when it changed. A row that fades in is left before its
+     * fade, for finishFadeIn once it is shown.
      *
      * @param {object} content - What the row shows (lib/sessionsTileContent.js sessionRowContent).
      * @param {boolean} hasStripColumn - Whether the row's column has strips.
+     * @param {object} [fade] - Whether the row fades in.
+     * @param {boolean} [fade.isFadingIn] - It is a waiting row of a waiting bay fading in; false, the default, for any
+     *     other row.
      * @returns {void}
      */
-    showSession(content, hasStripColumn) {
+    showSession(content, hasStripColumn, {isFadingIn = false} = {}) {
         this.sessionId = content.id;
-        this._showWaiting(content.isWaiting, hasStripColumn);
+        this._showWaiting(content.isWaiting, hasStripColumn, isFadingIn);
         if (this._mark.icon_name !== content.iconName)
             this._mark.icon_name = content.iconName;
         this._markStyleClass = swapStyleClass(this._mark, this._markStyleClass, `rp-sessions-mark-${content.state}`);
@@ -218,21 +274,48 @@ export class SessionsTileRow {
     }
 
     /**
-     * Draws the row as a waiting row or an ordinary one: the lift and its edge, the name's line, and the age's cell.
+     * Draws the row as a waiting row or an ordinary one: the lift and its edge, the name's line, and the age's cell,
+     * in its next WaitingLook (nextWaitingLook).
      *
      * @param {boolean} isWaiting - Whether the session waits on you.
      * @param {boolean} hasStripColumn - Whether the row's column has strips.
+     * @param {boolean} isFadingIn - Whether the row fades in.
      * @returns {void}
      */
-    _showWaiting(isWaiting, hasStripColumn) {
+    _showWaiting(isWaiting, hasStripColumn, isFadingIn) {
         setStyleClassName(this._name, nameStyleClass(isWaiting, hasStripColumn));
-        if (isWaiting === this._isWaiting)
+        const waitingLook = nextWaitingLook(this._waitingLook, isWaiting, isFadingIn);
+        if (waitingLook === this._waitingLook)
             return;
-        this._isWaiting = isWaiting;
+        this._waitingLook = waitingLook;
         setStyleClassName(this.actor, isWaiting ? WAITING_ROW_STYLE_CLASS : ROW_STYLE_CLASS);
         setActorOpaque(this._waitEdge, isWaiting);
-        setStyleClassName(this._age, isWaiting ? WAITING_AGE_STYLE_CLASS : AGE_STYLE_CLASS);
+        this._showWaitingLook();
         this._showAgeCell();
+    }
+
+    /**
+     * Fades the row's amber edge and amber age cell in, where it was left before its fade: called once the row is
+     * shown, since St fades only a mapped widget's style change. Any other row it leaves as it is.
+     *
+     * @returns {void}
+     */
+    finishFadeIn() {
+        if (this._waitingLook !== WaitingLook.BEFORE_FADE)
+            return;
+        this._waitingLook = WaitingLook.FADING_IN;
+        this._showWaitingLook();
+    }
+
+    /**
+     * Gives the wait edge and the age their classes in the row's WaitingLook, each only when it changed.
+     *
+     * @returns {void}
+     */
+    _showWaitingLook() {
+        const {edge, age} = WAITING_LOOK_STYLE_CLASSES[this._waitingLook];
+        setStyleClassName(this._waitEdge, edge);
+        setStyleClassName(this._age, age);
     }
 
     /**

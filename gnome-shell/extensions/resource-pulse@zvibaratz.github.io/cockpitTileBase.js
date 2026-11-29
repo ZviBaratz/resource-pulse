@@ -16,6 +16,9 @@
 //   tile that is not mapped draws nothing either, since a render measures text as St styles it: the latest is drawn
 //   as the tile is mapped. A tile that never drew draws, frozen or not, as soon as it is mapped with a render
 //   recorded, whichever comes first, so it need not record one before it is first mapped.
+// - A render is told whether its draw is live: an update drawn as it comes, the tile unfrozen, the one draw in which
+//   a part may fade in (lib/fadeIn.js). A reveal, a mapping, a frozen repaint and a placement's redraw draw what
+//   waited, or what did not change, and are not live.
 // - Interactive (setInteractive) only while nothing covers the desktop: its hover rows then take the pointer, light on
 //   hover (their :hover rule, where they have one) and show their tooltip; a row given an id takes a primary-button
 //   click, which calls the tile's onRowActivated with that id. A row whose lines would cost a tick to keep (a lane of
@@ -57,6 +60,8 @@ import {TileRenderGate} from './lib/tileRenderGate.js';
 const TILE_ROOT_STYLE_CLASS = `rp-tile-surface ${TILE_TEXT_CLASS}`;
 const OPAQUE_OPACITY = 255;
 const TRANSPARENT_OPACITY = 0;
+/** A draw of what waited, at a reveal, a mapping or a frozen repaint: never live. */
+const DRAWN_AT_ONCE = Object.freeze({isLiveDraw: false});
 /** For a height a natural width is asked at: any. */
 const ANY_HEIGHT = -1;
 
@@ -234,7 +239,7 @@ class CockpitTileBase extends St.BoxLayout {
         this._hoverRows = [];
         this._isInteractive = false;
         this._isDestroyed = false;
-        /** @type {(function(): void)|null} The latest render, drawn when the gate says. */
+        /** @type {(function({isLiveDraw: boolean}): void)|null} The latest render, drawn when the gate says. */
         this._latestRender = null;
         this._renderGate = new TileRenderGate();
         this._widthPx = null;
@@ -291,7 +296,7 @@ class CockpitTileBase extends St.BoxLayout {
             this._hideTooltipIfAnyRowHovered();
         this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;
         if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))
-            this._latestRender();
+            this._latestRender(DRAWN_AT_ONCE);
         if (!isFrozen)
             this._showHoveredRowTooltip();
     }
@@ -304,7 +309,7 @@ class CockpitTileBase extends St.BoxLayout {
      */
     repaintFrozen() {
         if (!this._isDestroyed && this._renderGate.frozenRepaint({isMapped: this.mapped}))
-            this._latestRender();
+            this._latestRender(DRAWN_AT_ONCE);
     }
 
     /**
@@ -362,16 +367,31 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
-     * Records the tile's latest render, and draws it now if the gate says (mapped and unfrozen); else the reveal, the
-     * frozen repaint or the tile being mapped draws it.
+     * Records an update as the tile's latest render, and draws it now if the gate says (mapped and unfrozen), live;
+     * else the reveal, the frozen repaint or the tile being mapped draws it.
      *
-     * @param {function(): void} render - Draws what the tile shows now.
+     * @param {function({isLiveDraw: boolean}): void} render - Draws what the tile shows now, told whether the draw is
+     *     live.
      * @returns {void}
      */
     _renderUnlessFrozen(render) {
+        this._recordRender(render, {isUpdate: true});
+    }
+
+    /**
+     * Records a render as the latest, and draws it now if the gate says: live where it is an update and the tile is
+     * unfrozen, which leaves out the draw of a frozen tile that never drew.
+     *
+     * @param {function({isLiveDraw: boolean}): void} render - Draws what the tile shows now.
+     * @param {{isUpdate: boolean}} recording - Whether it records an update, rather than a placement's redraw of
+     *     the latest.
+     * @returns {void}
+     */
+    _recordRender(render, {isUpdate}) {
         this._latestRender = render;
+        const isLiveDraw = isUpdate && !this._renderGate.isFrozen;
         if (this._renderGate.recorded({isMapped: this.mapped}))
-            render();
+            render({isLiveDraw});
     }
 
     /**
@@ -387,17 +407,18 @@ class CockpitTileBase extends St.BoxLayout {
         if (!this.mapped)
             this._hideTooltipIfAnyRowHovered();
         if (this._renderGate.mapped({isMapped: this.mapped}))
-            this._latestRender();
+            this._latestRender(DRAWN_AT_ONCE);
     }
 
     /**
-     * Draws the latest render again, if the tile can: a new layout changes what it draws, though the data has not.
+     * Draws the latest render again, if the tile can, not live: a new layout changes what it draws, though the data
+     * has not.
      *
      * @returns {void}
      */
     _redrawLatestRender() {
         if (!this._isDestroyed && this._latestRender !== null)
-            this._renderUnlessFrozen(this._latestRender);
+            this._recordRender(this._latestRender, {isUpdate: false});
     }
 
     /**

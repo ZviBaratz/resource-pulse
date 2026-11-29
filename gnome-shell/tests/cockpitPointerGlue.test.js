@@ -28,6 +28,8 @@ const EXTENSION_DIRECTORY_URI =
 const [EXTENSION_DIRECTORY_PATH] = GLib.filename_from_uri(EXTENSION_DIRECTORY_URI);
 const JS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
+/** The tile base's DRAWN_AT_ONCE, a draw not live; cockpitGlue.test.js pins its value. */
+const TILE_DRAWN_AT_ONCE = Object.freeze({isLiveDraw: false});
 const MONITOR_TILE_SOURCE_FILE = 'monitorTile.js';
 const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
 const SESSIONS_COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
@@ -139,6 +141,7 @@ function tileBaseStandIn({isFrozen = false, isInteractive = true} = {}) {
     const scope = {
         Clutter: CLUTTER_STAND_IN, areSameLines: tooltipLinesModule.areSameLines, setActorVisible,
         FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
+        DRAWN_AT_ONCE: TILE_DRAWN_AT_ONCE,
     };
     const tile = {
         _tooltip: new RecordingTooltip(),
@@ -254,7 +257,8 @@ test('cockpitTileBase.js: a tile unmapped with a shown row under the pointer (th
         const draws = [];
         tile._renderGate.mapped = ({isMapped: isNowMapped}) => isNowMapped;
         tile._latestRender = () => draws.push('draw');
-        tile._onMappedChanged = compiledMethodOf(TILE_BASE_SOURCE_FILE, '_onMappedChanged() {', []);
+        tile._onMappedChanged = compiledMethodOf(TILE_BASE_SOURCE_FILE, '_onMappedChanged() {', [],
+            {DRAWN_AT_ONCE: TILE_DRAWN_AT_ONCE});
         tile._hoverRows.push(hoverRow);
         tile.mapped = isMapped;
         tile._onMappedChanged();
@@ -611,9 +615,11 @@ test('sessionsTileColumns.js: a line slot left unused is hidden, a "+N more" lin
     const columnsStandIn = {_tile: {hideHoverRow: hoverRow => calls.push(`hide row ${hoverRow}`)}};
     hideLineSlot.call(columnsStandIn, {actor: {name: 'heading'}, hoverRow: null});
     hideLineSlot.call(columnsStandIn, {actor: {name: 'more'}, hoverRow: 'more row'});
-    const hidesThroughIt = ['place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn}) {',
-        'hideAll() {'].map(declarationLine => methodStatements(SESSIONS_COLUMNS_SOURCE_FILE, declarationLine)
-        .filter(statement => /setActorVisible\(slot|_hideLineSlot/.test(statement)));
+    const placeDeclarationLine =
+        'place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn, isBayFadingIn = false}) {';
+    const hidesThroughIt = [placeDeclarationLine, 'hideAll() {'].map(declarationLine =>
+        methodStatements(SESSIONS_COLUMNS_SOURCE_FILE, declarationLine)
+            .filter(statement => /setActorVisible\(slot|_hideLineSlot/.test(statement)));
     assertEqual({calls, hidesThroughIt},
         {calls: ['heading visible false', 'hide row more row'], hidesThroughIt: [
             ['this._hideLineSlot(slot);'], ['this._hideLineSlot(slot);'],

@@ -24,6 +24,9 @@
 //   hovered, it names the sessions it stands for (lib/cockpitTooltipLines.js moreLineTooltipLines), built from the
 //   rows as last placed at the enter and at each placement while it stays hovered, never for a line nobody hovers. It
 //   is hidden through the base's _hideHoverRow, and a shown line that moves hides the tooltip as a row does.
+// - Where the tile says the waiting bay fades in, each waiting row shown takes its before-fade look, is shown, and
+//   only then takes its fading look (sessionsTileRow.js): St styles a row shown again from no earlier style, so
+//   fading it before it is shown would draw it at once.
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
@@ -310,9 +313,10 @@ export class SessionsTileColumns {
      * @param {number} placement.labelsRowHeightPx - The column labels' height, above the flow.
      * @param {Object<string, Array<object>>} placement.rowsByState - Each group's sessions, in its order.
      * @param {boolean} placement.hasStripColumn - Whether the columns have strips.
+     * @param {boolean} [placement.isBayFadingIn] - The waiting bay fades in, so each waiting row shown does.
      * @returns {void}
      */
-    place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn}) {
+    place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn, isBayFadingIn = false}) {
         this._rowsByState = rowsByState;
         const shownSlots = new Set();
         const listedRows = [];
@@ -339,7 +343,7 @@ export class SessionsTileColumns {
             if (!shownSlots.has(slot))
                 this._hideLineSlot(slot);
         }
-        this._showRows(listedRows, hasStripColumn);
+        this._showRows(listedRows, {hasStripColumn, isBayFadingIn});
     }
 
     /**
@@ -444,10 +448,11 @@ export class SessionsTileColumns {
      * Builds none: the tile built them as it recorded the render (ensureRowsFor).
      *
      * @param {Array<{session: object, slotPlace: object}>} listedRows - The sessions listed, with their places.
-     * @param {boolean} hasStripColumn - Whether the columns have strips.
+     * @param {{hasStripColumn: boolean, isBayFadingIn: boolean}} rowsLook - Whether the columns have strips, and
+     *     whether the waiting bay fades in.
      * @returns {void}
      */
-    _showRows(listedRows, hasStripColumn) {
+    _showRows(listedRows, rowsLook) {
         const rowIndexes = rowIndexesForSessions(this._rows.map(row => row.sessionId),
             listedRows.map(({session}) => session.id));
         const shownRows = new Set();
@@ -458,7 +463,7 @@ export class SessionsTileColumns {
                 return;
             const row = this._rows[rowIndex];
             shownRows.add(row);
-            this._showRow(row, session, slotPlace, hasStripColumn);
+            this._showRow(row, session, slotPlace, rowsLook);
         });
         for (const row of this._rows) {
             if (!shownRows.has(row))
@@ -467,20 +472,23 @@ export class SessionsTileColumns {
     }
 
     /**
-     * Shows one session in a row at its place; a hovered row moved or resized (a new placement, a new text size)
-     * hides the tooltip, and keeps showing.
+     * Shows one session in a row at its place, a waiting row of a bay fading in faded in once it is shown; a hovered
+     * row moved or resized (a new placement, a new text size) hides the tooltip, and keeps showing.
      *
      * @param {SessionsTileRow} row - The row.
      * @param {object} session - The session row.
      * @param {{xPx: number, yPx: number, widthPx: number, heightPx: number}} slotPlace - Its place in the area.
-     * @param {boolean} hasStripColumn - Whether the columns have strips.
+     * @param {{hasStripColumn: boolean, isBayFadingIn: boolean}} rowsLook - Whether the columns have strips, and
+     *     whether the waiting bay fades in.
      * @returns {void}
      */
-    _showRow(row, session, slotPlace, hasStripColumn) {
+    _showRow(row, session, slotPlace, {hasStripColumn, isBayFadingIn}) {
         const content = sessionRowContent(session, {hasStripColumn});
-        row.showSession(content, hasStripColumn);
+        row.showSession(content, hasStripColumn, {isFadingIn: isBayFadingIn && content.isWaiting});
         const hasPlaceChanged = row.setPlace(slotPlace);
         this._tile.showHoverRow(row.hoverRow, content.tooltipLines, content.id);
+        // After the row is shown: St fades only a mapped widget's style change.
+        row.finishFadeIn();
         // After the row is shown: before, a row whose lines also changed would show its tooltip again.
         if (hasPlaceChanged)
             this._tile.hideTooltipIfHovered(row.hoverRow);

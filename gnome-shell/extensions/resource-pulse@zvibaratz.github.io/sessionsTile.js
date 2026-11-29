@@ -20,6 +20,12 @@
 // - No part of the header is cut by an ellipsis, and no count gives way: where the header does not fit its width,
 //   the memory gives way first, then the title's word, each whole (lib/sessionsTileGeometry.js
 //   sessionsHeaderPartsShown), judged at each render from the widths St gives the parts' texts.
+// - The waiting bay (the sessions waiting on you, first) fades in as it appears (lib/fadeIn.js waitingLightingOf):
+//   in a live draw of a list with a session waiting, where the tile's last draw listed none (a list with none waiting,
+//   or one of its lines), once it has drawn a state of the source since it was built, so the first after an enable
+//   shows at once. Each waiting row shown fades its amber edge and its amber age cell, as St can fade only what a
+//   widget's theme node paints; its lift, its words and its mark show at once. A row joining a bay already drawn
+//   shows at once, as anything going dark does.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -35,6 +41,7 @@ import {
 } from './lib/drawingConstants.js';
 import {stateIconName} from './lib/cockpitFormat.js';
 import {DEFAULT_COCKPIT_SIZES, MOST_SESSIONS_COLUMN_COUNT} from './lib/cockpitCompositionSizes.js';
+import {FadeLighting, waitingLightingOf} from './lib/fadeIn.js';
 import {LineKind} from './lib/measuredLengths.js';
 import {SESSION_GROUP_ORDER} from './lib/sessionOrder.js';
 import {
@@ -69,6 +76,8 @@ const TITLE_COUNT_AFTER_WORD_STYLE = cellGapStyle(SESSIONS_TITLE_COUNT_GAP_PX);
 const TITLE_COUNT_ALONE_STYLE = cellGapStyle(SESSION_CELL_NO_ROOM_PX);
 /** The title's word while present: its class's own, with no inline length. */
 const TITLE_WORD_PRESENT_STYLE = '';
+/** The waiting bay's sessions' state: waiting on you. */
+const WAITING_ON_YOU_STATE = 'blocked';
 
 /**
  * The tile's padding inside its border at each side: half its side padding, less the border.
@@ -156,6 +165,10 @@ class SessionsTile extends CockpitTileBase {
         this._placement = null;
         /** @type {object|null} The sessions source last drawn or recorded; null while the one line is. */
         this._drawnSessions = null;
+        /** Whether the last draw drew the waiting bay. */
+        this._isBayDrawn = false;
+        /** Whether a draw since the build drew a state of the source (a list or one of its lines), not none. */
+        this._hasDrawnSourceState = false;
         this.update(null);
     }
 
@@ -252,7 +265,7 @@ class SessionsTile extends CockpitTileBase {
             return;
         this._drawnSessions = sessions;
         this._buildRowsListedBy(sessions);
-        this._renderUnlessFrozen(() => this._renderSessions(sessions));
+        this._renderUnlessFrozen(({isLiveDraw}) => this._renderSessions(sessions, {isLiveDraw}));
     }
 
     /**
@@ -304,41 +317,68 @@ class SessionsTile extends CockpitTileBase {
         if (this._isDestroyed)
             return;
         this._drawnSessions = null;
-        this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false}));
+        this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false},
+            {isSourceState: true}));
     }
 
     /**
-     * Draws a sessions source.
+     * Draws a sessions source; where the draw is live and the waiting bay appears in it, its rows fade in
+     * (_bayLightingOf).
      *
      * @param {object|null} sessions - A sessions source.
+     * @param {{isLiveDraw: boolean}} draw - Whether the draw is live (cockpitTileBase.js).
      * @returns {void}
      */
-    _renderSessions(sessions) {
+    _renderSessions(sessions, {isLiveDraw}) {
         const shortState = sessionsTileShortState(sessions);
         if (shortState !== null) {
-            this._renderShortState(shortState);
+            this._renderShortState(shortState, {isSourceState: sessions !== null});
             return;
         }
         const {rowsByState, sessionCountByState} = sessionsInGroups(sessions.rows);
+        const isBayDrawn = this._placement !== null && sessionCountByState[WAITING_ON_YOU_STATE] > 0;
+        const bayLighting = this._bayLightingOf({isBayDrawn, isLiveDraw});
         this._showHeader(sessionsTileHeader({sessionCountByState, totalMemoryBytes: sessions.totalMemoryBytes}));
         this._setDataShown(true);
-        this._placeColumns(rowsByState, sessionCountByState, hasStateHistories(sessions.rows));
+        this._placeColumns(rowsByState, sessionCountByState, hasStateHistories(sessions.rows),
+            {isBayFadingIn: bayLighting === FadeLighting.FADE_IN});
+        this._isBayDrawn = isBayDrawn;
+        this._hasDrawnSourceState = true;
+    }
+
+    /**
+     * How the waiting bay changes in a draw of a list (lib/fadeIn.js waitingLightingOf): it fades in where the draw is
+     * live and the bay appears, the tile having drawn a state of the source since it was built.
+     *
+     * @param {{isBayDrawn: boolean, isLiveDraw: boolean}} draw - Whether the draw lists a waiting session, placed,
+     *     and whether it is live.
+     * @returns {string} A FadeLighting.
+     */
+    _bayLightingOf({isBayDrawn, isLiveDraw}) {
+        return waitingLightingOf({
+            wasWaitingShown: this._isBayDrawn, isWaitingShown: isBayDrawn, mayFade: this._hasDrawnSourceState,
+            isLiveDraw,
+        });
     }
 
     /**
      * Draws the one line that says why the tile lists nothing, under its title, with "0" beside it only where the
-     * service lists no session.
+     * service lists no session. The waiting bay is not drawn.
      *
      * @param {{lineText: string, isCountShown: boolean}} shortState - The line, and whether the count shows.
+     * @param {{isSourceState: boolean}} source - Whether the line is a state of the source ("no data since", herdr not
+     *     running, no session), not "no source".
      * @returns {void}
      */
-    _renderShortState({lineText, isCountShown}) {
+    _renderShortState({lineText, isCountShown}, {isSourceState}) {
         setLabelText(this._countLabel, '0');
         setActorOpaque(this._countLabel, isCountShown);
         this._showStateCounts({});
         this._showTitleWord(true);
         showCell(this._totalMemoryLabel, false, HEADER_ITEM_GAP_STYLE);
         this._renderNoData(lineText);
+        this._isBayDrawn = false;
+        this._hasDrawnSourceState ||= isSourceState;
     }
 
     /**
@@ -428,9 +468,10 @@ class SessionsTile extends CockpitTileBase {
      * @param {Object<string, Array<object>>} rowsByState - Each group's sessions, in its order.
      * @param {Object<string, number>} sessionCountByState - Each group's count.
      * @param {boolean} hasHistories - Whether the service publishes the sessions' state histories.
+     * @param {{isBayFadingIn: boolean}} bay - Whether the waiting bay fades in, so each waiting row shown does.
      * @returns {void}
      */
-    _placeColumns(rowsByState, sessionCountByState, hasHistories) {
+    _placeColumns(rowsByState, sessionCountByState, hasHistories, {isBayFadingIn}) {
         if (this._placement === null) {
             this._columns.hideAll();
             return;
@@ -446,6 +487,7 @@ class SessionsTile extends CockpitTileBase {
                 columnWidthPx: columnsGeometry.columnWidthPx, textWidthsPx: wholeTextWidthsPx,
                 hasStateHistories: hasHistories,
             }),
+            isBayFadingIn,
         });
     }
 });
