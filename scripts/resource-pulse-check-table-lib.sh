@@ -338,6 +338,9 @@ write_healthy_check_answers() {
   # stacked below it and the caption plate above them, which an open column there also crosses.
   printf '%s\n' '{"verdict":"ok","detail":"tiled","cardId":"system","seamX":972,"placements":[{"pid":1,"rect":{"x":0,"y":32,"width":972,"height":1888}},{"pid":2,"rect":{"x":972,"y":32,"width":2100,"height":1888}}],"openCardIds":["system","apps","connections"],"openPlateIds":["plate:0"]}' \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.tile-at-card"
+  # plates-peek's two windows over every tile, the seam between the two groups, both plates open above them.
+  printf '%s\n' '{"verdict":"ok","detail":"peeked","seamX":1536,"placements":[{"pid":1,"rect":{"x":0,"y":96,"width":1536,"height":1824}},{"pid":2,"rect":{"x":1536,"y":96,"width":1536,"height":1824}}],"plateIds":["plate:0","plate:1"],"openPlateIds":["plate:0","plate:1"]}' \
+    >"$CHECK_ANSWERS/resourcePulseCockpitCheck.plates-peek"
   # The focus lines the third click (candidates matching no window) and the fifth (not focused) provoke.
   printf '%s\n' '(gnome-shell:7): Gjs-Console-WARNING **: 10:00:02.000: resource-pulse: cockpit: focus: no window for pids [4194305]' \
     >"$CHECK_ANSWERS/click-3.log"

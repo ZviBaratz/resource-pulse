@@ -44,6 +44,17 @@
 //                                       plates it crosses. No card to cross: could not judge
 //   windows-placed {placements}         each window's frame is its placement's rect, pending while one is not (the
 //                                       move may not have landed yet)
+//   plates-peek {leftPid, rightPid,     tiles both windows side by side, the seam in a gap between two groups that no
+//     isLeftPlateCovered,               tile or plate spans, each from the tiles' top line down, so every tile is
+//     isRightPlateCovered}              covered and the caption plates above them open; a window whose plates are
+//                                       covered reaches the plates' top line. Answers the seam, the placements, the
+//                                       plate ids and openPlateIds, the plates no window holds whole
+//   reads-arm, reads-read {readCount,   counts the text measurer's reads from the arm (its _read wrapped, then put
+//     isLayerReading, isStale,          back at isLastRead), and judges what is given: the reads counted, the layer's
+//     decisionCount, lastMomentName,    decision among the measurer's readers, its read stale, the count of the
+//     isPlateStamped, isLastRead}       Sessions tile's columns decided that many times since the arm and last at
+//                                       that moment, a plate's frozen repaint stamped
+//   theme-changed {count}               emits the stage's theme context's changed that many times
 //   row-name {surface, name}            the first session row of that surface shows that name
 //   top-bar-mark {countText,            the top bar's mark is the disc showing that count, the ring hidden, and the
 //     isLitAtOnce?}                     dropdown's caption line starts with "<countText> WAITING ON YOU"; with
@@ -73,6 +84,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const CARDS_EXPECTATION = 'cards';
     /** The narrowest card tile-at-card lays its seam across: a sliver at its middle leaves card on either side. */
     const SEAM_CARD_MIN_WIDTH_PX = 8;
+    /** extension.js COCKPIT_LAYER_READER_NAME: the name the layer's decision reads the text measurer under. */
+    const LAYER_READER_NAME = 'the cockpit layer';
+    /** What reads-read judges, by the field of its expectation, in the words of its fault. */
+    const LAYER_READS_WORDS = Object.freeze({
+        readCount: "the text measurer's reads", isLayerReading: "the layer's decision reading the text measurer",
+        isStale: "the measurer's read stale", decisionCount: "the column count's decisions",
+        lastMomentName: "the column count's last moment", isPlateStamped: "a plate's frozen repaint stamped",
+    });
     const STALE_EXPECTATION = 'stale';
     const FRESH_EXPECTATION = 'fresh';
     const SOURCES_EVENT_TYPE = 'sources';
@@ -571,6 +590,22 @@ function resourcePulseCockpitCheck(request, options = {}) {
             {pid: rightPid, rect: {x: rightWindowX, y: workArea.y, width: workAreaRight - rightWindowX,
                 height: workArea.height}},
         ];
+        placeWindowFrames(placements);
+        const openColumn = {x: seamX, width: sliverPx};
+        const openCardIds = partsCrossingColumn(layer.tileRects(), openColumn).map(tile => tile.cardId);
+        const openPlateIds = partsCrossingColumn(layer.plateRects(), openColumn).map(plate => plate.plateId);
+        return okAnswer(`tiled with the seam at x ${seamX}, across the ${cardId} card, ${sliverPx} px open`,
+            {cardId, seamX, placements, openCardIds, openPlateIds});
+    }
+
+    /**
+     * Moves each window's frame to its placement, unminimized and unmaximized first, since Mutter does not move a
+     * maximized window's frame.
+     *
+     * @param {Array<{pid: number, rect: object}>} placements - Each window's process and rectangle.
+     * @returns {void}
+     */
+    function placeWindowFrames(placements) {
         for (const {pid, rect} of placements) {
             const window = windowOfPid(pid);
             window.unminimize();
@@ -579,11 +614,159 @@ function resourcePulseCockpitCheck(request, options = {}) {
                 window.unmaximize();
             window.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
         }
-        const openColumn = {x: seamX, width: sliverPx};
-        const openCardIds = partsCrossingColumn(layer.tileRects(), openColumn).map(tile => tile.cardId);
-        const openPlateIds = partsCrossingColumn(layer.plateRects(), openColumn).map(plate => plate.plateId);
-        return okAnswer(`tiled with the seam at x ${seamX}, across the ${cardId} card, ${sliverPx} px open`,
-            {cardId, seamX, placements, openCardIds, openPlateIds});
+    }
+
+    /**
+     * The x of a seam between two groups of the layer: halfway across the first gap that no tile or plate spans, with
+     * a part on either side of it.
+     *
+     * @param {Array<{rect: object}>} partRects - The layer's tiles and plates, each with its rectangle.
+     * @returns {number} The seam's x, in stage pixels.
+     * @throws {CouldNotJudgeError} When every gap has a part across it.
+     */
+    function seamBetweenGroups(partRects) {
+        const rects = partRects.map(({rect}) => rect);
+        const rightEdges = [...new Set(rects.map(rect => rect.x + rect.width))].sort((first, second) => first - second);
+        for (const rightEdge of rightEdges) {
+            const isSpanned = rects.some(rect => rect.x < rightEdge && rect.x + rect.width > rightEdge);
+            const leftEdgesBeyond = rects.map(rect => rect.x).filter(leftEdge => leftEdge >= rightEdge);
+            if (!isSpanned && leftEdgesBeyond.length > 0)
+                return Math.round((rightEdge + Math.min(...leftEdgesBeyond)) / 2);
+        }
+        throw new CouldNotJudgeError('no gap between two groups of the layer that no tile or plate spans');
+    }
+
+    /**
+     * Whether one rectangle holds another whole.
+     *
+     * @param {object} outer - The rectangle that may hold the other.
+     * @param {object} inner - The other.
+     * @returns {boolean} True when every edge of inner is within outer.
+     */
+    function isHeldWhole(outer, inner) {
+        return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width &&
+            inner.y + inner.height <= outer.y + outer.height;
+    }
+
+    /**
+     * Tiles two windows side by side over the work area, the seam between two groups (seamBetweenGroups), each from
+     * the tiles' top line to the work area's bottom, so every tile is covered and the band of caption plates above
+     * them is open; a window whose plates are to be covered reaches up to the plates' top line instead.
+     *
+     * @param {{leftPid: number, rightPid: number, isLeftPlateCovered?: boolean, isRightPlateCovered?: boolean}}
+     *     peek - The two windows' processes, and which of them also covers the plates above it.
+     * @returns {object} plates-peek's answer, with the seam's x, each window's placement, the layer's plate ids and
+     *     the plates left open (those no window holds whole).
+     */
+    function platesPeek({leftPid, rightPid, isLeftPlateCovered = false, isRightPlateCovered = false}) {
+        const layer = cockpitLayer(extensionObject());
+        const tileRects = layer.tileRects();
+        const plateRects = layer.plateRects();
+        if (tileRects.length === 0 || plateRects.length === 0)
+            throw new CouldNotJudgeError('the layer draws no tile or no caption plate to peek at');
+        const seamX = seamBetweenGroups([...tileRects, ...plateRects]);
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(ONLY_MONITOR_INDEX);
+        const workAreaBottom = workArea.y + workArea.height;
+        const tilesTopY = Math.min(...tileRects.map(({rect}) => rect.y));
+        const platesTopY = Math.min(...plateRects.map(({rect}) => rect.y));
+        const placementOf = (pid, x, rightX, isPlateCovered) => {
+            const y = isPlateCovered ? platesTopY : tilesTopY;
+            return {pid, rect: {x, y, width: rightX - x, height: workAreaBottom - y}};
+        };
+        const placements = [
+            placementOf(leftPid, workArea.x, seamX, isLeftPlateCovered),
+            placementOf(rightPid, seamX, workArea.x + workArea.width, isRightPlateCovered),
+        ];
+        placeWindowFrames(placements);
+        const isPlateOpen = ({rect}) => !placements.some(placement => isHeldWhole(placement.rect, rect));
+        const openPlateIds = plateRects.filter(isPlateOpen).map(({plateId}) => plateId);
+        const plateIds = plateRects.map(({plateId}) => plateId);
+        return okAnswer(`two windows with the seam at x ${seamX}, ${openPlateIds.length} of ${plateIds.length} ` +
+            'plates open', {seamX, placements, plateIds, openPlateIds});
+    }
+
+    /**
+     * @returns {object} reads-arm's answer: the text measurer's reads counted from here, and the count of the
+     *     Sessions tile's columns' decisions noted.
+     */
+    function armLayerReads() {
+        const stateObj = extensionObject();
+        const measurer = readField(stateObj, '_lengthsMeasurer', "the extension's text measurer");
+        if (typeof measurer?._read !== 'function')
+            throw new CouldNotJudgeError('the text measurer has no _read to count');
+        disarmLayerReads();
+        const decisions = readField(stateObj, '_sessionsColumnCountDecisions', "the column count's decisions");
+        const layerReads = {measurer, readCount: 0, decisionCountBefore: decisions.count};
+        const originalRead = measurer._read;
+        measurer._read = function (...readArguments) {
+            layerReads.readCount++;
+            return originalRead.apply(this, readArguments);
+        };
+        checkState.layerReads = layerReads;
+        return okAnswer("counting the text measurer's reads");
+    }
+
+    /** Puts the text measurer's own _read back (its class's), if it was wrapped. */
+    function disarmLayerReads() {
+        const layerReads = checkState.layerReads ?? null;
+        if (layerReads === null)
+            return;
+        delete layerReads.measurer._read;
+        checkState.layerReads = null;
+    }
+
+    /**
+     * @param {{count: number}} burst - How many times to emit it.
+     * @returns {object} theme-changed's answer: the stage's theme context's changed emitted that many times.
+     */
+    function emitThemeChanged({count}) {
+        const themeContext = imports.gi.St.ThemeContext.get_for_stage(global.stage);
+        for (let emitIndex = 0; emitIndex < count; emitIndex++)
+            themeContext.emit('changed');
+        return okAnswer(`the theme's changed emitted ${count} times`);
+    }
+
+    /**
+     * The faults of what reads-read sees against what a step expects; a field the step leaves out is not judged.
+     *
+     * @param {object} seen - What is shown, by the fields of LAYER_READS_WORDS.
+     * @param {object} expected - What the step expects, by the same fields.
+     * @returns {string[]} The faults; none where all is as expected.
+     */
+    function layerReadsFaults(seen, expected) {
+        return Object.entries(expected)
+            .filter(([fieldName, expectedValue]) => fieldName in LAYER_READS_WORDS && seen[fieldName] !== expectedValue)
+            .map(([fieldName, expectedValue]) =>
+                `${LAYER_READS_WORDS[fieldName]}: ${seen[fieldName]}, not ${expectedValue}`);
+    }
+
+    /**
+     * @param {object} expectation - What the step expects (layerReadsFaults), and isLastRead to stop counting.
+     * @returns {object} reads-read's answer.
+     */
+    function readLayerReads({isLastRead = false, ...expected}) {
+        const layerReads = checkState.layerReads ?? null;
+        if (layerReads === null)
+            throw new CouldNotJudgeError('nothing is counted: reads-arm comes first');
+        const stateObj = extensionObject();
+        const measurer = readField(stateObj, '_lengthsMeasurer', "the extension's text measurer");
+        if (isLastRead)
+            disarmLayerReads();
+        if (measurer !== layerReads.measurer)
+            throw new CouldNotJudgeError('the text measurer changed while counting: disabled or enabled meanwhile');
+        const decisions = readField(stateObj, '_sessionsColumnCountDecisions', "the column count's decisions");
+        const plateIds = listField(cockpitLayer(stateObj), '_plates', "the layer's plates").map(({plateId}) => plateId);
+        const stampedPartIds = Object.keys(readField(stateObj, '_frozenPaintedAtUsecByPartId',
+            "the frozen repaints' stamps"));
+        const seen = {
+            readCount: layerReads.readCount,
+            isLayerReading: readField(measurer, '_showingReaderNames', "the measurer's readers").has(LAYER_READER_NAME),
+            isStale: readField(measurer, '_isStale', "the measurer's stale mark"),
+            decisionCount: decisions.count - layerReads.decisionCountBefore,
+            lastMomentName: decisions.lastMomentName,
+            isPlateStamped: stampedPartIds.some(partId => plateIds.includes(partId)),
+        };
+        return judged(layerReadsFaults(seen, expected), `as expected: ${JSON.stringify(seen)}`);
     }
 
     /**
@@ -930,6 +1113,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'cover-state': judgeCoverState,
         'tile-at-card': tileAtCard,
         'windows-placed': judgeWindowsPlaced,
+        'plates-peek': platesPeek,
+        'reads-arm': armLayerReads,
+        'reads-read': readLayerReads,
+        'theme-changed': emitThemeChanged,
         'row-name': judgeRowName,
         'top-bar-mark': judgeTopBarMark,
         'draw-watch-arm': armDrawWatch,

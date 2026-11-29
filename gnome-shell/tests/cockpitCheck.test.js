@@ -2687,6 +2687,128 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
     });
 });
 
+/** extension.js COCKPIT_LAYER_READER_NAME: the name the layer's decision reads the text measurer under. */
+const LAYER_READER_NAME = 'the cockpit layer';
+/** extension.js SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN. */
+const RETURN_MOMENT_NAME = 'return-from-wholly-unseen';
+/** The theme changes a row of theme-changed emits. */
+const THEME_CHANGE_COUNT = 5;
+
+/** A text measurer as reads-arm and reads-read see it: its read on its class, its readers and its stale mark. */
+class FakeReadingMeasurer {
+    constructor() {
+        this._showingReaderNames = new Set([LAYER_READER_NAME]);
+        this._isStale = false;
+        this.readsMade = 0;
+    }
+
+    /** @returns {object} A read, counted. */
+    _read() {
+        this.readsMade++;
+        return {};
+    }
+}
+
+test('cockpit check: plates-peek unmaximizes and tiles both windows side by side, the seam halfway across the gap ' +
+    'between the two groups that no tile or plate spans, each window from the tiles\' top line to the work area\'s ' +
+    'bottom, or from the plates\' top line where its plates are covered, and names the plates no window holds whole; ' +
+    'with no plate, or a plate across every gap, it could not judge', () => {
+    const peek = (isLeftPlateCovered, isRightPlateCovered) =>
+        ({leftPid: DECOY_PID, rightPid: PROBE_PID, isLeftPlateCovered, isRightPlateCovered});
+    const rectsOfGroup = plateId => [
+        PLATE_RECTS_BY_PLATE_ID[plateId],
+        ...GROUP_CARD_IDS_BY_PLATE_ID[plateId].map(cardId => TILE_RECTS_BY_CARD_ID[cardId]),
+    ];
+    const firstGroupRightX = Math.max(...rectsOfGroup('plate:0').map(rect => rect.x + rect.width));
+    const secondGroupLeftX = Math.min(...rectsOfGroup('plate:1').map(rect => rect.x));
+    const seamX = Math.round((firstGroupRightX + secondGroupLeftX) / 2);
+    const tilesTopY = Math.min(...Object.values(TILE_RECTS_BY_CARD_ID).map(rect => rect.y));
+    const platesTopY = Math.min(...Object.values(PLATE_RECTS_BY_PLATE_ID).map(rect => rect.y));
+    const workAreaRight = WORK_AREA.x + WORK_AREA.width;
+    const workAreaBottom = WORK_AREA.y + WORK_AREA.height;
+    const frameOf = (x, rightX, y) => ({x, y, width: rightX - x, height: workAreaBottom - y});
+    const framesOf = (leftY, rightY) => [frameOf(WORK_AREA.x, seamX, leftY), frameOf(seamX, workAreaRight, rightY)];
+    const shell = makeHealthyShell();
+    shell.probeWindow.isMaximized = true;
+    const peeked = coveredSides => {
+        const answer = check(shell, 'plates-peek', peek(...coveredSides));
+        const frames = [shell.decoyWindow.get_frame_rect(), shell.probeWindow.get_frame_rect()];
+        return {verdict: answer.verdict, seamX: answer.seamX, openPlateIds: answer.openPlateIds, frames};
+    };
+    const platesOpen = peeked([false, false]);
+    const isUnmaximized = !shell.probeWindow.isMaximized;
+    const noPlateShell = makeHealthyShell();
+    noPlateShell.stateObj._layer.plateRects = () => [];
+    const spannedShell = makeHealthyShell();
+    spannedShell.stateObj._layer.plateRects = () => [
+        {plateId: 'plate:0', rect: {x: WORK_AREA.x, y: platesTopY, width: WORK_AREA.width, height: 26}},
+    ];
+    assertEqual({
+        platesOpen, isUnmaximized, leftCovered: peeked([true, false]), bothCovered: peeked([true, true]),
+        rightCovered: peeked([false, true]),
+        noPlate: Object.values(check(noPlateShell, 'plates-peek', peek(false, false))),
+        spanned: Object.values(check(spannedShell, 'plates-peek', peek(false, false))),
+    }, {
+        platesOpen: {verdict: OK, seamX, openPlateIds: ['plate:0', 'plate:1'], frames: framesOf(tilesTopY, tilesTopY)},
+        isUnmaximized: true,
+        leftCovered: {verdict: OK, seamX, openPlateIds: ['plate:1'], frames: framesOf(platesTopY, tilesTopY)},
+        bothCovered: {verdict: OK, seamX, openPlateIds: [], frames: framesOf(platesTopY, platesTopY)},
+        rightCovered: {verdict: OK, seamX, openPlateIds: ['plate:0'], frames: framesOf(tilesTopY, platesTopY)},
+        noPlate: [COULD_NOT_JUDGE, 'the layer draws no tile or no caption plate to peek at'],
+        spanned: [COULD_NOT_JUDGE, 'no gap between two groups of the layer that no tile or plate spans'],
+    });
+});
+
+test('cockpit check: reads-arm counts the text measurer\'s reads from its arm; theme-changed emits the stage\'s ' +
+    'theme context\'s changed the times asked; reads-read judges, each only where asked, the reads counted, the ' +
+    'layer\'s decision among the measurer\'s readers, the read stale, the count\'s decisions since the arm and its ' +
+    'last moment, and a plate\'s frozen repaint stamped, and puts the measurer\'s own read back at the last read; ' +
+    'with no measurer to count, nothing armed, or the measurer changed meanwhile, it could not judge', () => {
+    const shell = makeHealthyShell();
+    const measurer = new FakeReadingMeasurer();
+    shell.stateObj._lengthsMeasurer = measurer;
+    shell.stateObj._frozenPaintedAtUsecByPartId = {'plate:1': FAKE_CLOCK_START_USEC, sessions: FAKE_CLOCK_START_USEC};
+    let themeChangeCount = 0;
+    shell.themeContext.connect('changed', () => themeChangeCount++);
+    const notArmed = check(shell, 'reads-read', {readCount: 0}).verdict;
+    const armed = check(shell, 'reads-arm').verdict;
+    measurer._read();
+    measurer._read();
+    shell.stateObj._sessionsColumnCountDecisions = {count: 2, lastMomentName: RETURN_MOMENT_NAME};
+    measurer._isStale = true;
+    const emitted = check(shell, 'theme-changed', {count: THEME_CHANGE_COUNT}).verdict;
+    const asSeen = check(shell, 'reads-read', {
+        readCount: 2, isLayerReading: true, isStale: true, decisionCount: 1, lastMomentName: RETURN_MOMENT_NAME,
+        isPlateStamped: true,
+    }).verdict;
+    const offWhatIsSeen = check(shell, 'reads-read', {
+        readCount: 0, isLayerReading: false, isStale: false, decisionCount: 0, lastMomentName: 'laid-out',
+        isPlateStamped: false,
+    });
+    const lastRead = check(shell, 'reads-read', {readCount: 2, isLastRead: true}).verdict;
+    const isOwnReadBack = !Object.hasOwn(measurer, '_read');
+    const changedShell = makeHealthyShell();
+    changedShell.stateObj._lengthsMeasurer = new FakeReadingMeasurer();
+    check(changedShell, 'reads-arm');
+    changedShell.stateObj._lengthsMeasurer = new FakeReadingMeasurer();
+    assertEqual({
+        notArmed, armed, emitted, themeChangeCount, asSeen, readsMade: measurer.readsMade,
+        offWhatIsSeen: [offWhatIsSeen.verdict, offWhatIsSeen.detail], lastRead, isOwnReadBack,
+        afterTheLastRead: check(shell, 'reads-read', {readCount: 2}).verdict,
+        measurerChanged: check(changedShell, 'reads-read', {readCount: 0}).verdict,
+        noMeasurer: check(makeHealthyShell(), 'reads-arm').verdict,
+    }, {
+        notArmed: COULD_NOT_JUDGE, armed: OK, emitted: OK, themeChangeCount: THEME_CHANGE_COUNT, asSeen: OK,
+        readsMade: 2,
+        offWhatIsSeen: [BAD, 'the text measurer\'s reads: 2, not 0; the layer\'s decision reading the text measurer: ' +
+            'true, not false; the measurer\'s read stale: true, not false; the column count\'s decisions: 1, not 0; ' +
+            `the column count's last moment: ${RETURN_MOMENT_NAME}, not laid-out; a plate's frozen repaint ` +
+            'stamped: true, not false'],
+        lastRead: OK, isOwnReadBack: true, afterTheLastRead: COULD_NOT_JUDGE, measurerChanged: COULD_NOT_JUDGE,
+        noMeasurer: COULD_NOT_JUDGE,
+    });
+});
+
 test('cockpit check: windows-placed is ok once every window\'s frame is its placement, pending naming one that is ' +
     'not', () => {
     const shell = makeHealthyShell();

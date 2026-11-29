@@ -26,8 +26,9 @@
 // dropdown-tile's Promises only load the extension's modules). Every other request answers at once; the harness does
 // the waiting between requests. Its state outlives each Eval in globalThis.__resourcePulseCockpitCheck (a remembered
 // window snapshot, a FocusSession count, a draw watch and its final answer, the kept composition's watch and its
-// final answer, the dropdown's tile watched while closed), and each handler it connects is removed when its answer is
-// final; the tile's methods it wraps stay wrapped until lock-path disables the extension, or a new tile is watched.
+// final answer, the dropdown's tile watched while closed, the text measurer's reads counted), and each handler it
+// connects is removed when its answer is final; the tile's methods it wraps stay wrapped until lock-path disables
+// the extension, or a new tile is watched.
 //
 // What is here: the verdicts and the answers' builders, the two errors a step throws, the state kept across Evals,
 // the readers of the extension's parts both files' steps read, a rectangle's geometry, and answerRequest, which each
@@ -53,7 +54,7 @@ class MissingPartError extends Error {}
 // A state made by an earlier version of this file (a pass of the same run before a fix) may lack a newer field:
 // each such field is read with `?? null`.
 globalThis[CHECK_STATE_KEY] ??= {rememberedWindows: null, focusCount: null, drawWatch: null, drawWatchAnswer: null,
-    closedTileCalls: null, dropdownSpacer: null};
+    closedTileCalls: null, dropdownSpacer: null, layerReads: null};
 const checkState = globalThis[CHECK_STATE_KEY];
 
 const okAnswer = (detail, data = {}) => ({verdict: OK_VERDICT, detail, ...data});

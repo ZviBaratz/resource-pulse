@@ -647,6 +647,11 @@ readonly KEPT_WATCH_ATTEMPTS=60       # 15 s: the kept composition's watch waits
 # the Changed its own rename of a session makes the cockpit service tell.
 readonly KEPT_WATCH_SAMPLES=3
 readonly KEPT_WATCH_EVENTS=1
+# The theme's changed the plate-closed step emits with every part of the cockpit covered: a burst, as the stylesheets
+# loaded at an unlock give, that must read nothing.
+readonly PLATE_CLOSED_THEME_CHANGE_COUNT=5
+# extension.js SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN: the moment plate-return decides the count at.
+readonly RETURN_FROM_WHOLLY_UNSEEN_MOMENT_NAME='return-from-wholly-unseen'
 # Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
 # activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
 readonly FIXTURE_RELOAD_WAIT_SECONDS=2
@@ -949,6 +954,8 @@ CHECK_SEAM_CARD_ID=""
 CHECK_SEAM_OPEN_CARD_IDS_JSON=""
 # The caption plates that column crosses, a JSON array (tile_check_windows_at_card), empty while none.
 CHECK_SEAM_OPEN_PLATE_IDS_JSON=""
+# The caption plates the plate steps' windows leave open, a JSON array (peek_check_windows), empty while not placed.
+CHECK_PEEK_OPEN_PLATE_IDS_JSON=""
 CHECK_OK_STEP_COUNT=0
 CHECK_BAD_STEP_COUNT=0
 CHECK_UNJUDGED_STEP_COUNT=0
@@ -5112,6 +5119,125 @@ check_cockpit_cover_by_two_steps() {
 }
 
 #######################################
+# Step 6c, the plates: the check's two windows tiled side by side over every
+# tile, the seam in a gap between two groups, their tops on the tiles' top
+# line, so the band of caption plates above stays open (plate-peeks): every
+# tile frozen, every plate seen and live, the watch held, both windows
+# followed. The left window raised over its group's plate (plate-peeks-one):
+# that plate frozen, the other still seen, the watch still held. Both raised
+# (plate-closed): every part frozen, the watch dropped, a plate's frozen
+# repaint stamped, and the layer's decision no reader of the text measurer, so
+# a burst of the theme's changed reads nothing and leaves the read stale. The
+# left one lowered again (plate-return): its plate seen, the measurer read
+# once and the layer reading again, and the count of the Sessions tile's
+# columns decided once, as the return (the burst changed no length). Both
+# windows minimized after, so the steps after see every tile. A layer with no
+# gap between groups, or windows that never landed where they were placed,
+# could not be judged: the harness's own setup.
+#######################################
+check_cockpit_plate_steps() {
+    if [[ -z "$CHECK_PROBE_PID" || -z "$CHECK_DECOY_PID" ]]; then
+        print_unjudged_steps 'no two windows to tile over the cockpit' plate-peeks plate-peeks-one plate-closed \
+            plate-return
+        return 0
+    fi
+    local followed_pids_json reads_json
+    followed_pids_json="$(jq -cn --argjson decoy "$CHECK_DECOY_PID" --argjson probe "$CHECK_PROBE_PID" \
+        '[$decoy, $probe]')"
+    begin_check_step
+    peek_check_windows false false
+    ask_peeked_cover_state "$followed_pids_json"
+    end_check_step plate-peeks "two windows over every tile, the band of plates open: every tile frozen, the plates\
+ ($(jq -r 'join(", ")' <<<"${CHECK_PEEK_OPEN_PLATE_IDS_JSON:-[]}")) seen and live, the watch held, both followed"
+    begin_check_step
+    peek_check_windows true false
+    ask_peeked_cover_state "$followed_pids_json"
+    end_check_step plate-peeks-one "the left window raised over its plate froze it; the plates left open\
+ ($(jq -r 'join(", ")' <<<"${CHECK_PEEK_OPEN_PLATE_IDS_JSON:-[]}")) still seen, the watch still held"
+    begin_check_step
+    ask_check reads-arm
+    note_setup_answer
+    peek_check_windows true true
+    if [[ -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+            "$(jq -cn --argjson pids "$followed_pids_json" '{expect: "covered", followedPids: $pids}')"
+        note_answer
+        ask_check theme-changed "$(jq -cn --argjson count "$PLATE_CLOSED_THEME_CHANGE_COUNT" '{count: $count}')"
+        note_setup_answer
+        ask_check reads-read '{"readCount": 0, "isLayerReading": false, "isStale": true, "isPlateStamped": true}'
+        note_answer
+    fi
+    end_check_step plate-closed "both windows raised over the plates froze every part and dropped the watch;\
+ $PLATE_CLOSED_THEME_CHANGE_COUNT theme changes read nothing and left the read stale"
+    begin_check_step
+    peek_check_windows false true
+    if [[ -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+            "$(jq -cn --argjson open_plate_ids "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" \
+                '{expect: "cards", visible: [], visiblePlates: $open_plate_ids}')"
+        note_answer
+        reads_json="$(jq -cn --arg moment "$RETURN_FROM_WHOLLY_UNSEEN_MOMENT_NAME" '{readCount: 1,
+            isLayerReading: true, isStale: false, decisionCount: 1, lastMomentName: $moment, isLastRead: true}')"
+        ask_check reads-read "$reads_json"
+        note_answer
+    fi
+    ask_check minimize-window "$(pid_options_json "$CHECK_DECOY_PID")"
+    note_setup_answer
+    ask_check minimize-window "$(pid_options_json "$CHECK_PROBE_PID")"
+    note_setup_answer
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "visible"}'
+    note_setup_answer
+    end_check_step plate-return "the left window lowered showed its plate again: one read of the text sizes, the\
+ layer reading again and the count decided once, as the return; both windows minimized"
+}
+
+#######################################
+# Ask the cover after the plate steps' windows are placed: exactly the plates
+# they leave open visible, every tile and every other plate frozen, the given
+# windows followed. Nothing is asked where the windows were not placed.
+# Globals:
+#   CHECK_PEEK_OPEN_PLATE_IDS_JSON - the plates left open, or empty
+# Arguments:
+#   $1 - the pids whose windows must be the ones followed, a JSON array
+#######################################
+ask_peeked_cover_state() {
+    [[ -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]] || return 0
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+        "$(jq -cn --argjson open_plate_ids "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" --argjson pids "$1" \
+            '{expect: "cards", visible: [], visiblePlates: $open_plate_ids, followedPids: $pids}')"
+    note_answer
+}
+
+#######################################
+# Place the check's two windows for the plate steps (plates-peek), the decoy
+# on the left and the probe on the right, each over the plates above it or
+# not, and wait until both frames are where they were placed
+# (windows-placed). The harness's own setup: anything but ok is a part of the
+# step under way that could not be judged, and leaves
+# CHECK_PEEK_OPEN_PLATE_IDS_JSON empty.
+# Globals:
+#   CHECK_PEEK_OPEN_PLATE_IDS_JSON - set to the plates left open, a JSON array, or emptied
+# Arguments:
+#   $1 - true where the left window covers the plates above it, else false
+#   $2 - the same for the right window
+#######################################
+peek_check_windows() {
+    local placements_json open_plate_ids_json
+    CHECK_PEEK_OPEN_PLATE_IDS_JSON=""
+    ask_check plates-peek "$(jq -cn --argjson left "$CHECK_DECOY_PID" --argjson right "$CHECK_PROBE_PID" \
+        --argjson is_left_covered "$1" --argjson is_right_covered "$2" '{leftPid: $left, rightPid: $right,
+        isLeftPlateCovered: $is_left_covered, isRightPlateCovered: $is_right_covered}')"
+    note_setup_answer
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    placements_json="$(jq -c '{placements: (.placements // [])}' <<<"$CHECK_ANSWER")"
+    open_plate_ids_json="$(jq -c '[.openPlateIds // [] | .[] | strings]' <<<"$CHECK_ANSWER")"
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check windows-placed "$placements_json"
+    note_setup_answer
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    CHECK_PEEK_OPEN_PLATE_IDS_JSON="$open_plate_ids_json"
+}
+
+#######################################
 # Tile the check's two windows at the seam card (tile-at-card), the decoy on
 # the left and the probe on the right, with a column of the given width open,
 # and wait until both frames are where they were placed (windows-placed). The
@@ -5929,6 +6055,7 @@ check_cockpit_subcommand() {
     check_cockpit_click_steps
     check_cockpit_cover_steps
     check_cockpit_cover_by_two_steps
+    check_cockpit_plate_steps
     check_cockpit_stale_steps
     check_cockpit_layer_readd_step
     check_cockpit_layer_rebuild_step

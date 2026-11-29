@@ -287,7 +287,8 @@ check "nested: pointer moves (and clicks) through pointer.js, then waits until t
 CHECK_STEP_NAMES="extension early-log layer composition apps-rows composition-kept interactive hover windows click click-log"
 CHECK_STEP_NAMES+=" click-show-desktop"
 CHECK_STEP_NAMES+=" click-no-window click-no-window-again click-not-focused click-twice cover cover-holds-changes"
-CHECK_STEP_NAMES+=" covered-follows reveal visible-change cover-by-two cover-by-two-sliver cover-by-two-closed stale"
+CHECK_STEP_NAMES+=" covered-follows reveal visible-change cover-by-two cover-by-two-sliver cover-by-two-closed"
+CHECK_STEP_NAMES+=" plate-peeks plate-peeks-one plate-closed plate-return stale"
 CHECK_STEP_NAMES+=" stale-recovers layer-readd layer-rebuild dropdown-order dropdown-open dropdown-tooltip"
 CHECK_STEP_NAMES+=" dropdown-closed dropdown-header dropdown-short-list dropdown-text-size dropdown-captions"
 CHECK_STEP_NAMES+=" dropdown-change dropdown-click"
@@ -299,7 +300,7 @@ check_steps_seen() {
 check_cockpit_stubbed "$CHECK_ANSWERS"
 healthy_check_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
 healthy_check_summary+=" ok=$(grep -c '^ok ' <<<"$CHECK_STUB_OUTPUT")"
-healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 42 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 46 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 # Each text-scaling's factor, in order: the step's, then the one the shell said it replaced, put back.
 healthy_check_summary+=" text-sizes=[$(sed -n -E 's/^resourcePulseCockpitCheck text-scaling \{"factor":([0-9.]+)\}$/\1/p' \
   "$CHECK_CALL_OPTIONS" | tr '\n' ' ')]"
@@ -319,7 +320,7 @@ healthy_check_summary+=" lock-path=$(check_stub_call_count '^resourcePulseCockpi
 healthy_check_summary+=" clicks=$(check_stub_call_count '^resourcePulseNestedPointer click$')"
 check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
-  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=42 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
+  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=46 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
 # The room one Eval keeps: every request of check cockpit sends the shared file and the file that holds it
 # (cockpit-check.js or cockpit-layout-check.js) whole, then its call, in one argument of at most EVAL_CODE_MAX_BYTES.
 # Each pair's code and the longest call of that healthy pass to that file (its options are the checkout's fixture's
@@ -379,7 +380,7 @@ request_routing_summary+=" shared-handlers=$(grep -c 'HANDLERS_BY_REQUEST = {' "
 request_routing_summary+=" sent-without-their-file=[$(sort -u "$CHECK_UNHANDLED_CALLS" | tr '\n' ' ')]"
 check "nested: each request of check cockpit goes to the one file that holds it: the layout file's handler table holds exactly the requests the script routes to it, cockpit-check.js none of those, the shared file no handler table, and in a healthy pass every request is sent with the file that holds it" \
   "$request_routing_summary" \
-  "layout-table-is-routed=1 in-both=0 check-file-requests=27 shared-handlers=0 sent-without-their-file=[]"
+  "layout-table-is-routed=1 in-both=0 check-file-requests=31 shared-handlers=0 sent-without-their-file=[]"
 
 # In that same pass, where the check asks of the composition past its own step (the row is at the table's end, with
 # its faulted passes): the kept composition's watch armed and read, for KEPT_WATCH_SAMPLES Samples and one event of
@@ -752,12 +753,12 @@ both_answers="$(answers_with both "${first_pass_bad_composition_pairs[@]}" resou
   "{\"verdict\":\"could-not-judge\",\"detail\":\"$UNJUDGED_STALE_DETAIL\"}")"
 check_cockpit_stubbed "$bad_composition_answers"
 faulted_check_summary="bad-composition=$CHECK_STUB_EXIT/$(grep -c -x -F "bad composition: $BAD_COMPOSITION_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 41 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 45 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$unjudged_stale_answers"
 faulted_check_summary+=" unjudged-stale=$CHECK_STUB_EXIT/$(grep -c -x -F "could not judge stale: $UNJUDGED_STALE_DETAIL" \
-  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 40 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 44 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$both_answers"
-faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 39 ok, 1 bad, 2 could not judge' \
+faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 43 ok, 1 bad, 2 could not judge' \
   <<<"$CHECK_STUB_OUTPUT")"
 silent_log_answers="$(answers_with silent-log)"
 rm -f "$silent_log_answers"/click-*.log
@@ -876,7 +877,7 @@ unminimized_answers="$(answers_with unminimized resourcePulseCockpitCheck.minimi
 check_cockpit_stubbed "$unminimized_answers"
 unminimized_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts cover)"
 unminimized_summary+=" named=$(grep -c -x -F "could not judge cover: $UNMINIMIZED_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 41 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 45 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 unminimized_summary+=" asked=$(check_stub_call_count '^resourcePulseCockpitCheck minimize-all$')"
 check "nested: check cockpit takes a minimize-all that could not be judged (a window that did not minimize) for its step's own setup: that step could not be judged, never ok" \
   "$unminimized_summary" "exit=2 cover:unjudged named=1 summary=1 asked=5"
@@ -992,7 +993,7 @@ unreadable_state_summary+=" limiter-times=$(grep -c -E '^check-(no-window|not-fo
 unreadable_state_summary+=" named=$(grep -c -F "cannot read the run's state ($CHECK_RUN/state/run.values)" \
   <<<"$CHECK_STUB_OUTPUT")/$(grep -c -F "the run's state ($CHECK_RUN/state/run.values) cannot be read" \
   <<<"$CHECK_STUB_OUTPUT")"
-unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 37 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 41 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 STATE_READER_RUN="$WIRING_TMP/state-reader-run"
 mkdir -p "$STATE_READER_RUN/state/run.values" || fatal "cannot lay out $STATE_READER_RUN"
 # state_reader_case prints read_recorded_run_value's status and what it printed, for the check's pass number.
@@ -1120,6 +1121,45 @@ check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the
   "$cover_by_two_summary" \
   'requests=[tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state minimize-window minimize-window cover-state ] slivers=0 1 0  tiled=3 placed=3 covers=[{"expect":"covered","followedPids":[decoy,probe]} {"expect":"cards","visible":["system","apps","connections"],"visiblePlates":["plate:0"]} {"expect": "covered"} {"expect": "visible"} ] verdicts=cover-by-two:ok,cover-by-two-sliver:ok,cover-by-two-closed:ok sliver-frozen=1/cover-by-two:ok,cover-by-two-sliver:bad,cover-by-two-closed:ok no-card=2/cover-by-two:unjudged,cover-by-two-sliver:unjudged,cover-by-two-closed:unjudged/1/0 no-open=2/cover-by-two:ok,cover-by-two-sliver:unjudged,cover-by-two-closed:ok'
 
+# The plate steps, in the same pass: after cover-by-two-closed, the decoy and the probe placed by plates-peek four
+# times (both over the tiles alone; the left over its plate too; both over their plates; the right alone over its
+# plate), each placement waited for by windows-placed with plates-peek's placements and the cover asked after it: the
+# plates it says are open visible with both windows followed, twice, then covered with both followed, then the open
+# plates visible. reads-arm comes before the third placement; theme-changed's burst and reads-read (nothing read, the
+# layer no reader, the read stale, a plate's repaint stamped) after its cover; reads-read after the fourth's (one read,
+# the layer reading, the count decided once as the return, the last read); then both windows minimized and every
+# card visible again. A plates-peek that could not be judged leaves all four could not judge, asking no cover-state
+# before the last; a bad first reads-read makes plate-closed bad alone.
+check_cockpit_stubbed "$CHECK_ANSWERS"
+plate_calls="$(awk '$2 == "plates-peek" { is_peeking = 1 } is_peeking && count < 18 { print; count++ }' \
+  "$CHECK_CALL_OPTIONS")"
+plate_decoy_pid="$(sed -n -E '1s/.*"leftPid":([0-9]+).*/\1/p' <<<"$plate_calls")"
+plate_probe_pid="$(sed -n -E '1s/.*"rightPid":([0-9]+).*/\1/p' <<<"$plate_calls")"
+plate_summary="requests=[$(awk '{ printf "%s ", $2 }' <<<"$plate_calls")]"
+plate_peek_sides_sed='s/.* plates-peek .*"isLeftPlateCovered":([a-z]+),"isRightPlateCovered":([a-z]+).*/\1,\2/p'
+plate_summary+=" peeks=[$(sed -n -E "$plate_peek_sides_sed" <<<"$plate_calls" | tr '\n' ' ')]"
+plate_summary+=" placed=$(grep -c -F 'windows-placed {"placements":[{"pid":1,' <<<"$plate_calls")"
+plate_summary+=" covers=[$(sed -n -E 's/^[^ ]+ cover-state (.*)$/\1/p' <<<"$plate_calls" |
+  sed "s/$plate_decoy_pid/decoy/; s/$plate_probe_pid/probe/" | tr '\n' ' ')]"
+plate_summary+=" theme=[$(sed -n -E 's/^[^ ]+ theme-changed (.*)$/\1/p' <<<"$plate_calls")]"
+plate_summary+=" reads=[$(sed -n -E 's/^[^ ]+ reads-read (.*)$/\1/p' <<<"$plate_calls" | tr '\n' ' ')]"
+plate_summary+=" verdicts=$(check_step_verdicts plate-peeks plate-peeks-one plate-closed plate-return | tr ' ' ',')"
+unjudged_peek_answers="$(answers_with unjudged-peek resourcePulseCockpitCheck.plates-peek \
+  '{"verdict":"could-not-judge","detail":"no gap between two groups of the layer that no tile or plate spans"}')"
+check_cockpit_stubbed "$unjudged_peek_answers"
+plate_summary+=" unjudged-peek=$CHECK_STUB_EXIT/$(check_step_verdicts plate-peeks plate-peeks-one plate-closed \
+  plate-return | tr ' ' ',')/$(awk '$2 == "plates-peek" { is_peeking = 1 }
+  is_peeking && $2 == "minimize-window" { exit } is_peeking && $2 == "cover-state" { count++ }
+  END { print count + 0 }' "$CHECK_CALLS")"
+bad_reads_answers="$(answers_with bad-reads resourcePulseCockpitCheck.reads-read.1 \
+  '{"verdict":"bad","detail":"the text measurer'"'"'s reads: 5, not 0"}')"
+check_cockpit_stubbed "$bad_reads_answers"
+plate_summary+=" bad-reads=$CHECK_STUB_EXIT/$(check_step_verdicts plate-peeks plate-peeks-one plate-closed \
+  plate-return | tr ' ' ',')"
+check "nested: check cockpit's plate steps place the decoy and the probe over every tile four times (the band of plates open, the left plate covered, both covered, the right alone covered), wait for each placement and ask the cover after each (the plates plates-peek leaves open visible with both followed, covered, the open plates visible); around the closed one they count the text measurer's reads, emit a burst of the theme's changed and judge that nothing was read, and at the return that one read was made and the count decided as the return; then both windows are minimized; a placement that could not be judged leaves the four steps could not judge, and a bad read makes plate-closed bad alone" \
+  "$plate_summary" \
+  "requests=[plates-peek windows-placed cover-state plates-peek windows-placed cover-state reads-arm plates-peek windows-placed cover-state theme-changed reads-read plates-peek windows-placed cover-state reads-read minimize-window minimize-window ] peeks=[false,false true,false true,true false,true ] placed=4 covers=[{\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"],\"followedPids\":[decoy,probe]} {\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"],\"followedPids\":[decoy,probe]} {\"expect\":\"covered\",\"followedPids\":[decoy,probe]} {\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"]} ] theme=[{\"count\":5}] reads=[{\"readCount\": 0, \"isLayerReading\": false, \"isStale\": true, \"isPlateStamped\": true} {\"readCount\":1,\"isLayerReading\":true,\"isStale\":false,\"decisionCount\":1,\"lastMomentName\":\"return-from-wholly-unseen\",\"isLastRead\":true} ] verdicts=plate-peeks:ok,plate-peeks-one:ok,plate-closed:ok,plate-return:ok unjudged-peek=2/plate-peeks:unjudged,plate-peeks-one:unjudged,plate-closed:unjudged,plate-return:unjudged/0 bad-reads=1/plate-peeks:ok,plate-peeks-one:ok,plate-closed:bad,plate-return:ok"
+
 # A step whose precondition is missing prints its own could-not-judge line, so
 # the summary counts every step: with the check's windows never shown, the
 # seven click steps, the four cover steps and the dropdown's click, and the log
@@ -1130,7 +1170,7 @@ never_shown_answers="$(answers_with never-shown resourcePulseCockpitCheck.window
   '{"verdict":"bad","detail":"no window of pid 1 yet"}')"
 check_cockpit_stubbed "$never_shown_answers"
 skipped_steps_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
-skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 24 ok, 0 bad, 18 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 24 ok, 0 bad, 22 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" click-lines=$(grep -c -E \
   "^could not judge click[a-z-]*: the check's windows could not be set up \\(see the windows step\\)$" \
   <<<"$CHECK_STUB_OUTPUT")"
@@ -1139,14 +1179,17 @@ skipped_steps_summary+=" cover-lines=$(grep -c -E \
   <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" cover-by-two-lines=$(grep -c -E \
   '^could not judge cover-by-two(-sliver|-closed)?: no two windows to tile over the cockpit$' <<<"$CHECK_STUB_OUTPUT")"
+skipped_steps_summary+=" plate-lines=$(grep -c -E \
+  '^could not judge plate-(peeks|peeks-one|closed|return): no two windows to tile over the cockpit$' \
+  <<<"$CHECK_STUB_OUTPUT")"
 unfocused_decoy_answers="$(answers_with unfocused-decoy resourcePulseCockpitCheck.focused-window \
   '{"verdict":"bad","detail":"the focus is on pid 7'"'"'s window, not 8'"'"'s"}')"
 check_cockpit_stubbed "$unfocused_decoy_answers"
 # The stand-in answers every focused-window alike, so the dropdown's click is bad here too: only these two are read.
 skipped_steps_summary+=" setup-fault=$(check_step_verdicts windows click)"
-check "nested: check cockpit prints a could-not-judge line for every step whose precondition is missing (the click steps without its windows, the cover steps without its probe, the cover-by-two steps without its two windows), so the summary counts all of them; its windows' own setup failing could not be judged, never bad" \
+check "nested: check cockpit prints a could-not-judge line for every step whose precondition is missing (the click steps without its windows, the cover steps without its probe, the cover-by-two and the plate steps without its two windows), so the summary counts all of them; its windows' own setup failing could not be judged, never bad" \
   "$skipped_steps_summary" \
-  "exit=2 steps=[$CHECK_STEP_NAMES ] summary=1 click-lines=7 cover-lines=5 cover-by-two-lines=3 setup-fault=windows:unjudged click:unjudged"
+  "exit=2 steps=[$CHECK_STEP_NAMES ] summary=1 click-lines=7 cover-lines=5 cover-by-two-lines=3 plate-lines=4 setup-fault=windows:unjudged click:unjudged"
 
 # A window that never takes the focus as it maps makes the windows step could not judge, by the wait for its focus
 # alone: here the stand-in answers focused-window by the window asked about, the probe never focused and the decoy
@@ -1333,7 +1376,7 @@ restore_failed_summary+=" layer-named=$(grep -c -E \
 restore_failed_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 restore_failed_summary+=" lock-path-asked=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
 restore_failed_summary+=" edits-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-note$')"
-restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 30 ok, 0 bad, 12 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 34 ok, 0 bad, 12 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the layer (layer-rebuild, which edits nothing, dropdown-text-size, lock-path, count-budgets) could not be judged" \
   "$restore_failed_summary" \
   "exit=2 composition-kept:unjudged cover-by-two:unjudged stale:ok stale-recovers:unjudged layer-readd:unjudged layer-rebuild:unjudged dropdown-header:unjudged dropdown-short-list:unjudged dropdown-text-size:unjudged dropdown-captions:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=8 layer-named=4 placement-asked=1 lock-path-asked=0 edits-asked=0 summary=1"
@@ -1404,7 +1447,7 @@ composition_asks_summary+="/$(grep -c -x -F "bad composition-kept: $KEPT_NONE_DE
 composition_asks_summary+="/$(grep -c -E "^bad dropdown-text-size: $COMPOSITION_BAD_DETAIL$" <<<"$CHECK_STUB_OUTPUT")"
 composition_asks_summary+="/$(grep -c -E "^bad lock-path: $FIRST_PASS_NOT_PLACED_DETAIL$" <<<"$CHECK_STUB_OUTPUT")"
 composition_asks_summary+="/reads=$(check_stub_call_count '^resourcePulseCockpitCheck composition-kept-read$')"
-composition_asks_summary+="/$(grep -c -x -F 'check cockpit: 39 ok, 3 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+composition_asks_summary+="/$(grep -c -x -F 'check cockpit: 43 ok, 3 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$(answers_with kept-watch-pending resourcePulseCockpitCheck.composition-kept-read \
   "{\"verdict\":\"pending\",\"detail\":\"$KEPT_PENDING_DETAIL\"}")"
 composition_asks_summary+=" never-sampled=$CHECK_STUB_EXIT/$(check_step_verdicts composition-kept)"
@@ -1511,7 +1554,7 @@ check "nested: check cockpit's layer-rebuild is bad for a layer left with its ol
   "not-rebuilt=1/layer-rebuild:bad,dropdown-text-size:ok,lock-path:ok/1/geometry-asked=$CHECK_STATE_SETTLE_ATTEMPTS/fixture=restored not-noted=1/layer-rebuild:bad/1/edited-seen=0/fixture=restored edit-not-written=2/layer-rebuild:unjudged,lock-path:ok,count-budgets:ok/1/noted=1/edited-seen=0/fixture=restored one-letter-caption=2/layer-rebuild:unjudged/1/noted=0 rename-not-written=2/composition-kept:unjudged,hover:ok/1/armed=1/reads=0/first-row-asked=2/fixture=restored"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=49
+EXPECTED_ROWS=50
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
