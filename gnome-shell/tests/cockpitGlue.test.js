@@ -14,7 +14,8 @@ import {
 import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
 import {cockpitHeldBackLine} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitHeldBackLine.js';
 import {
-    DEFAULT_COCKPIT_LENGTHS, cockpitLayerPartsOf, cockpitPlateLayout, cockpitTileLayout,
+    DEFAULT_COCKPIT_LENGTHS, cockpitLayerPartsOf, cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout,
+    isSameCockpitPlacement,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
 import {
     cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled,
@@ -1512,6 +1513,10 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
             .filter(needle => source.includes(needle)),
     }, {
         place: [
+            'const askedPlacement = cockpitPlacementOf(monitorIndex, composition, lengths);',
+            'if (isSameCockpitPlacement(this._madePlacement, askedPlacement))',
+            'return;',
+            'this._madePlacement = null;',
             'this._monitorIndex = monitorIndex;',
             'this._placedComposition = composition;',
             'const hasSessionsTile = composition.sessions !== null;',
@@ -1525,6 +1530,7 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
             'plateActor.set_position(plate.x, plate.y);',
             'plateActor.setLayout(cockpitPlateLayout({plate, lengths}));',
             '}',
+            'this._madePlacement = askedPlacement;',
         ],
         tileRects: [
             'const placedTiles = this._placedComposition?.tiles ?? [];',
@@ -1538,6 +1544,7 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
         setLayout: [
             'this._layout = layout;',
             'this._placedComposition = null;',
+            'this._madePlacement = null;',
             'const {plates, tileCardIds} = cockpitLayerPartsOf(layout.groups);',
             'this._syncTiles(tileCardIds);',
             'this._rebuildPlates(plates);',
@@ -1782,6 +1789,7 @@ test('cockpitLayer.js: destroy removes both client listeners and destroys the pa
             '}',
             'this._tileCardIds = [];',
             'this._placedComposition = null;',
+            'this._madePlacement = null;',
             "runEveryStep(tiles.map(tile => ({name: 'destroy a tile', run: () => tile.destroy()})),",
             '(stepName, error) => this._logFailure(`cockpit layer teardown could not ${stepName}`, error));',
         ],
@@ -1934,7 +1942,7 @@ function layerStandInFor(groups) {
     const standIn = {
         _partsById: new Map(partIds.map(partId => [partId, recordingLayerPart(partId, calls)])),
         _tileCardIds: tileCardIds, _plates: plates, _frozenPartIds: new Set(), _placedComposition: null,
-        _monitorIndex: null, _lights: null,
+        _madePlacement: null, _monitorIndex: null, _lights: null,
         _drawTile: cardId => calls.push(`${cardId} drawn from the clients`),
         _guardPartDraw: drawStep => drawStep(),
         _logFailure() {},
@@ -1946,7 +1954,8 @@ function layerStandInFor(groups) {
     standIn._freezePlateWithItsGroup = compiledLayerMethod('_freezePlateWithItsGroup({plateId, plateCaptions}) {',
         ['{plateId, plateCaptions}'], {isPlateFrozenWithItsGroup});
     standIn.placeComposition = compiledLayerMethod('placeComposition(monitorIndex, composition, lengths) {',
-        ['monitorIndex', 'composition', 'lengths'], {cockpitTileLayout, cockpitPlateLayout, cockpitPlateId});
+        ['monitorIndex', 'composition', 'lengths'],
+        {cockpitTileLayout, cockpitPlateLayout, cockpitPlateId, cockpitPlacementOf, isSameCockpitPlacement});
     standIn.tileRects = compiledLayerMethod('tileRects() {', [], {rectOf});
     standIn.plateRects = compiledLayerMethod('plateRects() {', [], {cockpitPlateId, rectOf});
     standIn._destroyPlates = compiledLayerMethod('_destroyPlates() {', [], {runEveryStep});
@@ -2048,6 +2057,61 @@ test('cockpitLayer.js, its own methods on a stand-in: a placement puts every til
     });
 });
 
+test('cockpitLayer.js, its own methods on a stand-in: a placement already made is not made again. Asked once ' +
+    'more for the same monitor, the very composition and lengths of the same values in new objects (a read again ' +
+    'that measured the same), the layer touches no part; a length that changed, a composition computed again, ' +
+    'another monitor and a new layout each place every part once more; and after a placement that threw midway, ' +
+    'with some parts moved, the one made before it is made again when asked', () => {
+    const {standIn, calls} = layerStandInFor(TEMPLATE_GROUPS);
+    const compositionNow = () => cockpitComposition({
+        workArea: FULL_HD_WORK_AREA, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        sessionsColumnCount: 2,
+    });
+    const composition = compositionNow();
+    const partCount = composition.tiles.length + composition.plates.length;
+    const callsOfEveryPartPlaced = 2 * partCount;
+    const lengthsReadAgainTheSame = JSON.parse(JSON.stringify(DEFAULT_COCKPIT_LENGTHS));
+    const lengthsWithAWiderCountSlot = {
+        ...DEFAULT_COCKPIT_LENGTHS, countSlotWidthPx: DEFAULT_COCKPIT_LENGTHS.countSlotWidthPx + 1,
+    };
+    const callCountOf = (monitorIndex, askedComposition, lengths) =>
+        layerCallsOf(calls, () => standIn.placeComposition(monitorIndex, askedComposition, lengths)).length;
+    const first = callCountOf(0, composition, DEFAULT_COCKPIT_LENGTHS);
+    const theSameAgain = callCountOf(0, composition, DEFAULT_COCKPIT_LENGTHS);
+    const lengthsReadAgain = callCountOf(0, composition, lengthsReadAgainTheSame);
+    const aLengthChanged = callCountOf(0, composition, lengthsWithAWiderCountSlot);
+    const composedAgain = callCountOf(0, compositionNow(), lengthsWithAWiderCountSlot);
+    const anotherMonitor = callCountOf(1, standIn._placedComposition, lengthsWithAWiderCountSlot);
+    const afterTheMonitor = callCountOf(1, standIn._placedComposition, lengthsWithAWiderCountSlot);
+    // What setLayout does to the placement before it builds a layout's parts.
+    const placedBeforeTheNewLayout = standIn._placedComposition;
+    standIn._placedComposition = null;
+    standIn._madePlacement = null;
+    const afterANewLayout = callCountOf(1, placedBeforeTheNewLayout, lengthsWithAWiderCountSlot);
+    const lastTile = standIn._partsById.get(composition.tiles.at(-1).cardId);
+    const setLayoutOfTheLastTile = lastTile.setLayout;
+    lastTile.setLayout = () => {
+        throw new Error('a tile that cannot be laid out');
+    };
+    let hasThrown = false;
+    try {
+        standIn.placeComposition(1, placedBeforeTheNewLayout, DEFAULT_COCKPIT_LENGTHS);
+    } catch (_error) {
+        hasThrown = true;
+    }
+    lastTile.setLayout = setLayoutOfTheLastTile;
+    const theOneMadeBeforeAPlacementThatThrew = callCountOf(1, placedBeforeTheNewLayout, lengthsWithAWiderCountSlot);
+    assertEqual({
+        first, theSameAgain, lengthsReadAgain, aLengthChanged, composedAgain, anotherMonitor, afterTheMonitor,
+        afterANewLayout, hasThrown, theOneMadeBeforeAPlacementThatThrew,
+    }, {
+        first: callsOfEveryPartPlaced, theSameAgain: 0, lengthsReadAgain: 0, aLengthChanged: callsOfEveryPartPlaced,
+        composedAgain: callsOfEveryPartPlaced, anotherMonitor: callsOfEveryPartPlaced, afterTheMonitor: 0,
+        afterANewLayout: callsOfEveryPartPlaced, hasThrown: true,
+        theOneMadeBeforeAPlacementThatThrew: callsOfEveryPartPlaced,
+    });
+});
+
 test('cockpitLayer.js, its own methods on a stand-in: the plates keep their ids through a layout change that keeps ' +
     'each group\'s place (a caption changed, a card added), so the template\'s are plate:0 and plate:1 before and ' +
     'after; and a new layout has no rectangle until it is placed', () => {
@@ -2062,6 +2126,7 @@ test('cockpitLayer.js, its own methods on a stand-in: the plates keep their ids 
         const plateIds = standIn.plateRects().map(({plateId}) => plateId);
         // What setLayout does to the placement before it builds a layout's parts.
         standIn._placedComposition = null;
+        standIn._madePlacement = null;
         return {plateIds, afterANewLayout: [standIn.tileRects(), standIn.plateRects()]};
     };
     const placedAndForgotten = {plateIds: ['plate:0', 'plate:1'], afterANewLayout: [[], []]};

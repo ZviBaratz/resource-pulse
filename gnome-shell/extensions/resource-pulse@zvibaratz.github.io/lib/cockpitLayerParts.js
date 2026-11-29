@@ -142,3 +142,39 @@ export function cockpitPlateLayout({plate, lengths}) {
         countSlotWidthPx: lengths.countSlotWidthPx, cellHeightPx: annunciatorCellHeightPx(lengths.lineBoxesPx),
     };
 }
+
+/**
+ * @typedef {object} CockpitPlacement One placement of the layer, as it is told one from another.
+ * @property {number} monitorIndex - The cockpit monitor.
+ * @property {object} composition - The composition its parts are placed by.
+ * @property {string} lengthsJson - The read's lengths as JSON: their values, whatever objects hold them.
+ */
+
+/**
+ * A placement of the layer, as isSameCockpitPlacement compares it.
+ *
+ * @param {number} monitorIndex - The cockpit monitor.
+ * @param {object} composition - The composition the parts are placed by.
+ * @param {CockpitLengths} lengths - The read it was computed with.
+ * @returns {CockpitPlacement} The placement.
+ */
+export function cockpitPlacementOf(monitorIndex, composition, lengths) {
+    return {monitorIndex, composition, lengthsJson: JSON.stringify(lengths)};
+}
+
+/**
+ * Whether a placement asked of the layer is the one it already made, so that laying every tile and plate out again
+ * would change nothing: the same monitor, the very composition (the kept one, which is another object whenever
+ * anything it is computed from changed) and lengths of the same values (a read again that measures the same gives
+ * new objects).
+ *
+ * @param {CockpitPlacement|null} madePlacement - The last placement made whole; null before the first, and after a
+ *     new layout.
+ * @param {CockpitPlacement} askedPlacement - The placement asked for.
+ * @returns {boolean} True where nothing is to be placed.
+ */
+export function isSameCockpitPlacement(madePlacement, askedPlacement) {
+    return madePlacement !== null && madePlacement.monitorIndex === askedPlacement.monitorIndex &&
+        madePlacement.composition === askedPlacement.composition &&
+        madePlacement.lengthsJson === askedPlacement.lengthsJson;
+}

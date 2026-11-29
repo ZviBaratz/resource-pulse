@@ -11,7 +11,8 @@
 //   card id this release does not know has no tile and takes no room.
 // - placeComposition() puts each plate and tile at its rectangle of a composition and hands each its form and its
 //   lengths, all from the one read of the cockpit's text the composition was computed with. The layer composes
-//   nothing itself: whoever places it decided from that same composition that the cockpit is drawn at all.
+//   nothing itself: whoever places it decided from that same composition that the cockpit is drawn at all. A
+//   placement it has already made is not made again, so asking twice lays the tiles out once.
 // - Its parts are kept in one map by id, a tile under its card id and a plate under its plate id
 //   (lib/cockpitWiring.js cockpitPlateId), with one set of the ids frozen. The extension's cover check reads the
 //   tiles' rectangles (tileRects) and freezes each tile on its own (setPartFrozen); a plate is frozen with its group
@@ -47,7 +48,9 @@ import {ConnectionsTile} from './connectionsTile.js';
 import {HeaviestTile} from './heaviestTile.js';
 import {COCKPIT_SYSTEM_CARD_ID} from './lib/constants.js';
 import {appsNoDataSinceClockLabel} from './lib/cockpitFormat.js';
-import {cockpitLayerPartsOf, cockpitPlateLayout, cockpitTileLayout} from './lib/cockpitLayerParts.js';
+import {
+    cockpitLayerPartsOf, cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout, isSameCockpitPlacement,
+} from './lib/cockpitLayerParts.js';
 import {cockpitPlateId, isPlateFrozenWithItsGroup} from './lib/cockpitWiring.js';
 import {describeErrorWithStack, runLoggingFailure} from './lib/errorLog.js';
 import {runEveryStep} from './lib/teardown.js';
@@ -137,6 +140,8 @@ class CockpitLayer extends St.Widget {
         this._monitorIndex = null;
         // The composition of the last placement; none until placeComposition(), and none after a new layout.
         this._placedComposition = null;
+        // The last placement made whole (lib/cockpitLayerParts.js CockpitPlacement), which is not made again.
+        this._madePlacement = null;
         /** @type {Set<string>} The ids of the parts frozen, tiles and plates alike. */
         this._frozenPartIds = new Set();
         this._isInteractive = false;
@@ -190,6 +195,7 @@ class CockpitLayer extends St.Widget {
     setLayout(layout) {
         this._layout = layout;
         this._placedComposition = null;
+        this._madePlacement = null;
         const {plates, tileCardIds} = cockpitLayerPartsOf(layout.groups);
         this._syncTiles(tileCardIds);
         this._rebuildPlates(plates);
@@ -200,7 +206,9 @@ class CockpitLayer extends St.Widget {
     /**
      * Places the layer by a composition of its layout: each tile and plate at its rectangle (in the layer's
      * coordinates, which are the stage's: the layer sits at the background group's origin), each handed its form and
-     * its lengths (lib/cockpitLayerParts.js) from the read the composition was computed with.
+     * its lengths (lib/cockpitLayerParts.js) from the read the composition was computed with. A placement already
+     * made (isSameCockpitPlacement: the same monitor, composition and lengths' values) places nothing again, so the
+     * placements an enable asks for one after another lay the tiles out once.
      *
      * @param {number} monitorIndex - The cockpit monitor, whose work area the composition is for.
      * @param {object} composition - A composition that draws the cockpit (lib/cockpitComposition.js), of the layer's
@@ -209,6 +217,11 @@ class CockpitLayer extends St.Widget {
      * @returns {void}
      */
     placeComposition(monitorIndex, composition, lengths) {
+        const askedPlacement = cockpitPlacementOf(monitorIndex, composition, lengths);
+        if (isSameCockpitPlacement(this._madePlacement, askedPlacement))
+            return;
+        // Forgotten until every part is placed, so that a placement that throws midway is made again when asked.
+        this._madePlacement = null;
         this._monitorIndex = monitorIndex;
         this._placedComposition = composition;
         const hasSessionsTile = composition.sessions !== null;
@@ -222,6 +235,7 @@ class CockpitLayer extends St.Widget {
             plateActor.set_position(plate.x, plate.y);
             plateActor.setLayout(cockpitPlateLayout({plate, lengths}));
         }
+        this._madePlacement = askedPlacement;
     }
 
     /**
@@ -536,6 +550,7 @@ class CockpitLayer extends St.Widget {
         }
         this._tileCardIds = [];
         this._placedComposition = null;
+        this._madePlacement = null;
         runEveryStep(tiles.map(tile => ({name: 'destroy a tile', run: () => tile.destroy()})),
             (stepName, error) => this._logFailure(`cockpit layer teardown could not ${stepName}`, error));
     }

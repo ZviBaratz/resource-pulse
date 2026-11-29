@@ -5,7 +5,8 @@ import {LAYOUTS, TEMPLATE_GROUPS, layoutOf} from './cockpitCompositionFixtures.j
 import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
 import {DEFAULT_COCKPIT_SIZES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
 import {
-    DEFAULT_COCKPIT_LENGTHS, annunciatorCellHeightPx, cockpitLayerPartsOf, cockpitPlateLayout, cockpitTileLayout,
+    DEFAULT_COCKPIT_LENGTHS, annunciatorCellHeightPx, cockpitLayerPartsOf, cockpitPlacementOf, cockpitPlateLayout,
+    cockpitTileLayout, isSameCockpitPlacement,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
 import {LineKind} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
 import {DEFAULT_SESSIONS_TILE_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsFlow.js';
@@ -182,5 +183,30 @@ test('cockpitLayerParts: the lengths with nothing measured are the composition\'
         monitorNowColumnPx: 160,
         heaviestTextWidthsPx: undefined,
         plate: {widthPx: 760, heightPx: 26, isLegendShort: false, countSlotWidthPx: null, cellHeightPx: null},
+    });
+});
+
+test('cockpitLayerParts: a placement asked of the layer is the one it already made only on the same monitor, by ' +
+    'the very composition and with lengths of the same values: a read again that measures the same gives new ' +
+    'objects and places nothing, while one length changed, a composition computed again or another monitor places ' +
+    'again; nothing is made before the first placement, nor after a new layout forgot it', () => {
+    const cockpitMonitorIndex = 1;
+    const composition = compositionOf(TEMPLATE_GROUPS);
+    const made = cockpitPlacementOf(cockpitMonitorIndex, composition, READ_LENGTHS);
+    const lengthsReadAgainTheSame = JSON.parse(JSON.stringify(READ_LENGTHS));
+    const lengthsWithATallerRow = {...READ_LENGTHS, lineBoxesPx: {...LINE_BOXES_PX, [LineKind.ROW]: 19}};
+    const isMade = (monitorIndex, askedComposition, lengths) =>
+        isSameCockpitPlacement(made, cockpitPlacementOf(monitorIndex, askedComposition, lengths));
+    assertEqual({
+        theSameAgain: isMade(cockpitMonitorIndex, composition, READ_LENGTHS),
+        lengthsReadAgainTheSame: isMade(cockpitMonitorIndex, composition, lengthsReadAgainTheSame),
+        areTheLengthsReadAgainNewObjects: lengthsReadAgainTheSame.lineBoxesPx !== READ_LENGTHS.lineBoxesPx,
+        aLengthChanged: isMade(cockpitMonitorIndex, composition, lengthsWithATallerRow),
+        composedAgain: isMade(cockpitMonitorIndex, compositionOf(TEMPLATE_GROUPS), READ_LENGTHS),
+        anotherMonitor: isMade(cockpitMonitorIndex + 1, composition, READ_LENGTHS),
+        noneMadeYet: isSameCockpitPlacement(null, made),
+    }, {
+        theSameAgain: true, lengthsReadAgainTheSame: true, areTheLengthsReadAgainNewObjects: true,
+        aLengthChanged: false, composedAgain: false, anotherMonitor: false, noneMadeYet: false,
     });
 });
