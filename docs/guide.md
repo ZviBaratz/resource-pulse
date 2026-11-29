@@ -1303,8 +1303,11 @@ refuses the run before either service starts.
   when asked, clicks the primary button there. A pointer that never arrives is exit 2.
 - `window`, `pointer` and `check cockpit` ask the nested shell through its Eval, each request sending its in-shell
   file's code without the file's whole-line comments: busctl carries the code as one argument, which Linux caps at
-  131071 bytes, and the check's file is mostly its own documentation. Code longer than that is refused with a line
-  giving its size, and nothing is asked. A line is stripped by its first characters alone, so no in-shell file may
+  131071 bytes, and the check's files are mostly their own documentation. `check cockpit`'s requests are in two
+  files, `cockpit-check.js` and `cockpit-layout-check.js` (the layer, the composition, the dropdown, text scaling
+  and the lock path), and a request sends only the file that holds it, after `cockpit-check-tools.js`, which both
+  use; a table row holds each pair to at least 16 KiB of room. Code longer than that is refused with a line giving
+  its size, and nothing is asked. A line is stripped by its first characters alone, so no in-shell file may
   hold a string over several lines (a template literal, or a string continued with a backslash); a table row holds
   each to that.
 - `check cockpit` judges the cockpit, in a run started with `--gc-log --replay` whose session has no window
@@ -1906,7 +1909,7 @@ CI's steps, to every table.
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (48 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (49 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

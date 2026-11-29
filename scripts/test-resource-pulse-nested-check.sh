@@ -52,8 +52,9 @@ usage_summary+=" check=$(grep -c -x -F '       scripts/resource-pulse-nested.sh 
 check "nested: the usage lists window <title>, pointer <x> <y> [click] and check cockpit" "$usage_summary" \
   "window=1 pointer=1 check=1"
 
-# What a request hands the nested shell's Eval: its in-shell file's code without the whole-line comments, then the
-# call; and code longer than one argument may be, refused before any busctl. A busctl of its own records each call.
+# What a request hands the nested shell's Eval: its in-shell file's code without the whole-line comments (after the
+# shared file's, for check cockpit's), then the call; and code longer than one argument may be, refused before any
+# busctl. A busctl of its own records each call.
 EVAL_CODE_BIN="$WIRING_TMP/eval-code-bin"
 EVAL_CODE_CALLS="$WIRING_TMP/eval-code-calls"
 install_stub "$EVAL_CODE_BIN" busctl "#!/bin/bash
@@ -62,11 +63,14 @@ printf '%s\n' '{\"type\":\"bs\",\"data\":[true,\"answered\"]}'"
 EVAL_CODE_SAMPLE="$WIRING_TMP/eval-code-sample.js"
 printf '%s\n' '// a line comment' '/**' ' * a doc comment over lines' ' */' 'function sample(request, options) {' \
   '    /* a block comment on one line */' '    /* kept */ return 1; // a comment after code' '}' >"$EVAL_CODE_SAMPLE"
-# sent_eval_code <file>: the code run_nested_request hands Eval for the request probe of the file's function sample.
+EVAL_CODE_SAMPLE_HEAD="$WIRING_TMP/eval-code-sample-head.js"
+printf '%s\n' '// the shared file' 'const sharedByBoth = 1;' >"$EVAL_CODE_SAMPLE_HEAD"
+# sent_eval_code <file> [<shared file>]: the code run_nested_request hands Eval for the request probe of the file's
+# function sample, the shared file's code first where one is given.
 sent_eval_code() {
   # shellcheck disable=SC2016  # Expanded by the child bash.
   bash -c 'source "$1" || exit 99; eval_in_nested_shell() { printf "%s" "$2"; }
-    run_nested_request unix:path=/nonexistent "$2" sample probe "{}"' sent-eval-code "$NESTED_SCRIPT" "$1"
+    run_nested_request unix:path=/nonexistent "$2" sample probe "{}" "$3"' sent-eval-code "$NESTED_SCRIPT" "$1" "${2:-}"
 }
 # eval_of_length <bytes>: eval_in_nested_shell given code of that many bytes, as exit/the size line's count/busctl calls.
 eval_of_length() {
@@ -81,13 +85,19 @@ eval_of_length() {
 }
 eval_code_max_bytes="$(nested_constant EVAL_CODE_MAX_BYTES)"
 eval_code_summary="sample=[$(sent_eval_code "$EVAL_CODE_SAMPLE" | tr '\n' '|')]"
-check_code_bytes="$(sent_eval_code "$REPO_ROOT/gnome-shell/tests/nested/cockpit-check.js" | wc -c)"
-eval_code_summary+=" check-file-fits=$(( check_code_bytes <= eval_code_max_bytes ))"
+eval_code_summary+=" with-shared=[$(sent_eval_code "$EVAL_CODE_SAMPLE" "$EVAL_CODE_SAMPLE_HEAD" | tr '\n' '|')]"
+check_files_fitting=0
+for check_file_constant in COCKPIT_CHECK_PATH COCKPIT_LAYOUT_CHECK_PATH; do
+  check_code_bytes="$(sent_eval_code "$(nested_constant_text "$check_file_constant")" \
+    "$(nested_constant_text COCKPIT_CHECK_TOOLS_PATH)" | wc -c)"
+  (( check_code_bytes > 0 && check_code_bytes <= eval_code_max_bytes )) && (( check_files_fitting += 1 ))
+done
+eval_code_summary+=" check-files-fit=$check_files_fitting"
 eval_code_summary+=" at-the-cap=$(eval_of_length "$eval_code_max_bytes")"
 eval_code_summary+=" over-the-cap=$(eval_of_length "$(( eval_code_max_bytes + 1 ))")"
-check "nested: a request hands the nested shell's Eval its in-shell file's code without the whole-line comments (a // line, a block comment on one line or over several), keeping a comment beside code, then its call, so check cockpit's file fits one argument; code up to $eval_code_max_bytes bytes is sent, and code over it refused (exit 2) with its size said and no busctl" \
+check "nested: a request hands the nested shell's Eval its in-shell file's code without the whole-line comments (a // line, a block comment on one line or over several), keeping a comment beside code, after the shared file's code where it is given one, then its call, so each of check cockpit's two files fits one argument with the shared file; code up to $eval_code_max_bytes bytes is sent, and code over it refused (exit 2) with its size said and no busctl" \
   "$eval_code_summary" \
-  "sample=[function sample(request, options) {|    /* kept */ return 1; // a comment after code|}|sample('probe', {});] check-file-fits=1 at-the-cap=0/0/1 over-the-cap=2/1/0"
+  "sample=[function sample(request, options) {|    /* kept */ return 1; // a comment after code|}|sample('probe', {});] with-shared=[const sharedByBoth = 1;|function sample(request, options) {|    /* kept */ return 1; // a comment after code|}|sample('probe', {});] check-files-fit=2 at-the-cap=0/0/1 over-the-cap=2/1/0"
 
 # The comment stripper's ground: no file ask_nested hands Eval holds a string over several lines, where a line that
 # reads as a comment would be the string's and be stripped from it. The files are found from the script's own calls.
@@ -104,14 +114,15 @@ while read -r eval_file_constant; do
   [[ -f "$eval_file_path" ]] || fatal "cannot read $eval_file_constant ($eval_file_path) from $NESTED_SCRIPT"
   eval_file_summary+=" ${eval_file_path##*/}:$(multi_line_string_lines "$eval_file_path")"
   (( eval_file_count += 1 ))
-done < <(grep -o 'ask_nested "\$[A-Z_]*"' "$NESTED_SCRIPT" | grep -o '[A-Z][A-Z_]*' | sort -u)
+done < <(grep -E '^[[:space:]]*ask_nested "\$' "$NESTED_SCRIPT" | grep -o '"\$[A-Z_]*_PATH"' | grep -o '[A-Z][A-Z_]*' \
+  | sort -u)
 MULTI_LINE_STRING_SAMPLE="$WIRING_TMP/multi-line-string-sample.js"
 # shellcheck disable=SC2016  # The backticks are the planted JavaScript's template literals, the text under test.
 printf '%s\n' 'const message = `a first line' '// a line of the string that reads as a comment' 'its last line`;' \
   "const continued = 'a string \\" "continued';" 'const oneLine = `whole on its line`;' >"$MULTI_LINE_STRING_SAMPLE"
 check "nested: no file ask_nested hands the nested shell's Eval (found from the script's calls) holds a string over several lines, a template literal or a string continued with a backslash, whose lines the comment stripper could take for comments; a planted file's are found" \
   "files=${eval_file_count}[$eval_file_summary ] planted=$(multi_line_string_lines "$MULTI_LINE_STRING_SAMPLE")" \
-  "files=2[ cockpit-check.js:0 pointer.js:0 ] planted=3"
+  "files=4[ cockpit-check.js:0 cockpit-check-tools.js:0 cockpit-layout-check.js:0 pointer.js:0 ] planted=3"
 
 # Refusals, each before the stand-in gjs starts or busctl is asked anything it
 # acts with. Each prints exit/its own message/busctl calls/windows started.
@@ -309,23 +320,66 @@ healthy_check_summary+=" clicks=$(check_stub_call_count '^resourcePulseNestedPoi
 check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
   "exit=0 steps=[$CHECK_STEP_NAMES ] ok=42 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
-# The room one Eval keeps: every request sends cockpit-check.js whole, then its call, in one argument of at most
-# EVAL_CODE_MAX_BYTES. The file's code and the longest call of that healthy pass (its options are the checkout's
-# fixture's own) leave at least EVAL_ROOM_FLOOR_BYTES of it, so a step added to the file later still fits; under the
-# floor the file is to be split by step, never stripped further. A call is "<function>('<request>', <options>);": the
+# The room one Eval keeps: every request of check cockpit sends the shared file and the file that holds it
+# (cockpit-check.js or cockpit-layout-check.js) whole, then its call, in one argument of at most EVAL_CODE_MAX_BYTES.
+# Each pair's code and the longest call of that healthy pass to that file (its options are the checkout's fixture's
+# own) leave at least EVAL_ROOM_FLOOR_BYTES of it, so a step added to either file later still fits; under the floor
+# a file is to be split again by step, never stripped further. A call is "<function>('<request>', <options>);": the
 # stand-in's record of it, "<function> <request> <options>", and CALL_PUNCTUATION_BYTES more.
 EVAL_ROOM_FLOOR_BYTES=16384
 CALL_PUNCTUATION_BYTES=5
-check_file_code_bytes="$(awk "$(nested_constant_text WHOLE_LINE_COMMENTS_STRIPPER_AWK)" \
-  "$REPO_ROOT/gnome-shell/tests/nested/cockpit-check.js" | wc -c)"
-longest_call_bytes="$(LC_ALL=C awk -v punctuation_bytes="$CALL_PUNCTUATION_BYTES" '
-  $1 == "resourcePulseCockpitCheck" && length($0) + punctuation_bytes > longest { longest = length($0) + punctuation_bytes }
-  END { print longest + 0 }' "$CHECK_CALL_OPTIONS")"
-# The newline between the file's code and its call is the one byte more.
-eval_room_bytes=$(( eval_code_max_bytes - check_file_code_bytes - 1 - longest_call_bytes ))
-check "nested: check cockpit's file and the longest call of a healthy pass leave at least $EVAL_ROOM_FLOOR_BYTES bytes of the $eval_code_max_bytes one Eval carries (here $check_file_code_bytes of code and a call of $longest_call_bytes leave $eval_room_bytes)" \
-  "code-read=$(( check_file_code_bytes > 0 )) call-read=$(( longest_call_bytes > CALL_PUNCTUATION_BYTES )) room-kept=$(( eval_room_bytes >= EVAL_ROOM_FLOOR_BYTES ))" \
-  "code-read=1 call-read=1 room-kept=1"
+layout_check_requests="$(nested_constant_text COCKPIT_LAYOUT_CHECK_REQUESTS)"
+shared_code_bytes="$(awk "$(nested_constant_text WHOLE_LINE_COMMENTS_STRIPPER_AWK)" \
+  "$(nested_constant_text COCKPIT_CHECK_TOOLS_PATH)" | wc -c)"
+eval_room_summary=""
+# The newlines after the shared file's code and after the file's code are the two bytes more.
+for check_file_constant in COCKPIT_CHECK_PATH COCKPIT_LAYOUT_CHECK_PATH; do
+  check_file_path="$(nested_constant_text "$check_file_constant")"
+  check_file_code_bytes="$(awk "$(nested_constant_text WHOLE_LINE_COMMENTS_STRIPPER_AWK)" "$check_file_path" | wc -c)"
+  is_layout_file=$([[ "$check_file_constant" == COCKPIT_LAYOUT_CHECK_PATH ]] && printf 1 || printf 0)
+  longest_call_bytes="$(LC_ALL=C awk -v punctuation_bytes="$CALL_PUNCTUATION_BYTES" \
+    -v layout_requests="$layout_check_requests" -v is_layout_file="$is_layout_file" '
+    BEGIN {
+      request_count = split(layout_requests, request_names, " ")
+      for (i = 1; i <= request_count; i++) is_layout[request_names[i]] = 1
+    }
+    $1 == "resourcePulseCockpitCheck" && ($2 in is_layout) == is_layout_file \
+      && length($0) + punctuation_bytes > longest { longest = length($0) + punctuation_bytes }
+    END { print longest + 0 }' "$CHECK_CALL_OPTIONS")"
+  eval_room_bytes=$(( eval_code_max_bytes - shared_code_bytes - 1 - check_file_code_bytes - 1 - longest_call_bytes ))
+  eval_room_summary+=" ${check_file_path##*/}:code-read=$(( check_file_code_bytes > 0 && shared_code_bytes > 0 ))"
+  eval_room_summary+="/call-read=$(( longest_call_bytes > CALL_PUNCTUATION_BYTES ))"
+  eval_room_summary+="/room-kept=$(( eval_room_bytes >= EVAL_ROOM_FLOOR_BYTES ))"
+  eval_room_figures+="${eval_room_figures:+,} ${check_file_path##*/} leaves $eval_room_bytes"
+done
+check "nested: each of check cockpit's two files, with the shared file and the longest call of a healthy pass to it, leaves at least $EVAL_ROOM_FLOOR_BYTES bytes of the $eval_code_max_bytes one Eval carries (the shared file's $shared_code_bytes bytes of code;$eval_room_figures)" \
+  "${eval_room_summary# }" \
+  "cockpit-check.js:code-read=1/call-read=1/room-kept=1 cockpit-layout-check.js:code-read=1/call-read=1/room-kept=1"
+
+# Each request of check cockpit goes to the one file that holds it: the layout file's handler table holds exactly the
+# requests the script routes to it (COCKPIT_LAYOUT_CHECK_REQUESTS), cockpit-check.js holds none of those, the shared
+# file holds no handler, and in that healthy pass every request was sent with the file whose table holds it.
+# handled_requests <file>: the requests its HANDLERS_BY_REQUEST table holds, sorted, one per line.
+handled_requests() {
+  awk '/const HANDLERS_BY_REQUEST = \{/ { is_in_table = 1; next }
+    is_in_table && /^    \};/ { is_in_table = 0 }
+    is_in_table && match($0, /^        '"'"'[a-z-]+'"'"':/) { print substr($0, 10, RLENGTH - 11) }' "$1" | sort
+}
+routed_layout_requests="$(tr ' ' '\n' <<<"$layout_check_requests" | grep -v '^$' | sort)"
+layout_file_requests="$(handled_requests "$(nested_constant_text COCKPIT_LAYOUT_CHECK_PATH)")"
+cover_file_requests="$(handled_requests "$(nested_constant_text COCKPIT_CHECK_PATH)")"
+is_layout_table_routed=0
+[[ -n "$routed_layout_requests" && "$layout_file_requests" == "$routed_layout_requests" ]] && is_layout_table_routed=1
+request_routing_summary="layout-table-is-routed=$is_layout_table_routed"
+requests_in_both="$(comm -12 <(printf '%s\n' "$layout_file_requests") <(printf '%s\n' "$cover_file_requests"))"
+request_routing_summary+=" in-both=$(grep -c . <<<"$requests_in_both")"
+request_routing_summary+=" check-file-requests=$(grep -c . <<<"$cover_file_requests")"
+shared_file_path="$(nested_constant_text COCKPIT_CHECK_TOOLS_PATH)"
+request_routing_summary+=" shared-handlers=$(grep -c 'HANDLERS_BY_REQUEST = {' "$shared_file_path" 2>/dev/null)"
+request_routing_summary+=" sent-without-their-file=[$(sort -u "$CHECK_UNHANDLED_CALLS" | tr '\n' ' ')]"
+check "nested: each request of check cockpit goes to the one file that holds it: the layout file's handler table holds exactly the requests the script routes to it, cockpit-check.js none of those, the shared file no handler table, and in a healthy pass every request is sent with the file that holds it" \
+  "$request_routing_summary" \
+  "layout-table-is-routed=1 in-both=0 check-file-requests=27 shared-handlers=0 sent-without-their-file=[]"
 
 # In that same pass, where the check asks of the composition past its own step (the row is at the table's end, with
 # its faulted passes): the kept composition's watch armed and read, for KEPT_WATCH_SAMPLES Samples and one event of
@@ -1457,7 +1511,7 @@ check "nested: check cockpit's layer-rebuild is bad for a layer left with its ol
   "not-rebuilt=1/layer-rebuild:bad,dropdown-text-size:ok,lock-path:ok/1/geometry-asked=$CHECK_STATE_SETTLE_ATTEMPTS/fixture=restored not-noted=1/layer-rebuild:bad/1/edited-seen=0/fixture=restored edit-not-written=2/layer-rebuild:unjudged,lock-path:ok,count-budgets:ok/1/noted=1/edited-seen=0/fixture=restored one-letter-caption=2/layer-rebuild:unjudged/1/noted=0 rename-not-written=2/composition-kept:unjudged,hover:ok/1/armed=1/reads=0/first-row-asked=2/fixture=restored"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=48
+EXPECTED_ROWS=49
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

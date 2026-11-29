@@ -1,9 +1,10 @@
-// Rows for the in-shell halves of the nested harness's `check cockpit`, `window` and `pointer`
-// (nested/cockpit-check.js and nested/pointer.js). The harness sends each file's text through the nested shell's Eval;
-// here the same text is evaluated under plain gjs, in strict mode, with the shell's free names (Main, global, imports,
-// globalThis, Meta, GLib, ExtensionUtils) bound to a fake shell that draws the cockpit as the nested fixture lays it
-// out. For each request: the healthy shell answers ok; each fault the step exists to catch answers bad, naming it; and
-// a part the request cannot read, or a precondition that does not hold, answers could-not-judge, never ok or bad.
+// Rows for the in-shell halves of the nested harness's `check cockpit`, `window` and `pointer` (nested/cockpit-check.js
+// and nested/cockpit-layout-check.js, each after nested/cockpit-check-tools.js, which both use; and nested/pointer.js).
+// The harness sends each file's text through the nested shell's Eval; here the same text is evaluated under plain gjs,
+// in strict mode, with the shell's free names (Main, global, imports, globalThis, Meta, GLib, ExtensionUtils) bound to
+// a fake shell that draws the cockpit as the nested fixture lays it out. For each request: the healthy shell answers
+// ok; each fault the step exists to catch answers bad, naming it; and a part the request cannot read, or a precondition
+// that does not hold, answers could-not-judge, never ok or bad.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
@@ -218,6 +219,26 @@ function readNestedFile(fileName) {
     const [filePath] = GLib.filename_from_uri(GLib.uri_resolve_relative(NESTED_DIR_URI, fileName, GLib.UriFlags.NONE));
     const [, contentBytes] = Gio.File.new_for_path(filePath).load_contents(null);
     return new TextDecoder().decode(contentBytes);
+}
+
+/** check cockpit's shared file, which the harness sends before the file that holds a request. */
+const CHECK_TOOLS_FILE_NAME = 'cockpit-check-tools.js';
+/** check cockpit's two files of requests (scripts/resource-pulse-nested.sh COCKPIT_LAYOUT_CHECK_REQUESTS routes). */
+const CHECK_FILE_NAMES = Object.freeze(['cockpit-check.js', 'cockpit-layout-check.js']);
+/** How an entry of a file's handler table begins: its request, quoted, at the table's indent. */
+const HANDLER_ENTRY_INDENT = '\n        ';
+
+/**
+ * The file of check cockpit's that holds a request: the one whose handler table has its entry, else cockpit-check.js,
+ * which answers a request it does not hold as unknown.
+ *
+ * @param {string} request - The request.
+ * @returns {string} The file's name.
+ */
+function checkFileOfRequest(request) {
+    const handlerEntryStart = `${HANDLER_ENTRY_INDENT}'${request}':`;
+    const holdingFileName = CHECK_FILE_NAMES.find(fileName => readNestedFile(fileName).includes(handlerEntryStart));
+    return holdingFileName ?? CHECK_FILE_NAMES[0];
 }
 
 /** A Clutter actor as the checks read it: a tree, style classes, a stage rectangle, signals, a text. */
@@ -1433,18 +1454,22 @@ function makeHealthyShell() {
 }
 
 /**
- * Runs one of nested/'s files with one request, as the harness sends it: the text, then a call of its function,
+ * Runs one of nested/'s files with one request, as the harness sends it: the shared file's text where it has one,
+ * the file's text, then a call of its function,
  * evaluated in strict mode with the shell's free names bound to the fake's.
  *
- * @param {string} fileName - 'cockpit-check.js' or 'pointer.js'.
+ * @param {string} fileName - One of check cockpit's two files, or 'pointer.js'.
  * @param {string} functionName - The function the file declares.
  * @param {object} scope - The fake shell's names.
  * @param {string} request - The request.
  * @param {object} [options] - Its options.
+ * @param {string|null} [sharedFileName] - A file sent before it, as check cockpit's shared file is; null for none.
  * @returns {object|Promise<object>} The answer.
  */
-function runNestedFile(fileName, functionName, scope, request, options = {}) {
-    const code = `${readNestedFile(fileName)}\n${functionName}(${JSON.stringify(request)}, ${JSON.stringify(options)});`;
+function runNestedFile(fileName, functionName, scope, request, options = {}, sharedFileName = null) {
+    const sharedCode = sharedFileName === null ? '' : `${readNestedFile(sharedFileName)}\n`;
+    const callCode = `${functionName}(${JSON.stringify(request)}, ${JSON.stringify(options)});`;
+    const code = `${sharedCode}${readNestedFile(fileName)}\n${callCode}`;
     // A script for the shell's Eval, run the way Eval runs it: a direct eval of this repository's own file, in a fixed
     // function body (nothing is interpolated into it) that binds the names.
     // eslint-disable-next-line no-new-func
@@ -1461,7 +1486,8 @@ function runNestedFile(fileName, functionName, scope, request, options = {}) {
  * @returns {object|Promise<object>} The answer.
  */
 function check(shell, request, options) {
-    return runNestedFile('cockpit-check.js', CHECK_FUNCTION_NAME, shell.scope, request, options);
+    return runNestedFile(checkFileOfRequest(request), CHECK_FUNCTION_NAME, shell.scope, request, options,
+        CHECK_TOOLS_FILE_NAME);
 }
 
 /**
