@@ -874,10 +874,11 @@
    re-reads this file on every enable but the code only at login, so an older version of the code may meet this
    stylesheet until the next login, and keeps its own look until then. Each rule selects a class of these fades' own,
    which no older code sets. Each fade is St's, as the mark's is: a mapped widget whose style changes cross-fades what
-   its theme node paints (a plate cell's amber ground and border, a waiting row's amber edge and age cell, not their
-   words) from the old style to the new, over the new style's transition-duration (lib/fadeIn.js
-   FADE_IN_DURATION_MS). With the mark's fade's block, this block holds the stylesheet's only transitions. No rule
-   here has a :hover, and no :hover rule reaches a widget that fades. */
+   its theme node paints (a plate cell's amber ground and border, a waiting row's amber edge and age cell, the
+   dropdown's "Waiting on you" cell's amber ground and border, not their words) from the old style to the new, over
+   the new style's transition-duration (lib/fadeIn.js FADE_IN_DURATION_MS). With the mark's fade's block, this block
+   holds the stylesheet's only transitions. No rule here has a :hover, and no :hover rule reaches a widget that
+   fades. */
 
 /* A waiting row's amber edge and age cell shown but not yet lit: nothing painted, so lighting them has an earlier
    style to fade from. */
@@ -885,8 +886,14 @@
 .rp-sessions-waiting-age.rp-waiting-before-fade {
   background-color: transparent;
 }
-/* Lit where somebody starts waiting on you: a caption plate's "Waiting on you", and each row of the waiting bay as
-   the bay appears, their amber faded in once. */
+/* The dropdown's "Waiting on you" cell, built new as it lights, shown but not yet lit: no ground and no border, on a
+   light menu too (this rule comes after the darker amber's), so lighting it has an earlier style to fade from. */
+.rp-annunciator-filled.rp-waiting-before-fade {
+  background-color: transparent;
+  border-color: transparent;
+}
+/* Lit where somebody starts waiting on you: a caption plate's "Waiting on you", the dropdown's, and each row of the
+   waiting bay as the bay appears, their amber faded in once. */
 .rp-waiting-fade-in {
   transition-duration: 200ms;
 }

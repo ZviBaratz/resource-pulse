@@ -875,10 +875,11 @@ sorted_closure() {
 # indicator.js also reaches lib/cockpitCaptions.js, and through it
 # lib/mountFaults.js, for the captions it judges from the cockpit client. The
 # mark reaches lib/markFace.js and through it lib/fadeIn.js, and the caption
-# line wrappedRowsLayout.js and through it lib/wrappedRows.js, and
-# lib/hoveredCaptionTooltip.js. The dropdown's Sessions tile brings its six
-# shell modules (sessionsTile.js, its cells, columns, row and strip, and the
-# base, cockpitTileBase.js) and ten of lib/ (cockpitCompositionGroups,
+# line lib/fadeIn.js too, and wrappedRowsLayout.js and through it
+# lib/wrappedRows.js, and lib/hoveredCaptionTooltip.js. The dropdown's
+# Sessions tile brings its six shell modules (sessionsTile.js, its cells,
+# columns, row and strip, and the base, cockpitTileBase.js) and ten of lib/
+# (cockpitCompositionGroups,
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
 # sessionsTileContent, sessionsTileGeometry, sessionsTileSlots, tileLineBoxes,
 # tileRenderGate), with lib/dropdownSessionsLayout.js, and through

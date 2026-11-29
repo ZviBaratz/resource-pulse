@@ -17,6 +17,7 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/captionTooltipReadings.js';
 import {plateCaptionTooltipLines} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 import {CockpitClientState} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import {FadeLighting, waitingLightingOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/fadeIn.js';
 import * as hoveredCaptionTooltip from '../extensions/resource-pulse@zvibaratz.github.io/lib/hoveredCaptionTooltip.js';
 // Read through the namespace, so a missing export fails its rows rather than the whole run.
 import * as tooltipLinesModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
@@ -1010,6 +1011,8 @@ test('pulseClient.js: swap on disk\'s growth, which Swapping\'s tooltip reads, i
 // The dropdown's caption line (machineCaptionsRow.js) and its wiring in the indicator (indicator.js).
 
 const CAPTIONS_ROW_SOURCE_FILE = 'machineCaptionsRow.js';
+/** The waiting cell's classes as it fades in, in these rows' stand-in line (no fade is drawn there: unmapped). */
+const CAPTION_LINE_FADING_CELL_STYLE_CLASS = 'fading waiting cell';
 const INDICATOR_SOURCE_FILE = 'indicator.js';
 const STYLESHEET_FILE = 'stylesheet.css';
 /** The style classes of every caption cell: a plate's, and the dropdown line's annunciators. */
@@ -1044,9 +1047,13 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
     const providerCalls = [];
     const activations = [];
     const calls = [];
+    const CockpitCaption = {WAITING: PlateCaption.WAITING_ON_YOU};
     const scope = {
-        Clutter: CLUTTER_STAND_IN, CockpitCaption: {WAITING: PlateCaption.WAITING_ON_YOU},
+        Clutter: CLUTTER_STAND_IN, CockpitCaption,
         HoveredCaptionTooltip: hoveredCaptionTooltip.HoveredCaptionTooltip,
+        FadeLighting, waitingLightingOf, FADING_CAPTION_CELL_STYLE_CLASS: CAPTION_LINE_FADING_CELL_STYLE_CLASS,
+        isWaitingShownIn: compiledMethodOf(CAPTIONS_ROW_SOURCE_FILE, 'function isWaitingShownIn(', ['litCaptions'],
+            {CockpitCaption}),
     };
     const captionsRow = {
         _captionTooltipLinesNow: (caption, standsForSourceIds) => {
@@ -1054,9 +1061,12 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
             return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
         },
         _onWaitingActivated: () => activations.push('the longest wait'),
-        _captionHover: null, _shownCaptions: null, visible: false,
+        _captionHover: null, _shownCaptions: null, _fadingCell: null, visible: false, mapped: false,
         destroy_all_children: () => calls.push('destroy the cells'),
-        _addCaptionCell: (caption, words) => calls.push(`add ${caption}: ${words}`),
+        _addCaptionCell: (caption, words) => {
+            calls.push(`add ${caption}: ${words}`);
+            return captionLineCellStandIn(caption);
+        },
     };
     for (const [declarationLine, parameterNames] of [
         ['setTooltip(tooltip) {', ['tooltip']],
@@ -1065,7 +1075,7 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
         ['_onCellReleased(caption, event) {', ['caption', 'event']],
         ['refreshHoveredCaption() {', []],
         ['forgetHoveredCaption() {', []],
-        ['setCaptions(litCaptions) {', ['litCaptions']],
+        ['setCaptions(litCaptions, {mayFade = false} = {}) {', ['litCaptions', '{mayFade = false} = {}']],
     ]) {
         const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
         captionsRow[methodName] = compiledMethodOf(CAPTIONS_ROW_SOURCE_FILE, declarationLine, parameterNames, scope);
@@ -1146,22 +1156,25 @@ test('machineCaptionsRow.js: a new answer forgets the hovered cell (hiding its t
 
 test('machineCaptionsRow.js: each cell, built for each new answer, is hover-tracked and reactive (the dropdown takes ' +
     'the pointer whenever it shows), with an enter, a leave and a release of its own caption on the cell itself, ' +
-    'which go with it; the waiting caption\'s cell is the filled one; the tooltip a hovered cell keeps is ' +
-    'lib/hoveredCaptionTooltip.js\'s, made once the line is handed one', () => {
+    'which go with it; the waiting caption\'s cell is built in its look before any fade (cellStyleClassOf) and ' +
+    'handed back for its fade; the tooltip a hovered cell keeps is lib/hoveredCaptionTooltip.js\'s, made once the ' +
+    'line is handed one', () => {
     const cellCode = methodBody(readExtensionFile(CAPTIONS_ROW_SOURCE_FILE),
-        'function newCaptionCell(caption, isFilled) {');
+        'function newCaptionCell(caption, cellStyleClass) {');
     assertEqual({
         flags: cellCode.split('\n').map(line => line.trim()).filter(line => /^(?:track_hover|reactive):/.test(line)),
-        addCell: methodStatements(CAPTIONS_ROW_SOURCE_FILE, '_addCaptionCell(caption, words) {').slice(1, -1),
+        addCell: methodStatements(CAPTIONS_ROW_SOURCE_FILE, '_addCaptionCell(caption, words, isFadingIn) {')
+            .slice(1, -1),
         setTooltip: methodStatements(CAPTIONS_ROW_SOURCE_FILE, 'setTooltip(tooltip) {').slice(1, -1),
     }, {
         flags: ['track_hover: true,', 'reactive: true,'],
         addCell: [
-            'const cell = newCaptionCell(words, caption === CockpitCaption.WAITING);',
+            'const cell = newCaptionCell(words, cellStyleClassOf(caption, isFadingIn));',
             "cell.connect('enter-event', () => this._onCellEntered(caption, cell));",
             "cell.connect('leave-event', () => this._onCellLeft());",
             "cell.connect('button-release-event', (_actor, event) => this._onCellReleased(caption, event));",
             'this.add_child(cell);',
+            'return cell;',
         ],
         setTooltip: [
             'this._captionHover = new HoveredCaptionTooltip({',

@@ -2,7 +2,7 @@
 // starts waiting on you, in a live draw of a change that may fade, and shows at once otherwise; and the stylesheet
 // block those fades add. The shell modules import St, which plain gjs cannot load, so their methods are read as text
 // and compiled onto stand-ins, with the pure modules they call imported for real. The Sessions tile's waiting bay is
-// waitingBayGlue.test.js's.
+// waitingBayGlue.test.js's, and the dropdown's caption line captionsLineFadeGlue.test.js's.
 import {test, assertEqual} from './harness.js';
 import {
     compiledMethodOf, JS_COMMENT_PATTERN, readExtensionFile, stylesheetRulesOf,
@@ -20,7 +20,9 @@ const STYLESHEET_FILE = 'stylesheet.css';
 const PLATE_SOURCE_FILE = 'cockpitCaptionPlate.js';
 const FADE_IN_SOURCE_FILE = 'lib/fadeIn.js';
 /** The shell modules that draw a waiting fade. */
-const FADING_SOURCE_FILES = Object.freeze([PLATE_SOURCE_FILE, 'sessionsTile.js', 'sessionsTileRow.js']);
+const FADING_SOURCE_FILES = Object.freeze([
+    PLATE_SOURCE_FILE, 'sessionsTile.js', 'sessionsTileRow.js', 'machineCaptionsRow.js',
+]);
 /** The waiting fades' block opens with these words, and the block before it with the others. */
 const WAITING_FADES_BLOCK_MARKER = 'Added with the waiting fades.';
 const KEPT_RULES_BLOCK_MARKER = 'Added with the removal of the grid\'s cards.';
@@ -38,9 +40,14 @@ const BEFORE_FADE_SELECTORS = Object.freeze([
     `.rp-sessions-wait-edge.${WAITING_BEFORE_FADE_STYLE_CLASS}`,
     `.rp-sessions-waiting-age.${WAITING_BEFORE_FADE_STYLE_CLASS}`,
 ]);
-/** The classes of the widgets that fade: the plate's cell, the waiting row's amber edge and its age cell. */
+/** The dropdown's "Waiting on you" cell's classes, before its fade. */
+const CAPTION_CELL_BEFORE_FADE_SELECTOR = `.rp-annunciator-filled.${WAITING_BEFORE_FADE_STYLE_CLASS}`;
+/**
+ * The classes of the widgets that fade: the plate's cell, the waiting row's amber edge and its age cell, and the
+ * dropdown's caption cell (every caption's, and the filled one's).
+ */
 const FADING_WIDGET_STYLE_CLASSES = Object.freeze([
-    CELL_STYLE_CLASS, 'rp-sessions-wait-edge', 'rp-sessions-waiting-age',
+    CELL_STYLE_CLASS, 'rp-sessions-wait-edge', 'rp-sessions-waiting-age', 'rp-annunciator', 'rp-annunciator-filled',
 ]);
 /** A selector of the pointer's hover. */
 const HOVER_PSEUDO_CLASS = ':hover';
@@ -221,7 +228,8 @@ test('cockpitCaptionPlate.js: "Waiting on you" lights at once, its filled shape 
 
 test('stylesheet.css: the waiting fades\' block opens with its comment after every rule of the block before it, ' +
     'and its rules select only these fades\' own classes: a waiting row\'s amber edge and age cell paint nothing ' +
-    'before their fade, and the fading class fades over lib/fadeIn.js FADE_IN_DURATION_MS', () => {
+    'before their fade, nor the dropdown\'s "Waiting on you" cell its ground and border, and the fading class ' +
+    'fades over lib/fadeIn.js FADE_IN_DURATION_MS', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
     const blockStart = stylesheet.lastIndexOf(COMMENT_OPENING, stylesheet.indexOf(WAITING_FADES_BLOCK_MARKER));
     assertEqual({
@@ -231,14 +239,18 @@ test('stylesheet.css: the waiting fades\' block opens with its comment after eve
         isAfterTheBlockBefore: true,
         rules: [
             {selectors: BEFORE_FADE_SELECTORS, declarations: ['background-color: transparent;']},
+            {
+                selectors: [CAPTION_CELL_BEFORE_FADE_SELECTOR],
+                declarations: ['background-color: transparent;', 'border-color: transparent;'],
+            },
             {selectors: [`.${WAITING_FADE_IN_STYLE_CLASS}`], declarations: [FADE_IN_DURATION_DECLARATION]},
         ],
     });
 });
 
 test('stylesheet.css: no hover rule names a widget that fades (a plate\'s cell, a waiting row\'s amber edge or its ' +
-    'age cell), so the pointer never changes what one paints mid-fade; and only the block\'s rules name the fades\' ' +
-    'classes', () => {
+    'age cell, the dropdown\'s caption cell), so the pointer never changes what one paints mid-fade; and only the ' +
+    'block\'s rules name the fades\' classes', () => {
     const rules = stylesheetRulesOf(readExtensionFile(STYLESHEET_FILE));
     const selectors = rules.flatMap(rule => rule.selectors);
     const namesClass = (selector, className) => new RegExp(`\\.${className}(?![\\w-])`).test(selector);
@@ -256,26 +268,31 @@ test('stylesheet.css: no hover rule names a widget that fades (a plate\'s cell, 
         ],
     }, {
         hoverSelectorsNamingAFadingWidget: [],
-        selectorsNamingTheFades: [...BEFORE_FADE_SELECTORS, `.${WAITING_FADE_IN_STYLE_CLASS}`],
+        selectorsNamingTheFades: [
+            ...BEFORE_FADE_SELECTORS, CAPTION_CELL_BEFORE_FADE_SELECTOR, `.${WAITING_FADE_IN_STYLE_CLASS}`,
+        ],
         readerSeesAHoverRule: true,
         readerTellsAClassFromALongerOne: [false, true],
     });
 });
 
 test('lib/fadeIn.js names each of the waiting fades\' classes once, and no shell module that fades names one ' +
-    'itself: the plate and the waiting row take them from there', () => {
+    'itself: the plate, the waiting row and the dropdown\'s caption line take them from there', () => {
     const codeOf = fileName => readExtensionFile(fileName).replace(JS_COMMENT_PATTERN, '');
     const fadeInCode = codeOf(FADE_IN_SOURCE_FILE);
     const fadeClassNames = [WAITING_FADE_IN_STYLE_CLASS, WAITING_BEFORE_FADE_STYLE_CLASS];
     const rowCode = codeOf('sessionsTileRow.js');
+    const captionLineCode = codeOf('machineCaptionsRow.js');
+    const fadeClassConstantNames = ['WAITING_BEFORE_FADE_STYLE_CLASS', 'WAITING_FADE_IN_STYLE_CLASS'];
     assertEqual({
         namedInFadeIn: fadeClassNames.map(className => fadeInCode.split(`'${className}'`).length - 1),
         namedInTheShell: FADING_SOURCE_FILES.map(fileName =>
             fadeClassNames.filter(className => codeOf(fileName).includes(className))),
         takenByThePlate: codeOf(PLATE_SOURCE_FILE).includes('WAITING_FADE_IN_STYLE_CLASS'),
-        takenByTheRow: ['WAITING_BEFORE_FADE_STYLE_CLASS', 'WAITING_FADE_IN_STYLE_CLASS'].map(name =>
-            rowCode.includes(name)),
+        takenByTheRow: fadeClassConstantNames.map(name => rowCode.includes(name)),
+        takenByTheCaptionLine: fadeClassConstantNames.map(name => captionLineCode.includes(name)),
     }, {
-        namedInFadeIn: [1, 1], namedInTheShell: [[], [], []], takenByThePlate: true, takenByTheRow: [true, true],
+        namedInFadeIn: [1, 1], namedInTheShell: [[], [], [], []], takenByThePlate: true, takenByTheRow: [true, true],
+        takenByTheCaptionLine: [true, true],
     });
 });

@@ -593,11 +593,11 @@ class PulseIndicator extends PanelMenu.Button {
      * Joins the machine's lit captions and the cockpit's half as last followed, in the one order
      * (lib/cockpitCaptions.js litCaptionsOf), keeps the answer held while the next lights the same (keptCaptionsLit),
      * and hands it to the mark (the disc with the waiting count, else the ring) and the dropdown's caption line; each
-     * touches an actor only when a caption lit or unlit, or the count changed. The mark's change may fade only when
-     * each half that changed had given its first state before this join (lib/markFace.js mayMarkFade). Then, where
-     * the answer held is a new one, it tells whoever asked to follow it (onLitCaptionsChanged: the cockpit's caption
-     * plates), with the mark's own mayFade. With neither half changed since the last join (each keeps its object while
-     * unchanged) it does nothing.
+     * touches an actor only when a caption lit or unlit, or the count changed. The mark's change, and the caption
+     * line's, may fade only when each half that changed had given its first state before this join (lib/markFace.js
+     * mayMarkFade). Then, where the answer held is a new one, it tells whoever asked to follow it
+     * (onLitCaptionsChanged: the cockpit's caption plates), with the mark's own mayFade. With neither half changed
+     * since the last join (each keeps its object while unchanged) it does nothing.
      *
      * @returns {void}
      */
@@ -620,7 +620,7 @@ class PulseIndicator extends PanelMenu.Button {
         this._machineMark.setMark({
             isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount, mayFade,
         });
-        this._captionsRow.setCaptions(this._litCaptions);
+        this._captionsRow.setCaptions(this._litCaptions, {mayFade});
         if (this._litCaptions !== previousLitCaptions)
             this._onLitCaptionsChanged(this._litCaptions, {mayFade});
     }

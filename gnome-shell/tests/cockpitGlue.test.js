@@ -188,8 +188,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
     {block: KEPT_RULES_BLOCK_NAME, length: 32011,
         sha256: 'bf90a63df74dd3bdc03c7858d0b160aeb8e8cd6674742e7c45aa1513eed677ec'},
-    {block: WAITING_FADES_BLOCK_NAME, length: 33372,
-        sha256: '0000698c2f8490cb3e81933ea4880759442dcb0e049074bdf54febcff7e3be8c'},
+    {block: WAITING_FADES_BLOCK_NAME, length: 33800,
+        sha256: 'b40f6d966e2e93eca5fc1cdeadb0c920141d1556a382af95d0b40c897cde2de2'},
 ];
 /** The length the first pin covers: the two blocks from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -5511,7 +5511,8 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
     'history listener) shows the captions right after following the cockpit\'s half: the machine\'s lit captions ' +
     'and the cockpit\'s half as last followed are joined in the one order only when either changed, the answer kept ' +
     'held while unchanged, and handed to the mark (with the waiting count, and whether its change may fade by ' +
-    'which half changed and which had reported) and the dropdown\'s caption line, and then, only where the ' +
+    'which half changed and which had reported) and the dropdown\'s caption line, with the same mayFade, and then, ' +
+    'only where the ' +
     'answer held is a new one, to whoever follows what is lit, with the mark\'s own mayFade; the hover label names ' +
     'their words after its summary', () => {
     const initStatements = indicatorMethodStatements(INDICATOR_INIT_DECLARATION);
@@ -5552,7 +5553,7 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
             'this._machineMark.setMark({',
             'isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount, mayFade,',
             '});',
-            'this._captionsRow.setCaptions(this._litCaptions);',
+            'this._captionsRow.setCaptions(this._litCaptions, {mayFade});',
             'if (this._litCaptions !== previousLitCaptions)',
             'this._onLitCaptionsChanged(this._litCaptions, {mayFade});',
         ],
@@ -5699,7 +5700,9 @@ test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slo
     'disc its words only while it shows; a mark fades in shown unlit and then given the fading class, is lit at ' +
     'once given its own class while hidden and then shown, and goes dark hidden and then given its own class ' +
     'again; a caption\'s words are upper-cased in code and never ellipsized; the cells are rebuilt only for a new ' +
-    'answer, the waiting caption\'s filled, and the line is hidden with none', () =>
+    'answer, the waiting caption\'s filled, the line shown before they are added (hidden with none), and the waiting ' +
+    'caption\'s cell given the fading class after it is added, where lib/fadeIn.js waitingLightingOf fades it in ' +
+    'with the line drawn', () =>
     assertEqual({
         marksStartHidden: occurrenceCount(codeOf('machineMark.js'), 'visible: false,'),
         startsAsNothing: occurrenceCount(codeOf('machineMark.js'),
@@ -5716,7 +5719,10 @@ test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slo
         upperCased: occurrenceCount(codeOf('machineCaptionsRow.js'), 'text: caption.toUpperCase(),'),
         neverEllipsized: occurrenceCount(codeOf('machineCaptionsRow.js'),
             'label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;'),
-        setCaptions: fileMethodStatements('machineCaptionsRow.js', 'setCaptions(litCaptions) {'),
+        setCaptions: fileMethodStatements('machineCaptionsRow.js',
+            'setCaptions(litCaptions, {mayFade = false} = {}) {'),
+        cellStyleClass: fileMethodStatements('machineCaptionsRow.js',
+            'function cellStyleClassOf(caption, isFadingIn) {'),
     }, {
         marksStartHidden: 2,
         startsAsNothing: 1,
@@ -5758,12 +5764,29 @@ test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slo
         setCaptions: [
             'if (litCaptions === this._shownCaptions)',
             'return;',
+            'const wasWaitingShown = isWaitingShownIn(this._shownCaptions);',
             'this._shownCaptions = litCaptions;',
             'this._captionHover?.forget();',
+            'this._fadingCell = null;',
             'this.destroy_all_children();',
-            'litCaptions.captions.forEach((caption, captionIndex) =>',
-            'this._addCaptionCell(caption, litCaptions.words[captionIndex]));',
+
             'this.visible = litCaptions.captions.length > 0;',
+            'const lighting = waitingLightingOf({',
+            'wasWaitingShown, isWaitingShown: isWaitingShownIn(litCaptions), mayFade, isLiveDraw: this.mapped,',
+            '});',
+            'litCaptions.captions.forEach((caption, captionIndex) => {',
+            'const isFadingIn = caption === CockpitCaption.WAITING && lighting === FadeLighting.FADE_IN;',
+            'const cell = this._addCaptionCell(caption, litCaptions.words[captionIndex], isFadingIn);',
+            'if (!isFadingIn)',
+            'return;',
+            'cell.style_class = FADING_CAPTION_CELL_STYLE_CLASS;',
+            'this._fadingCell = cell;',
+            '});',
+        ],
+        cellStyleClass: [
+            'if (caption !== CockpitCaption.WAITING)',
+            'return CAPTION_CELL_STYLE_CLASS;',
+            'return isFadingIn ? BEFORE_FADE_CAPTION_CELL_STYLE_CLASS : FILLED_CAPTION_CELL_STYLE_CLASS;',
         ],
     }));
 
@@ -5825,8 +5848,9 @@ test('machineCaptionsRow.js: the line wraps its cells in rows (WrappedRowsLayout
 
 test('machineCaptionsRow.js: the line follows the surface behind it on every style change, marking itself while ' +
     'the darker amber contrasts more with that surface than the usual one and unmarking itself otherwise; a mark ' +
-    'already right is left alone; the walk starts at the line\'s parent and goes outwards, an ancestor not styled ' +
-    'yet passed on as such, each other one with its background and its arrow background, if it has one', () =>
+    'already right is left alone, and a change of it first ends the waiting cell\'s fade; the walk starts at the ' +
+    'line\'s parent and goes outwards, an ancestor not styled yet passed on as such, each other one with its ' +
+    'background and its arrow background, if it has one', () =>
     assertEqual({
         followed: occurrenceCount(codeOf('machineCaptionsRow.js'),
             "this.connect('style-changed', () => {\n            this._followGap();\n" +
@@ -5855,6 +5879,7 @@ test('machineCaptionsRow.js: the line follows the surface behind it on every sty
                 'DARKER_CAPTION_AMBER);',
             'if (isOnLightSurface === this.has_style_class_name(ON_LIGHT_SURFACE_STYLE_CLASS))',
             'return;',
+            'this._endFadeIn();',
             'if (isOnLightSurface)',
             'this.add_style_class_name(ON_LIGHT_SURFACE_STYLE_CLASS);',
             'else',
