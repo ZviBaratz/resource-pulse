@@ -975,15 +975,16 @@ pane is focused and nothing comes forward. A terminal that runs all its windows 
 forward another of its windows. Each reason nothing came forward is one line in the shell's journal, at
 most once in 10 minutes for each reason ([Checking that it runs](#checking-that-it-runs)).
 
-**Freshness.** Each tile is judged covered on its own, as the desktop card is, on the cockpit monitor. A plate is
-not judged: it is frozen while every tile of its group is, so it is never the only part of its group seen or
-dimmed. A covered tile is frozen and dimmed, and repainted, still dimmed, at most every 30 seconds; a revealed tile
-(`Super+D` reveals them all) draws at once the latest the extension holds. Only while a tile of the cockpit
-can be seen outside the overview, or while the dropdown is open, does the extension hold the cockpit
+**Freshness.** Each tile and each caption plate is judged covered on its own, as the desktop card is, on the
+cockpit monitor. So a plate left showing between windows stays live, its captions lit by what is heard now, while
+the tiles beside it are frozen, and a covered plate is frozen and dimmed whatever its group's tiles are. A covered
+tile is frozen and dimmed, and repainted, still dimmed, at most every 30 seconds; a revealed tile
+(`Super+D` reveals them all) draws at once the latest the extension holds. Only while a tile or a plate of the
+cockpit can be seen outside the overview, or while the dropdown is open, does the extension hold the cockpit
 service's watch (which samples every source at once, then the sessions every 10 s rather than 60: the
 sessions a reveal draws at once give way to those sampled at the reveal from the next sample on). It follows the
 service's `Changed` whatever is seen, at the unwatched pace while nothing is: the cockpit then holds what it hears
-and draws none of it, and the first tile seen again draws the latest at once. While a tile is seen, a change is
+and draws none of it, and the first part seen again draws the latest at once. While a tile is seen, a change is
 drawn on the next sample, about 2 seconds later, or, by a one-shot timeout, after 3 seconds if the sampler is
 silent. A source the service stopped refreshing makes its whole tile give way to `no data since HH:MM`, the oldest
 last sample of the tile's sources: a stale mounts source hides the uplink, the VPN and the SSH masters too. A
@@ -1016,9 +1017,10 @@ from that read as the cockpit service first answers. With no layout to draw, the
 with the menu closed. The build also hands the tile the sessions and lays it out, frozen and with the menu closed, so it
 draws nothing but builds the rows its list shows; before the first open the menu has no max-height, so they are the rows
 the tile's cap lists. Each open lays it out again to the room the menu leaves then, and draws it. A text size changed
-while the menu is closed is read for the layer before the next frame, or only marked stale where no layout is to be
-drawn ([What it costs](#what-it-costs)); either way the tile takes the new lengths at the next open, before it is laid
-out. Should the measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
+while the menu is closed is read for the layer before the next frame while a part of the cockpit is seen, or while the
+cockpit is held back by its work area; while every part is covered, or no layout is to be drawn, it is only marked stale
+([What it costs](#what-it-costs)). Either way the tile takes the new lengths at the next open, before it is laid out.
+Should the measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The tiles take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1330,10 +1332,14 @@ refuses the run before either service starts.
   of its own (from another
   window's focus, from every window minimized, a reply naming no window, one not focused, two quick
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
-  must count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is frozen
-  exactly while every tile of its group is); its two windows tiled side by side with their seam
+  must count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is judged
+  by its own cover, as a tile is); its two windows tiled side by side with their seam
   across a tile, which together freeze every tile, then that seam opened by one pixel, which shows the tiles
-  that column crosses and no other, and closed again; a source made stale and put back (the tile's line standing in
+  and plates that column crosses and no other, and closed again; the two windows over every tile with the band of
+  plates above them open, which leaves every plate seen and live and the watch held, then one window raised over
+  its plate, which freezes that plate alone, then both, where five `changed` signals of the theme read nothing,
+  then the first lowered again, which reads the text sizes once and decides the count of the Sessions tile's
+  columns as the return; a source made stale and put back (the tile's line standing in
   place of its data, then the data again); the layout taken away (an
   unreadable `cockpit.json`, so the card goes back top right, drawn again and not frozen) and given back (every tile
   and plate at its rectangle
@@ -1432,12 +1438,18 @@ frozen and is handed no update, so it draws nothing until the menu opens.
 (`cockpitLengthsMeasurer.js`). A read builds a hidden label for each kind of line, each caption and each sample
 text, styles it and asks its size.
 
-- **With a layout to draw** (the cockpit drawn or held back, seen or covered) the layer's decision reads the
-  measurer: once inside `enable()`, and once before the next frame after a `changed` of the stage's theme. A change
+- **With a layout to draw, while a part of the cockpit is seen outside the overview or the cockpit is held back**
+  by its work area (where a smaller text size may let it fit), the layer's decision reads the measurer: once inside
+  `enable()`, and once before the next frame after a `changed` of the stage's theme. A change
   of text size or of the interface font fires that signal, and so does any stylesheet loaded or unloaded, so every
   other extension enabled or disabled after this one. However many of those signals come before a frame, they cost
   one read: the first marks the lengths stale and queues one call before the next frame, and none is queued while
   one is. With the dropdown's menu open, a signal is read at once.
+- **With every part of the cockpit covered, or under the overview,** a signal reads nothing and queues nothing: it
+  only marks the lengths stale. The cockpit's return from wholly unseen reads them again first, in the frame before
+  it is revealed: once however many signals came, and only where they left the read stale, or where a read since
+  (the dropdown's tile at its build) moved the lengths while nothing of the cockpit was seen. A change it finds
+  places the cockpit again, and the count of the Sessions tile's columns is then decided as it is laid out anew.
 - **With no layout to draw** nothing is read at `enable()`: the dropdown's tile reads once at its build, as the
   cockpit service first answers, usually with the menu closed, and a change after that only marks the lengths stale
   until the menu next opens. An install with no cockpit service never builds the tile, so its measurer never reads.

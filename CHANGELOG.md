@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- A caption plate left showing between windows stays live: the cockpit's sessions, network and mounts keep their
+  watched pace while it can be seen, so a lit caption on screen is never old. A covered plate is frozen and dimmed on
+  its own, not with its group's tiles. While the cockpit is covered, a change of text size is read when it is next
+  seen.
+
 ## [0.3.1] - 2026-11-29
 
 ### Changed
