@@ -754,12 +754,14 @@ as the group beside it.
   holds one column up to 1593 px of width, two from 1594 and three from 1979; stacked, two from 826. The count is
   held, and changes only when nobody is looking: as the cockpit is laid out (its layout, its work area or its
   text's lengths changed), as it comes back from being wholly unseen (a covering window gone, or the overview
-  closed), and at the sessions' first answer after an enable that drew the cockpit before any. It takes the fewest
+  closed), and at the sessions' first answer after it was decided without them (an unlock, which draws the
+  cockpit before the service answers; a login whose first state came before herdr was read). It takes the fewest
   columns that list every session; once one is held, it gains a column only while three sessions or more go
   unlisted, and gives one up only when the sessions and three more would all be listed without it, so a desk whose
   count wavers keeps its columns (`lib/sessionsColumnCount.js`). While the sessions are not known (no answer yet,
-  a stale source, the service gone) it keeps the count it holds. While the tile is seen, sessions that no longer
-  fit are counted on a "+N more" line.
+  a stale source, the service gone) it keeps the count it holds; where it holds none, the tile stands at one
+  column and nothing is held, so that their first answer decides afresh. While the tile is seen, sessions that no
+  longer fit are counted on a "+N more" line.
 - **The sizes follow the text size.** Every length that holds text is measured in its own style
   (`cockpitLengthsMeasurer.js`), under an actor the extension keeps on the cockpit monitor, and measured again when
   the text size, the font or that monitor's scale changes, which places the cockpit again with no new login. So the

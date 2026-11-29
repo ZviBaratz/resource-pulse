@@ -39,7 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the connections card's, as one line or a list; and the Sessions tile the sessions card's, listing the sessions by
   what each needs from you in as many columns as the screen holds, where the card listed six. The number of
   columns changes only while nobody is looking: as the cockpit is laid out, as it comes back from behind a window
-  or the overview, and at the sessions' first answer after an unlock.
+  or the overview, and at the sessions' first answer after an unlock or a login.
 - Each group's caption is a plate that also carries its annunciators (CPU wait, Mem wait, IO wait, Swapping,
   Offline, Mount, Waiting on you with its count, Stale), lit as the top bar's mark and the dropdown's line are.
 - The journal line for a cockpit its work area does not hold names the least work area of each arrangement, and is
