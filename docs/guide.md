@@ -1453,8 +1453,9 @@ scripts/resource-pulse-nested.sh stop
 - **Not budgeted yet: nothing visible.** With the top bar hidden and the card covered the extension still
   receives Samples, since a card judged covered may still be seen through a translucent window and is kept
   fresh. That state is `perf`'s fourth line.
-- **The cockpit's budgets are the nested shell's:** 0.5 % of one core with the cockpit visible, its four cards
-  and the top bar, as in the first table; and, as for the card, no forced collection the extension causes, no
+- **The cockpit's budgets are the nested shell's:** 0.5 % of one core with the cockpit visible, its tiles, its
+  caption plates and the top bar, as in the first table; and, as for the card, no forced collection the extension
+  causes, no
   repeating timer in the shell, and one frame a Sample at most. The live desktop reads above the nested
   figures, as the bullet on it says, and has no percentage to pass.
 
@@ -1623,6 +1624,77 @@ one fade's cost (11 ms in a 60 s window is 0.018). `main` read 0.237 there, unde
 the covered and busy state, 10 s apart with the ring dark between, and passed there within two allowances (58 frames
 against 59). In the visible state it faded the ring once more by its classes alone, with no change of the face, and
 failed there with `unmatched-fades`, as it must.
+
+**Measured in the nested shell, for 0.3.0,** with `perf` on 2026-11-29, with the cockpit (`start --gc-log --replay`):
+0.3.0's code at commit `ae4384a`, alternated with the `main` it stood on, `208b007` (0.2.5), three runs a side at the
+default size and resource scale 1, and three a side at the default size and scale 2. The commits that followed
+`ae4384a` are in no path a Sample or a frame runs (a guard round each part's layout at a placement, the Sessions
+tile's column count before the sessions are known, tables, comments and the nested harness), so the pairs were not
+run again. The figures are % of one core over the disabled state, lowest to highest and then the median. Each run's
+disabled state read between 0.019 and 0.069, and none was set aside. Every count, cockpit and fallback budget held in
+each run.
+
+At resource scale 1:
+
+| State | 0.3.0, three runs | `main`, three runs | Budget |
+|---|---|---|---|
+| card covered, idle input | 0.065 to 0.084 (0.073) | 0.060 to 0.072 (0.065) | 0.08 |
+| card covered, busy input | 0.158 to 0.202 (0.177) | 0.153 to 0.193 (0.184) | 0.20 |
+| top bar hidden, card covered | 0.067 to 0.105 (0.089) | 0.078 to 0.083 (0.080) | none yet |
+| the cockpit visible, busy input | 0.223 to 0.293 (0.264) | 0.153 to 0.223 (0.196) | 0.5 |
+| the main thread's median per tick: covered and idle, covered and busy, visible | 0.70, 2.15 and 4.07 ms | 0.76, 2.88 and 3.32 ms | 1 and 3 ms covered |
+
+At resource scale 2:
+
+| State | 0.3.0, three runs | `main`, three runs | Budget |
+|---|---|---|---|
+| card covered, idle input | 0.030 to 0.040 (0.036) | **0.077 to 0.103 (0.084), over its budget** | 0.08 |
+| card covered, busy input | 0.090 to 0.206 (0.124) | 0.099 to 0.145 (0.113) | 0.20 |
+| top bar hidden, card covered | 0.022 to 0.056 (0.044) | 0.079 to 0.437 (0.123) | none yet |
+| the cockpit visible, busy input | 0.187 to 0.438 (0.212) | 0.200 to 0.284 (0.229) | 0.5 |
+| the main thread's median per tick: covered and idle, covered and busy, visible | 0.73, 1.96 and 3.75 ms | 0.78, 1.74 and 3.39 ms | 1 and 3 ms covered |
+
+**Every state of 0.3.0 is within its budget at both scales,** by its median. Visible with busy input at scale 1 it
+reads 0.264 % of one core against `main`'s 0.196, and 4.07 ms a tick against 3.32. It draws more there: four tiles
+and two caption plates where `main` drew four cards, the Sessions tile listing each of the fixture's 42 sessions
+where the card listed six. At scale 2 the two read alike, 0.212 against 0.229. Covered, 0.3.0 reads no more than
+`main` beyond `main`'s own spread: 0.073 against 0.065 with idle input at scale 1, where `main`'s three runs span
+0.012. Single runs read over a budget on both sides: 0.3.0 covered with idle input, 0.084 at scale 1 against the
+0.08, and covered with busy input, 0.202 at scale 1 and 0.206 at scale 2 against the 0.20; `main` covered with idle
+input at scale 2, in two of its three runs.
+
+**What an enable costs, timed inside the shell.** `enable()` runs at every unlock, and has no budget. Timed from its
+call to its return with the fixture's 42 sessions, twenty enables a batch, each after a disable, three batches a
+run, on the same two commits; the figures are the batches' medians, lowest to highest.
+
+| Monitor | 0.3.0 | `main` |
+|---|---|---|
+| 1920 × 1112 at scale 1, two runs a side | 40.0 to 46.3 ms | 11.1 to 11.8 ms |
+| 3072 × 1920 at scale 1, one run a side | 38.6 to 42.1 ms | 11.1 to 11.8 ms |
+| 3840 × 2224 at scale 2, three runs a side | 35.4 to 60.3 ms | 11.2 to 19.5 ms |
+
+- **An enable takes three to four times as long as `main`'s,** two to four frames at 60 Hz. At scale 2 the three
+  runs read 54.5, 41.9 and 60.3 ms, then 50.4, 42.9 and 43.2, then 35.6, 35.4 and 36.2, with `main` beside each:
+  19.1, 19.1 and 19.0, then 19.5, 18.2 and 16.4, then 11.5, 11.2 and 11.4. The slowest single enable took 188 ms.
+- **Most of it is the tiles being built.** At 1920 × 1112 the layer's add takes 22.6 to 26.3 ms of an enable,
+  against 5.6 to 5.9 on `main`: the Sessions tile 14.7 to 16.5 ms, Heaviest 3.5 to 3.8, Connections 3.4 to 3.6, the
+  monitor 2.0 to 2.4 and the two plates 1.2 to 1.3. The cockpit's first placement takes 6 to 7 ms more, most of it
+  the Sessions tile growing to the 68 rows that two columns of that height can list. The tile builds a row for
+  each line its height can list, not for each session there is, so that no update makes an actor. The rest of an
+  enable was not split. The Sessions tile's first draw, 7.2 to 8.5 ms, comes with the cockpit service's first
+  answer, after `enable()` has returned.
+- **A placement already made is not made again.** After an enable two more placements are queued, by the desktop
+  card's width being followed and by DisplayConfig's answer; each finds the placement made and returns in about
+  0.02 ms.
+- **After the commits that followed,** at `84cd6a3`, one run at 1920 × 1112 read 35.2 to 35.4 ms.
+
+**The composition, and memory.** One composition of the template takes 0.03 to 0.04 ms at the median in the shell,
+and one decision of the Sessions tile's column count 0.06 to 0.15 ms; neither runs on a Sample, since the
+composition is kept until one of its inputs changes. With the cockpit drawn, the nested shell's resident memory read
+254 to 265 MiB in six runs of 0.3.0 against 243 to 256 MiB of `main`, at either scale. After sixty enables in a row,
+each batch of twenty followed by a forced collection, it stood at 296 to 353 MiB against 279 to 288. The growth
+comes in the first batch, 62 to 79 MiB against 21 to 31; the third added 3 MiB at most on 0.3.0, and 1 to 8 on
+`main`.
 
 **The services and memory,** at idle:
 

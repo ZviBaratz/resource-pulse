@@ -52,8 +52,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   any more, and a note at its end names them, to be cut in a later release.
 - `check cockpit` and `perf` judge the tiles and plates. The check's `composition` step takes the `grid` step's
   place: the composition the extension keeps must be the one its own module gives for what the check reads, and
-  every tile and plate must stand at its rectangle of it. `perf` wants an offscreen texture on every tile, the
-  monitor's among them, and on every plate.
+  every tile and plate must stand at its rectangle of it, each tile in the form it gives. `perf` wants an offscreen
+  texture on every tile, the monitor's among them, and on every plate.
+  - **A pass of `check cockpit` has 41 steps, where it had 40.** The new one, `composition-kept`, wants the
+    composition kept, the same object, and no count of the Sessions tile's columns decided, over three Samples with
+    nothing changed.
+  - **Four steps judge more.** `lock-path` wants every tile and plate where it stood before the disable and the
+    same count held, and then judges the layer and the composition again; `layer-removed` wants the desktop card
+    drawn again and not frozen; `apps-rows` takes Heaviest's rows from the composition and is bad at none shown;
+    `dropdown-text-size` judges the composition again at the size it sets and at the size it puts back.
+  - **`perf` says cockpit where it said grid.** A state's line begins `<state>: cockpit`, a state that draws no
+    layer reads `no-layer` where it read `no-grid`, and the messages say layer, cockpit or tile. A script that
+    reads `perf`'s output by those words needs the new ones. Nothing is judged differently.
 
 ### Removed
 
