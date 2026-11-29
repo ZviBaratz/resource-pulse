@@ -20,6 +20,8 @@ import {CockpitClientState} from '../extensions/resource-pulse@zvibaratz.github.
 import * as hoveredCaptionTooltip from '../extensions/resource-pulse@zvibaratz.github.io/lib/hoveredCaptionTooltip.js';
 // Read through the namespace, so a missing export fails its rows rather than the whole run.
 import * as tooltipLinesModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import * as cockpitCaptionsModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCaptions.js';
+import * as sessionOrderModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 
 const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
@@ -34,6 +36,7 @@ const PLATE_SOURCE_FILE = 'cockpitCaptionPlate.js';
 const LAYER_SOURCE_FILE = 'cockpitLayer.js';
 const EXTENSION_SOURCE_FILE = 'extension.js';
 const PULSE_CLIENT_SOURCE_FILE = 'pulseClient.js';
+const TOOLTIP_LINES_SOURCE_FILE = 'lib/cockpitTooltipLines.js';
 /** The sources the template's machine plate stands for: the sampler, the network source, the mounts source. */
 const MACHINE_PLATE_SOURCE_IDS = Object.freeze(['sampler', 'network', 'mounts']);
 /** A button other than the primary one, for a release that takes no click. */
@@ -928,6 +931,19 @@ test('extension.js: a caption\'s tooltip that cannot be built shows none and lea
         lines: [],
         logged: [[`${failureLogKey}, so it shows none: no readings`, failureLogKey]],
     });
+});
+
+test('lib/cockpitTooltipLines.js: Offline\'s connectivity and the state of a session waiting on you are the ' +
+    'rules\' own, exported by the modules that judge them (lib/cockpitCaptions.js, lib/sessionOrder.js), never ' +
+    'restated, so the words cannot drift from what lights', () => {
+    const tooltipLinesSource = readExtensionFile(TOOLTIP_LINES_SOURCE_FILE);
+    assertEqual({
+        exported: {
+            offline: cockpitCaptionsModule.OFFLINE_CONNECTIVITY, waiting: sessionOrderModule.WAITING_ON_YOU_STATE,
+        },
+        restated: ['OFFLINE_CONNECTIVITY', 'WAITING_ON_YOU_STATE'].filter(constantName =>
+            new RegExp(`^const ${constantName} = `, 'm').test(tooltipLinesSource)),
+    }, {exported: {offline: 'none', waiting: 'blocked'}, restated: []});
 });
 
 test('pulseClient.js: swap on disk\'s growth, which Swapping\'s tooltip reads, is the caption tracker\'s', () =>

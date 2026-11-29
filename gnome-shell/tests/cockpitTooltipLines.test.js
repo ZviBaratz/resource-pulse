@@ -128,6 +128,22 @@ test('cockpitTooltipLines: a wait says the share of the last 10 s stalled and th
     });
 });
 
+test('cockpitTooltipLines: a wait just under the threshold never reads as at it, since the rule leaves it unlit: ' +
+    'the threshold less 0.4 says one under it; at it or above, a reading rounds as any', () => {
+    const lowestWaitPercent = Array.from({length: 101}, (_, percent) => percent).find(isPressureWait);
+    const stalledWords = avg10Percent => tooltipLines.captionTooltipLines(MachineCaption.CPU_WAIT,
+        captionReadings({pressureAvg10: {cpu: avg10Percent, memory: 0, io: 0}}))[0];
+    assertEqual({
+        roundsUpToIt: stalledWords(lowestWaitPercent - 0.4),
+        roundsDownUnder: stalledWords(lowestWaitPercent - 1.4),
+        justOver: stalledWords(lowestWaitPercent + 0.4),
+    }, {
+        roundsUpToIt: 'CPU wait: stalled 24% of the last 10 s; lights from 25%',
+        roundsDownUnder: 'CPU wait: stalled 24% of the last 10 s; lights from 25%',
+        justOver: 'CPU wait: stalled 25% of the last 10 s; lights from 25%',
+    });
+});
+
 test('cockpitTooltipLines: each wait reads its own resource; one held lit after it clears says so; one with no ' +
     'reading says since when', () =>
     assertEqual([

@@ -13,7 +13,7 @@
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {AGENTS_TRACK_SAMPLES_PER_CELL} from './agentsTrack.js';
-import {CaptionSource, CockpitCaption} from './cockpitCaptions.js';
+import {CaptionSource, CockpitCaption, OFFLINE_CONNECTIVITY} from './cockpitCaptions.js';
 import {idleText, sessionStateWord} from './cockpitFormat.js';
 import {CARD_HISTORY_SAMPLES, PRESSURE_BAND_THRESHOLDS_PERCENT, SAMPLE_INTERVAL_SECONDS, SECONDS_PER_MINUTE}
     from './constants.js';
@@ -23,7 +23,7 @@ import {PRESSURE_WAIT_BAND, SWAP_GROWTH_SPAN_SAMPLES, SWAP_GROWTH_THRESHOLD_BYTE
     from './machineConditions.js';
 import {isMountSizeFault} from './mountFaults.js';
 import {PlateCaption} from './plateCaptions.js';
-import {sessionsByUrgency} from './sessionOrder.js';
+import {WAITING_ON_YOU_STATE, sessionsByUrgency} from './sessionOrder.js';
 
 /** The most waiting sessions a "N waiting on you" tooltip names; the rest are counted. */
 export const WAITING_TOOLTIP_SESSION_LIMIT = 10;
@@ -42,8 +42,6 @@ export const MonitorLane = Object.freeze({
     AGENTS: 'agents',
 });
 
-/** herdr's state for a session waiting on you. */
-const WAITING_ON_YOU_STATE = 'blocked';
 /** What every session tooltip ends with: what its memory counts. */
 const SESSION_MEMORY_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 /** Between a session's name and its pane on its first line. */
@@ -61,12 +59,12 @@ const MORE_LINE_REST_PREFIX = 'and ';
 const PRESSURE_AVERAGE_SPAN_SECONDS = 10;
 /** The lowest `avg10` that is a wait, in percent: the first threshold of PRESSURE_WAIT_BAND. */
 const PRESSURE_WAIT_FROM_PERCENT = PRESSURE_BAND_THRESHOLDS_PERCENT[PRESSURE_WAIT_BAND - 1];
+/** The most a wait's words say for a reading under the threshold, in whole percent: one under it, never at it. */
+const HIGHEST_UNLIT_STALLED_PERCENT = Math.ceil(PRESSURE_WAIT_FROM_PERCENT) - 1;
 /** How long a held caption stays lit after its condition clears, in seconds (lib/machineCaptions.js). */
 const CAPTION_HOLD_SECONDS = CAPTION_HOLD_SAMPLES * SAMPLE_INTERVAL_SECONDS;
 /** The span swap growth is judged over, in seconds (lib/machineConditions.js). */
 const SWAP_GROWTH_SPAN_SECONDS = SWAP_GROWTH_SPAN_SAMPLES * SAMPLE_INTERVAL_SECONDS;
-/** NetworkManager's connectivity that lights Offline. */
-const OFFLINE_CONNECTIVITY = 'none';
 
 /** How far back the monitor's histories reach, in minutes: its traces' five. */
 const MONITOR_HISTORY_MINUTES = CARD_HISTORY_SAMPLES * SAMPLE_INTERVAL_SECONDS / SECONDS_PER_MINUTE;
@@ -317,6 +315,17 @@ function noReadingText(clockLabel) {
 }
 
 /**
+ * @param {number} avg10Percent - A wait's `avg10`, in percent.
+ * @returns {string} Its whole percent, '31%'; a reading under the threshold never says the threshold, so 24.6 says
+ *     '24%', as the rule (which compares the raw reading) leaves it unlit.
+ */
+function stalledPercentText(avg10Percent) {
+    if (isPressureWait(avg10Percent))
+        return formatWholePercent(avg10Percent);
+    return formatWholePercent(Math.min(Math.round(avg10Percent), HIGHEST_UNLIT_STALLED_PERCENT));
+}
+
+/**
  * A wait's tooltip: the share of the last 10 s stalled and the threshold it lights at, and while it is held lit after
  * it clears, that it is.
  *
@@ -328,7 +337,7 @@ function waitTooltipLines(caption, readings) {
     const avg10Percent = readings.pressureAvg10?.[PRESSURE_RESOURCE_BY_WAIT_CAPTION[caption]] ?? null;
     if (!Number.isFinite(avg10Percent))
         return [`${caption}: ${noReadingText(readings.lastSampleClockLabel)}`];
-    const stalledText = formatWholePercent(avg10Percent);
+    const stalledText = stalledPercentText(avg10Percent);
     const thresholdText = formatWholePercent(PRESSURE_WAIT_FROM_PERCENT);
     const readingText = `stalled ${stalledText} of the last ${PRESSURE_AVERAGE_SPAN_SECONDS} s`;
     const lines = [`${caption}: ${readingText}; lights from ${thresholdText}`];

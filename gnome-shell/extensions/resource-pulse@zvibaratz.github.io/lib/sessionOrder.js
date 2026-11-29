@@ -10,7 +10,7 @@ export const SESSION_GROUP_ORDER = Object.freeze(['blocked', 'working', 'done', 
 /** The groups whose sessions are ordered by memory, the largest first. */
 const GROUPS_BY_LARGEST_MEMORY = Object.freeze(['working']);
 /** herdr's state for a session waiting on you: the first group, whose order is how long each has waited. */
-const WAITING_ON_YOU_STATE = 'blocked';
+export const WAITING_ON_YOU_STATE = 'blocked';
 /** The groups whose sessions are ordered by idle age, the longest first: how long each has waited. */
 const GROUPS_BY_LONGEST_IDLE = Object.freeze([WAITING_ON_YOU_STATE]);
 

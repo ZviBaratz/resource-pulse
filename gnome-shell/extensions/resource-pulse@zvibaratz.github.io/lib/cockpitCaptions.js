@@ -75,8 +75,8 @@ const COCKPIT_SOURCE_STALE_CAPTIONS = Object.freeze([
     {sourceName: CaptionSource.MOUNTS, staleCaption: MachineCaption.MACHINE_STALE},
 ]);
 
-/** The network source's connectivity that lights Offline: NetworkManager's "none". */
-const OFFLINE_CONNECTIVITY = 'none';
+/** The network source's connectivity that lights Offline: NetworkManager's "none". Its tooltip names it. */
+export const OFFLINE_CONNECTIVITY = 'none';
 /** The waiting caption's words after its count. */
 const WAITING_WORDS_AFTER_COUNT = 'waiting on you';
 
