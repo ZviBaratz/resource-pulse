@@ -54,6 +54,7 @@ import './plateCaptions.test.js';
 import './plateCells.test.js';
 import './measuredLengths.test.js';
 import './measuredTextWidths.test.js';
+import './measuredMonitorHeights.test.js';
 import './cockpitLengthsMeasurer.test.js';
 import './mountFaults.test.js';
 import './tileRenderGate.test.js';

@@ -12,10 +12,17 @@
 //   **One read, both ends:** a caller hands Heaviest and Sessions their `textWidthsPx` and places them with the
 //   sheet's widths from the same read, the getters read after the same onLengthsChanged (or the same open), and
 //   hands Heaviest the sheet's `heaviest.stopWidthPx` as its stop. Connections takes no `textWidthsPx`: it lays
-//   itself out from its own texts' widths, and its widths feed the sheet alone. A tile is measured whole or not at
+//   itself out from its own texts' widths, and its widths feed the sheet alone. The monitor is handed its now
+//   column's width, the one its `textWidthsPx` make up (lib/monitorGeometry.js monitorNowColumnWidthPx), which the
+//   sheet's three monitor widths are counted from. A tile is measured whole or not at
 //   all: where any width of it cannot be read, it is handed its defaults and the sheet keeps its defaults, which
 //   hold the defaults' own sums. Then the width the composition gives a tile is the width the tile lays itself out
 //   against, or, fallen back, holds it. Every getter answers from the one stored read.
+// - The sheet's three monitor heights are each at least what the tile needs at the read's own line boxes
+//   (lib/measuredMonitorHeights.js): larger text makes a figure and the lines under it taller than their track, and
+//   the tile handed the same `lineBoxesPx` then fits the height the composition gives it. A line that reads badly
+//   counts at the default text size's box there, as the tile draws it, so a height named in `fallbackNames` is its
+//   default or that need, whichever is more.
 // - Fresh, because a kept label cannot follow a change of scale: Clutter gives an actor that is not mapped the
 //   resource scale it guesses at its first read, from its parent, and keeps it; and it answers a preferred size from
 //   a cache that a change of monitor does not clear.
@@ -52,6 +59,7 @@ import {
     COUNT_SLOT_SAMPLE_TEXT, LINE_SAMPLE_TEXT, LineKind, TILE_TEXT_CLASS, annunciatorCellWidthPx,
     measuredSessionsLengths, measuredSheet, plateLegendWidthsPx,
 } from './lib/measuredLengths.js';
+import {sheetHoldingMonitorHeightNeeds} from './lib/measuredMonitorHeights.js';
 import {
     TILE_TEXT_WIDTH_ENTRIES, measuredSheetWidths, measuredTextWidths, sampleLabelsOf,
 } from './lib/measuredTextWidths.js';
@@ -195,10 +203,11 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * @returns {object} Each tile's text widths, by its key (`heaviest`, `connections`, `sessions`): a copy, from the
-     *     same read as the sheet's widths, which are each its tile's own sum of these where the tile was measured
-     *     whole; a tile that fell back is at its defaults, and its sheet widths at the sheet's. Heaviest and Sessions
-     *     take theirs; Connections takes none.
+     * @returns {object} Each tile's text widths, by its key (`heaviest`, `connections`, `sessions`, `monitor`): a
+     *     copy, from the same read as the sheet's widths, which are each its tile's own sum of these where the tile
+     *     was measured whole; a tile that fell back is at its defaults, and its sheet widths at the sheet's. Heaviest
+     *     and Sessions take theirs; Connections takes none; the monitor takes its now column's width, made of its
+     *     own (lib/monitorGeometry.js monitorNowColumnWidthPx).
      */
     get textWidthsPx() {
         return Object.fromEntries(Object.entries(this._freshLengths().textWidthsPx).map(([tileKey, widthsPx]) =>
@@ -375,8 +384,8 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * Reads the labels, and from them the lengths, the tiles' widths and the legends: the sheet's heights first, then
-     * its widths on that sheet.
+     * Reads the labels, and from them the lengths, the tiles' widths and the legends: the sheet's heights first, the
+     * monitor's held to what its tile needs at the same line boxes, then its widths on that sheet.
      *
      * @returns {CockpitLengths} What was read.
      */
@@ -384,8 +393,9 @@ export class CockpitLengthsMeasurer {
         const {lineBoxesPx, annunciatorWidthsPx, countSlotTextWidthPx, groupCaptionWidthsPx, sampleWidthsPx} =
             this._readLabels();
         const countSlotWidthPx = annunciatorCellWidthPx(countSlotTextWidthPx);
-        const {sheet: heightsSheet, fallbackNames: sheetFallbackNames} =
+        const {sheet: measuredHeightsSheet, fallbackNames: sheetFallbackNames} =
             measuredSheet(this._defaultSheet, lineBoxesPx);
+        const heightsSheet = sheetHoldingMonitorHeightNeeds(measuredHeightsSheet, lineBoxesPx);
         const textWidths = measuredTextWidths(TILE_TEXT_WIDTH_ENTRIES, sampleWidthsPx);
         const {sheet, fallbackNames: sheetWidthFallbackNames} =
             measuredSheetWidths(heightsSheet, TILE_TEXT_WIDTH_ENTRIES, textWidths);

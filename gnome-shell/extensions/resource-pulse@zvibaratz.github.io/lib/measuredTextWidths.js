@@ -1,7 +1,8 @@
 // The tiles' widths that hold text, from the widths St gives their sample texts: each tile's `textWidthsPx`, and the
 // sheet's widths that hold text, the lengths the composition places the tiles with. Heaviest and Sessions are handed
 // their `textWidthsPx` and lay themselves out with them; Connections lays itself out from its own texts' widths and
-// takes none, so its widths feed the sheet alone.
+// takes none, so its widths feed the sheet alone; the monitor is handed the one width its own make up, its now
+// column's (lib/monitorGeometry.js monitorNowColumnWidthPx), which its three sheet widths are counted from too.
 //
 // - Each tile's samples, its default widths and its sheet widths are one entry of TILE_TEXT_WIDTH_ENTRIES, read from
 //   the tile's own module: a tile not yet built adds its entry, and nothing here changes shape.
@@ -9,8 +10,8 @@
 //   (SampleCombine.SUM), the sum of every text of each of its classes. Each text's width is taken whole, rounded up
 //   on its own before the widest is taken or the widths are added (lib/measuredLengths.js wholeReadingPx).
 // - Each sheet width is its tile's own sum of fixed parts and the widths handed to the tile (heaviestWidthsPx,
-//   connectionsWidthsPx, sessionsColumnWidthParts): no width is added up here. A text sampled by two tiles ("1023M",
-//   Heaviest's value and Sessions' memory) is one label, read once for both.
+//   connectionsWidthsPx, sessionsColumnWidthParts, monitorWidthsPx): no width is added up here. A text sampled by
+//   two tiles ("1023M", Heaviest's value and Sessions' memory) is one label, read once for both.
 // - A tile is measured whole or not at all. A bad reading is as the heights have it; where a part needs a text that
 //   reads badly, has no text, or sums past MOST_READING_PX, or where a sheet width made of the parts passes it, every
 //   part of that tile takes the tile's default and every sheet width of it keeps the sheet's default, as in a read
@@ -27,6 +28,9 @@ import {
 } from './connectionsFit.js';
 import {DEFAULT_HEAVIEST_TEXT_WIDTHS_PX, HEAVIEST_WIDTH_SAMPLE_TEXTS, heaviestWidthsPx} from './heaviestRankings.js';
 import {MOST_READING_PX, SampleCombine, wholeReadingPx, withValueAt} from './measuredLengths.js';
+import {
+    DEFAULT_MONITOR_TEXT_WIDTHS_PX, MONITOR_WIDTH_SAMPLE_TEXTS, monitorNowColumnWidthPx, monitorWidthsPx,
+} from './monitorGeometry.js';
 import {
     DEFAULT_SESSIONS_TEXT_WIDTHS_PX, SESSIONS_WIDTH_SAMPLE_TEXTS, sessionsColumnWidthParts,
     sessionsTextWidthsInWholePixels,
@@ -108,6 +112,29 @@ export const TILE_TEXT_WIDTH_ENTRIES = Object.freeze([
                 path: ['sessions', 'columnStopWidthPx'],
                 widthOf: textWidthsPx =>
                     sessionsColumnWidthParts(sessionsTextWidthsInWholePixels(textWidthsPx)).stopWidthPx.totalPx,
+            },
+        ]),
+    }),
+    Object.freeze({
+        // The monitor's three widths, each the tile's own sum of what stands beside its plot, the plot's fixed
+        // width there and its now column, which is the widest of the column's parts. The tile lays itself out
+        // with that same column, so the width the composition gives it holds the plot the width was counted with.
+        tileKey: 'monitor',
+        samples: MONITOR_WIDTH_SAMPLE_TEXTS,
+        defaultTextWidthsPx: DEFAULT_MONITOR_TEXT_WIDTHS_PX,
+        sheetWidths: Object.freeze([
+            {
+                path: ['monitor', 'leastWidthPx'],
+                widthOf: textWidthsPx => monitorWidthsPx(monitorNowColumnWidthPx(textWidthsPx)).leastWidthPx,
+            },
+            {
+                path: ['monitor', 'leastWidthBesideAnotherColumnPx'],
+                widthOf: textWidthsPx =>
+                    monitorWidthsPx(monitorNowColumnWidthPx(textWidthsPx)).leastWidthBesideAnotherColumnPx,
+            },
+            {
+                path: ['monitor', 'stopWidthPx'],
+                widthOf: textWidthsPx => monitorWidthsPx(monitorNowColumnWidthPx(textWidthsPx)).stopWidthPx,
             },
         ]),
     }),

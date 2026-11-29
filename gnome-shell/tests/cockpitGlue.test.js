@@ -3751,8 +3751,8 @@ test('stylesheet.css: every rule of the text block selects one class alone, so a
 test('cockpitLengthsMeasurer.js: imports pure modules alone, nothing of the Shell\'s and not St, which its ' +
     'caller hands in (so its table runs under plain gjs)', () =>
     assertEqual(importStatementSpecifiers(readExtensionFile(MEASURER_SOURCE_FILE)),
-        ['./lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredTextWidths.js',
-            './lib/plateCaptions.js']));
+        ['./lib/cockpitFormat.js', './lib/measuredLengths.js', './lib/measuredMonitorHeights.js',
+            './lib/measuredTextWidths.js', './lib/plateCaptions.js']));
 
 /**
  * The specifier of each static import statement of a file, in order.

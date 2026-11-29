@@ -864,17 +864,20 @@ draws the cards. What they will show:
   its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js` with the line boxes the
   measurer reads, so a tile's heights are the layout's.
 
-**The tiles' widths that hold text.** Heaviest's, Connections' and the Sessions tile's (`sessionsTile.js`, which
-the dropdown draws) are fixed parts with the widths the measurer reads of each tile's sample texts in their own
-classes: Heaviest's `docker.service` and its widest value; a mount's `nas-media` and the wider of `888G free` and
-`no answer`; the line's words; a Sessions row's widest age and memory and its two names. Each is the tile's own sum
-(`lib/measuredTextWidths.js`) and a width of the composition's default sizes (`DEFAULT_COCKPIT_SIZES`). Heaviest
-and Sessions are handed the widths they are summed from; Connections lays itself out from its own texts' widths,
-and its widths size it in the layout alone. A tile is measured whole or not at all: where a reading it needs is
-bad, every width of it keeps its default, in the tile and in the layout, and the layout's defaults hold the tile's.
-So at any text size the width the layout gives Heaviest or Sessions is the width it lays itself out against, or,
-fallen back, holds it. In Ubuntu Sans at 11 pt, at text scaling 1, they are Heaviest's least 438 and stop 622, the
-list's 255 and 331, the line's least 571, and a Sessions column's least 373 and stop 503.
+**The tiles' widths that hold text.** Heaviest's, Connections', the monitor's and the Sessions tile's
+(`sessionsTile.js`, which the dropdown draws) are fixed parts with the widths the measurer reads of each tile's
+sample texts in their own classes: Heaviest's `docker.service` and its widest value; a mount's `nas-media` and the
+wider of `888G free` and `no answer`; the line's words; a Sessions row's widest age and memory and its two names;
+the monitor's widest figure with its unit, its detail lines, and a meter's name and percentage. Each is the tile's
+own sum (`lib/measuredTextWidths.js`) and a width of the composition's default sizes (`DEFAULT_COCKPIT_SIZES`).
+Heaviest and Sessions are handed the widths they are summed from; the monitor is handed its now column's width, the
+widest of its parts, which its three widths are counted from; Connections lays itself out from its own texts'
+widths, and its widths size it in the layout alone. A tile is measured whole or not at all: where a reading it
+needs is bad, every width of it keeps its default, in the tile and in the layout, and the layout's defaults hold
+the tile's. So at any text size the width the layout gives Heaviest, Sessions or the monitor is the width it lays
+itself out against, or, fallen back, holds it. In Ubuntu Sans at 11 pt, at text scaling 1, they are Heaviest's
+least 438 and stop 622, the list's 255 and 331, the line's least 571, a Sessions column's least 373 and stop 503,
+and the monitor's least 536 (736 beside another column) and stop 960, with a now column of 160 px.
 
 **The monitor tile** (`monitorTile.js`, laid out by `monitorLayout.js`, on the same base) is built the same way, and
 nothing draws it yet either. In its wide, medium and small forms:
@@ -890,9 +893,11 @@ nothing draws it yet either. In its wide, medium and small forms:
   and the lines under it: CPU's clusters, or since when there is no data; memory's swap. The figures, the lines and
   the meters are the desktop card's own words, so a number reads the same on both.
 - Under the plot, a label at each minute from "5 min" and "now" at the rule.
-- A trace is never shorter than its figure and the lines under it. At the default text size the forms fit as they
-  are; at larger text a form needs more height (`lib/monitorGeometry.js` `monitorHeightNeedPx`), and the composition
-  is to give it that.
+- A trace is never shorter than its figure and the lines under it. At the default text size the wide and medium
+  forms fit as the sum of their lines, and the small form needs 2 px more; at larger text every form needs more
+  (`lib/monitorGeometry.js` `monitorHeightNeedPx`: 17 to 20 px at text scaling 1.25, 51 to 57 at 1.5). The measurer
+  holds each form's height in the layout's sizes to that need, counted from the line boxes of the same read
+  (`lib/measuredMonitorHeights.js`), so the composition gives the tile a height that holds every part of it.
 - Its width only lengthens the plot: 76 px of paddings and gaps and the now column stand beside it.
 - Under "Waiting on", each resource's pressure over the same five minutes as a strip of cells, under the traces'
   own moments, and beside the now column its meter, name and percentage: the desktop card's strips and meters at
@@ -1607,7 +1612,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1599 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1610 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

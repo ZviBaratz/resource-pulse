@@ -857,7 +857,7 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# seventy-seven modules and the cockpit service's twenty-one (below), five of them
+# seventy-nine modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both. The
 # shell side reaches cockpitCards.js and its three lib modules (cockpitFormat,
 # cockpitProtocol, cockpitStaleness) through indicator.js (the Resources helpers)
@@ -878,8 +878,9 @@ sorted_closure() {
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
 # sessionsTileContent, sessionsTileGeometry, sessionsTileSlots, tileLineBoxes,
 # tileRenderGate), with lib/dropdownSessionsLayout.js; the extension's
-# cockpitLengthsMeasurer.js brings three more of lib/ (connectionsFit,
-# heaviestRankings, measuredTextWidths).
+# cockpitLengthsMeasurer.js brings five more of lib/ (connectionsFit,
+# heaviestRankings, measuredMonitorHeights, measuredTextWidths and
+# monitorGeometry, whose widths and height need it measures the monitor with).
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
 EXPECTED_SHELL_CLOSURE='card.js cockpitCards.js cockpitClient.js cockpitLayer.js cockpitLengthsMeasurer.js '
@@ -893,7 +894,8 @@ EXPECTED_SHELL_CLOSURE+='lib/constants.js lib/drawingConstants.js lib/dropdownSe
 EXPECTED_SHELL_CLOSURE+='lib/format.js lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js '
 EXPECTED_SHELL_CLOSURE+='lib/jsonFields.js lib/layout.js '
 EXPECTED_SHELL_CLOSURE+='lib/machineCaptions.js lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
-EXPECTED_SHELL_CLOSURE+='lib/measuredTextWidths.js lib/missedTicks.js lib/mountFaults.js lib/plateCaptions.js '
+EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '
+EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/mountFaults.js lib/plateCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js lib/protocol.js '
 EXPECTED_SHELL_CLOSURE+='lib/pulseSnapshots.js lib/sessionOrder.js lib/sessionsFlow.js lib/sessionsTileContent.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js lib/surfaceLuminance.js lib/teardown.js '
