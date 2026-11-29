@@ -1252,7 +1252,7 @@ refuses the run before either service starts.
   no tile's and no hidden parent of the lengths measurer's among them, no measurer held, and the one it held
   destroyed; then enable, and the
   new dropdown's Sessions tile judged again as at the first open, and the top bar's disc lit at once with the
-  fixture's count, not faded in); a
+  fixture's count, neither it nor the ring faded in); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
   step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may
