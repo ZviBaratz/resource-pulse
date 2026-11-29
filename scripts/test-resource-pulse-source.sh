@@ -874,8 +874,9 @@ sorted_closure() {
 # indicator.js imports cockpitTooltip.js itself too, for its caption line's tooltip.
 # indicator.js also reaches lib/cockpitCaptions.js, and through it
 # lib/mountFaults.js, for the captions it judges from the cockpit client. The
-# mark reaches lib/markFace.js, and the caption line wrappedRowsLayout.js and
-# through it lib/wrappedRows.js, and lib/hoveredCaptionTooltip.js. The dropdown's Sessions tile brings its six
+# mark reaches lib/markFace.js and through it lib/fadeIn.js, and the caption
+# line wrappedRowsLayout.js and through it lib/wrappedRows.js, and
+# lib/hoveredCaptionTooltip.js. The dropdown's Sessions tile brings its six
 # shell modules (sessionsTile.js, its cells, columns, row and strip, and the
 # base, cockpitTileBase.js) and ten of lib/ (cockpitCompositionGroups,
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
@@ -910,7 +911,8 @@ EXPECTED_SHELL_CLOSURE+='lib/cockpitLeastWorkAreas.js lib/cockpitMonitor.js lib/
 EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitTooltipLines.js lib/cockpitWiring.js '
 EXPECTED_SHELL_CLOSURE+='lib/compactCardGeometry.js '
 EXPECTED_SHELL_CLOSURE+='lib/connectionsFit.js lib/connectionsLinks.js lib/constants.js '
-EXPECTED_SHELL_CLOSURE+='lib/drawingConstants.js lib/dropdownSessionsLayout.js lib/errorLog.js lib/format.js '
+EXPECTED_SHELL_CLOSURE+='lib/drawingConstants.js lib/dropdownSessionsLayout.js lib/errorLog.js lib/fadeIn.js '
+EXPECTED_SHELL_CLOSURE+='lib/format.js '
 EXPECTED_SHELL_CLOSURE+='lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js '
 EXPECTED_SHELL_CLOSURE+='lib/hoveredCaptionTooltip.js lib/jsonFields.js '
 EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machineCaptions.js '
