@@ -6992,7 +6992,7 @@ const MONITOR_BLOCK_MARKER = 'Added with the monitor tile\'s forms by tracks.';
 const MONITOR_OWN_CLASS_PATTERN = /\brp-monitor-[\w-]*\w/g;
 /** The monitor tile's constructor and the builders it calls, which alone make actors. */
 const MONITOR_ACTOR_BUILDING_FUNCTION_PATTERN =
-    /^(?:_init|_buildParts|newUncutLabel|newTraceTrackParts|newMeterParts)$/;
+    /^(?:_init|_buildParts|newUncutLabel|newTraceTrackParts|newMeterParts|newLaneArea)$/;
 /** A part shown or hidden by visibility, or the base's no-data line, which the monitor never shows. */
 const MONITOR_VISIBILITY_PATTERN = /\.visible\b|setActorVisible|\.show\(|\.hide\(|_setDataShown|showNoData/g;
 /** Anything that takes the pointer: a reactive part, a hover, a click. */
@@ -7072,14 +7072,16 @@ test('the monitor tile: built once: every actor is made and put in the tree in i
     }, {outsideBuilders: [], builders: true, inLayout: [], destroyCalls: [0, 0]}));
 
 test('the monitor tile: nothing is shown or hidden by visibility, the no-data line never shows, and no part of it ' +
-    'takes the pointer: the tile as a whole takes one button release, for its click, and nothing else', () =>
+    'takes the pointer but its lane areas, hover-tracked and made hover rows of the base: the tile as a whole takes ' +
+    'one button release, for its click, and nothing else', () =>
     assertEqual({
         visibility: MONITOR_SOURCE_FILES.map(fileName => codeOf(fileName).match(MONITOR_VISIBILITY_PATTERN) ?? []),
         pointer: MONITOR_SOURCE_FILES.map(fileName => codeOf(fileName).match(MONITOR_POINTER_PATTERN) ?? []),
         scanSeesEach: MONITOR_SCAN_SAMPLES.map(text =>
             (text.match(MONITOR_VISIBILITY_PATTERN) ?? []).length + (text.match(MONITOR_POINTER_PATTERN) ?? []).length),
     }, {
-        visibility: [[], []], pointer: [['button-release'], []], scanSeesEach: MONITOR_SCAN_SAMPLES.map(() => 1),
+        visibility: [[], []], pointer: [['track_hover', 'button-release', '_addHoverRow'], []],
+        scanSeesEach: MONITOR_SCAN_SAMPLES.map(() => 1),
     }));
 
 test('monitorTile.js: every drawing paints through paintDrawing, which alone asks for a context and frees it in a ' +
@@ -7288,7 +7290,8 @@ test('monitorTile.js: the traces repaint as lib/traceRaster.js TraceRepaintCount
     'layout, repaints them, and so does the first with a reading after one without; a reveal with no render waiting ' +
     'repaints them where one was skipped; so nothing revealed is a Sample old', () =>
     assertEqual({
-        renderEnd: tileMethodBodyStatements(MONITOR_TILE_SOURCE_FILE, '_render(snapshot, lastGoodClockLabel) {').slice(-4),
+        renderEnd: tileMethodBodyStatements(MONITOR_TILE_SOURCE_FILE, '_render(snapshot, lastGoodClockLabel) {')
+            .slice(-5),
         repaint: tileMethodBodyStatements(MONITOR_TILE_SOURCE_FILE,
             '_repaintTracesIfDue({hasReading, isFirstSinceRevealOrLayout}) {'),
         counter: occurrenceCount(codeOf(MONITOR_TILE_SOURCE_FILE), 'this._traceRepaintCounter = new TraceRepaintCounter();'),
@@ -7299,7 +7302,8 @@ test('monitorTile.js: the traces repaint as lib/traceRaster.js TraceRepaintCount
         renderEnd: [
             'this._showAgents(isLayoutChanged);',
             'const isFirstSinceRevealOrLayout = !this._isDrawingSampleLive || isLayoutChanged;',
-            'this._repaintTracesIfDue({hasReading: hasTraceReading(snapshot), isFirstSinceRevealOrLayout});', '}',
+            'this._repaintTracesIfDue({hasReading: hasTraceReading(snapshot), isFirstSinceRevealOrLayout});',
+            'this._refreshHoveredLanes(isLayoutChanged);', '}',
         ],
         repaint: [
             'if (this._traceRepaintCounter.countRender({hasReading, isFirstSinceRevealOrLayout}))',

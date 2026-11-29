@@ -4,12 +4,19 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
+import {
+    MonitorLane, laneTooltipLines,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 
 const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
 const [EXTENSION_DIRECTORY_PATH] = GLib.filename_from_uri(EXTENSION_DIRECTORY_URI);
 const JS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
+const MONITOR_TILE_SOURCE_FILE = 'monitorTile.js';
+const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
+/** The monitor's lanes in the order its parts stand: the two traces, the three strips, the agents strip. */
+const LANES_IN_PART_ORDER = ['cpu', 'memory', 'cpu-wait', 'mem-wait', 'io-wait', 'agents'];
 /** What the stand-in Clutter answers for the two event results, so a row reads which one a handler gave. */
 const CLUTTER_STAND_IN = Object.freeze({EVENT_PROPAGATE: 'propagate', EVENT_STOP: 'stop', BUTTON_PRIMARY: 1});
 /** The frozen tile's content opacity and the unfrozen one, as stand-ins for the base's own. */
@@ -240,4 +247,150 @@ test('cockpitTileBase.js: a tile that freezes while one of its shown rows is hov
         hiddenRowHovered: tooltipCallsAfter([hoverRowStandIn('a', {isHovered: true, isVisible: false})], [true]),
         reveal: tooltipCallsAfter([hoverRowStandIn('a', {isHovered: true})], [false]),
     }, {hovered: ['hide'], noneHovered: [], hiddenRowHovered: [], reveal: []});
+});
+
+/**
+ * The statements of a method of one of the extension's files, one per line, trimmed.
+ *
+ * @param {string} sourceFile - The file, under the extension's directory.
+ * @param {string} declarationLine - The method's declaration as it starts its line.
+ * @returns {string[]} Its statements; none when there is no such method.
+ */
+function methodStatements(sourceFile, declarationLine) {
+    return methodBody(readExtensionFile(sourceFile), declarationLine).split('\n').map(line => line.trim())
+        .filter(line => line !== '');
+}
+
+/**
+ * @param {Array<number|null>} values - A history's samples, oldest first.
+ * @returns {{values: function(): Array<number|null>}} A stand-in for a RingBuffer.
+ */
+function historyStandIn(values) {
+    return {values: () => [...values]};
+}
+
+test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU and memory histories, memory\'s ' +
+    'installed size, each pressure history, and the agents strip\'s cells as last drawn', () => {
+    const scope = {MonitorLane, laneTooltipLines};
+    const monitorStandIn = {
+        _client: {
+            cpuHistory: historyStandIn([0.2, 0.61]),
+            memoryHistory: historyStandIn([0.25, 0.5]),
+            latestSnapshot: {memory: {usedBytes: 1, totalBytes: 8 * 1024 ** 3}},
+            pressureHistories: {
+                cpu: historyStandIn([30, 0]), memory: historyStandIn([0, 12]), io: historyStandIn([0, 0]),
+            },
+        },
+        _agentsCells: [{workingCount: 3, capState: 'none'}, {workingCount: 1, capState: 'none'}],
+    };
+    monitorStandIn._laneHistory = compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_laneHistory(lane) {', ['lane'],
+        scope);
+    const laneTooltipLinesNow = compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_laneTooltipLinesNow(lane) {', ['lane'],
+        scope);
+    assertEqual([...Object.values(MonitorLane), 'swap'].map(lane => laneTooltipLinesNow.call(monitorStandIn, lane)), [
+        ['CPU: peak 61%, now'],
+        ['Memory: peak 4.0 GiB, now'],
+        ['CPU wait: peak 30%, 2s ago'],
+        ['Mem wait: peak 12%, now'],
+        ['IO wait: no stall in the last 5 min'],
+        ['Agents: most working 3, 10s ago'],
+        [],
+    ]);
+});
+
+test('monitorTile.js: a render refreshes each lane\'s tooltip, which builds lines only for a lane hovered (the ' +
+    'base\'s _refreshHoveredRow); a render whose layout moved the lanes hides the tooltip instead', () => {
+    const refreshCallsAfter = isLayoutChanged => {
+        const calls = [];
+        const monitorStandIn = {
+            _laneHoverRows: LANES_IN_PART_ORDER.map(lane => ({lane})),
+            _refreshHoveredRow: hoverRow => calls.push(`refresh ${hoverRow.lane}`),
+            _hideTooltipIfAnyRowHovered: () => calls.push('hide if hovered'),
+        };
+        compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_refreshHoveredLanes(isLayoutChanged) {', ['isLayoutChanged'])
+            .call(monitorStandIn, isLayoutChanged);
+        return calls;
+    };
+    assertEqual({
+        sameLayout: refreshCallsAfter(false), movedLayout: refreshCallsAfter(true),
+        renderEndsWithIt: methodStatements(MONITOR_TILE_SOURCE_FILE, '_render(snapshot, lastGoodClockLabel) {')
+            .slice(-2),
+    }, {
+        sameLayout: LANES_IN_PART_ORDER.map(lane => `refresh ${lane}`), movedLayout: ['hide if hovered'],
+        renderEndsWithIt: ['this._refreshHoveredLanes(isLayoutChanged);', '}'],
+    });
+});
+
+test('monitorTile.js: each lane is an empty area of its own, hover-tracked, with no style class (so it paints ' +
+    'nothing and no :hover rule can match it), stood over every other part, and made a hover row with a builder and ' +
+    'no id, so it takes no click', () => {
+    const allPartActors = compiledMethodOf(MONITOR_TILE_SOURCE_FILE,
+        'function allPartActors({tracks, presentEdge, minuteLabels, axisNow, waitingOn, meters, agents}) {',
+        ['{tracks, presentEdge, minuteLabels, axisNow, waitingOn, meters, agents}']);
+    const trackOf = name => ({
+        label: `${name} label`, scaleLabel: `${name} scale`, trace: `${name} trace`, figure: `${name} figure`,
+        unit: `${name} unit`, detailLines: [`${name} detail`], laneArea: `${name} lane`,
+    });
+    const meterOf = name => ({
+        strip: `${name} strip`, meter: `${name} meter`, name: `${name} name`, percent: `${name} percent`,
+        laneArea: `${name} lane`,
+    });
+    const actors = allPartActors({
+        tracks: [trackOf('cpu'), trackOf('memory')], presentEdge: 'edge', minuteLabels: ['5 min'], axisNow: 'now',
+        waitingOn: 'waiting on', meters: [meterOf('cpu-wait'), meterOf('mem-wait'), meterOf('io-wait')],
+        agents: {strip: 'agents strip', present: 'agents present', laneArea: 'agents lane'},
+    });
+    const buildStatements = methodStatements(MONITOR_TILE_SOURCE_FILE, '_buildParts() {');
+    assertEqual({
+        lastSix: actors.slice(-6),
+        laneActorCount: actors.filter(actor => actor.endsWith(' lane')).length,
+        newLaneArea: methodStatements(MONITOR_TILE_SOURCE_FILE, 'function newLaneArea() {').slice(1, -1),
+        madeHoverRows: buildStatements.filter(statement => /_addHoverRow|_setTooltipLinesWhenHovered/.test(statement)),
+    }, {
+        lastSix: LANES_IN_PART_ORDER.map(lane => `${lane} lane`),
+        laneActorCount: 6,
+        newLaneArea: ['return new St.Widget({track_hover: true});'],
+        madeHoverRows: [
+            'const hoverRow = this._addHoverRow(laneArea);',
+            'this._setTooltipLinesWhenHovered(hoverRow, () => this._laneTooltipLinesNow(lane));',
+        ],
+    });
+});
+
+test('monitorLayout.js: each lane area is allocated at its lane\'s own box in the geometry: a trace\'s whole box at ' +
+    'any resolution, a strip\'s box (no room without a pressure history), the agents strip\'s (none where it is not ' +
+    'drawn)', () =>
+    assertEqual({
+        trace: methodStatements(MONITOR_LAYOUT_SOURCE_FILE,
+            '_allocateTraceTrack(trackParts, track, geometry, origin) {')
+            .filter(statement => statement.includes('laneArea')),
+        strip: methodStatements(MONITOR_LAYOUT_SOURCE_FILE, '_allocateMeter(meterParts, meterRow, origin) {')
+            .filter(statement => statement.includes('laneArea')),
+        agents: methodStatements(MONITOR_LAYOUT_SOURCE_FILE, 'vfunc_allocate(container, contentBox) {')
+            .filter(statement => statement.includes('laneArea')),
+    }, {
+        trace: ['const {label, scaleLabel, trace, figure, unit, detailLines, laneArea} = trackParts;',
+            'allocateAt(laneArea, origin, track.traceBox);'],
+        strip: ['const {strip, meter, name, percent, laneArea} = meterParts;',
+            'allocateAt(laneArea, origin, meterRow.stripBox);'],
+        agents: ['allocateAt(agents.laneArea, origin, geometry.agentsTrack.stripBox);'],
+    }));
+
+test('monitorTile.js: a release on a lane goes on to the tile, whose own release opens what its maker gave: the ' +
+    'base\'s row handler passes on a row with no id, and the tile\'s handler takes the primary button', () => {
+    const activations = [];
+    const released = compiledMethodOf(TILE_BASE_SOURCE_FILE, '_onHoverRowReleased(hoverRow, event) {',
+        ['hoverRow', 'event'], {Clutter: CLUTTER_STAND_IN});
+    const tileReleased = compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_onReleased(event) {', ['event'],
+        {Clutter: CLUTTER_STAND_IN});
+    const primaryRelease = {get_button: () => CLUTTER_STAND_IN.BUTTON_PRIMARY};
+    const tileStandIn = {
+        _isDestroyed: false, _onActivated: () => activations.push('opened'),
+        _onRowActivated: rowId => activations.push(`row ${rowId}`),
+    };
+    assertEqual({
+        lane: released.call(tileStandIn, hoverRowStandIn('cpu lane'), primaryRelease),
+        tile: tileReleased.call(tileStandIn, primaryRelease),
+        activations,
+    }, {lane: 'propagate', tile: 'stop', activations: ['opened']});
 });

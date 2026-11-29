@@ -7,6 +7,8 @@
 //   present's rule, a unit stands on its figure's baseline and a percentage after its meter's name.
 // - A part with no room (a strip without a pressure history, the agents track where there is none) is allocated
 //   0 × 0, never hidden.
+// - Each lane's area (monitorTile.js) is allocated at its lane's own box: a trace's whole box at any resolution, a
+//   strip's, the agents strip's; so a lane with no room has an area with none, which no pointer reaches.
 // - A trace drawn at half resolution (the layout's isTraceHalfResolution) is allocated half its box and scaled back
 //   up from its top left (lib/halfResolutionTrace.js traceAllocation); otherwise its own box, at scale 1.
 //
@@ -30,6 +32,7 @@ import {
  * @property {St.Label} figure - The reading now.
  * @property {St.Label} unit - Its unit.
  * @property {St.Label[]} detailLines - The lines under the figure.
+ * @property {St.Widget} laneArea - The area over its trace that takes the pointer for its tooltip.
  */
 
 /**
@@ -38,6 +41,7 @@ import {
  * @property {St.DrawingArea} meter - Its meter's cells.
  * @property {St.Label} name - 'cpu', 'mem' or 'io'.
  * @property {St.Label} percent - Its avg10 now.
+ * @property {St.Widget} laneArea - The area over its strip that takes the pointer for its tooltip.
  */
 
 /**
@@ -48,7 +52,8 @@ import {
  * @property {St.Label} axisNow - 'now'.
  * @property {St.Label} waitingOn - The Waiting-on track's label.
  * @property {MonitorMeterParts[]} meters - CPU, memory and io.
- * @property {{strip: St.DrawingArea, present: St.Label}} agents - The agents track's strip and its present.
+ * @property {{strip: St.DrawingArea, present: St.Label, laneArea: St.Widget}} agents - The agents track's strip,
+ *     its present, and the area over the strip that takes the pointer for its tooltip.
  */
 
 /**
@@ -180,6 +185,7 @@ class MonitorLayout extends Clutter.LayoutManager {
         meters.forEach((meterParts, meterIndex) =>
             this._allocateMeter(meterParts, geometry.meterRows[meterIndex], origin));
         allocateAt(agents.strip, origin, geometry.agentsTrack.stripBox);
+        allocateAt(agents.laneArea, origin, geometry.agentsTrack.stripBox);
         allocateLabelAt(agents.present, origin, geometry.agentsTrack.presentLeftPx, geometry.agentsTrack.presentTopPx);
     }
 
@@ -194,7 +200,7 @@ class MonitorLayout extends Clutter.LayoutManager {
      * @returns {void}
      */
     _allocateTraceTrack(trackParts, track, geometry, origin) {
-        const {label, scaleLabel, trace, figure, unit, detailLines} = trackParts;
+        const {label, scaleLabel, trace, figure, unit, detailLines, laneArea} = trackParts;
         allocateLabelAt(label, origin, geometry.plotLeftPx, track.labelTopPx);
         const scaleLeftPx = track.scaleRightPx - naturalSize(scaleLabel).widthPx;
         allocateLabelAt(scaleLabel, origin, scaleLeftPx, track.scaleTopPx);
@@ -203,6 +209,7 @@ class MonitorLayout extends Clutter.LayoutManager {
         });
         allocateAt(trace, origin, traceAllocationBox);
         trace.set_scale(scaleX, scaleY);
+        allocateAt(laneArea, origin, track.traceBox);
         allocateLabelAt(figure, origin, geometry.nowColumnLeftPx, track.figureTopPx);
         const {unitLeftOffsetPx, unitTopOffsetPx} = monitorUnitPlacement(textPart(figure), textPart(unit));
         allocateLabelAt(unit, origin, geometry.nowColumnLeftPx + unitLeftOffsetPx, track.figureTopPx + unitTopOffsetPx);
@@ -220,8 +227,9 @@ class MonitorLayout extends Clutter.LayoutManager {
      * @returns {void}
      */
     _allocateMeter(meterParts, meterRow, origin) {
-        const {strip, meter, name, percent} = meterParts;
+        const {strip, meter, name, percent, laneArea} = meterParts;
         allocateAt(strip, origin, meterRow.stripBox);
+        allocateAt(laneArea, origin, meterRow.stripBox);
         allocateAt(meter, origin, meterRow.meterBox);
         allocateLabelAt(name, origin, meterRow.nameLeftPx, meterRow.nameTopPx);
         const percentLeftPx = meterRow.nameLeftPx + monitorMeterPercentLeftOffsetPx(textPart(name));
