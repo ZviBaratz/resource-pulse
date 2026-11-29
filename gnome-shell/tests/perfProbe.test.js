@@ -642,6 +642,9 @@ test('perf probe: a fade of the mark counts as St starts one (a mapped widget re
             parts.mark._ring.setMapped(false);
             fadeInMarkWidget(parts.mark._ring);
         },
+        // St restyles a widget from no node at its map when its style changed while it was unmapped, as the mark's
+        // going dark changes its class; with no such change St keeps the node, which the probe does not tell apart
+        // (perf-probe.js's header).
         'first-style-after-a-map-with-a-duration': (shell, parts) => {
             fadeInMarkWidget(parts.mark._ring);
             shell.clock.nowUs = LONG_AFTER_FADE_US;

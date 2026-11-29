@@ -489,8 +489,9 @@ check "nested: perf's verdict cannot judge (exit 2, never 0 or 1) a missing stat
 # mark's face that the extension's rule says fades; none may come with the top bar hidden. In covered-busy (30
 # Samples, a frame bound of 34) unless a row names another state; each breach row breaks only the budget it names.
 PERF_FADE_ALLOWANCE="$(nested_constant PERF_FADE_FRAMES_ALLOWANCE)"
-PERF_FADE_ONE_FADE_FRAMES=$(( 34 + PERF_FADE_ALLOWANCE ))
-PERF_FADE_TWO_FADES_FRAMES=$(( 34 + 2 * PERF_FADE_ALLOWANCE ))
+PERF_FADE_COVERED_BUSY_FRAME_BOUND=34
+PERF_FADE_ONE_FADE_FRAMES=$(( PERF_FADE_COVERED_BUSY_FRAME_BOUND + PERF_FADE_ALLOWANCE ))
+PERF_FADE_TWO_FADES_FRAMES=$(( PERF_FADE_COVERED_BUSY_FRAME_BOUND + 2 * PERF_FADE_ALLOWANCE ))
 PERF_FADE_PASS_NEEDLE='perf: PASS: every count within its budget'
 PERF_FADE_COVERED_BUSY_FRAMES_NEEDLE="frames-per-sample: covered-busy drew"
 # perf_fade_verdict <state index> <frames> <fades> <fading changes> <most fade frames> <needle>: perf_breach_verdict
@@ -529,6 +530,24 @@ two_fades_summary+=" no-change=$(perf_fade_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES
   "$(perf_unmatched_fades_needle 1 0)")"
 check "nested: perf's verdict passes two fades with two fading changes within two allowances (one frame more fails), and fails two fades with one fading change, and one fade with none, naming the fade the rule does not make" \
   "$two_fades_summary" "two-changes=0/1/0 one-frame-more=1/1/1 one-change=1/1/1 no-change=1/1/1"
+
+# A fading change St draws with no fade, as with the top bar hidden or the animations off, is no breach; and the
+# frames are allowed for each fade counted, never for a change: a change with no fade earns no frames.
+no_fade_frames_needle="$PERF_FADE_COVERED_BUSY_FRAMES_NEEDLE $((PERF_FADE_COVERED_BUSY_FRAME_BOUND + 1)) frames, more"
+no_fade_frames_needle+=" than its 30 Samples plus the disabled state's 2 frames plus 2"
+fewer_fades_summary="one-fade-two-changes=$(perf_fade_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" 1 2 \
+  "$PERF_FADE_ALLOWANCE" "$PERF_FADE_PASS_NEEDLE")"
+fewer_fades_summary+=" no-fade-one-change=$(perf_fade_verdict 1 "$PERF_FADE_COVERED_BUSY_FRAME_BOUND" 0 1 0 \
+  "$PERF_FADE_PASS_NEEDLE")"
+perf_verdict_run "${PERF_VERDICT_EDGE_RECORDS[0]}" \
+  "$PERF_VERDICT_EDGE_MAJORS $((PERF_FADE_COVERED_BUSY_FRAME_BOUND + 1)) 30 30 ALWAYS 0 1 0" \
+  "${PERF_VERDICT_EDGE_RECORDS[@]:2}"
+fewer_fades_summary+=" no-fade-one-frame-more=$PERF_VERDICT_EXIT"
+fewer_fades_summary+="/$(grep -c -F "$no_fade_frames_needle" <<<"$PERF_VERDICT_OUTPUT")"
+fewer_fades_summary+="/$(grep -c -F 'FAIL: 1 count budget broken: ' <<<"$PERF_VERDICT_OUTPUT")"
+fewer_fades_summary+="/$(grep -c -F 'fades of the mark' <<<"$PERF_VERDICT_OUTPUT")"
+check "nested: perf's verdict passes fewer fades than fading changes (a change St drew with no fade, as with the top bar hidden or the animations off): one fade with two changes, and none with one at the frame bound; one frame over it fails, naming no fade, since frames are allowed for each fade counted, never for a change" \
+  "$fewer_fades_summary" "one-fade-two-changes=0/1/0 no-fade-one-change=0/1/0 no-fade-one-frame-more=1/1/1/0"
 
 # A fade's frames with no fade counted are frames over the bound, its line naming no fade.
 perf_verdict_run "${PERF_VERDICT_EDGE_RECORDS[0]}" \
@@ -1090,7 +1109,7 @@ check "nested: perf's header names the run's monitor size and scale, the default
   "default=1 recorded=1 scaled=1 not-a-scale=exit-1 card-alone=1 cockpit-run=0"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=41
+EXPECTED_ROWS=42
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

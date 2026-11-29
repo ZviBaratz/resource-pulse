@@ -15,7 +15,12 @@
 //                  transition-duration over 0 and paints otherwise than the node St styled it with before (none
 //                  since it was last unmapped, which also ends a fade), with no fade of that widget running; a
 //                  restyle of the mapped widget with no duration, or with the animations off, ends a fade, and one
-//                  with a duration while a fade runs only changes it
+//                  with a duration while a fade runs only changes it. It follows St (50.1) less closely in two
+//                  places, neither met in a `perf` window today: St forgets the node at an unmap only when the style
+//                  changes while unmapped (as the mark's going dark changes its class), and otherwise compares the
+//                  next restyle after the map with the kept node, where the probe compares with none and so counts
+//                  fewer fades, never more; and a restyle from the theme context (a scale or theme change) starts no
+//                  fade in St (STYLE_CHANGE_FLAGS_NO_TRANSITIONS), where the probe would count one
 //   fade frames    for each fade, the frames drawn until its duration and one frame at 60 Hz more have passed; a
 //                  read answers the most any one fade drew
 //   markFadingChanges
