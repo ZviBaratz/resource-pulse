@@ -38,6 +38,17 @@ export const HistoryChangeKind = Object.freeze({
 });
 
 /**
+ * Whether a history change is the sampler speaking: a Sample or a state, not no data or a stale state's gap.
+ *
+ * @param {HistoryChange|null} historyChange - What the histories last did; null before the first state.
+ * @returns {boolean} True for a Sample or a state.
+ */
+export function isDataHistoryChange(historyChange) {
+    const kind = historyChange?.kind;
+    return kind === HistoryChangeKind.SAMPLE || kind === HistoryChangeKind.STATE;
+}
+
+/**
  * @typedef {object} HistoryChange What the client's histories last did.
  * @property {string} kind - A HistoryChangeKind value.
  * @property {number|null} appendedSlotCount - The slots appended: a Sample's gaps and its own, 1 for no data; null

@@ -1801,6 +1801,44 @@ test('cockpit check: top-bar-mark is ok for the disc showing the count, the ring
     });
 });
 
+/** The classes machineMark.js gives the disc and the ring lit at once, and faded in. */
+const DISC_LIT_STYLE_CLASSES = ['rp-machine-mark-disc'];
+const DISC_FADED_IN_STYLE_CLASSES = ['rp-machine-mark-disc', 'rp-machine-mark-fade-in'];
+const RING_LIT_STYLE_CLASSES = ['rp-machine-mark-ring'];
+const RING_FADED_IN_STYLE_CLASSES = ['rp-machine-mark-ring', 'rp-machine-mark-fade-in'];
+
+test('cockpit check: top-bar-mark asked for a mark lit at once (as it is first drawn after an enable) is ok for the ' +
+    'disc and the ring with their own classes alone, and bad for a disc or a ring faded in, naming it; asked ' +
+    'without it, a disc faded in is ok', async () => {
+    const litAtOnceOptions = {countText: FIXTURE_WAITING_COUNT_TEXT, isLitAtOnce: true};
+    const markOf = shell => shell.stateObj._indicator._machineMark;
+    /**
+     * Gives the mark's disc and ring these classes.
+     *
+     * @param {object} shell - From makeHealthyShell.
+     * @param {string[]} discStyleClasses - The disc's.
+     * @param {string[]} ringStyleClasses - The ring's (hidden, as with the disc lit).
+     * @returns {void}
+     */
+    const classMark = (shell, discStyleClasses, ringStyleClasses) => {
+        markOf(shell)._disc._styleClasses = discStyleClasses;
+        markOf(shell)._ring._styleClasses = ringStyleClasses;
+    };
+    assertEqual(await verdictsOfCases('top-bar-mark', {
+        'lit-at-once': {breakShell: shell => classMark(shell, DISC_LIT_STYLE_CLASSES, RING_LIT_STYLE_CLASSES),
+            options: litAtOnceOptions},
+        'disc-faded-in': {breakShell: shell => classMark(shell, DISC_FADED_IN_STYLE_CLASSES, RING_LIT_STYLE_CLASSES),
+            options: litAtOnceOptions,
+            needle: 'the disc was faded in, not lit at once, as the mark was first drawn after an enable'},
+        'ring-faded-in': {breakShell: shell => classMark(shell, DISC_LIT_STYLE_CLASSES, RING_FADED_IN_STYLE_CLASSES),
+            options: litAtOnceOptions,
+            needle: 'the ring was faded in, not lit at once, as the mark was first drawn after an enable'},
+        'faded-in-not-asked': {breakShell: shell => classMark(shell, DISC_FADED_IN_STYLE_CLASSES,
+            RING_FADED_IN_STYLE_CLASSES), options: {countText: FIXTURE_WAITING_COUNT_TEXT}},
+    }), {'lit-at-once': OK, 'disc-faded-in': `${BAD}+needle`, 'ring-faded-in': `${BAD}+needle`,
+        'faded-in-not-asked': OK});
+});
+
 /**
  * Tells the clients' listeners what the shell would: a Sample, and the sessions' change.
  *

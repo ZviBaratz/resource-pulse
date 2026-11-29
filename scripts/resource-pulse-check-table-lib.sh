@@ -36,7 +36,8 @@ fi
 # for the request, for its Nth call, or for the window it names by pid, by the title the run recorded for it) and,
 # for the Nth click, appends <answers>/click-N.log to the run's shell log, as the extension's focus lines would be,
 # and for a request's first call <answers>/<function>.<request>.log; it keeps a copy of the run's fixture as each
-# request last saw it (CHECK_CALLS.fixture.<request>), and answers GetState with <answers>/GetState (the replay's state
+# request last saw it (CHECK_CALLS.fixture.<request>) and as its Nth call saw it (CHECK_CALLS.fixture.<request>.<N>,
+# for a request two steps ask), and answers GetState with <answers>/GetState (the replay's state
 # JSON), or fails while <answers>/GetState.fails exists; it answers the layer's requests itself, where no file of their
 # own does, from a model of the extension's cockpit subscription (described in its source: held whatever is seen, so
 # a layout given back is heard at the next request); a stand-in gjs stands in for the
@@ -99,6 +100,8 @@ if [[ "$request_number" == 1 && -f "$answer_path.log" ]]; then
 fi
 if [[ -n "${RESOURCE_PULSE_NESTED_DIR:-}" ]]; then
   cp -- "$RESOURCE_PULSE_NESTED_DIR/state/cockpit-fixture.json" "$CHECK_STUB_CALLS.fixture.$request" 2>/dev/null
+  cp -- "$RESOURCE_PULSE_NESTED_DIR/state/cockpit-fixture.json" \
+    "$CHECK_STUB_CALLS.fixture.$request.$request_number" 2>/dev/null
 fi
 # A request naming a window by pid may have an answer of its own for that window: <function>.<request>.<title>.
 call_pid=""

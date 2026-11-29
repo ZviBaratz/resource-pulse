@@ -1,12 +1,15 @@
 // Rows for the in-shell probe of the nested harness's `perf` request (nested/perf-probe.js). The harness sends that
 // file's text through the nested shell's Eval; here the same text is evaluated under plain gjs against fakes of the
-// shell's objects (Main.extensionManager, global.stage, the extension's indicator, graphs, card and client), with the
-// same free names in scope and in strict mode, as the shell's Eval runs it. What they pin is what keeps the probe from
+// shell's objects (Main.extensionManager, global.stage, the extension's indicator, graphs, mark, card and client, a
+// clock and St's settings), with the same free names in scope and in strict mode, as the shell's Eval runs it; the
+// mark's rule is the extension's own file, which the probe imports. What they pin is what keeps the probe from
 // lying: it refuses, naming each missing part, rather than attach to nothing and count zero; it counts from zero at
-// every attach, once per event; and it attaches again, to the new objects, after the extension is enabled again.
+// every attach, once per event; it attaches again, to the new objects, after the extension is enabled again; and it
+// counts the mark's fades by St's own rule and its fading changes by the extension's.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
+import {isSameMarkFace, markFaceOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/markFace.js';
 
 const PROBE_URI = GLib.uri_resolve_relative(import.meta.url, './nested/perf-probe.js', GLib.UriFlags.NONE);
 const [PROBE_PATH] = GLib.filename_from_uri(PROBE_URI);
@@ -16,9 +19,28 @@ const EXTENSION_UUID = 'resource-pulse@zvibaratz.github.io';
 /** Clutter.OffscreenRedirect's values, as the shell's Clutter has them. */
 const OFFSCREEN_REDIRECT = Object.freeze({AUTOMATIC_FOR_OPACITY: 1, ALWAYS: 2, ON_IDLE: 4});
 /** Every part the probe attaches to with the extension enabled, by the name it reports a missing one under. */
-const ALL_PART_NAMES = ['extension', 'indicator', 'cpuGraphArea', 'memoryGraphArea', 'card', 'client'];
+const ALL_PART_NAMES = [
+    'extension', 'indicator', 'cpuGraphArea', 'memoryGraphArea', 'card', 'client', 'mark', 'markRing', 'markDisc',
+];
+/** The indicator's parts the probe reads, which go with it. */
+const INDICATOR_PART_NAMES = ['indicator', 'cpuGraphArea', 'memoryGraphArea', 'mark', 'markRing', 'markDisc'];
 /** The two facts an enabled read answers, as the fake shell starts: the card visible, the indicator mapped. */
 const VISIBLE_AND_SHOWN = Object.freeze({isCardVisible: true, isIndicatorMapped: true});
+/** What an enabled read answers of the mark in a window where it did not change. */
+const NO_MARK_CHANGE = Object.freeze({markFace: 'none', markFades: 0, markFadingChanges: 0, markMostFadeFrames: 0});
+/** The extension's directory, whose lib/markFace.js the probe imports, as the shell's extension manager holds it. */
+const EXTENSION_DIRECTORY_URI =
+    GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
+const EXTENSION_DIRECTORY = Gio.File.new_for_uri(EXTENSION_DIRECTORY_URI);
+/** A directory with no extension in it: the probe's import of the mark's rule from it fails. */
+const NO_EXTENSION_DIRECTORY = Gio.File.new_for_path('/nonexistent/resource-pulse-extension');
+/** The nested monitor's frame interval at 60 Hz, and at half that rate, in microseconds. */
+const FRAME_INTERVAL_US = 16667;
+const HALF_RATE_FRAME_INTERVAL_US = 2 * FRAME_INTERVAL_US;
+/** When a row's first fade starts: after the clock's zero, which the probe takes as no fade running. */
+const FADE_START_US = 1000000;
+/** Long after any fade has ended. */
+const LONG_AFTER_FADE_US = 10 * FADE_START_US;
 
 /**
  * The probe's source, read when a row runs (a missing file then fails that row, not the whole run).
@@ -105,19 +127,111 @@ class FakeClient {
 }
 
 /**
+ * A theme node as St's style-changed hands the probe one: its transition-duration, and whether it paints as another.
+ *
+ * @param {string} paint - What it paints: two nodes paint the same when this is.
+ * @param {number} durationMs - Its transition-duration.
+ * @returns {object} The node.
+ */
+function makeThemeNode(paint, durationMs) {
+    return {
+        paint,
+        get_transition_duration: () => durationMs,
+        paint_equal(otherNode) {
+            return otherNode !== null && otherNode.paint === this.paint;
+        },
+    };
+}
+
+/** The mark's nodes the rows style a widget with: lit at once, before its fade, and fading in. */
+const LIT_NODE = makeThemeNode('lit', 0);
+const BEFORE_FADE_NODE = makeThemeNode('unlit', 0);
+const FADING_IN_NODE = makeThemeNode('lit', 200);
+/** The fading node's paint under another slot's node: a new node that paints the same. */
+const FADING_IN_UNDER_ANOTHER_SLOT_NODE = makeThemeNode('lit', 200);
+/** A node that paints otherwise than the fading one, with a duration: St only changes a fade running then. */
+const REPAINTED_FADING_NODE = makeThemeNode('brighter', 200);
+
+/** One of the mark's St widgets, the ring or the disc: mapped, styled by St, telling style-changed and its mapping. */
+class FakeMarkWidget extends FakeSignalSource {
+    constructor() {
+        super();
+        this.mapped = true;
+        this._themeNode = LIT_NODE;
+    }
+
+    /**
+     * The node St styled it with, as St.Widget.get_theme_node answers.
+     *
+     * @returns {object} From makeThemeNode.
+     */
+    get_theme_node() {
+        return this._themeNode;
+    }
+
+    /**
+     * Styles it with a node, telling style-changed as St does.
+     *
+     * @param {object} themeNode - From makeThemeNode.
+     * @returns {void}
+     */
+    restyle(themeNode) {
+        this._themeNode = themeNode;
+        this.emit('style-changed', 1);
+    }
+
+    /**
+     * Maps or unmaps it, telling notify::mapped as Clutter does.
+     *
+     * @param {boolean} isMapped - Mapped after.
+     * @returns {void}
+     */
+    setMapped(isMapped) {
+        this.mapped = isMapped;
+        this.emit('notify::mapped', 1);
+    }
+}
+
+/** The top bar's mark as machineMark.js keeps its face: the same face again changes nothing. */
+class FakeMark {
+    constructor() {
+        this._ring = new FakeMarkWidget();
+        this._disc = new FakeMarkWidget();
+        this._shownFace = markFaceOf({isRingLit: false, waitingCount: 0});
+    }
+
+    /**
+     * Shows a new face, as MachineMarkSlot.setMark does (its actors left out).
+     *
+     * @param {{isRingLit: boolean, waitingCount: number, mayFade: boolean}} reading - What is lit.
+     * @returns {void}
+     */
+    setMark({isRingLit, waitingCount}) {
+        const face = markFaceOf({isRingLit, waitingCount});
+        if (!isSameMarkFace(this._shownFace, face))
+            this._shownFace = face;
+    }
+}
+
+/**
  * One enable's worth of the extension's parts.
  *
- * @returns {{indicator: object, cpuArea: FakeSignalSource, memoryArea: FakeSignalSource, card: object,
- *     client: FakeClient}} The parts, and the two graphs' drawing areas on their own.
+ * @returns {{indicator: object, cpuArea: FakeSignalSource, memoryArea: FakeSignalSource, mark: FakeMark,
+ *     card: object, client: FakeClient}} The parts, and the two graphs' drawing areas and the mark on their own.
  */
 function makeExtensionParts() {
     const cpuArea = new FakeSignalSource();
     const memoryArea = new FakeSignalSource();
+    const mark = new FakeMark();
     return {
         // Mapped, as a shown indicator is; Clutter's mapped property.
-        indicator: {_cpuGraph: {drawingArea: cpuArea}, _memoryGraph: {drawingArea: memoryArea}, mapped: true},
+        indicator: {
+            _cpuGraph: {drawingArea: cpuArea}, _memoryGraph: {drawingArea: memoryArea}, _machineMark: mark,
+            mapped: true,
+        },
         cpuArea,
         memoryArea,
+        mark,
         card: {redirect: OFFSCREEN_REDIRECT.ALWAYS, get_offscreen_redirect() {
             return this.redirect;
         }},
@@ -126,13 +240,17 @@ function makeExtensionParts() {
 }
 
 /**
- * A fake nested shell: the stage, the extension's object holding the given parts, and the names the probe uses.
+ * A fake nested shell: the stage, the extension's object holding the given parts, a clock, St's settings, and the
+ * names the probe uses.
  *
  * @param {object|null} parts - From makeExtensionParts, or null for an extension whose parts are all gone.
- * @returns {{stage: FakeSignalSource, extension: object, scope: object, setLookupAnswersNothing: Function}} The
- *     shell; `extension` is the object whose fields a row may replace.
+ * @param {object} [options] - How the shell differs from a healthy one.
+ * @param {object} [options.extensionDirectory] - The extension's directory (EXTENSION_DIRECTORY by default).
+ * @returns {{stage: FakeSignalSource, extension: object, scope: object, setLookupAnswersNothing: Function,
+ *     clock: {nowUs: number}, stSettings: {enable_animations: boolean}}} The shell; `extension` is the object whose
+ *     fields a row may replace, `clock` and `stSettings` what the probe reads the time and St's animations from.
  */
-function makeFakeShell(parts) {
+function makeFakeShell(parts, {extensionDirectory = EXTENSION_DIRECTORY} = {}) {
     const stage = new FakeSignalSource();
     const extension = {
         _indicator: parts?.indicator ?? null,
@@ -142,22 +260,45 @@ function makeFakeShell(parts) {
         _isCardVisible: true,
     };
     let doesLookupFindExtension = true;
+    const extensionEntry = {stateObj: extension, dir: extensionDirectory};
     const extensionManager = {
-        lookup: uuid => (uuid === EXTENSION_UUID && doesLookupFindExtension ? {stateObj: extension} : undefined),
+        lookup: uuid => (uuid === EXTENSION_UUID && doesLookupFindExtension ? extensionEntry : undefined),
+    };
+    const clock = {nowUs: 0};
+    const stSettings = {enable_animations: true};
+    const fakeGi = {
+        Clutter: {OffscreenRedirect: OFFSCREEN_REDIRECT},
+        GLib: {get_monotonic_time: () => clock.nowUs},
+        St: {Settings: {get: () => stSettings}},
     };
     return {
         stage,
         extension,
+        clock,
+        stSettings,
         scope: {
             Main: {extensionManager},
             global: {stage},
-            imports: {gi: {Clutter: {OffscreenRedirect: OFFSCREEN_REDIRECT}}},
+            imports: {gi: fakeGi},
             globalThis: {},
         },
         setLookupAnswersNothing: () => {
             doesLookupFindExtension = false;
         },
     };
+}
+
+/**
+ * Attaches the probe with the extension enabled and waits for its import of the mark's rule to settle, as a window's
+ * warm-up gives it time to in the shell.
+ *
+ * @param {object} shell - From makeFakeShell.
+ * @returns {Promise<object>} The attach's answer.
+ */
+async function attachEnabledWithRule(shell) {
+    const attachAnswer = runProbe(shell.scope, 'attach-enabled');
+    await shell.scope.globalThis.__resourcePulsePerfProbe?.markRuleImport;
+    return attachAnswer;
 }
 
 /**
@@ -184,14 +325,20 @@ function runProbe(scope, request) {
  *
  * @param {object} shell - From makeFakeShell.
  * @param {object} parts - Its parts.
- * @returns {{stage: number, cpuArea: number, memoryArea: number, client: number}} Handler counts.
+ * @param {FakeMarkWidget[]} [markWidgets] - The mark's ring and disc (the mark's own by default; a row that takes
+ *     one away passes them as they were made).
+ * @returns {{stage: number, cpuArea: number, memoryArea: number, client: number, markWidgets: number[],
+ *     isSetMarkWrapped: boolean}} Handler counts: each mark widget's style-changed and notify::mapped together.
  */
-function handlerCounts(shell, parts) {
+function handlerCounts(shell, parts, markWidgets = [parts.mark._ring, parts.mark._disc]) {
     return {
         stage: shell.stage.handlerCount('after-paint'),
         cpuArea: parts.cpuArea.handlerCount('repaint'),
         memoryArea: parts.memoryArea.handlerCount('repaint'),
         client: parts.client.historyListeners.length,
+        markWidgets: markWidgets.map(markWidget =>
+            markWidget.handlerCount('style-changed') + markWidget.handlerCount('notify::mapped')),
+        isSetMarkWrapped: Object.hasOwn(parts.mark, 'setMark'),
     };
 }
 
@@ -226,25 +373,40 @@ test('perf probe: attach-enabled refuses, naming each missing part, and connects
         'client-without-history-listeners': shell => {
             shell.extension._client = {};
         },
+        'no-mark': (_shell, parts) => {
+            parts.indicator._machineMark = null;
+        },
+        'mark-without-face': (_shell, parts) => {
+            delete parts.mark._shownFace;
+        },
+        'no-ring': (_shell, parts) => {
+            parts.mark._ring = null;
+        },
+        'disc-without-theme-node': (_shell, parts) => {
+            parts.mark._disc = new FakeSignalSource();
+        },
     };
     const outcomes = {};
     for (const [caseName, removePart] of Object.entries(removals)) {
         const parts = makeExtensionParts();
         const shell = makeFakeShell(parts);
+        const markWidgetsAsMade = [parts.mark._ring, parts.mark._disc];
         removePart(shell, parts);
         const answer = runProbe(shell.scope, 'attach-enabled');
         outcomes[caseName] = {
             refused: typeof answer.refused === 'string' && answer.refused.length > 0,
             missing: answer.missing,
-            handlers: handlerCounts(shell, parts),
+            handlers: handlerCounts(shell, parts, markWidgetsAsMade),
         };
     }
-    const nothingConnected = {stage: 0, cpuArea: 0, memoryArea: 0, client: 0};
+    const nothingConnected = {
+        stage: 0, cpuArea: 0, memoryArea: 0, client: 0, markWidgets: [0, 0], isSetMarkWrapped: false,
+    };
     const refusal = missing => ({refused: true, missing, handlers: nothingConnected});
     assertEqual(outcomes, {
         'no-extension': refusal(ALL_PART_NAMES),
         'extension-without-card-visibility': refusal(['extension']),
-        'no-indicator': refusal(['indicator', 'cpuGraphArea', 'memoryGraphArea']),
+        'no-indicator': refusal(INDICATOR_PART_NAMES),
         'indicator-without-mapped': refusal(['indicator']),
         'no-cpu-graph-area': refusal(['cpuGraphArea']),
         'no-memory-graph-area': refusal(['memoryGraphArea']),
@@ -252,6 +414,10 @@ test('perf probe: attach-enabled refuses, naming each missing part, and connects
         'card-without-redirect': refusal(['card']),
         'no-client': refusal(['client']),
         'client-without-history-listeners': refusal(['client']),
+        'no-mark': refusal(['mark', 'markRing', 'markDisc']),
+        'mark-without-face': refusal(['mark']),
+        'no-ring': refusal(['markRing']),
+        'disc-without-theme-node': refusal(['markDisc']),
     });
 });
 
@@ -286,10 +452,10 @@ test('perf probe: attach-disabled refuses while the extension has parts, and onc
 });
 
 test('perf probe: attach-enabled counts frames, Samples and both graphs\' paints from zero, once each, and a read ' +
-    'answers the card\'s redirect', () => {
+    'answers the card\'s redirect', async () => {
     const parts = makeExtensionParts();
     const shell = makeFakeShell(parts);
-    const firstAttach = runProbe(shell.scope, 'attach-enabled');
+    const firstAttach = await attachEnabledWithRule(shell);
     shell.stage.emit('after-paint', 2);
     parts.client.appendSamples(3);
     parts.cpuArea.emit('repaint', 2);
@@ -305,33 +471,40 @@ test('perf probe: attach-enabled counts frames, Samples and both graphs\' paints
     }, {
         firstAttach: {attached: 'enabled', reattached: true},
         firstRead: {
-            mode: 'enabled', frames: 2, samples: 3, topbarPaints: 3, cardRedirect: 'ALWAYS', ...VISIBLE_AND_SHOWN,
+            mode: 'enabled', frames: 2, samples: 3, topbarPaints: 3, cardRedirect: 'ALWAYS', ...NO_MARK_CHANGE,
+            ...VISIBLE_AND_SHOWN,
         },
         secondAttach: {attached: 'enabled', reattached: false},
         zeroedRead: {
-            mode: 'enabled', frames: 0, samples: 0, topbarPaints: 0, cardRedirect: 'ALWAYS', ...VISIBLE_AND_SHOWN,
+            mode: 'enabled', frames: 0, samples: 0, topbarPaints: 0, cardRedirect: 'ALWAYS', ...NO_MARK_CHANGE,
+            ...VISIBLE_AND_SHOWN,
         },
         otherRedirectRead: {
-            mode: 'enabled', frames: 1, samples: 0, topbarPaints: 0, cardRedirect: '4', ...VISIBLE_AND_SHOWN,
+            mode: 'enabled', frames: 1, samples: 0, topbarPaints: 0, cardRedirect: '4', ...NO_MARK_CHANGE,
+            ...VISIBLE_AND_SHOWN,
         },
-        handlers: {stage: 1, cpuArea: 1, memoryArea: 1, client: 1},
+        handlers: {stage: 1, cpuArea: 1, memoryArea: 1, client: 1, markWidgets: [2, 2], isSetMarkWrapped: true},
     });
 });
 
 test('perf probe: after the extension is enabled again it attaches to the new parts, and a read refuses parts that ' +
-    'changed since the attach', () => {
+    'changed since the attach', async () => {
     const oldParts = makeExtensionParts();
     const shell = makeFakeShell(oldParts);
-    runProbe(shell.scope, 'attach-enabled');
+    await attachEnabledWithRule(shell);
     const newParts = makeExtensionParts();
     shell.extension._indicator = newParts.indicator;
     shell.extension._card = newParts.card;
     shell.extension._client = newParts.client;
     const staleRead = runProbe(shell.scope, 'read');
     const reattach = runProbe(shell.scope, 'attach-enabled');
-    // The old parts are gone; whatever they still report must not count.
+    // The old parts are gone; whatever they still report must not count, a fade of the old mark's ring included.
+    shell.clock.nowUs = FADE_START_US;
     oldParts.cpuArea.emit('repaint', 5);
     oldParts.client.appendSamples(5);
+    oldParts.mark._ring.restyle(BEFORE_FADE_NODE);
+    oldParts.mark._ring.restyle(FADING_IN_NODE);
+    oldParts.mark.setMark({isRingLit: true, waitingCount: 0, mayFade: true});
     newParts.cpuArea.emit('repaint', 1);
     newParts.memoryArea.emit('repaint', 1);
     newParts.client.appendSamples(2);
@@ -343,18 +516,19 @@ test('perf probe: after the extension is enabled again it attaches to the new pa
         staleRead: 'string',
         reattach: {attached: 'enabled', reattached: true},
         newRead: {
-            mode: 'enabled', frames: 0, samples: 2, topbarPaints: 2, cardRedirect: 'ALWAYS', ...VISIBLE_AND_SHOWN,
+            mode: 'enabled', frames: 0, samples: 2, topbarPaints: 2, cardRedirect: 'ALWAYS', ...NO_MARK_CHANGE,
+            ...VISIBLE_AND_SHOWN,
         },
-        newHandlers: {stage: 1, cpuArea: 1, memoryArea: 1, client: 1},
+        newHandlers: {stage: 1, cpuArea: 1, memoryArea: 1, client: 1, markWidgets: [2, 2], isSetMarkWrapped: true},
         stageHandlers: 1,
     });
 });
 
 test('perf probe: a read answers whether the card counts as visible and whether the indicator is mapped, as they ' +
-    'are at the end of the window, and refuses when either cannot be read', () => {
+    'are at the end of the window, and refuses when either, or the mark\'s face, cannot be read', async () => {
     const parts = makeExtensionParts();
     const shell = makeFakeShell(parts);
-    runProbe(shell.scope, 'attach-enabled');
+    await attachEnabledWithRule(shell);
     // Covered and hidden after the attach, as topbar-hidden-covered is: the read answers them as they are now.
     shell.extension._isCardVisible = false;
     parts.indicator.mapped = false;
@@ -364,16 +538,244 @@ test('perf probe: a read answers whether the card counts as visible and whether 
     shell.extension._isCardVisible = false;
     delete parts.indicator.mapped;
     const noMappedRead = runProbe(shell.scope, 'read');
+    parts.indicator.mapped = true;
+    const shownFace = parts.mark._shownFace;
+    delete parts.mark._shownFace;
+    const noMarkFaceRead = runProbe(shell.scope, 'read');
+    parts.mark._shownFace = shownFace;
     const factsOf = answer => ({isCardVisible: answer.isCardVisible, isIndicatorMapped: answer.isIndicatorMapped});
     const refusalOf = answer => ({refused: typeof answer.refused, missing: answer.missing});
     assertEqual({
         coveredAndHidden: factsOf(coveredAndHiddenRead),
         noCardVisibility: refusalOf(noCardVisibilityRead),
         noMapped: refusalOf(noMappedRead),
+        noMarkFace: refusalOf(noMarkFaceRead),
     }, {
         coveredAndHidden: {isCardVisible: false, isIndicatorMapped: false},
         noCardVisibility: {refused: 'string', missing: ['extension']},
         noMapped: {refused: 'string', missing: ['indicator']},
+        noMarkFace: {refused: 'string', missing: ['mark']},
+    });
+});
+
+/**
+ * Lights one of the mark's widgets as machineMark.js fades it in, as St styles it: mapped from dark, with its first
+ * style (the class before its fade, from no node), then the fading class.
+ *
+ * @param {FakeMarkWidget} markWidget - The ring or the disc, dark.
+ * @returns {void}
+ */
+function fadeInMarkWidget(markWidget) {
+    markWidget.setMapped(true);
+    markWidget.restyle(BEFORE_FADE_NODE);
+    markWidget.restyle(FADING_IN_NODE);
+}
+
+/**
+ * Paints the stage once at each of some times, the clock set to each in turn.
+ *
+ * @param {object} shell - From makeFakeShell.
+ * @param {number[]} timesUs - The times of the frames.
+ * @returns {void}
+ */
+function paintFramesAt(shell, timesUs) {
+    for (const timeUs of timesUs) {
+        shell.clock.nowUs = timeUs;
+        shell.stage.emit('after-paint', 1);
+    }
+}
+
+/**
+ * Frame times at a steady interval after a start: start + interval, start + 2 × interval, and so on.
+ *
+ * @param {number} startUs - The start.
+ * @param {number} intervalUs - The interval.
+ * @param {number} frameCount - How many frames.
+ * @returns {number[]} The times.
+ */
+function frameTimesAfter(startUs, intervalUs, frameCount) {
+    return Array.from({length: frameCount}, (_unused, frameIndex) => startUs + (frameIndex + 1) * intervalUs);
+}
+
+test('perf probe: a fade of the mark counts as St starts one (a mapped widget restyled to a node that paints ' +
+    'otherwise and has a transition-duration, St\'s animations on, no fade running), not its first style after a ' +
+    'map, a restyle that paints the same or has no duration, one with a duration while a fade runs, unmapped or with ' +
+    'animations off; a restyle with no duration or an unmap ends a running fade', async () => {
+    /** @type {Object<string, (shell: object, parts: object) => void>} What each case does to the mark, dark. */
+    const cases = {
+        'fade-in': (_shell, parts) => fadeInMarkWidget(parts.mark._ring),
+        'both-fade-in': (_shell, parts) => {
+            fadeInMarkWidget(parts.mark._ring);
+            fadeInMarkWidget(parts.mark._disc);
+        },
+        'lit-at-once': (_shell, parts) => {
+            parts.mark._ring.setMapped(true);
+            parts.mark._ring.restyle(LIT_NODE);
+        },
+        'repainted-without-duration': (_shell, parts) => {
+            parts.mark._ring.setMapped(true);
+            parts.mark._ring.restyle(BEFORE_FADE_NODE);
+            parts.mark._ring.restyle(LIT_NODE);
+        },
+        'same-paint-after-the-fade': (shell, parts) => {
+            fadeInMarkWidget(parts.mark._ring);
+            shell.clock.nowUs = LONG_AFTER_FADE_US;
+            parts.mark._ring.restyle(FADING_IN_UNDER_ANOTHER_SLOT_NODE);
+        },
+        'repainted-with-a-duration-while-fading': (_shell, parts) => {
+            fadeInMarkWidget(parts.mark._ring);
+            parts.mark._ring.restyle(REPAINTED_FADING_NODE);
+        },
+        'faded-again-while-fading': (_shell, parts) => {
+            fadeInMarkWidget(parts.mark._ring);
+            parts.mark._ring.restyle(BEFORE_FADE_NODE);
+            parts.mark._ring.restyle(FADING_IN_NODE);
+        },
+        'asked-after-the-fade': (shell, parts) => {
+            fadeInMarkWidget(parts.mark._ring);
+            shell.clock.nowUs = LONG_AFTER_FADE_US;
+            parts.mark._ring.restyle(BEFORE_FADE_NODE);
+            parts.mark._ring.restyle(FADING_IN_NODE);
+        },
+        'dark-mid-fade-then-faded-again': (_shell, parts) => {
+            fadeInMarkWidget(parts.mark._ring);
+            parts.mark._ring.setMapped(false);
+            fadeInMarkWidget(parts.mark._ring);
+        },
+        // St restyles a widget from no node at its map when its style changed while it was unmapped, as the mark's
+        // going dark changes its class; with no such change St keeps the node, which the probe does not tell apart
+        // (perf-probe.js's header).
+        'first-style-after-a-map-with-a-duration': (shell, parts) => {
+            fadeInMarkWidget(parts.mark._ring);
+            shell.clock.nowUs = LONG_AFTER_FADE_US;
+            parts.mark._ring.setMapped(false);
+            parts.mark._ring.setMapped(true);
+            parts.mark._ring.restyle(REPAINTED_FADING_NODE);
+        },
+        'restyled-unmapped': (_shell, parts) => {
+            parts.mark._ring.restyle(BEFORE_FADE_NODE);
+            parts.mark._ring.restyle(FADING_IN_NODE);
+        },
+        'animations-off': (shell, parts) => {
+            shell.stSettings.enable_animations = false;
+            fadeInMarkWidget(parts.mark._ring);
+        },
+    };
+    const fadesByCase = {};
+    for (const [caseName, changeMark] of Object.entries(cases)) {
+        const parts = makeExtensionParts();
+        const shell = makeFakeShell(parts);
+        // Both dark before the attach, as the mark starts.
+        parts.mark._ring.mapped = false;
+        parts.mark._disc.mapped = false;
+        await attachEnabledWithRule(shell);
+        shell.clock.nowUs = FADE_START_US;
+        changeMark(shell, parts);
+        fadesByCase[caseName] = runProbe(shell.scope, 'read').markFades;
+    }
+    assertEqual(fadesByCase, {
+        'fade-in': 1, 'both-fade-in': 2, 'lit-at-once': 0, 'repainted-without-duration': 0,
+        'same-paint-after-the-fade': 1, 'repainted-with-a-duration-while-fading': 1, 'faded-again-while-fading': 2,
+        'asked-after-the-fade': 2,
+        'dark-mid-fade-then-faded-again': 2, 'first-style-after-a-map-with-a-duration': 1, 'restyled-unmapped': 0,
+        'animations-off': 0,
+    });
+});
+
+test('perf probe: a fade\'s frames are the stage\'s from its start until one 60 Hz frame after its end; a read ' +
+    'answers the most any one fade drew, one still running included, and an attach zeroes it', async () => {
+    const parts = makeExtensionParts();
+    const shell = makeFakeShell(parts);
+    parts.mark._ring.mapped = false;
+    parts.mark._disc.mapped = false;
+    await attachEnabledWithRule(shell);
+    const readFadeFrames = () => {
+        const answer = runProbe(shell.scope, 'read');
+        return {frames: answer.frames, fades: answer.markFades, mostFadeFrames: answer.markMostFadeFrames};
+    };
+    shell.clock.nowUs = FADE_START_US;
+    fadeInMarkWidget(parts.mark._ring);
+    const ringFrameTimes = frameTimesAfter(FADE_START_US, FRAME_INTERVAL_US, 14);
+    paintFramesAt(shell, ringFrameTimes.slice(0, 5));
+    const midFade = readFadeFrames();
+    paintFramesAt(shell, ringFrameTimes.slice(5));
+    const afterRingFade = readFadeFrames();
+    // The disc fades at half the rate: fewer frames, so the most stays the ring's.
+    const discFadeStartUs = LONG_AFTER_FADE_US;
+    shell.clock.nowUs = discFadeStartUs;
+    fadeInMarkWidget(parts.mark._disc);
+    paintFramesAt(shell, frameTimesAfter(discFadeStartUs, HALF_RATE_FRAME_INTERVAL_US, 8));
+    const afterDiscFade = readFadeFrames();
+    runProbe(shell.scope, 'attach-enabled');
+    const afterAttach = readFadeFrames();
+    assertEqual({midFade, afterRingFade, afterDiscFade, afterAttach}, {
+        midFade: {frames: 5, fades: 1, mostFadeFrames: 5},
+        // 200 ms and one 60 Hz frame after it hold twelve of the fourteen frames 16.667 ms apart.
+        afterRingFade: {frames: 14, fades: 1, mostFadeFrames: 12},
+        afterDiscFade: {frames: 22, fades: 2, mostFadeFrames: 12},
+        afterAttach: {frames: 0, fades: 0, mostFadeFrames: 0},
+    });
+});
+
+test('perf probe: a change of the mark\'s face counts as fading when the extension\'s own rule fades its ring or ' +
+    'disc in, given the call\'s own mayFade; the class\'s setMark still draws it, and a read answers the face shown',
+async () => {
+    const parts = makeExtensionParts();
+    const shell = makeFakeShell(parts);
+    await attachEnabledWithRule(shell);
+    const fadingChangesAfterEach = [];
+    const readings = [
+        {isRingLit: true, waitingCount: 0, mayFade: true},
+        {isRingLit: true, waitingCount: 2, mayFade: true},
+        {isRingLit: true, waitingCount: 3, mayFade: true},
+        {isRingLit: false, waitingCount: 0, mayFade: true},
+        {isRingLit: false, waitingCount: 4, mayFade: false},
+        {isRingLit: true, waitingCount: 0, mayFade: true},
+        {isRingLit: true, waitingCount: 0, mayFade: true},
+    ];
+    const facesShown = [];
+    for (const reading of readings) {
+        parts.mark.setMark(reading);
+        facesShown.push(parts.mark._shownFace.kind);
+        fadingChangesAfterEach.push(runProbe(shell.scope, 'read').markFadingChanges);
+    }
+    const finalAnswer = runProbe(shell.scope, 'read');
+    assertEqual({facesShown, fadingChangesAfterEach, markFace: finalAnswer.markFace}, {
+        facesShown: ['ring', 'disc', 'disc', 'none', 'disc', 'ring', 'ring'],
+        // Nothing to the ring and the ring to the disc fade; the disc's new count, going dark, a lighting that may
+        // not fade, the disc back to the ring and the same face again do not.
+        fadingChangesAfterEach: [1, 2, 2, 2, 2, 2, 2],
+        markFace: 'ring',
+    });
+});
+
+test('perf probe: a read refuses while the mark\'s rule is not loaded, when it could not be loaded, and when a ' +
+    'change of the mark\'s face came before it loaded, naming why; an attach after it loads zeroes that', async () => {
+    const reasonOf = answer => answer.refused ?? 'answered';
+    const unloadableRuleUri = NO_EXTENSION_DIRECTORY.resolve_relative_path('lib/markFace.js').get_uri();
+    const unloadableRuleRefusalStart = `the mark's rule could not be loaded: could not import ${unloadableRuleUri}`;
+    const notLoadedParts = makeExtensionParts();
+    const notLoadedShell = makeFakeShell(notLoadedParts);
+    runProbe(notLoadedShell.scope, 'attach-enabled');
+    const notLoadedYet = reasonOf(runProbe(notLoadedShell.scope, 'read'));
+    notLoadedParts.mark.setMark({isRingLit: true, waitingCount: 0, mayFade: true});
+    await notLoadedShell.scope.globalThis.__resourcePulsePerfProbe.markRuleImport;
+    const changeBeforeTheRule = reasonOf(runProbe(notLoadedShell.scope, 'read'));
+    runProbe(notLoadedShell.scope, 'attach-enabled');
+    const afterAttachAgain = runProbe(notLoadedShell.scope, 'read');
+    const unloadableShell = makeFakeShell(makeExtensionParts(), {extensionDirectory: NO_EXTENSION_DIRECTORY});
+    await attachEnabledWithRule(unloadableShell);
+    const couldNotLoad = reasonOf(runProbe(unloadableShell.scope, 'read'));
+    assertEqual({
+        notLoadedYet: notLoadedYet.includes('lib/markFace.js) is not loaded yet'),
+        changeBeforeTheRule: changeBeforeTheRule.includes('1 changes of the mark\'s face came before its rule loaded'),
+        afterAttachAgain: {markFace: afterAttachAgain.markFace, markFadingChanges: afterAttachAgain.markFadingChanges},
+        couldNotLoad: couldNotLoad.startsWith(unloadableRuleRefusalStart),
+    }, {
+        notLoadedYet: true,
+        changeBeforeTheRule: true,
+        afterAttachAgain: {markFace: 'ring', markFadingChanges: 0},
+        couldNotLoad: true,
     });
 });
 

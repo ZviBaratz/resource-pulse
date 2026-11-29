@@ -839,3 +839,22 @@
   background-color: #f0b429;
   border-color: #f0b429;
 }
+
+/* Added with the mark's fade. Every block above stays byte for byte as it was, and a table pins each one: GNOME
+   re-reads this file on every enable but the code only at login, so an older version of the code may meet this
+   stylesheet until the next login, and keeps its own look until then. Each rule selects a class of the fade's own,
+   which no older code sets. The fade is St's: a mapped widget whose style changes cross-fades what its theme node
+   paints (the ring's border, the disc's ground, not the count's words) from the old style to the new, over the new
+   style's transition-duration (lib/markFace.js FADE_IN_DURATION_MS). These are the stylesheet's only transitions. */
+
+/* A mark shown but not yet lit: nothing painted, so lighting it has an earlier style to fade from. */
+.rp-machine-mark-ring.rp-machine-mark-before-fade {
+  border-color: transparent;
+}
+.rp-machine-mark-disc.rp-machine-mark-before-fade {
+  background-color: transparent;
+}
+/* A mark lighting where something starts needing you: its own amber, faded in once. */
+.rp-machine-mark-fade-in {
+  transition-duration: 200ms;
+}
