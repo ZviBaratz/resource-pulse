@@ -9,6 +9,7 @@ import {NO_MACHINE_CONDITIONS} from '../extensions/resource-pulse@zvibaratz.gith
 import {cardPosition, hoverLabelPosition, tooltipPosition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/layout.js';
 
 const GIB = 1024 ** 3;
+const MIB = 1024 ** 2;
 const CARD_WIDTH_PX = 340;
 const CARD_MARGIN_PX = 24;
 const SECOND_MONITOR_X_PX = 1536;
@@ -122,9 +123,10 @@ test('clusterSuffix with one side null shows only the other', () =>
         clusterSuffix({performancePercent: null, efficiencyPercent: 40}),
         clusterSuffix({performancePercent: null, efficiencyPercent: null})], ['P 80', 'E 40', '']));
 
-test('formatMemorySize: GiB with one decimal from what rounds to 1024 MiB up, whole MiB below, a dash unknown', () =>
-    assertEqual([11.9 * GIB, 910 * 1024 * 1024, 1023.6 * 1024 * 1024, null].map(formatMemorySize),
-        ['11.9G', '910M', '1.0G', '—']));
+test('formatMemorySize: GiB with one decimal from what rounds to 1024 MiB up, whole MiB below (1023.4 MiB is ' +
+    '1023M, the widest MiB text, and 1023.5 MiB is 1.0G), a dash unknown', () =>
+    assertEqual([11.9 * GIB, 910 * MIB, 1023.4 * MIB, 1023.5 * MIB, 1023.6 * MIB, GIB - 1, GIB, null]
+        .map(formatMemorySize), ['11.9G', '910M', '1023M', '1.0G', '1.0G', '1.0G', '1.0G', '—']));
 
 test('formatWholeGibibytes: a free space is whole GiB from 10 G and has one decimal under it, never "10.0G"', () =>
     assertEqual([0, 0.04, 9.6, 9.94, 9.96, 10, 212.4, 1117.6].map(gibibytes => formatWholeGibibytes(gibibytes * GIB)),

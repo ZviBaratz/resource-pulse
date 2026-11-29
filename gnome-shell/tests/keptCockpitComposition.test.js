@@ -220,6 +220,51 @@ test('KeptCockpitComposition: nothing is kept before the first composition, nor 
     });
 });
 
+test('KeptCockpitComposition: what the composing function throws is thrown on, and what was kept before stays: ' +
+    'the composition kept is still given for the inputs it was composed from, composing nothing, and the inputs ' +
+    'that threw are composed again when asked again', () => {
+    const composedInputs = [];
+    let isComposingBroken = false;
+    const kept = new KeptCockpitComposition({
+        compose: inputs => {
+            composedInputs.push(inputs);
+            if (isComposingBroken)
+                throw new Error('no composition');
+            return cockpitComposition(inputs);
+        },
+    });
+    const keptComposition = kept.compositionFor(templateInputs());
+    const inputsOnAnotherMonitor = () => ({...templateInputs(), workArea: {...SECOND_MONITOR_WORK_AREA}});
+    isComposingBroken = true;
+    let thrownMessage = null;
+    try {
+        kept.compositionFor(inputsOnAnotherMonitor());
+    } catch (error) {
+        thrownMessage = error.message;
+    }
+    const afterTheThrow = {
+        isTheKeptOneHeld: kept.composition === keptComposition,
+        isPlacedFromItsInputs: kept.isPlacedFrom(templateInputs()),
+        isPlacedFromTheInputsThatThrew: kept.isPlacedFrom(inputsOnAnotherMonitor()),
+        isTheKeptOneGivenAgain: kept.compositionFor(templateInputs()) === keptComposition,
+        compositionCount: composedInputs.length,
+    };
+    isComposingBroken = false;
+    const composedAfterwards = kept.compositionFor(inputsOnAnotherMonitor());
+    assertEqual({
+        thrownMessage, afterTheThrow, isComposedAfterwards: composedAfterwards.isDrawn,
+        compositionCount: composedInputs.length,
+    }, {
+        thrownMessage: 'no composition',
+        afterTheThrow: {
+            isTheKeptOneHeld: true, isPlacedFromItsInputs: true, isPlacedFromTheInputsThatThrew: false,
+            isTheKeptOneGivenAgain: true, compositionCount: 2,
+        },
+        isComposedAfterwards: true,
+        compositionCount: 3,
+    });
+});
+
 test('KeptCockpitComposition: inputs it cannot key never throw and are composed each time: a layout JSON cannot ' +
     'write, a work area that is no object, and no inputs at all', () => {
     const {kept, composedInputs} = countedKeptComposition();

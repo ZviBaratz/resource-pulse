@@ -6,7 +6,7 @@
 // - Built once: the title, both headings and HEAVIEST_ROW_SLOT_COUNT row slots a ranking; an update shows as many rows
 //   as the layout asks and hides the rest. Every length is an inline style built from lib/drawingConstants.js and
 //   the line boxes it is handed, so the heights it draws are the layout's.
-// - A row lights on hover and shows the apps card's tooltip (its group key); no row takes a click.
+// - A row lights on hover and shows its tooltip (its app's group key); no row takes a click.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';

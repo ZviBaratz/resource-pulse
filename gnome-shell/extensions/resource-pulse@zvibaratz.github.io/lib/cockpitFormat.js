@@ -37,7 +37,7 @@ const MOUNT_ICON_NAMES_BY_KIND = Object.freeze({
 const UPLINK_UNKNOWN_TEXT = 'uplink unknown';
 /** The uplink tooltip's line for a primary connection that is neither wired nor Wi-Fi (a VPN, a tethered phone). */
 const OTHER_PRIMARY_CONNECTION_NOTE = 'primary connection: neither wired nor Wi-Fi';
-/** What the sessions card says when herdr is not running. */
+/** What the Sessions tile says when herdr is not running. */
 export const herdrNotRunningText = 'herdr not running';
 
 /**
@@ -96,9 +96,9 @@ function overflowLine(hiddenCount) {
 }
 
 /**
- * Whether the apps card can draw a snapshot's apps: it needs at least one of the two rankings (cpuRanking,
+ * Whether a snapshot's apps can be drawn: there must be at least one of the two rankings (cpuRanking,
  * memoryRanking; lib/protocol.js's AppRanking) as an array, an empty one included. An apps object from a sampler before
- * the rankings (topCpu and topMemory alone), or none yet, is no data, never a blank card. The other ranking, null, is
+ * the rankings (topCpu and topMemory alone), or none yet, is no data, never a blank tile. The other ranking, null, is
  * drawn as an empty list (appsRows).
  *
  * @param {object|null|undefined} apps - A pulse snapshot's apps.
@@ -109,7 +109,7 @@ export function canDrawApps(apps) {
 }
 
 /**
- * Whether the connections card can draw: it needs both sources, the network's uplink and VPN, and the mounts' rows.
+ * Whether the connections can be drawn: both sources are needed, the network's uplink and VPN, and the mounts' rows.
  * An unknown ssh master count is drawn as such (connectionsRows).
  *
  * @param {object|null|undefined} network - A network source.
@@ -155,7 +155,7 @@ export function sessionTooltip(row, {account, contextPercent, paneId}) {
 }
 
 /**
- * The rows of the apps card's two rankings. Each row carries its own entry's group key as its tooltip.
+ * The rows of the apps' two rankings. Each row carries its own entry's group key as its tooltip.
  *
  * @param {{cpuRanking: Array|null, memoryRanking: Array|null}} apps - The sampler's apps rankings.
  * @param {{limit: number}} [options] - The most rows per ranking.
@@ -339,8 +339,8 @@ export function connectionsRows(network, mounts, {limit = CONNECTIONS_CARD_ROW_L
 }
 
 /**
- * What the apps card says with no apps to draw: the system card's words (lib/format.js), from the same clock label,
- * the pulse client's last snapshot with data, so the two cards side by side agree.
+ * What Heaviest says with no apps to draw: the monitor's words (lib/format.js), from the same clock label, the
+ * pulse client's last snapshot with data, so the two tiles side by side agree.
  *
  * @param {string|null} lastGoodClockLabel - 'HH:MM' of the last snapshot with data, or null before any.
  * @returns {string} 'no data since HH:MM', or 'no data'.
@@ -350,9 +350,9 @@ export function appsNoDataText(lastGoodClockLabel) {
 }
 
 /**
- * The clock label the apps card names when it has no apps, under the system card's own condition (lib/format.js
+ * The clock label Heaviest names when it has no apps, under the monitor's own condition (lib/format.js
  * cardText): the pulse client's last good label while the sampler's snapshot carries neither CPU nor memory (no
- * snapshot yet, or the client no longer live), when the system card says "no data since" too; null while it carries
+ * snapshot yet, or the client no longer live), when the monitor says "no data since" too; null while it carries
  * numbers, so apps missing from a live snapshot (before the sampler's first scan, or after a scan that threw) read
  * the bare "no data", not "no data since" the current minute.
  *

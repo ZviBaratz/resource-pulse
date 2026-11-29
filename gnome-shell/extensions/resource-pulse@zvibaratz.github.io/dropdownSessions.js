@@ -212,7 +212,7 @@ export class DropdownSessions {
      * draws the Sessions tile from what the cockpit client holds now, while it is still frozen (so it only records
      * it), which lays it out for that record (_drawSessionsTile; the lengths are read again first where a change came
      * while the menu was closed), then unfreezes it, which draws the record: the latest at once, at its list's height
-     * in the menu's room, drawn once, waiting for no event (the layer's reveal, setCardFrozen, does the same). What
+     * in the menu's room, drawn once, waiting for no event (the layer's reveal, setPartFrozen, does the same). What
      * the watch, wanted while the menu is open, brings comes as a Changed, drawn on the next Sample.
      *
      * @returns {void}

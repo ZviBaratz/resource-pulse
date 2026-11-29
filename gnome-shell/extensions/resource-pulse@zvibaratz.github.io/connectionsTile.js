@@ -12,7 +12,7 @@
 //   a hidden twin, so its room never falls short of the line drawn.
 // - A mount with no sizes has a dashed rule in place of its bar: an St.DrawingArea, since St draws no dashed border,
 //   painted from its own surface's size and its theme node's colour.
-// - A row or link lights on hover and shows the connections card's tooltip; nothing takes a click. A link of the line
+// - A row or link lights on hover and shows its link's tooltip; nothing takes a click. A link of the line
 //   pushed along by a wider one before it hides the tooltip if it is under the pointer, as does a form's box hidden.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';

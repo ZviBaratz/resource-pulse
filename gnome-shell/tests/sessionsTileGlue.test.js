@@ -1,6 +1,6 @@
 // The Sessions tile's shell modules (sessionsTile.js, sessionsTileColumns.js, sessionsTileRow.js, sessionsTileStrip.js
-// and sessionsTileCells.js), which nothing draws yet, and their stylesheet block, read as text: they import St, which
-// plain gjs cannot load.
+// and sessionsTileCells.js), which the layer and the dropdown draw, and their stylesheet block, read as text: they
+// import St, which plain gjs cannot load.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
