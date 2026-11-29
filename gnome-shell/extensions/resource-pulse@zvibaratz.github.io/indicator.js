@@ -7,6 +7,9 @@
 // live exactly while the menu is open (dropdownSessions.js, which this indicator makes last and hands the menu's open
 // state, each Sample of its history listener and each change of the measurer's lengths); and an "Open Resources" item
 // (resourcesApp.js finds and opens the app, as a click on the cockpit's monitor tile does).
+// Each lit caption of the dropdown explains itself on hover, in a tooltip of the line's own that the indicator makes
+// and destroys, and a lit "N waiting on you" takes a click: the menu closes, as a session row's click closes it, then
+// the extension takes the user to the session that has waited longest (_onWaitingCaptionActivated).
 //
 // The mark and the captions join the machine's lit captions (lib/machineCaptions.js), which the client judges from
 // every Sample, and the cockpit's (lib/cockpitCaptions.js CockpitCaptionsFollower), judged at each cockpit client
@@ -35,6 +38,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {PulseCard} from './card.js';
+import {CockpitTooltip} from './cockpitTooltip.js';
 import {DropdownSessions} from './dropdownSessions.js';
 import {drawAreaGraph, padWithLeadingGaps} from './graph.js';
 import {
@@ -67,6 +71,8 @@ const CARD_ITEM_PROPERTIES = {reactive: false, can_focus: false, style_class: CA
 const CARD_ITEM_CAPTIONS_STYLE_CLASS = 'rp-menu-card-item-captions';
 /** The error log's context for a failure following the cockpit's half of the captions. */
 const COCKPIT_CAPTIONS_FAILURE_CONTEXT = 'the top bar\'s captions could not follow the cockpit';
+/** What a failed step of the dropdown's waiting click is logged under, before "could not <step>". */
+const WAITING_CLICK_FAILURE_PREFIX = 'the dropdown\'s "waiting on you" click';
 const GRAPH_BOX_STYLE_CLASS = 'resource-pulse-graphs';
 const HOVER_LABEL_STYLE_CLASS = 'resource-pulse-hover-label';
 /** The stylesheet's gap between the indicator's bottom edge and the label's top, as the dash's labels use. */
@@ -128,13 +134,23 @@ class PulseIndicator extends PanelMenu.Button {
      * @param {function(object): void} [cockpit.onLitCaptionsChanged] - Called with the lit captions (litCaptions)
      *     each time a caption lights or unlights, or the waiting count changes: the cockpit's caption plates light
      *     from the same answer. It must not throw.
+     * @param {function(): void} cockpit.onWaitingActivated - Called when the dropdown's lit "N waiting on you" is
+     *     clicked, once the menu is closed: the extension's path to the session that has waited longest.
+     * @param {function(string): string[]} cockpit.captionTooltipLinesNow - A dropdown caption's tooltip lines now,
+     *     given its id: the extension's, read from what the clients hold at the call.
      * @returns {void}
      */
-    _init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {}}) {
+    _init(client, {
+        cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {},
+        onWaitingActivated, captionTooltipLinesNow,
+    }) {
         super._init(MENU_ALIGNMENT, ACCESSIBLE_NAME);
         // Every field _onDestroy reads is set before anything below can throw.
         this._client = client;
         this._onLitCaptionsChanged = onLitCaptionsChanged;
+        // The dropdown's caption line is built with these: its waiting click, then its tooltips' lines.
+        this._onWaitingActivated = onWaitingActivated;
+        this._captionTooltipLinesNow = captionTooltipLinesNow;
         // The captions' follower reads the cockpit client and logs to the error log; the dropdown's cockpit part
         // is handed both too.
         this._cockpitClient = cockpitClient;
@@ -147,6 +163,8 @@ class PulseIndicator extends PanelMenu.Button {
         this._dropdownCard = null;
         this._machineMark = null;
         this._captionsRow = null;
+        // The caption line's tooltip, made once the hover label is in the chrome; null until then.
+        this._captionsTooltip = null;
         // The lit captions, the machine's and the cockpit's, as last handed out (lib/cockpitCaptions.js); null
         // before the first.
         this._litCaptions = null;
@@ -196,6 +214,8 @@ class PulseIndicator extends PanelMenu.Button {
         // and its handlers with it.
         this._hoverLabel.connect('notify::width', () => this._queuePlaceShownHoverLabel());
         Main.layoutManager.addTopChrome(this._hoverLabel);
+        this._captionsTooltip = new CockpitTooltip();
+        this._captionsRow.setTooltip(this._captionsTooltip);
         this._historyListenerId = client.addHistoryListener(() => this._onHistoriesChanged());
         St.ThemeContext.get_for_stage(global.stage).connectObject(
             'notify::scale-factor', () => this._queuePlaceShownHoverLabel(), this);
@@ -207,8 +227,9 @@ class PulseIndicator extends PanelMenu.Button {
     }
 
     /**
-     * Fills the menu: the lit captions above a second card, in one non-reactive item (it is display-only, and takes
-     * neither focus nor clicks), and the "Open Resources" item; the sessions item goes between them, once the cockpit
+     * Fills the menu: the lit captions above a second card, in one non-reactive item (it takes neither focus nor the
+     * menu's clicks; the captions' cells take the pointer themselves, machineCaptionsRow.js), and the "Open Resources"
+     * item; the sessions item goes between them, once the cockpit
      * has answered (dropdownSessions.js). The card is not placed on a monitor: the menu lays it out.
      *
      * @returns {void}
@@ -217,7 +238,10 @@ class PulseIndicator extends PanelMenu.Button {
         const cardItem = new PopupMenu.PopupBaseMenuItem(CARD_ITEM_PROPERTIES);
         cardItem.orientation = Clutter.Orientation.VERTICAL;
         cardItem.add_style_class_name(CARD_ITEM_CAPTIONS_STYLE_CLASS);
-        this._captionsRow = new MachineCaptionsRow();
+        this._captionsRow = new MachineCaptionsRow({
+            captionTooltipLinesNow: this._captionTooltipLinesNow,
+            onWaitingActivated: () => this._onWaitingCaptionActivated(),
+        });
         cardItem.add_child(this._captionsRow);
         this._dropdownCard = new PulseCard(this._client);
         cardItem.add_child(this._dropdownCard);
@@ -280,7 +304,40 @@ class PulseIndicator extends PanelMenu.Button {
         this._dropdownCard.setFrozen(!isOpen);
         this._syncOpenResourcesVisibility();
         this._dropdownSessions?.followMenu(isOpen);
+        if (!isOpen)
+            this._captionsRow.forgetHoveredCaption();
         this._syncHoverLabel();
+    }
+
+    /**
+     * The dropdown's lit "N waiting on you" was clicked: the menu closes first, as a session row's click closes it
+     * (dropdownSessions.js _onSessionActivated: itemActivated, the stock fade, with the menu's state and its grab
+     * changed at once), then the extension takes the user to the session that has waited longest. Neither step throws
+     * into the cell's release handler: each failure is logged, and a failed close still activates.
+     *
+     * @returns {void}
+     */
+    _onWaitingCaptionActivated() {
+        this._runWaitingClickStep('close the menu', () => this.menu.itemActivated());
+        this._runWaitingClickStep('go to the longest wait', () => this._onWaitingActivated());
+    }
+
+    /**
+     * Runs one step of the dropdown's waiting click, logging a failure on the shared error log, rate-limited by its
+     * context, so one failure repeating with another error text or stack is written once per interval.
+     *
+     * @param {string} stepName - What the step does, as "could not ..." words it.
+     * @param {function(): void} step - The step.
+     * @returns {void}
+     */
+    _runWaitingClickStep(stepName, step) {
+        try {
+            step();
+        } catch (error) {
+            const context = `${WAITING_CLICK_FAILURE_PREFIX} could not ${stepName}`;
+            const errorText = describeErrorWithStack(error);
+            this._errorLog.log(`${context}: ${errorText}`, context);
+        }
     }
 
     /**
@@ -416,8 +473,9 @@ class PulseIndicator extends PanelMenu.Button {
      * or a state, notes that the machine's half has given its first state, so its later changes of the mark may fade;
      * redraws the graphs whose columns changed once the client's histories have changed (a Sample, a state, or no
      * data), refreshes the hover label while it is up, from the latest snapshot, so it never shows an older sample
-     * than the graphs do, and last gives the dropdown's Sessions tile its Sample (dropdownSessions.js onSample),
-     * after the captions, whose line the tile's room is made of.
+     * than the graphs do, refreshes the tooltip of a hovered caption of the dropdown (nothing with none hovered), and
+     * last gives the dropdown's Sessions tile its Sample (dropdownSessions.js onSample), after the captions, whose
+     * line the tile's room is made of.
      *
      * @returns {void}
      */
@@ -432,6 +490,7 @@ class PulseIndicator extends PanelMenu.Button {
             this._updateHoverLabelText();
             this._placeHoverLabel();
         }
+        this._captionsRow.refreshHoveredCaption();
         this._dropdownSessions?.onSample();
     }
 
@@ -631,8 +690,8 @@ class PulseIndicator extends PanelMenu.Button {
      * Removes everything the indicator added outside itself: the display-scale handler, the hover label's pending
      * placement and pending show, its client listener, the captions' cockpit client listener, the dropdown's cockpit
      * part (dropdownSessions.js destroy: its cockpit client listener, its pacing, its tile and its tooltip), the
-     * dropdown card (its own listener goes with it) and the hover label itself (destroying it also takes it out of
-     * the chrome, with its own handlers). Runs on the 'destroy' signal, which PanelMenu.Button connects, so it runs
+     * dropdown card (its own listener goes with it), the caption line's tooltip and the hover label itself
+     * (destroying each also takes it out of the chrome, with its own handlers). Runs on the 'destroy' signal, which PanelMenu.Button connects, so it runs
      * however the indicator is destroyed.
      *
      * @returns {void}
@@ -660,6 +719,8 @@ class PulseIndicator extends PanelMenu.Button {
         this._openResourcesItem = null;
         this._machineMark = null;
         this._captionsRow = null;
+        this._captionsTooltip?.destroy();
+        this._captionsTooltip = null;
         this._hoverLabel?.destroy();
         this._hoverLabel = null;
         this._isHoverLabelShown = false;

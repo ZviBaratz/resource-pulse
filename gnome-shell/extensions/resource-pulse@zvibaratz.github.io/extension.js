@@ -408,6 +408,8 @@ export default class ResourcePulseExtension extends Extension {
                 onSessionActivated: sessionId => this._activateSession(sessionId),
                 lengthsMeasurer: this._lengthsMeasurer,
                 onLitCaptionsChanged: litCaptions => this._layer?.setLights(litCaptions),
+                onWaitingActivated: () => this._activateLongestWait(),
+                captionTooltipLinesNow: caption => this._captionTooltipLinesNow(caption),
             });
             Main.panel.addToStatusArea(this.uuid, this._indicator, systemMenuPanelIndex(), PANEL_BOX);
             this._followDropdown();

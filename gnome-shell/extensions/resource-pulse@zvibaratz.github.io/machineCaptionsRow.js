@@ -7,14 +7,24 @@
 // surface drawn behind it and marks itself while the darker amber contrasts more with that surface than the usual
 // one does (lib/surfaceLuminance.js), so it follows any theme.
 //
+// Each cell takes the pointer, as the menu's rows do, with no :hover rule, so an enter paints nothing. A hovered cell
+// shows its caption's tooltip, what it means and its reading, in the tooltip the indicator hands the line
+// (lib/hoveredCaptionTooltip.js): its lines asked of the provider at the enter and at each Sample while it stays
+// hovered (refreshHoveredCaption), never for a cell nobody hovers. A primary release on "N waiting on you" calls
+// onWaitingActivated, which closes the menu and goes to the session that has waited longest; any other release
+// goes on.
+//
 // Shell glue only: its cells are rebuilt only when the lit captions change, which the indicator signals by handing
-// out a new answer.
+// out a new answer. A rebuild first forgets the hovered cell and hides its tooltip; the cell rebuilt under the
+// pointer takes it again at its enter. The menu's close forgets it too (forgetHoveredCaption), since no leave-event
+// reaches a cell whose menu closed under the pointer.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {CockpitCaption} from './lib/cockpitCaptions.js';
+import {HoveredCaptionTooltip} from './lib/hoveredCaptionTooltip.js';
 import {isAlternativeColorMoreLegible, nearestDrawnSurfaceColor, rgbColorOfHex} from './lib/surfaceLuminance.js';
 import {WrappedRowsLayout} from './wrappedRowsLayout.js';
 
@@ -58,6 +68,7 @@ function* surfaceLayersBehind(actor) {
 
 /**
  * One caption's cell: its words upper-cased (St has no text-transform), whole (never ellipsized), centred in the cell.
+ * It is hover-tracked and reactive: the dropdown takes the pointer whenever it shows.
  *
  * @param {string} caption - The caption's words (lib/cockpitCaptions.js captionWords).
  * @param {boolean} isFilled - The cell takes the filled shape (the waiting caption's), else the outline.
@@ -71,18 +82,35 @@ function newCaptionCell(caption, isFilled) {
     });
     label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
     const cellStyleClass = isFilled ? FILLED_CAPTION_CELL_STYLE_CLASS : CAPTION_CELL_STYLE_CLASS;
-    return new St.Bin({style_class: cellStyleClass, child: label});
+    return new St.Bin({
+        style_class: cellStyleClass,
+        child: label,
+        track_hover: true,
+        reactive: true,
+    });
 }
 
 export const MachineCaptionsRow = GObject.registerClass(
 class MachineCaptionsRow extends St.Widget {
-    /** Builds the line hidden and empty: nothing is lit before the first Sample. */
-    _init() {
+    /**
+     * Builds the line hidden and empty: nothing is lit before the first Sample. Its cells show no tooltip until it is
+     * handed one (setTooltip).
+     *
+     * @param {object} options - What its cells call.
+     * @param {function(string): string[]} options.captionTooltipLinesNow - A caption's tooltip lines now, given its
+     *     id: the extension's, read from what the clients hold at the call.
+     * @param {function(): void} options.onWaitingActivated - Called on a primary release on "N waiting on you".
+     */
+    _init({captionTooltipLinesNow, onWaitingActivated}) {
         const layout = new WrappedRowsLayout();
         super._init({style_class: CAPTIONS_ROW_STYLE_CLASS, layout_manager: layout, visible: false, x_expand: true});
         this._layout = layout;
         /** @type {import('./lib/cockpitCaptions.js').CaptionsLit|null} */
         this._shownCaptions = null;
+        this._captionTooltipLinesNow = captionTooltipLinesNow;
+        this._onWaitingActivated = onWaitingActivated;
+        /** The hovered cell and the lines its tooltip shows; null until the line is handed a tooltip. */
+        this._captionHover = null;
         this.connect('style-changed', () => {
             this._followGap();
             this._followSurface();
@@ -130,11 +158,95 @@ class MachineCaptionsRow extends St.Widget {
         if (litCaptions === this._shownCaptions)
             return;
         this._shownCaptions = litCaptions;
+        this._captionHover?.forget();
         this.destroy_all_children();
-        litCaptions.captions.forEach((caption, captionIndex) => {
-            const isFilled = caption === CockpitCaption.WAITING;
-            this.add_child(newCaptionCell(litCaptions.words[captionIndex], isFilled));
-        });
+        litCaptions.captions.forEach((caption, captionIndex) =>
+            this._addCaptionCell(caption, litCaptions.words[captionIndex]));
         this.visible = litCaptions.captions.length > 0;
+    }
+
+    /**
+     * Adds one caption's cell, the waiting caption's filled, with its enter, leave and release, connected on the cell
+     * itself, so they go with it at the next rebuild.
+     *
+     * @param {string} caption - The caption's id (lib/cockpitCaptions.js CAPTION_ORDER).
+     * @param {string} words - Its words.
+     * @returns {void}
+     */
+    _addCaptionCell(caption, words) {
+        const cell = newCaptionCell(words, caption === CockpitCaption.WAITING);
+        cell.connect('enter-event', () => this._onCellEntered(caption, cell));
+        cell.connect('leave-event', () => this._onCellLeft());
+        cell.connect('button-release-event', (_actor, event) => this._onCellReleased(caption, event));
+        this.add_child(cell);
+    }
+
+    /**
+     * Hands the line the tooltip its hovered cell shows in (cockpitTooltip.js CockpitTooltip, the indicator's own):
+     * from here on, an enter shows a caption's lines.
+     *
+     * @param {{showFor: function(object, string[]): void, hide: function(): void}} tooltip - The tooltip.
+     * @returns {void}
+     */
+    setTooltip(tooltip) {
+        this._captionHover = new HoveredCaptionTooltip({
+            tooltip, captionTooltipLinesNow: this._captionTooltipLinesNow,
+        });
+    }
+
+    /**
+     * Asks for the hovered cell's lines again, at a Sample, and shows them if they changed; nothing with no cell
+     * hovered.
+     *
+     * @returns {void}
+     */
+    refreshHoveredCaption() {
+        this._captionHover?.refresh();
+    }
+
+    /**
+     * Forgets the hovered cell and hides its tooltip: the menu closed under the pointer, and no leave-event comes.
+     *
+     * @returns {void}
+     */
+    forgetHoveredCaption() {
+        this._captionHover?.forget();
+    }
+
+    /**
+     * The pointer entered a cell: it is the hovered one, and its caption's lines show, once the line has a tooltip.
+     *
+     * @param {string} caption - The cell's caption.
+     * @param {St.Bin} cell - The cell, the tooltip's anchor.
+     * @returns {boolean} Clutter.EVENT_PROPAGATE.
+     */
+    _onCellEntered(caption, cell) {
+        this._captionHover?.enter({caption, cell});
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    /**
+     * The pointer left the cell: none is hovered, and the tooltip hides.
+     *
+     * @returns {boolean} Clutter.EVENT_PROPAGATE.
+     */
+    _onCellLeft() {
+        this._captionHover?.leave();
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    /**
+     * A release on a cell: the primary button on "N waiting on you" (lit wherever the line shows it) goes to the
+     * session that has waited longest, and stops there; any other release goes on.
+     *
+     * @param {string} caption - The cell's caption.
+     * @param {Clutter.Event} event - The release.
+     * @returns {boolean} Clutter.EVENT_STOP for the waiting click, else Clutter.EVENT_PROPAGATE.
+     */
+    _onCellReleased(caption, event) {
+        if (caption !== CockpitCaption.WAITING || event.get_button() !== Clutter.BUTTON_PRIMARY)
+            return Clutter.EVENT_PROPAGATE;
+        this._onWaitingActivated();
+        return Clutter.EVENT_STOP;
     }
 });

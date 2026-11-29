@@ -815,3 +815,270 @@ test('extension.js: a caption\'s tooltip is built at the call from what the indi
 test('pulseClient.js: swap on disk\'s growth, which Swapping\'s tooltip reads, is the caption tracker\'s', () =>
     assertEqual(methodStatements(PULSE_CLIENT_SOURCE_FILE, 'get swapGrowthBytes() {').slice(1, -1),
         ['return this._machineCaptionTracker.swapGrowthBytes;']));
+
+// The dropdown's caption line (machineCaptionsRow.js) and its wiring in the indicator (indicator.js).
+
+const CAPTIONS_ROW_SOURCE_FILE = 'machineCaptionsRow.js';
+const INDICATOR_SOURCE_FILE = 'indicator.js';
+const STYLESHEET_FILE = 'stylesheet.css';
+/** The style classes of every caption cell: a plate's, and the dropdown line's annunciators. */
+const CAPTION_CELL_CLASS_PATTERN = /\.(?:rp-plate-cell|rp-annunciator|rp-lit-captions)[\w-]*/;
+/** The indicator's prefix for a failed step of the waiting click, as its file declares it. */
+const WAITING_CLICK_PREFIX_PATTERN = /^const WAITING_CLICK_FAILURE_PREFIX = '((?:[^'\\]|\\.)*)';$/m;
+/** A CSS rule's selector list, the text before its block. */
+const CSS_RULE_SELECTOR_PATTERN = /([^{}]+)\{[^{}]*\}/g;
+
+/**
+ * @param {string} caption - The cell's caption, as the tooltip's record names its anchor.
+ * @returns {{name: string, hover: boolean}} A dropdown caption cell's actor as a stand-in, hovered.
+ */
+function captionLineCellStandIn(caption) {
+    return {name: `${caption} cell`, hover: true};
+}
+
+/**
+ * The dropdown caption line's pointer methods, compiled from machineCaptionsRow.js, on a stand-in line.
+ *
+ * @param {object} [state] - The stand-in line's state.
+ * @param {string[][]} [state.linesByCall] - The lines each call of the provider gives, the last repeated.
+ * @returns {{captionsRow: object, tooltip: RecordingTooltip, providerCalls: Array<Array<*>>, activations: string[],
+ *     calls: string[]}} The line (its tooltip not handed yet), the tooltip it will be handed, each call of its lines
+ *     provider, each waiting click it passed on, and what its rebuild did.
+ */
+function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
+    const tooltip = new RecordingTooltip();
+    const providerCalls = [];
+    const activations = [];
+    const calls = [];
+    const scope = {
+        Clutter: CLUTTER_STAND_IN, CockpitCaption: {WAITING: PlateCaption.WAITING_ON_YOU},
+        HoveredCaptionTooltip: hoveredCaptionTooltip.HoveredCaptionTooltip,
+    };
+    const captionsRow = {
+        _captionTooltipLinesNow: (caption, standsForSourceIds) => {
+            providerCalls.push([caption, standsForSourceIds]);
+            return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
+        },
+        _onWaitingActivated: () => activations.push('the longest wait'),
+        _captionHover: null, _shownCaptions: null, visible: false,
+        destroy_all_children: () => calls.push('destroy the cells'),
+        _addCaptionCell: (caption, words) => calls.push(`add ${caption}: ${words}`),
+    };
+    for (const [declarationLine, parameterNames] of [
+        ['setTooltip(tooltip) {', ['tooltip']],
+        ['_onCellEntered(caption, cell) {', ['caption', 'cell']],
+        ['_onCellLeft() {', []],
+        ['_onCellReleased(caption, event) {', ['caption', 'event']],
+        ['refreshHoveredCaption() {', []],
+        ['forgetHoveredCaption() {', []],
+        ['setCaptions(litCaptions) {', ['litCaptions']],
+    ]) {
+        const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
+        captionsRow[methodName] = compiledMethodOf(CAPTIONS_ROW_SOURCE_FILE, declarationLine, parameterNames, scope);
+    }
+    return {captionsRow, tooltip, providerCalls, activations, calls};
+}
+
+test('machineCaptionsRow.js: until its tooltip is handed, an enter on a cell shows nothing; then an enter asks for ' +
+    'the caption\'s lines once and shows them on that cell, each Sample\'s refresh asks again only while it is ' +
+    'hovered, the leave hides the tooltip, and the menu\'s close forgets the cell, no leave-event coming', () => {
+    const {captionsRow, tooltip, providerCalls} = captionsRowStandIn({linesByCall: [['one'], ['one'], ['two']]});
+    const cell = captionLineCellStandIn(PlateCaption.CPU_WAIT);
+    const beforeTooltipResult = captionsRow._onCellEntered(PlateCaption.CPU_WAIT, cell);
+    const callsBeforeTooltip = providerCalls.length;
+    captionsRow.setTooltip(tooltip);
+    captionsRow.refreshHoveredCaption();
+    const callsWithNoneHovered = providerCalls.length;
+    const enterResult = captionsRow._onCellEntered(PlateCaption.CPU_WAIT, cell);
+    captionsRow.refreshHoveredCaption();
+    captionsRow.refreshHoveredCaption();
+    const leaveResult = captionsRow._onCellLeft();
+    const shownThenLeft = tooltip.calls.splice(0);
+    captionsRow._onCellEntered(PlateCaption.CPU_WAIT, cell);
+    tooltip.calls.splice(0);
+    captionsRow.forgetHoveredCaption();
+    captionsRow.refreshHoveredCaption();
+    assertEqual({
+        beforeTooltip: [beforeTooltipResult, callsBeforeTooltip], callsWithNoneHovered,
+        results: [enterResult, leaveResult], shownThenLeft,
+        afterTheClose: {tooltip: tooltip.calls, hoveredCaption: captionsRow._captionHover.hoveredCaption},
+        providerCalls: providerCalls.map(([caption]) => caption),
+    }, {
+        beforeTooltip: ['propagate', 0], callsWithNoneHovered: 0, results: ['propagate', 'propagate'],
+        shownThenLeft: ['show CPU wait cell: one', 'show CPU wait cell: two', 'hide'],
+        afterTheClose: {tooltip: ['hide'], hoveredCaption: null},
+        providerCalls: [PlateCaption.CPU_WAIT, PlateCaption.CPU_WAIT, PlateCaption.CPU_WAIT, PlateCaption.CPU_WAIT],
+    });
+});
+
+test('machineCaptionsRow.js: a primary release on "N waiting on you" (lit wherever the line shows it) goes to the ' +
+    'session that has waited longest (onWaitingActivated) and stops there; on any other cell, or by another button, ' +
+    'it does nothing and goes on', () => {
+    const {captionsRow, activations} = captionsRowStandIn();
+    const primaryRelease = {get_button: () => CLUTTER_STAND_IN.BUTTON_PRIMARY};
+    const secondaryRelease = {get_button: () => SECONDARY_BUTTON};
+    const results = [
+        captionsRow._onCellReleased(PlateCaption.WAITING_ON_YOU, primaryRelease),
+        captionsRow._onCellReleased(PlateCaption.WAITING_ON_YOU, secondaryRelease),
+        captionsRow._onCellReleased(PlateCaption.CPU_WAIT, primaryRelease),
+    ];
+    assertEqual({results, activations},
+        {results: ['stop', 'propagate', 'propagate'], activations: ['the longest wait']});
+});
+
+test('machineCaptionsRow.js: a new answer forgets the hovered cell (hiding its tooltip) before the cells are ' +
+    'rebuilt, so a tooltip never stays on a destroyed cell, and the cell rebuilt under the pointer takes it again ' +
+    'at its enter; the same answer again touches nothing', () => {
+    const {captionsRow, tooltip, calls} = captionsRowStandIn();
+    captionsRow.setTooltip(tooltip);
+    captionsRow._onCellEntered(PlateCaption.CPU_WAIT, captionLineCellStandIn(PlateCaption.CPU_WAIT));
+    tooltip.calls.splice(0);
+    const litCaptions = {captions: [PlateCaption.CPU_WAIT, PlateCaption.OFFLINE], words: ['CPU wait', 'Offline']};
+    const recordedCall = name => () => calls.push(name);
+    const recordingTooltip = {showFor: recordedCall('show'), hide: recordedCall('hide the tooltip')};
+    captionsRow._captionHover._tooltip = recordingTooltip;
+    captionsRow.setCaptions(litCaptions);
+    const firstAnswer = calls.splice(0);
+    captionsRow.setCaptions(litCaptions);
+    captionsRow._onCellEntered(PlateCaption.CPU_WAIT, captionLineCellStandIn('rebuilt CPU wait'));
+    assertEqual({firstAnswer, sameAnswerAgain: calls, visible: captionsRow.visible}, {
+        firstAnswer: ['hide the tooltip', 'destroy the cells', 'add CPU wait: CPU wait', 'add Offline: Offline'],
+        sameAnswerAgain: ['show'], visible: true,
+    });
+});
+
+test('machineCaptionsRow.js: each cell, built for each new answer, is hover-tracked and reactive (the dropdown takes ' +
+    'the pointer whenever it shows), with an enter, a leave and a release of its own caption on the cell itself, ' +
+    'which go with it; the waiting caption\'s cell is the filled one; the tooltip a hovered cell keeps is ' +
+    'lib/hoveredCaptionTooltip.js\'s, made once the line is handed one', () => {
+    const cellCode = methodBody(readExtensionFile(CAPTIONS_ROW_SOURCE_FILE),
+        'function newCaptionCell(caption, isFilled) {');
+    assertEqual({
+        flags: cellCode.split('\n').map(line => line.trim()).filter(line => /^(?:track_hover|reactive):/.test(line)),
+        addCell: methodStatements(CAPTIONS_ROW_SOURCE_FILE, '_addCaptionCell(caption, words) {').slice(1, -1),
+        setTooltip: methodStatements(CAPTIONS_ROW_SOURCE_FILE, 'setTooltip(tooltip) {').slice(1, -1),
+    }, {
+        flags: ['track_hover: true,', 'reactive: true,'],
+        addCell: [
+            'const cell = newCaptionCell(words, caption === CockpitCaption.WAITING);',
+            "cell.connect('enter-event', () => this._onCellEntered(caption, cell));",
+            "cell.connect('leave-event', () => this._onCellLeft());",
+            "cell.connect('button-release-event', (_actor, event) => this._onCellReleased(caption, event));",
+            'this.add_child(cell);',
+        ],
+        setTooltip: [
+            'this._captionHover = new HoveredCaptionTooltip({',
+            'tooltip, captionTooltipLinesNow: this._captionTooltipLinesNow,',
+            '});',
+        ],
+    });
+});
+
+test('indicator.js: the dropdown\'s lit "N waiting on you" closes the menu first, as a session row\'s click does ' +
+    '(itemActivated), then asks the extension to go to the longest wait; each step guarded, so neither throws into ' +
+    'the cell\'s release handler and a failed close still activates; a failure is logged by its own context', () => {
+    const calls = [];
+    const loggedContexts = [];
+    const prefixDeclaration = readExtensionFile(INDICATOR_SOURCE_FILE).match(WAITING_CLICK_PREFIX_PATTERN);
+    const scope = {
+        describeErrorWithStack: error => `${error.message} (stack)`,
+        WAITING_CLICK_FAILURE_PREFIX: prefixDeclaration === null ? null : prefixDeclaration[1].replace(/\\'/g, "'"),
+    };
+    const indicatorWith = ({isCloseFailing = false} = {}) => {
+        const standIn = {
+            menu: {
+                itemActivated: () => {
+                    calls.push('close the menu');
+                    if (isCloseFailing)
+                        throw new Error('no menu');
+                },
+            },
+            _onWaitingActivated: () => calls.push('go to the longest wait'),
+            _errorLog: {log: (message, context) => loggedContexts.push([message, context])},
+        };
+        standIn._runWaitingClickStep = compiledMethodOf(INDICATOR_SOURCE_FILE,
+            '_runWaitingClickStep(stepName, step) {', ['stepName', 'step'], scope);
+        return standIn;
+    };
+    const activateWaiting = compiledMethodOf(INDICATOR_SOURCE_FILE, '_onWaitingCaptionActivated() {', [], scope);
+    activateWaiting.call(indicatorWith());
+    const inOrder = calls.splice(0);
+    activateWaiting.call(indicatorWith({isCloseFailing: true}));
+    const contextOfTheClose = 'the dropdown\'s "waiting on you" click could not close the menu';
+    assertEqual({inOrder, afterAFailedClose: calls, loggedContexts}, {
+        inOrder: ['close the menu', 'go to the longest wait'],
+        afterAFailedClose: ['close the menu', 'go to the longest wait'],
+        loggedContexts: [[`${contextOfTheClose}: no menu (stack)`, contextOfTheClose]],
+    });
+});
+
+test('indicator.js: the indicator keeps the two callbacks the extension hands it with the first fields, builds the ' +
+    'caption line with them, makes the line\'s tooltip once its hover label is in the chrome (after everything that ' +
+    'could throw) and hands it over; the menu\'s close forgets the hovered caption, each Sample refreshes it before ' +
+    'the Sessions tile\'s Sample, and the teardown destroys the tooltip before the menu goes', () => {
+    const initStatements = methodStatements(INDICATOR_SOURCE_FILE, '_init(client, {');
+    const destroyStatements = methodStatements(INDICATOR_SOURCE_FILE, '_onDestroy() {');
+    const chromeIndex = initStatements.indexOf('Main.layoutManager.addTopChrome(this._hoverLabel);');
+    const clientIndex = initStatements.indexOf('this._client = client;');
+    assertEqual({
+        kept: initStatements.slice(clientIndex + 2, clientIndex + 4),
+        tooltipAfterTheChrome: initStatements.slice(chromeIndex + 1, chromeIndex + 3),
+        built: methodStatements(INDICATOR_SOURCE_FILE, '_buildDropdown() {').slice(4, 7),
+        openState: methodStatements(INDICATOR_SOURCE_FILE, '_onMenuOpenStateChanged(isOpen) {').slice(1, -1),
+        sample: methodStatements(INDICATOR_SOURCE_FILE, '_onHistoriesChanged() {').slice(-3, -1),
+        destroyedBeforeTheMenu: ['this._captionsTooltip?.destroy();', 'this._captionsTooltip = null;']
+            .map(statement => {
+                const statementIndex = destroyStatements.indexOf(statement);
+                return statementIndex >= 0 && statementIndex < destroyStatements.indexOf('super._onDestroy();');
+            }),
+    }, {
+        kept: [
+            'this._onWaitingActivated = onWaitingActivated;', 'this._captionTooltipLinesNow = captionTooltipLinesNow;',
+        ],
+        tooltipAfterTheChrome: [
+            'this._captionsTooltip = new CockpitTooltip();', 'this._captionsRow.setTooltip(this._captionsTooltip);',
+        ],
+        built: [
+            'this._captionsRow = new MachineCaptionsRow({',
+            'captionTooltipLinesNow: this._captionTooltipLinesNow,',
+            'onWaitingActivated: () => this._onWaitingCaptionActivated(),',
+        ],
+        openState: [
+            'this._dropdownCard.setFrozen(!isOpen);', 'this._syncOpenResourcesVisibility();',
+            'this._dropdownSessions?.followMenu(isOpen);', 'if (!isOpen)', 'this._captionsRow.forgetHoveredCaption();',
+            'this._syncHoverLabel();',
+        ],
+        sample: ['this._captionsRow.refreshHoveredCaption();', 'this._dropdownSessions?.onSample();'],
+        destroyedBeforeTheMenu: [true, true],
+    });
+});
+
+test('extension.js: a dropdown caption\'s own id (here Machine stale, which a plate shows as its Stale) reads its ' +
+    'words where a plate caption\'s does', () => {
+    const captionTooltipLinesNow = compiledMethodOf(EXTENSION_SOURCE_FILE,
+        '_captionTooltipLinesNow(caption, standsForSourceIds = []) {', ['caption', 'standsForSourceIds = []'],
+        {captionTooltipReadingsOf, plateCaptionTooltipLines, formatClockLabel: () => '14:00'});
+    const extensionStandIn = {
+        _indicator: {litCaptions: {captions: ['Machine stale'], waitingCount: 0, staleSourceIds: ['sampler']}},
+        _client: {isLive: false, latestSnapshot: null, lastGoodClockLabel: '14:02', swapGrowthBytes: null},
+        _cockpitClient: null,
+    };
+    assertEqual(captionTooltipLinesNow.call(extensionStandIn, 'Machine stale'),
+        ['Machine stale: no sample since 14:02']);
+});
+
+test('stylesheet.css: no rule names :hover on a caption cell (a plate\'s or the dropdown line\'s), so an enter ' +
+    'paints nothing; the monitor\'s lane areas have no style class to name', () => {
+    const selectors = [...readExtensionFile(STYLESHEET_FILE).replace(JS_COMMENT_PATTERN, '')
+        .matchAll(CSS_RULE_SELECTOR_PATTERN)].flatMap(([, selectorList]) => selectorList.split(','))
+        .map(selector => selector.trim());
+    assertEqual({
+        hoveredCaptionCells: selectors.filter(selector =>
+            CAPTION_CELL_CLASS_PATTERN.test(selector) && selector.includes(':hover')),
+        captionCellRules: selectors.some(selector => CAPTION_CELL_CLASS_PATTERN.test(selector)),
+        laneArea: methodStatements(MONITOR_TILE_SOURCE_FILE, 'function newLaneArea() {').slice(1, -1),
+    }, {
+        hoveredCaptionCells: [], captionCellRules: true,
+        laneArea: ['return new St.Widget({track_hover: true});'],
+    });
+});

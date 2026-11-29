@@ -4520,14 +4520,15 @@ test('extension.js: each tick, after the cover and the frozen repaint, hands the
     ]));
 
 test('extension.js: a session row\'s click, on the layer\'s tile or the dropdown\'s, reaches _activateSession; the ' +
-    'indicator is made with the cockpit client, the shared error log and the lengths measurer, and tells the ' +
-    'layer\'s plates what is lit whenever that changes, if a layer is shown', () => {
+    'indicator is made with the cockpit client, the shared error log and the lengths measurer, tells the ' +
+    'layer\'s plates what is lit whenever that changes, if a layer is shown, and is handed the longest wait\'s path ' +
+    'and the captions\' tooltip lines for its caption line', () => {
     const enableStatements = extensionMethodStatements('enable() {');
     const indicatorIndex = enableStatements.indexOf('this._indicator = new PulseIndicator(this._client, {');
     assertEqual({
         handedToTheLayer: extensionMethodStatements('_addCockpitLayer() {')
             .includes('errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),'),
-        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 6),
+        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 8),
     }, {
         handedToTheLayer: true,
         handedToTheIndicator: [
@@ -4536,6 +4537,8 @@ test('extension.js: a session row\'s click, on the layer\'s tile or the dropdown
             'onSessionActivated: sessionId => this._activateSession(sessionId),',
             'lengthsMeasurer: this._lengthsMeasurer,',
             'onLitCaptionsChanged: litCaptions => this._layer?.setLights(litCaptions),',
+            'onWaitingActivated: () => this._activateLongestWait(),',
+            'captionTooltipLinesNow: caption => this._captionTooltipLinesNow(caption),',
             '});',
         ],
     });
@@ -4966,9 +4969,11 @@ function dropdownSessionsMethodStatements(declarationLine) {
     return statementsOf(methodBody(readExtensionFile(DROPDOWN_SESSIONS_SOURCE_FILE), declarationLine)).slice(1, -1);
 }
 
-/** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's Sessions tile). */
-const INDICATOR_INIT_DECLARATION =
-    '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {}}) {';
+/**
+ * The first line of the indicator's constructor: the pulse client, then the cockpit's options (the dropdown's
+ * Sessions tile, and its captions' tooltips and click).
+ */
+const INDICATOR_INIT_DECLARATION = '_init(client, {';
 /**
  * A statement that puts an item into the indicator's menu: an add method of the menu, or a child of its box, the menu
  * the indicator's own (this.menu) or the one it hands its cockpit part (this._menu).
@@ -5242,7 +5247,8 @@ test('indicator.js and dropdownSessions.js: opening the menu syncs "Open Resourc
     }, {
         openState: [
             'this._dropdownCard.setFrozen(!isOpen);', 'this._syncOpenResourcesVisibility();',
-            'this._dropdownSessions?.followMenu(isOpen);', 'this._syncHoverLabel();',
+            'this._dropdownSessions?.followMenu(isOpen);', 'if (!isOpen)', 'this._captionsRow.forgetHoveredCaption();',
+            'this._syncHoverLabel();',
         ],
         follow: [
             'if (this._sessionsTile === null)',
@@ -5623,23 +5629,27 @@ test('indicator.js, its own method on a stand-in: whoever follows what is lit is
         isToldTheAnswerHeld: toldAnswers.at(-1) === standIn._litCaptions,
         lastToldLights: toldAnswers.at(-1).captions,
         getter: indicatorMethodStatements('get litCaptions() {'),
-        keptEarly: initStatements.indexOf('this._onLitCaptionsChanged = onLitCaptionsChanged;'),
+        keptEarly: initStatements.indexOf('this._onLitCaptionsChanged = onLitCaptionsChanged;') -
+            initStatements.indexOf('this._client = client;'),
     }, {
         firstJoin: 1, sameHalvesAgain: 1, anotherHalfThatLightsTheSame: 1, aCaptionLights: 2,
         isToldTheAnswerHeld: true, lastToldLights: [MachineCaption.IO_WAIT],
         getter: ['return this._litCaptions;'],
         // Right after the client, the first field set.
-        keptEarly: 2,
+        keptEarly: 1,
     });
 });
 
 test('indicator.js: the dropdown\'s first item holds the lit captions above the card, in one column, so the menu\'s ' +
     'items keep their order', () =>
-    assertEqual(indicatorMethodStatements('_buildDropdown() {').slice(0, 6), [
+    assertEqual(indicatorMethodStatements('_buildDropdown() {').slice(0, 9), [
         'const cardItem = new PopupMenu.PopupBaseMenuItem(CARD_ITEM_PROPERTIES);',
         'cardItem.orientation = Clutter.Orientation.VERTICAL;',
         'cardItem.add_style_class_name(CARD_ITEM_CAPTIONS_STYLE_CLASS);',
-        'this._captionsRow = new MachineCaptionsRow();',
+        'this._captionsRow = new MachineCaptionsRow({',
+        'captionTooltipLinesNow: this._captionTooltipLinesNow,',
+        'onWaitingActivated: () => this._onWaitingCaptionActivated(),',
+        '});',
         'cardItem.add_child(this._captionsRow);',
         'this._dropdownCard = new PulseCard(this._client);',
     ]));
@@ -5741,11 +5751,10 @@ test('machineMark.js and machineCaptionsRow.js: both marks start hidden; the slo
             'if (litCaptions === this._shownCaptions)',
             'return;',
             'this._shownCaptions = litCaptions;',
+            'this._captionHover?.forget();',
             'this.destroy_all_children();',
-            'litCaptions.captions.forEach((caption, captionIndex) => {',
-            'const isFilled = caption === CockpitCaption.WAITING;',
-            'this.add_child(newCaptionCell(litCaptions.words[captionIndex], isFilled));',
-            '});',
+            'litCaptions.captions.forEach((caption, captionIndex) =>',
+            'this._addCaptionCell(caption, litCaptions.words[captionIndex]));',
             'this.visible = litCaptions.captions.length > 0;',
         ],
     }));

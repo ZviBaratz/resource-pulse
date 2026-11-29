@@ -870,11 +870,12 @@ sorted_closure() {
 # and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
 # (dropdownSessions.js, which indicator.js imports) imports three of them, for
 # its Sessions tile (cockpitSourceDrawing.js, cockpitTooltip.js and
-# lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share.
+# lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share;
+# indicator.js imports cockpitTooltip.js itself too, for its caption line's tooltip.
 # indicator.js also reaches lib/cockpitCaptions.js, and through it
 # lib/mountFaults.js, for the captions it judges from the cockpit client. The
 # mark reaches lib/markFace.js, and the caption line wrappedRowsLayout.js and
-# through it lib/wrappedRows.js. The dropdown's Sessions tile brings its six
+# through it lib/wrappedRows.js, and lib/hoveredCaptionTooltip.js. The dropdown's Sessions tile brings its six
 # shell modules (sessionsTile.js, its cells, columns, row and strip, and the
 # base, cockpitTileBase.js) and ten of lib/ (cockpitCompositionGroups,
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
