@@ -52,28 +52,37 @@ const NOT_A_DECLARATION_PATTERN = /^\s*(?:if|for|while|switch|return)\b/;
 /** Where the tile may make an actor: its constructors, its builders, and the slot growing they call. */
 const ACTOR_BUILDING_FUNCTION_PATTERN = /^(?:_init|constructor|_build\w*|_add(?:Row|Slot)|new\w+)$/;
 /**
- * A call of one of the tile's own builders, or of the column slots' growing, which only a builder, a placement or the
- * one draw step that grows the rows may make.
+ * A call of one of the tile's own builders, or of the column slots' or the rows' growing, which only a builder, a
+ * placement or the one record step that grows the rows may make.
  */
-const BUILDER_CALL_PATTERN = /\.(?:_addRow|_addSlot|ensureColumnSlotsFor|_build\w*)\(|\bnew[A-Z]\w*\(/;
-/** Where a builder may be called: where an actor may be made, a placement, and the column slots' growing itself. */
+const BUILDER_CALL_PATTERN = /\.(?:_addRow|_addSlot|ensure(?:ColumnSlots|Rows)For|_build\w*)\(|\bnew[A-Z]\w*\(/;
+/** Where a builder may be called: where an actor may be made, a placement, and the slots' and rows' growing itself. */
 const BUILDER_CALLING_FUNCTION_PATTERN =
-    /^(?:_init|constructor|_build\w*|_add(?:Row|Slot)|new\w+|setLayout|ensureColumnSlotsFor)$/;
-/** The one draw step that builds rows, as a draw first lists more sessions than there are rows. */
-const ROW_GROWING_DRAW_STEP = '_showRows';
-/** That step's first statements: how many rows it builds, from the rows built, the sessions listed and the bound. */
+    /^(?:_init|constructor|_build\w*|_add(?:Row|Slot)|new\w+|setLayout|ensure(?:ColumnSlots|Rows)For)$/;
+/** The one record step that builds rows: an update, as it records a render that lists more than there are rows. */
+const ROW_GROWING_RECORD_STEP = 'update';
+/** That step's statements: the rows built for the sessions, then the render recorded. */
+const ROW_GROWING_RECORD_STATEMENTS = [
+    'this._drawnSessions = sessions;',
+    'this._buildRowsListedBy(sessions);',
+    'this._renderUnlessFrozen(() => this._renderSessions(sessions));',
+];
+/** A placement's last statements: the rows its latest sessions list built, then the latest render recorded again. */
+const PLACEMENT_RECORD_STATEMENTS = ['this._buildRowsListedBy(this._drawnSessions);', 'this._redrawLatestRender();'];
+/** The rows' growing (sessionsTileColumns.js ensureRowsFor): how many to build, from the rows, sessions and bound. */
 const ROW_GROWING_STATEMENTS = [
-    'const newRowCount = rowsToBuildCount({',
-    'builtRowCount: this._rows.length, listedRowCount: listedRows.length, mostRowCount,',
-    '});',
+    'const newRowCount = rowsToBuildCount({builtRowCount: this._rows.length, listedRowCount, mostRowCount});',
     'for (let builtCount = 0; builtCount < newRowCount; builtCount++)',
     'this._addRow();',
 ];
+/** Where a row is made: _addRow's one call. */
+const ROW_BUILDING_CALL_PATTERN = /\._addRow\(/;
 /** A render that puts an actor in the tree, which the builder scan must catch. */
 const RENDER_BUILDING_SOURCE = '    _renderSessions(sessions) {\n        this._box.add_child(new St.Label());\n    }\n';
-/** A render that grows the slots, which the builder-call scan must catch. */
+/** A render that grows the slots and the rows, which the builder-call scan must catch. */
 const RENDER_GROWING_SOURCE =
     '    _placeColumns(rowsByState) {\n        this._columns.ensureColumnSlotsFor(2);\n' +
+    '        this._columns.ensureRowsFor({listedRowCount: 2, mostRowCount: 2});\n' +
     '        this._columns._addRow();\n    }\n';
 /** A builder with a call at the class's indent before its building line, which the scan must not take for a method. */
 const BUILDER_WITH_CALL_SOURCE =
@@ -277,46 +286,57 @@ test('the Sessions tile\'s modules import only Clutter, GObject, Pango and St an
     [[], [], [], [], []]));
 
 test('the Sessions tile: built once: every actor is made and put in the tree in a constructor or a builder, every ' +
-    'builder is called only from one of those, a placement, or the one draw step that grows the rows by ' +
-    'rowsToBuildCount before it gives the sessions rows; nothing in its modules destroys an actor', () =>
+    'builder is called only from one of those, a placement, or the one record step that grows the rows (an update, ' +
+    'before it records its render), and a row is made in one place alone, the rows\' growing by rowsToBuildCount; ' +
+    'nothing in its modules destroys an actor', () =>
     assertEqual({
         outsideBuilders: SOURCE_FILES.map(fileName => functionNamesWithLine(codeOf(fileName), ACTOR_BUILDING_PATTERN)
             .filter(name => !ACTOR_BUILDING_FUNCTION_PATTERN.test(name ?? ''))),
         buildersCalledOutside: SOURCE_FILES.map(fileName => functionNamesWithLine(codeOf(fileName),
             BUILDER_CALL_PATTERN).filter(name => !BUILDER_CALLING_FUNCTION_PATTERN.test(name ?? ''))),
-        rowGrowing: statementsOf(methodBody(readExtensionFile(COLUMNS_SOURCE_FILE), `${ROW_GROWING_DRAW_STEP}(`))
+        recordStep: statementsOf(methodBody(readExtensionFile(TILE_SOURCE_FILE), `${ROW_GROWING_RECORD_STEP}(`))
+            .slice(-1 - ROW_GROWING_RECORD_STATEMENTS.length, -1),
+        rowGrowing: statementsOf(methodBody(readExtensionFile(COLUMNS_SOURCE_FILE), 'ensureRowsFor({'))
             .slice(1, 1 + ROW_GROWING_STATEMENTS.length),
-        rowsBuiltOnce: occurrenceCount(codeOf(COLUMNS_SOURCE_FILE), '._addRow()'),
+        rowBuilders: SOURCE_FILES.map(fileName => functionNamesWithLine(codeOf(fileName), ROW_BUILDING_CALL_PATTERN)),
+        rowsBuiltOnce: SOURCE_FILES.reduce((count, fileName) => count + occurrenceCount(codeOf(fileName), '._addRow('),
+            0),
         destroyCalls: SOURCE_FILES.map(fileName => occurrenceCount(codeOf(fileName), '.destroy(')),
         scanCatchesARender: functionNamesWithLine(RENDER_BUILDING_SOURCE, ACTOR_BUILDING_PATTERN),
         scanCatchesAGrowingRender: functionNamesWithLine(RENDER_GROWING_SOURCE, BUILDER_CALL_PATTERN),
         scanKeepsTheBuilder: functionNamesWithLine(BUILDER_WITH_CALL_SOURCE, ACTOR_BUILDING_PATTERN),
     }, {
-        outsideBuilders: [[], [], [], [], []], buildersCalledOutside: [[], [ROW_GROWING_DRAW_STEP], [], [], []],
-        rowGrowing: ROW_GROWING_STATEMENTS, rowsBuiltOnce: 1, destroyCalls: [0, 0, 0, 0, 0],
+        outsideBuilders: [[], [], [], [], []], buildersCalledOutside: [[ROW_GROWING_RECORD_STEP], [], [], [], []],
+        recordStep: ROW_GROWING_RECORD_STATEMENTS, rowGrowing: ROW_GROWING_STATEMENTS,
+        rowBuilders: [[], ['ensureRowsFor'], [], [], []], rowsBuiltOnce: 1, destroyCalls: [0, 0, 0, 0, 0],
         scanCatchesARender: ['_renderSessions'], scanCatchesAGrowingRender: ['_placeColumns'],
         scanKeepsTheBuilder: ['newStateCount'],
     }));
 
-test('sessionsTile.js: a placement builds its columns\' slots and keeps the most sessions the flow can list with ' +
-    'the same figures the flow is handed at every render, which each render hands the rows\' growing, and draws ' +
-    'the latest again; the tile builds no row with itself', () => {
+test('sessionsTile.js: a placement builds its columns\' slots, keeps the bound on what the flow can list with the ' +
+    'same figures the flow is handed at every render, builds the rows its latest sessions list, and records the ' +
+    'latest render again; the rows built for a render count what the flow lists with those figures and that bound, ' +
+    'and a draw builds none; the tile builds no row with itself', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     const setLayoutBody = methodBody(tileSource, 'setLayout({');
-    const placeColumnsBody = methodBody(tileSource, '_placeColumns(');
+    const buildRowsBody = methodBody(tileSource, '_buildRowsListedBy(');
     assertEqual({
         flowTile: occurrenceCount(setLayoutBody, 'const flowTile = {columnCount, tileHeightPx: heightPx, lengths};'),
         keepsTheBound: occurrenceCount(setLayoutBody, 'const mostRowCount = mostSessionsATileLists(flowTile);'),
         growsColumns: occurrenceCount(setLayoutBody, 'this._columns.ensureColumnSlotsFor(columnCount);'),
-        redraws: statementsOf(setLayoutBody).at(-2),
-        flowsWithIt: occurrenceCount(placeColumnsBody,
-            'const flow = sessionsFlow({...flowTile, sessionCountByState});'),
-        handsTheBound: statementsOf(placeColumnsBody).filter(statement => statement === 'mostRowCount,').length,
+        recordsAgain: statementsOf(setLayoutBody).slice(-1 - PLACEMENT_RECORD_STATEMENTS.length, -1),
+        countsWithThePlacement: [
+            'const {flowTile, mostRowCount} = this._placement;',
+            'const listedRowCount = sessionCount - unlistedSessionCount({...flowTile, sessionCountByState});',
+            'this._columns.ensureRowsFor({listedRowCount, mostRowCount});',
+        ].map(statement => occurrenceCount(buildRowsBody, statement)),
+        drawBuilds: ['._addRow(', '.ensureRowsFor(', 'rowsToBuildCount('].map(needle =>
+            occurrenceCount(methodBody(readExtensionFile(COLUMNS_SOURCE_FILE), '_showRows('), needle)),
         buildsInInit: statementsOf(methodBody(tileSource, '_init({')).filter(statement =>
-            /ensure\w*SlotsFor|_addRow|firstRowCount/.test(statement)),
+            /ensure\w*For|_addRow|_buildRows|firstRowCount/.test(statement)),
     }, {
-        flowTile: 1, keepsTheBound: 1, growsColumns: 1, redraws: 'this._redrawLatestRender();', flowsWithIt: 1,
-        handsTheBound: 1, buildsInInit: [],
+        flowTile: 1, keepsTheBound: 1, growsColumns: 1, recordsAgain: PLACEMENT_RECORD_STATEMENTS,
+        countsWithThePlacement: [1, 1, 1], drawBuilds: [0, 0, 0], buildsInInit: [],
     });
 });
 
@@ -451,14 +471,15 @@ test('the Sessions tile: rows are hover rows of the tile, built non-reactive wit
 
 test('sessionsTile.js: an update, a stale line and a placement go through the base\'s recorded render, so a covered ' +
     'tile only records them; an update and a stale line first record what the tile draws (its sessions, or none), ' +
-    'whose counts a caller that sizes the tile to its list reads', () => {
+    'whose counts a caller that sizes the tile to its list reads, and an update builds the rows it lists before it ' +
+    'records its render', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     assertEqual({
         update: statementsOf(methodBody(tileSource, 'update(sessions) {')).slice(3, -1),
         showNoData: statementsOf(methodBody(tileSource, 'showNoData(text) {')).slice(3, -1),
         placementRecorded: occurrenceCount(methodBody(tileSource, 'setLayout({'), 'this._redrawLatestRender();'),
     }, {
-        update: ['this._drawnSessions = sessions;', 'this._renderUnlessFrozen(() => this._renderSessions(sessions));'],
+        update: ROW_GROWING_RECORD_STATEMENTS,
         showNoData: [
             'this._drawnSessions = null;',
             'this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false}));',

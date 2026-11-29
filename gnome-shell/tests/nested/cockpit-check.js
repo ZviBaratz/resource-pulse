@@ -494,8 +494,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * A tile builds a row only as a draw first lists more sessions than it has rows, so every row it built has been
-     * given a session.
+     * A tile builds a row only as it records a render that lists more sessions than it has rows, and the draw that
+     * follows gives the row its session, so a tile seen from its first render has a session in every row it built.
      *
      * @param {Array<object>} rows - A surface's session rows (sessionRowsOf).
      * @returns {string[]} A fault for the rows no draw gave a session; none where there are none.

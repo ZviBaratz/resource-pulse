@@ -12,9 +12,10 @@
 //   (lib/sessionsTileSlots.js rowIndexesForSessions, as which slot a line takes is lineSlotOf).
 // - The line slots are built at construction and at a placement that needs more (ensureColumnSlotsFor): a heading
 //   and a "+N more" line for each state, and the labels and the run-on heading for each column. The rows are built
-//   by one draw step alone (_showRows), as it first lists more sessions than there are rows, never past what the
-//   placement can list (lib/sessionsTileSlots.js rowsToBuildCount): a draw that lists no more than the tile ever has
-//   builds none. None is destroyed before the tile is.
+//   as the tile records a render that lists more sessions than there are rows, never past the bound on what its
+//   placement can list (ensureRowsFor, lib/sessionsTileSlots.js rowsToBuildCount), so a draw, now or at a reveal,
+//   only shows rows. A render that lists no more than the tile ever has builds none. None is destroyed before the
+//   tile is.
 // - A slot is shown and hidden by visibility, whole; a cell inside one that comes and goes while the slot stays (a
 //   labels row's strip axis) does so by opacity, with no room while absent (sessionsTileCells.js).
 // - A shown row whose place changes hides the shared tooltip if it is hovered (the base's _hideTooltipIfHovered,
@@ -150,7 +151,7 @@ function newLabelsRowSlot() {
 export class SessionsTileColumns {
     /**
      * Builds the area with a heading and a "+N more" line for each state; the labels and run-on headings come with
-     * ensureColumnSlotsFor, and the rows with the draws that first list their sessions (place).
+     * ensureColumnSlotsFor, and the rows with ensureRowsFor.
      *
      * @param {object} tile - What the area needs of its tile.
      * @param {function(St.Widget): object} tile.addHoverRow - Makes an actor one of the tile's hover rows.
@@ -196,17 +197,39 @@ export class SessionsTileColumns {
     }
 
     /**
-     * Builds one row, hidden, as one of the tile's hover rows, at the columns' text widths once they are set.
+     * Builds a row for each session a render lists past the rows built, up to the bound on what its placement can
+     * list (lib/sessionsTileSlots.js rowsToBuildCount). The tile calls it as it records the render, so the draw that
+     * follows, now or at the reveal, only shows rows. Builds nothing where enough are built; never removes one.
+     *
+     * @param {{listedRowCount: number, mostRowCount: number}} counts - The sessions the render lists, and the bound
+     *     (lib/sessionsFlow.js mostSessionsATileLists).
+     * @returns {void}
+     */
+    ensureRowsFor({listedRowCount, mostRowCount}) {
+        const newRowCount = rowsToBuildCount({builtRowCount: this._rows.length, listedRowCount, mostRowCount});
+        for (let builtCount = 0; builtCount < newRowCount; builtCount++)
+            this._addRow();
+    }
+
+    /** @returns {number} The rows built. */
+    get builtRowCount() {
+        return this._rows.length;
+    }
+
+    /**
+     * Builds one row, hidden, as one of the tile's hover rows, at the columns' text widths once they are set. It is
+     * counted among the rows as soon as it is in the area, so a step after that which throws leaves no row outside
+     * them for the next render to build again.
      *
      * @returns {void}
      */
     _addRow() {
         const row = new SessionsTileRow();
         this.actor.add_child(row.actor);
+        this._rows.push(row);
         row.hoverRow = this._tile.addHoverRow(row.actor);
         if (this._textWidthsPx !== null)
             row.setTextWidths(this._textWidthsPx);
-        this._rows.push(row);
     }
 
     /**
@@ -261,11 +284,9 @@ export class SessionsTileColumns {
      * @param {number} placement.labelsRowHeightPx - The column labels' height, above the flow.
      * @param {Object<string, Array<object>>} placement.rowsByState - Each group's sessions, in its order.
      * @param {boolean} placement.hasStripColumn - Whether the columns have strips.
-     * @param {number} placement.mostRowCount - The most sessions the placement can list (lib/sessionsFlow.js
-     *     mostSessionsATileLists), which the rows are built up to.
      * @returns {void}
      */
-    place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn, mostRowCount}) {
+    place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn}) {
         const shownSlots = new Set();
         const listedRows = [];
         itemPlaces.forEach((columnPlaces, columnIndex) => {
@@ -291,7 +312,7 @@ export class SessionsTileColumns {
             if (!shownSlots.has(slot))
                 setActorVisible(slot.actor, false);
         }
-        this._showRows(listedRows, hasStripColumn, mostRowCount);
+        this._showRows(listedRows, hasStripColumn);
     }
 
     /**
@@ -345,20 +366,13 @@ export class SessionsTileColumns {
 
     /**
      * Shows each listed session in a row, a session still listed in the row it had, and hides the rows left over.
-     * First builds a row for each session listed past the rows built, up to mostRowCount: the one draw step that
-     * makes an actor, and in the steady state it builds none.
+     * Builds none: the tile built them as it recorded the render (ensureRowsFor).
      *
      * @param {Array<{session: object, slotPlace: object}>} listedRows - The sessions listed, with their places.
      * @param {boolean} hasStripColumn - Whether the columns have strips.
-     * @param {number} mostRowCount - The most sessions the placement can list.
      * @returns {void}
      */
-    _showRows(listedRows, hasStripColumn, mostRowCount) {
-        const newRowCount = rowsToBuildCount({
-            builtRowCount: this._rows.length, listedRowCount: listedRows.length, mostRowCount,
-        });
-        for (let builtCount = 0; builtCount < newRowCount; builtCount++)
-            this._addRow();
+    _showRows(listedRows, hasStripColumn) {
         const rowIndexes = rowIndexesForSessions(this._rows.map(row => row.sessionId),
             listedRows.map(({session}) => session.id));
         const shownRows = new Set();

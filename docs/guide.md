@@ -847,13 +847,15 @@ for 300 ms.
   - Where the header does not fit its width, the memory gives way first, then the title's word, each whole; no
     count gives way.
 - **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only where
-  it changed. The Sessions tile's rows are the one exception: a draw that lists more sessions than the tile has rows
-  builds the rest, never more than its placement can list, and no row is destroyed, so a tile showing as many sessions
-  as it ever has builds nothing. Covered, a tile records its update and dims its content (not its surface) to 42 %; the
-  reveal draws the latest, and a tile covered before it ever drew draws its first update as soon as it is shown. When a
-  layout or an update moves the row under the pointer, its tooltip hides until the pointer enters a row again. Each
-  draws through its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js` with the
-  line boxes the measurer reads, so a tile's heights are the composition's.
+  it changed. The Sessions tile's rows are the one exception: as the tile is handed sessions or placed, it builds a row
+  for each session the render lists past the rows it has, never past the bound on what its placement can list, and no
+  row is destroyed. So a tile showing no more sessions than it ever has builds nothing, and a draw only shows rows: a
+  tile covered when its first sessions come builds their rows then, unseen, and its reveal only draws them. Covered, a
+  tile records its update and dims its content (not its surface) to 42 %; the reveal draws the latest, and a tile
+  covered before it ever drew draws its first update as soon as it is shown. When a layout or an update moves the row
+  under the pointer, its tooltip hides until the pointer enters a row again. Each draws through its own offscreen
+  texture, and its lengths are the fixed parts in `lib/drawingConstants.js` with the line boxes the measurer reads, so a
+  tile's heights are the composition's.
 - **A tile or a plate whose drawing throws** holds up no other part. A draw that throws leaves one journal line for
   the draws of every part, `cockpit layer could not draw a part`, at most once in ten minutes. A part that cannot be
   laid out as the cockpit is placed leaves a line of its own, which names it (`cockpit layer could not lay out its
