@@ -1006,10 +1006,13 @@ takes its new height as it is drawn. A new text size with the menu open lays it 
 followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that lights
 with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample, and the
 tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
-come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first built, as the
-cockpit service first answers, and then reads once, usually with the menu closed; a text size changed while the menu is
-closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in the shell's journal
-says so and the tile draws at its default lengths.
+come from the extension's one measurer, made at `enable()`, which the cockpit's layer reads too. Where a layout is to be
+drawn, the layer's decision reads it first, inside `enable()` or as the service's layout arrives, and the tile is built
+from that read as the cockpit service first answers. With no layout to draw, the tile's build is the first read, usually
+with the menu closed. A text size changed while the menu is closed is read for the layer before the next frame, or only
+marked stale where no layout is to be drawn ([What it costs](#what-it-costs)); either way the tile takes the new lengths
+at the next open, before it is laid out. Should the measurer fail, one line in the shell's journal says so and the tile
+draws at its default lengths.
 
 **Hover, clicks and ding.** The tiles take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1405,10 +1408,23 @@ changes fade, and that the first face after an enable shows at once, are held by
 `check cockpit`'s lock path.
 
 The dropdown's Sessions tile adds no state: every state runs with the menu closed, and a closed menu's tile is
-frozen and is handed no update, so it draws nothing until the menu opens. Its measurer reads nothing at `enable()`:
-the tile's build reads once, as the cockpit service first answers, usually with the menu closed. After that nothing is
-read while the menu is closed: a text size, a theme or a monitor changed then only marks its lengths stale, and the
-next open reads them once. An install with no cockpit service never builds the tile, so its measurer never reads.
+frozen and is handed no update, so it draws nothing until the menu opens.
+
+**The cockpit's text is read outside every state,** never on a Sample or a frame, by the one measurer
+(`cockpitLengthsMeasurer.js`). A read builds a hidden label for each kind of line, each caption and each sample
+text, styles it and asks its size.
+
+- **With a layout to draw** (the cockpit drawn or held back, seen or covered) the layer's decision reads the
+  measurer: once inside `enable()`, and once before the next frame after a `changed` of the stage's theme. A change
+  of text size or of the interface font fires that signal, and so does any stylesheet loaded or unloaded, so every
+  other extension enabled or disabled after this one. However many of those signals come before a frame, they cost
+  one read: the first marks the lengths stale and queues one call before the next frame, and none is queued while
+  one is. With the dropdown's menu open, a signal is read at once.
+- **With no layout to draw** nothing is read at `enable()`: the dropdown's tile reads once at its build, as the
+  cockpit service first answers, usually with the menu closed, and a change after that only marks the lengths stale
+  until the menu next opens. An install with no cockpit service never builds the tile, so its measurer never reads.
+
+What a read costs is under "Measured in the nested shell, for 0.3.0", below.
 
 `scripts/resource-pulse-nested.sh perf` measures both, in the isolated nested shell and never on the live
 desktop:
@@ -1674,17 +1690,17 @@ At resource scale 2:
 
 **Every state these two tables give a budget is within it at both scales,** by 0.3.0's median. The state under a
 window redrawing 60 times a second, which the first table budgets at 0.3, is not among them: `perf` does not measure
-it, and it was not read here. Visible with busy input at scale 1, 0.3.0 reads 0.264 % of one core against `main`'s
-0.196, and 4.07 ms a tick against 3.32. It draws more there: four tiles and two caption plates where `main` drew
-four cards, the Sessions tile listing each of the fixture's 42 sessions where the card listed six. At scale 2 the
-two read alike, 0.212 against 0.229. Covered, 0.3.0's median is under `main`'s, or above it by less than `main`'s
-own three runs span, in five of the six readings: with idle input at scale 1, 0.073 against 0.065, where `main`'s
-runs span 0.012. The sixth is above it by more: with the top bar hidden at scale 1, 0.089 against 0.080, where
-`main`'s runs span 0.005. That state has no budget yet, and at scale 2 it reads 0.044 against 0.123. Single runs read
-over a budget on both sides: 0.3.0 covered with idle input, 0.084 at scale 1 against the 0.08; covered with busy
-input, 0.202 at scale 1 and 0.206 at scale 2 against the 0.20, and 3.08 ms a tick in one run at scale 2 against the
-3 ms; `main` covered with idle input at scale 2, in two of its three runs, and covered with busy input at scale 1,
-3.44 ms a tick in one run.
+it, and its figure is not resolved (below). Visible with busy input at scale 1, 0.3.0 reads 0.264 % of one core
+against `main`'s 0.196, and 4.07 ms a tick against 3.32. It draws more there: four tiles and two caption plates where
+`main` drew four cards, the Sessions tile listing each of the fixture's 42 sessions where the card listed six. At
+scale 2 the two read alike, 0.212 against 0.229. Covered, 0.3.0's median is under `main`'s, or above it by less than
+`main`'s own three runs span, in five of the six readings: with idle input at scale 1, 0.073 against 0.065, where
+`main`'s runs span 0.012. The sixth is above it by more: with the top bar hidden at scale 1, 0.089 against 0.080,
+where `main`'s runs span 0.005. That state has no budget yet, and at scale 2 it reads 0.044 against 0.123. Single runs
+read over a budget on both sides: 0.3.0 covered with idle input, 0.084 at scale 1 against the 0.08; covered with busy
+input, 0.202 at scale 1 and 0.206 at scale 2 against the 0.20, and 3.08 ms a tick in one run at scale 2 against the 3
+ms; `main` covered with idle input at scale 2, in two of its three runs, and covered with busy input at scale 1, 3.44
+ms a tick in one run.
 
 **What an enable costs, timed inside the shell.** `enable()` runs at every unlock and after every idle blank. No
 budget is set for it, here or before this change. Timed from its call to its return with the fixture's 42 sessions,
@@ -1719,6 +1735,42 @@ The table's figures are the batches' medians over the other twenty, lowest to hi
   0.02 ms.
 - **After the commits that followed,** at `84cd6a3`, one run at 1920 × 1112 read 35.2 to 35.4 ms, and its batches'
   first enables 40.9 to 44.3.
+
+**What a read of the text costs, timed inside the shell,** at the default size and scale 1 with the fixture's
+layout, each read from its start to its return, one nested run a column (the first column's `enable()` row has
+two). The nested shell runs this extension alone, so the theme's signals were made there: a stylesheet of one rule
+that nothing matches was loaded into the stage's theme and unloaded again, as another extension's enable and
+disable do, with the menu closed. The second column is the code released; the first is the same code before a
+burst of signals was read once (`39392d0`).
+
+| What | A read at every signal (`39392d0`) | One read before the next frame (`6e8e501`) |
+|---|---|---|
+| inside `enable()`, one read an enable, which is part of an enable's figure above | 5.1 and 8.6 ms at the median of 21 (4.7 to 20.7) | 4.6 ms (4.1 to 13.9) |
+| a stylesheet loaded or unloaded, 300 ms apart, 40 signals | 40 reads, 8.2 and 9.1 ms at the median (7.0 to 24.7) | 40 reads, 7.0 and 7.1 ms (6.3 to 9.4) |
+| five stylesheets loaded in one turn, then the five unloaded: 8 bursts, 40 signals | 40 reads, 8.4 and 8.6 ms at the median, so about 42 ms a burst | 8 reads, 8.7 and 10.4 ms (7.4 to 11.0): one a burst |
+
+So where several extensions' stylesheets load in one frame at an unlock, the cockpit's text is read once, 9 to
+10 ms, where each stylesheet cost a read of its own. A signal alone still costs its read, and the read still comes
+with the cockpit covered or held back, as long as a layout is to be drawn. How many frames an unlock's signals
+spread over on a desk with other extensions was not measured.
+
+**The state under a window redrawing 60 times a second is not resolved.** It was read by hand in the nested shell:
+a window that repaints on every frame over every tile, and the shell's CPU under it with the extension disabled and
+then enabled, 60 s each, the cost taken by the painted frame. The readings do not settle it: that day's noise was
+about twice the 0.3 budget, and nothing told 0.3.0 from `main`.
+
+- **What was read.** In one round of three runs a side, the extension's cost read 0.29, 1.63 and 1.88 % of one core on
+  0.3.0, and 0.51 and 0.46 on `main` (its first run was spoiled by other work). The same state, with nothing changed,
+  then read 0.835 and 0.951 ms a painted frame four minutes apart, which is 0.7 % of one core at 60 frames a second:
+  the readings drift upward through a run, and the disabled state had always been read first. With the disabled state
+  read before and after the enabled one, one pair read 0.3.0 at 0.35 % and `main` at 1.18 %, the two disabled readings
+  of one run 0.4 and 0.75 % apart.
+- **What the runs do show.** With the whole cockpit layer hidden, a frame costs the same: 0.829 ms against 0.835. So
+  what the compositor paints of the covered tiles is not where a frame's cost goes; each tile and plate is one
+  cached texture. The extension connects nothing that runs by the frame, and every tile and plate was frozen in
+  every run.
+- **What is owed.** The state is to be measured with the next change to the cover check, on a machine with nothing
+  else running, the disabled state read before and after the enabled one.
 
 **The composition, and memory.** One composition of the template takes 0.03 to 0.04 ms at the median in the shell,
 and one decision of the Sessions tile's column count 0.06 to 0.15 ms; neither runs on a Sample, since the
