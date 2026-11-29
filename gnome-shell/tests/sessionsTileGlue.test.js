@@ -525,6 +525,41 @@ test('sessionsTileRow.js: a row\'s values (its context tag, age and memory) neve
     });
 });
 
+test('sessionsTileRow.js: a long-idle session\'s row is dimmed by its actor\'s opacity, ' +
+    'COCKPIT_LONG_IDLE_ROW_OPACITY (St reads no CSS opacity), any other row opaque, the opacity written only where ' +
+    'it changed and nowhere else in the row; a waiting session\'s name takes the waiting name\'s class, on its ' +
+    'own larger line where its column has strips and on the rows\' line where it has none', () => {
+    const rowCode = codeOf(ROW_SOURCE_FILE);
+    const showStatements = statementsOf(methodBody(readExtensionFile(ROW_SOURCE_FILE), 'showSession(content, '));
+    const nameClassBody = methodBody(readExtensionFile(ROW_SOURCE_FILE), 'function nameStyleClass(');
+    const nameClasses = [
+        'const NAME_STYLE_CLASS = `${LineKind.ROW} rp-sessions-name`;',
+        'const WAITING_NAME_STYLE_CLASS = `${LineKind.WAITING_NAME} rp-sessions-name rp-sessions-name-waiting`;',
+        'const NARROW_WAITING_NAME_STYLE_CLASS = `${LineKind.ROW} rp-sessions-name rp-sessions-name-waiting`;',
+    ];
+    assertEqual({
+        dimming: showStatements.slice(-4, -1),
+        opaque: occurrenceCount(rowCode, 'const OPAQUE_OPACITY = 255;'),
+        opacityWrites: occurrenceCount(rowCode, '.opacity = '),
+        nameClasses: nameClasses.map(declaration => occurrenceCount(rowCode, declaration)),
+        nameClassChosen: statementsOf(nameClassBody).slice(1, -1),
+    }, {
+        dimming: [
+            'const opacity = content.isLongIdle ? COCKPIT_LONG_IDLE_ROW_OPACITY : OPAQUE_OPACITY;',
+            'if (this.actor.opacity !== opacity)',
+            'this.actor.opacity = opacity;',
+        ],
+        opaque: 1,
+        opacityWrites: 1,
+        nameClasses: [1, 1, 1],
+        nameClassChosen: [
+            'if (!isWaiting)',
+            'return NAME_STYLE_CLASS;',
+            'return hasStripColumn ? WAITING_NAME_STYLE_CLASS : NARROW_WAITING_NAME_STYLE_CLASS;',
+        ],
+    });
+});
+
 test('sessionsTile.js: no part of the header is cut by an ellipsis: each of its labels is built whole, and which ' +
     'parts give way is the pure rule\'s, asked at each render that shows a header, from the widths St gives the ' +
     'parts\' texts, each with its gap, and the state counts\' box as St lays it out', () => {

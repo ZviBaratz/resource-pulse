@@ -1,5 +1,6 @@
-// The cockpit's Shell glue (cockpitTooltip.js, cockpitCards.js, and the layer that follows) imports the Shell, so
-// plain gjs cannot run it. These rows read its source and the stylesheet as text, and pin the constants it draws with.
+// The cockpit's Shell glue (cockpitTooltip.js, the layer, the tiles and the plates it holds, and what the extension
+// and the indicator do with them) imports the Shell, so plain gjs cannot run it. These rows read its source and the
+// stylesheet as text, and pin the constants it draws with.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
@@ -35,7 +36,7 @@ import {
     contrastRatio, isAlternativeColorMoreLegible,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/surfaceLuminance.js';
 import {
-    COCKPIT_ICON_NAMES, COCKPIT_LONG_IDLE_ROW_OPACITY, COCKPIT_ROW_ICON_SIZE_PX, CPU_GRAPH_RGBA,
+    COCKPIT_ICON_NAMES, COCKPIT_LONG_IDLE_ROW_OPACITY, CPU_GRAPH_RGBA,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 import {
     COCKPIT_DRAWN_CARD_IDS, ERROR_LOG_REPEAT_INTERVAL_USEC,
@@ -61,21 +62,47 @@ const SYMBOLIC_SUFFIX = '-symbolic';
 const SESSION_STATES = ['working', 'blocked', 'idle', 'done', 'unknown'];
 const CONNECTION_KINDS = ['wired', 'wifi', 'offline', 'online', 'vpn', 'ssh', 'mountRemovable', 'mountNetwork',
     'mountLocal'];
-const COCKPIT_CLASS_NAMES = [
-    'rp-cockpit-layer', 'rp-cockpit-caption', 'rp-cockpit-cell', 'rp-cockpit-row', 'rp-cockpit-row-bar',
-    'rp-cockpit-state-working', 'rp-cockpit-state-blocked', 'rp-cockpit-state-idle', 'rp-cockpit-state-done',
-    'rp-cockpit-state-unknown', 'rp-cockpit-name-waiting', 'rp-cockpit-row-long-idle', 'rp-cockpit-tooltip',
-    'rp-cockpit-no-data', 'rp-cockpit-menu-sessions-item',
+/**
+ * The classes of the stylesheet's cockpit block that the present code sets: the layer's, the tooltip's and the
+ * dropdown's sessions item's.
+ */
+const COCKPIT_CLASS_NAMES = ['rp-cockpit-layer', 'rp-cockpit-tooltip', 'rp-cockpit-menu-sessions-item'];
+/**
+ * The cockpit block's other classes, the grid's cards': no file of the extension sets one any more. Their rules are
+ * kept for a copy of the code loaded before an update, which draws those cards until the next login. A class that
+ * comes back into use leaves this list.
+ */
+const COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = [
+    'rp-cockpit-caption', 'rp-cockpit-cell', 'rp-cockpit-row', 'rp-cockpit-row-bar', 'rp-cockpit-state-working',
+    'rp-cockpit-state-blocked', 'rp-cockpit-state-idle', 'rp-cockpit-state-done', 'rp-cockpit-state-unknown',
+    'rp-cockpit-name-waiting', 'rp-cockpit-row-long-idle', 'rp-cockpit-no-data',
 ];
+/** A class of the cockpit block's own, wherever a source names one. */
+const COCKPIT_OWN_CLASS_PATTERN = /\brp-cockpit-[\w-]*\w/g;
+/** The same, or the start of one a source builds (a template that ends in a state's name, say). */
+const COCKPIT_CLASS_OR_PREFIX_PATTERN = /\brp-cockpit-[\w-]*/g;
+/** The cockpit block, as its pin names it. */
+const COCKPIT_BLOCK_NAME = 'the cockpit grid';
+/** The block that is a note and no rule, as its pin names it, and what its comment opens with. */
+const KEPT_RULES_BLOCK_NAME = 'the rules kept for an older copy';
+const KEPT_RULES_BLOCK_MARKER = 'Added with the removal of the grid\'s cards.';
 const OPACITY_PROPERTY_PATTERN = /(?:^|[\s{;])opacity\s*:/;
 const TEXT_TRANSFORM_PROPERTY_PATTERN = /(?:^|[\s{;])text-transform\s*:/;
 const CSS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\//g;
 const JS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const COCKPIT_BLOCK_MARKER = 'Added with the cockpit grid.';
 const TILE_BLOCK_MARKER = 'Added with the tile surface.';
-/** The tile surface's rule, and the rule that colours a working session on it. */
+/** The tile surface's rule, and the rule that coloured a working session on a card of the grid, kept as theirs are. */
 const TILE_SURFACE_SELECTOR = '.rp-tile-surface';
 const TILE_WORKING_STATE_SELECTOR = '.rp-tile-surface .rp-cockpit-state-working';
+/**
+ * The tiles' rules that draw in the CPU graph's teal, each with the property that takes it: a working session's
+ * mark, a VPN up, and Heaviest's CPU bar.
+ */
+const CPU_TEAL_RULES = [
+    ['.rp-sessions-mark-working', 'color'], ['.rp-connections-ink-up', 'color'],
+    ['.rp-heaviest-bar-cpu', 'background-color'],
+];
 /**
  * The tile surface, declaration by declaration: a vertical gradient from a dark violet-grey to a darker one, both
  * 0.88 opaque; the same start as its background colour; a 1px border at 9 % white; an 18px radius; and its one
@@ -128,6 +155,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'd8b7a69c6ca69a0f72f7fff7bcf6f94c2cdb71cdf7176edef7dbeeacd81cfeff'},
     {block: 'the mark\'s fade', length: 30914,
         sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
+    {block: KEPT_RULES_BLOCK_NAME, length: 31833,
+        sha256: 'dc45dd8a3f981cf2ac3d33df7aacf8a86d1fadcd5fbb035a1eed95893e29903c'},
 ];
 /** The length the first pin covers: the two blocks from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -135,23 +164,12 @@ const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
 const COCKPIT_BLOCK_EDIT_OFFSET = 5000;
 /** What the twin rows append as an unpinned block. */
 const UNPINNED_BLOCK_TEXT = '\n.rp-unpinned-look {\n  spacing: 1px;\n}\n';
-const CARDS_SOURCE_FILE = 'cockpitCards.js';
 const PULSE_CARD_SOURCE_FILE = 'card.js';
 const COMPACT_CARD_LAYOUT_SOURCE_FILE = 'compactCardLayout.js';
 const CARD_REPAINT_SOURCE_FILE = 'lib/cardRepaint.js';
 const INDICATOR_SOURCE_FILE = 'indicator.js';
 /** The dropdown's cockpit part: its Sessions tile, built when the cockpit first answers. */
 const DROPDOWN_SESSIONS_SOURCE_FILE = 'dropdownSessions.js';
-/** The cards the cockpit ships with, each a CockpitCardBase. */
-const CARD_CLASS_NAMES = ['SystemCockpitCard', 'AppsCockpitCard', 'ConnectionsCockpitCard', 'SessionsCockpitCard'];
-/** The three cards that draw rows of their own (the system card wraps the v2 card). */
-const DATA_CARD_CLASS_NAMES = ['AppsCockpitCard', 'ConnectionsCockpitCard', 'SessionsCockpitCard'];
-/** The line that closes a class's GObject.registerClass( call. */
-const CLASS_CLOSING_LINE = '});';
-/** The row icon size of the cockpit's rows. */
-const ROW_ICON_SIZE_PX = 16;
-/** A quoted string of this extension's style classes, one or several, as the cards name them. */
-const QUOTED_STYLE_CLASSES_PATTERN = /'((?:rp-cockpit|rp-tile|resource-pulse)-[\w -]*)'/g;
 /** A class a CSS selector names, without its dot. */
 const SELECTOR_CLASS_PATTERN = /\.([A-Za-z_-][\w-]*)/g;
 /** What the contract row appends as a pinned block: one selector restyling an old class alone, one beside a new one. */
@@ -163,13 +181,10 @@ const IMPORT_STATEMENT_PATTERN = /^import\s[^;]*?from\s+'([^']+)';/gm;
 const NAMED_IMPORT_STATEMENT_PATTERN = /^import\s*\{([^}]*)\}\s*from\s+'([^']+)';/gm;
 const IMPORT_NAME_SEPARATOR = ',';
 const RELATIVE_SPECIFIER_PREFIX = './';
-const CARDS_IMPORT_SPECIFIER = './cockpitCards.js';
 /** The module that finds and opens the system monitor, and the two helpers it holds once. */
 const RESOURCES_APP_SOURCE_FILE = 'resourcesApp.js';
 const RESOURCES_APP_IMPORT_SPECIFIER = './resourcesApp.js';
 const RESOURCES_HELPER_NAMES = ['findResourcesApp', 'openResourcesApp'];
-/** The apps card's divider, between its CPU rows and its memory rows: the faint row bar's line, across the card. */
-const APPS_DIVIDER_STATEMENT = 'rowsBox.add_child(new St.Widget({style_class: ROW_BAR_STYLE_CLASS, x_expand: true}));';
 
 /**
  * Reads a file of the extension as text.
@@ -226,27 +241,10 @@ function codeOf(fileName) {
 }
 
 /**
- * One class of a file that holds several: from its declaration line to the line that closes its
- * GObject.registerClass( call, so that a method several classes define is read from the right one.
- *
- * @param {string} sourceText - The file's text.
- * @param {string} className - The class's name.
- * @returns {string} The class's text, or '' when there is no such class.
- */
-function classBody(sourceText, className) {
-    const lines = sourceText.split('\n');
-    const startIndex = lines.findIndex(line => line.startsWith(`class ${className} extends `));
-    if (startIndex < 0)
-        return '';
-    const endIndex = lines.findIndex((line, lineIndex) => lineIndex > startIndex && line === CLASS_CLOSING_LINE);
-    return lines.slice(startIndex, endIndex < 0 ? undefined : endIndex + 1).join('\n');
-}
-
-/**
  * The names a file imports from one module by its named-import statements, whatever else each statement names.
  *
  * @param {string} sourceText - The file's text.
- * @param {string} specifier - The module, as the statement names it, for example './cockpitCards.js'.
+ * @param {string} specifier - The module, as the statement names it, for example './resourcesApp.js'.
  * @returns {string[]} The imported names, in order; none when no named import has that specifier.
  */
 function importedNames(sourceText, specifier) {
@@ -265,17 +263,6 @@ function importedNames(sourceText, specifier) {
  */
 function statementsOf(bodyText) {
     return bodyText.split('\n').map(line => line.trim()).filter(line => line !== '');
-}
-
-/**
- * The body of one method of one class of cockpitCards.js, comments removed.
- *
- * @param {string} className - The class.
- * @param {string} declarationLine - The method's declaration as it starts its line.
- * @returns {string} The body, or ''.
- */
-function cardMethodBody(className, declarationLine) {
-    return methodBody(classBody(readExtensionFile(CARDS_SOURCE_FILE), className), declarationLine);
 }
 
 test('COCKPIT_ICON_NAMES: every session state and every connection kind has a -symbolic icon name', () => {
@@ -385,11 +372,59 @@ test('cockpitTooltip.js: only _setAnchor() and _releaseAnchor() assign the ancho
     }, {inTheWholeFile: 3, inSetAnchor: 1, inReleaseAnchor: 1, constructorInitialisesToNull: 1});
 });
 
-test('stylesheet.css: every cockpit class is selected, once each as a rule of its own', () => {
+test('stylesheet.css and the cockpit\'s glue: every class of the cockpit block\'s own that the layer, the tooltip ' +
+    'and the dropdown\'s cockpit part name is selected in that block; the block\'s other classes are exactly ' +
+    'those kept for an older copy of the code, the grid\'s cards\'; and each class of both is selected once as a ' +
+    'rule of its own, the row with its hover too', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
-    const ruleCounts = COCKPIT_CLASS_NAMES.map(className => occurrenceCount(stylesheet, `\n.${className} {`));
-    assertEqual({ruleCounts, hasRowHover: occurrenceCount(stylesheet, `\n${ROW_HOVER_SELECTOR} {`)},
-        {ruleCounts: COCKPIT_CLASS_NAMES.map(() => 1), hasRowHover: 1});
+    const glueFiles = [LAYER_SOURCE_FILE, TOOLTIP_SOURCE_FILE, DROPDOWN_SESSIONS_SOURCE_FILE];
+    const namedInCode = [...new Set(glueFiles.flatMap(fileName =>
+        codeOf(fileName).match(COCKPIT_OWN_CLASS_PATTERN) ?? []))].sort();
+    const selectedInBlock = [...new Set([...pinnedBlockText(COCKPIT_BLOCK_NAME).matchAll(SELECTOR_CLASS_PATTERN)]
+        .map(([, className]) => className))].sort();
+    const everyClassOfTheBlock = [...COCKPIT_CLASS_NAMES, ...COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY];
+    assertEqual({
+        namedInCode,
+        selectedAndNamedByNone: selectedInBlock.filter(className => !namedInCode.includes(className)),
+        ruleCounts: everyClassOfTheBlock.map(className => occurrenceCount(stylesheet, `\n.${className} {`)),
+        hasRowHover: occurrenceCount(stylesheet, `\n${ROW_HOVER_SELECTOR} {`),
+    }, {
+        namedInCode: [...COCKPIT_CLASS_NAMES].sort(),
+        selectedAndNamedByNone: [...COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY].sort(),
+        ruleCounts: everyClassOfTheBlock.map(() => 1),
+        hasRowHover: 1,
+    });
+});
+
+test('the shell side\'s code sets none of the classes whose rules are kept for an older copy: no file names one, ' +
+    'or builds one from the cockpit block\'s prefix, so the only classes of that prefix in the code are the three ' +
+    'the present code sets; the tile surface block\'s second rule selects by one of the kept classes, and is ' +
+    'kept as theirs are', () => {
+    const cockpitClassesInCode = [...new Set(shellSideFileNames().flatMap(fileName =>
+        codeOf(fileName).match(COCKPIT_CLASS_OR_PREFIX_PATTERN) ?? []))].sort();
+    const tileSurfaceSelectors = pinnedBlockText('the tile surface').split('}')
+        .map(rule => rule.split('{')[0].trim())
+        .filter(selector => selector !== '');
+    assertEqual({cockpitClassesInCode, tileSurfaceSelectors}, {
+        cockpitClassesInCode: [...COCKPIT_CLASS_NAMES].sort(),
+        tileSurfaceSelectors: [TILE_SURFACE_SELECTOR, TILE_WORKING_STATE_SELECTOR],
+    });
+});
+
+test('stylesheet.css: the block added with the removal of the grid\'s cards is a note and no rule: it opens with ' +
+    'its comment after every rule of the block before it, selects nothing, and names each class whose rule is kept ' +
+    'for an older copy of the code, and the tile surface\'s rule kept with them', () => {
+    const stylesheet = readExtensionFile(STYLESHEET_FILE);
+    const pinIndex = STYLESHEET_BLOCK_PINS.findIndex(({block}) => block === KEPT_RULES_BLOCK_NAME);
+    const noteStart = STYLESHEET_BLOCK_PINS[pinIndex - 1].length;
+    const noteText = stylesheet.slice(noteStart, STYLESHEET_BLOCK_PINS[pinIndex].length);
+    assertEqual({
+        opensWithItsComment: noteText.trimStart().startsWith(`/* ${KEPT_RULES_BLOCK_MARKER}`),
+        rulesText: pinnedBlockText(KEPT_RULES_BLOCK_NAME).trim(),
+        keptClassesNotNamed: COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY
+            .filter(className => !isClassNamedIn(noteText, className)),
+        namesTheTileSurfacesRule: noteText.includes(TILE_WORKING_STATE_SELECTOR),
+    }, {opensWithItsComment: true, rulesText: '', keptClassesNotNamed: [], namesTheTileSurfacesRule: true});
 });
 
 /**
@@ -494,12 +529,12 @@ function cockpitStylesheetBlockText() {
     return stylesheet.slice(stylesheet.indexOf(COCKPIT_BLOCK_MARKER)).replace(CSS_COMMENT_PATTERN, '');
 }
 
-test('stylesheet.css: no rule of the cockpit block, or of a block after it, declares opacity (St reads none; the ' +
-    'card sets the actor\'s)', () =>
+test('stylesheet.css: no rule of the cockpit block, or of a block after it, declares opacity (St reads none; a ' +
+    'tile sets the actor\'s)', () =>
     assertEqual(OPACITY_PROPERTY_PATTERN.test(cockpitStylesheetBlockText()), false));
 
 test('stylesheet.css: no rule of the cockpit block, or of a block after it, declares text-transform (St reads none; ' +
-    'the layer upper-cases the caption in code), and the guard sees one', () =>
+    'a caption is upper-cased in code), and the guard sees one', () =>
     assertEqual({
         inTheBlock: TEXT_TRANSFORM_PROPERTY_PATTERN.test(cockpitStylesheetBlockText()),
         guardSeesOne: [' text-transform: uppercase;', '{text-transform:none'].map(text =>
@@ -541,7 +576,7 @@ function rgbaHex(rgba) {
 test('stylesheet.css: the tile block opens with a comment naming the tile surface, after every rule of the cockpit ' +
     'block', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
-    const cockpitBlockEnd = STYLESHEET_BLOCK_PINS.find(({block}) => block === 'the cockpit grid').length;
+    const cockpitBlockEnd = STYLESHEET_BLOCK_PINS.find(({block}) => block === COCKPIT_BLOCK_NAME).length;
     assertEqual(stylesheet.indexOf(TILE_BLOCK_MARKER) > cockpitBlockEnd, true);
 });
 
@@ -552,8 +587,10 @@ test('stylesheet.css: the tile surface is a vertical gradient, a faint border, a
         rules: occurrenceCount(readExtensionFile(STYLESHEET_FILE), `\n${TILE_SURFACE_SELECTOR} {`),
     }, {declarations: TILE_SURFACE_DECLARATIONS, rules: 1}));
 
-test('stylesheet.css: on a card with the tile surface, a working session and a VPN up are the CPU graph\'s teal', () =>
-    assertEqual(ruleDeclarations(TILE_WORKING_STATE_SELECTOR), [`color: ${rgbaHex(CPU_GRAPH_RGBA)};`]));
+test('stylesheet.css: on the tiles a working session\'s mark, a VPN up and Heaviest\'s CPU bar are the CPU graph\'s ' +
+    'teal', () =>
+    assertEqual(CPU_TEAL_RULES.map(([selectorText]) => ruleDeclarations(selectorText)),
+        CPU_TEAL_RULES.map(([, propertyName]) => [`${propertyName}: ${rgbaHex(CPU_GRAPH_RGBA)};`])));
 
 test('stylesheet.css: the opacity guard sees a bare opacity but not -rp-graph-opacity', () =>
     assertEqual([' opacity: 140;', '{opacity:140', ' -rp-graph-opacity: 0.4;'].map(text => OPACITY_PROPERTY_PATTERN.test(text)),
@@ -562,629 +599,28 @@ test('stylesheet.css: the opacity guard sees a bare opacity but not -rp-graph-op
 test('COCKPIT_LONG_IDLE_ROW_OPACITY: an alpha of 0.55 on the 0-255 scale', () =>
     assertEqual(COCKPIT_LONG_IDLE_ROW_OPACITY, Math.round(LONG_IDLE_OPACITY_FRACTION * OPAQUE_OPACITY)));
 
-// The four cards (cockpitCards.js).
-
-test('cockpitCards.js: exports the base and the four cards (each a CockpitCardBase), and no Resources helper: ' +
-    'resourcesApp.js holds the two, each once', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const resourcesAppSource = codeOf(RESOURCES_APP_SOURCE_FILE);
-    const exportedClass = (className, baseName) => occurrenceCount(source,
-        `export const ${className} = GObject.registerClass(\nclass ${className} extends ${baseName} {`);
-    const helperDeclarationCounts = sourceText => RESOURCES_HELPER_NAMES.map(helperName =>
-        occurrenceCount(sourceText, `function ${helperName}(`));
-    assertEqual({
-        base: exportedClass('CockpitCardBase', 'St.BoxLayout'),
-        cards: CARD_CLASS_NAMES.map(className => exportedClass(className, 'CockpitCardBase')),
-        helpersInTheCards: helperDeclarationCounts(source),
-        helpersInTheirModule: RESOURCES_HELPER_NAMES.map(helperName =>
-            occurrenceCount(resourcesAppSource, `\nexport function ${helperName}() {`)),
-    }, {base: 1, cards: CARD_CLASS_NAMES.map(() => 1), helpersInTheCards: [0, 0], helpersInTheirModule: [1, 1]});
-});
-
-test('cockpitCards.js: a card is a vertical box with the cell surface by default, built reactive: false and drawn ' +
-    'through its own offscreen texture by default; only the system card asks for no surface and no texture (the v2 ' +
-    'card it adopts draws through its own)', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const baseInitBody = cardMethodBody('CockpitCardBase', '_init(');
-    const baseInitStatements = statementsOf(baseInitBody);
-    const textureGuardIndex = baseInitStatements.indexOf('if (isDrawnThroughOwnTexture)');
-    const superInitProperties = ['style_class: cellStyleClass,', 'orientation: Clutter.Orientation.VERTICAL,',
-        'reactive: false,'];
-    assertEqual({
-        surfaceDefined: occurrenceCount(source,
-            "const CELL_STYLE_CLASS = 'resource-pulse-card rp-cockpit-cell rp-tile-surface';"),
-        surfaceAndTextureByDefault: occurrenceCount(baseInitBody, '_init({tooltip, onRowActivated = null, ' +
-            'cellStyleClass = CELL_STYLE_CLASS, isDrawnThroughOwnTexture = true}) {'),
-        superInitProperties: superInitProperties.map(property => occurrenceCount(baseInitBody, property)),
-        textureWhenAsked: textureGuardIndex < 0 ? [] : baseInitStatements.slice(textureGuardIndex, textureGuardIndex + 2),
-        cardsAskingForAStyle: CARD_CLASS_NAMES.filter(className =>
-            cardMethodBody(className, '_init(').includes('cellStyleClass')),
-        cardsAskingAboutTheTexture: CARD_CLASS_NAMES.filter(className =>
-            cardMethodBody(className, '_init(').includes('isDrawnThroughOwnTexture')),
-        systemCardAsksForNone: occurrenceCount(cardMethodBody('SystemCockpitCard', '_init('),
-            'super._init({tooltip, cellStyleClass: null, isDrawnThroughOwnTexture: false});'),
-    }, {
-        surfaceDefined: 1, surfaceAndTextureByDefault: 1, superInitProperties: superInitProperties.map(() => 1),
-        textureWhenAsked: ['if (isDrawnThroughOwnTexture)',
-            'this.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);'],
-        cardsAskingForAStyle: ['SystemCockpitCard'], cardsAskingAboutTheTexture: ['SystemCockpitCard'],
-        systemCardAsksForNone: 1,
-    });
-});
-
-test('cockpitCards.js: every row is built once, in a card\'s _init, as a reactive: false, track_hover: true ' +
-    'rp-cockpit-row of an icon, a name that ellipsizes, two values that never do and a widget bar in its track', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const buildRowBody = cardMethodBody('CockpitCardBase', '_buildRow(');
-    const rowParts = [
-        'actor: new St.BoxLayout({style_class: ROW_STYLE_CLASS, reactive: false, track_hover: true, visible: false}),',
-        'nameLabel: newNameLabel(),', 'firstValueLabel: newValueLabel(),', 'secondValueLabel: newValueLabel(),',
-        "const ROW_STYLE_CLASS = 'rp-cockpit-row';",
-    ];
-    assertEqual({
-        rowParts: rowParts.map(part => occurrenceCount(part.startsWith('const') ? source : buildRowBody, part)),
-        nameEllipsizes: occurrenceCount(methodBody(source, 'function newNameLabel('),
-            'nameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;'),
-        valuesNeverDo: occurrenceCount(methodBody(source, 'function newValueLabel('),
-            'valueLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;'),
-        builtInInits: DATA_CARD_CLASS_NAMES.map(className =>
-            occurrenceCount(cardMethodBody(className, '_init('), 'this._buildRow(rowsBox)')),
-        builtAnywhere: occurrenceCount(source, '._buildRow('),
-        rowsKept: occurrenceCount(buildRowBody, 'this._rows.push(row);'),
-    }, {
-        rowParts: rowParts.map(() => 1), nameEllipsizes: 1, valuesNeverDo: 1, builtInInits: [2, 1, 1],
-        builtAnywhere: 4, rowsKept: 1,
-    });
-});
-
-test('cockpitCards.js: each card builds the rows it can show (APPS_CARD_ROW_LIMIT twice, CONNECTIONS_CARD_ROW_LIMIT, ' +
-    'SESSIONS_CARD_ROW_LIMIT); an update makes no actor and destroys none, and hides the rows beyond the data', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const rowLimitOf = limitName => `Array.from({length: ${limitName}}, () => this._buildRow(rowsBox))`;
-    const updatePathBodies = [
-        ...DATA_CARD_CLASS_NAMES.map(className => cardMethodBody(className, 'update(')),
-        cardMethodBody('AppsCockpitCard', '_renderApps('),
-        cardMethodBody('ConnectionsCockpitCard', '_renderConnections('),
-        cardMethodBody('SessionsCockpitCard', '_renderSessions('),
-        cardMethodBody('SessionsCockpitCard', '_showHeader('),
-        ...['_showRow(', '_showRowIcon(', '_showRowState(', '_showRowBar(', '_hideRowsFrom(', '_renderNoData(',
-            '_setDataShown(', '_hasHoveredRow('].map(declaration => cardMethodBody('CockpitCardBase', declaration)),
-        cardMethodBody('SessionsCockpitCard', '_setDataShown('),
-        ...['setLabelText(', 'setOptionalLabelText(', 'setActorVisible(', 'setStyleClass(', 'appRowContent(',
-            'connectionRowContent(', 'sessionRowContent(', 'showStateCount('].map(functionName =>
-            methodBody(source, `function ${functionName}`)),
-    ];
-    /** Each list's rows, hidden past its data in the method that draws that list. */
-    const listsHidingTheirRest = [
-        ['AppsCockpitCard', '_renderApps(', 'this._cpuRows, cpu.length'],
-        ['AppsCockpitCard', '_renderApps(', 'this._memoryRows, memory.length'],
-        ['ConnectionsCockpitCard', '_renderConnections(', 'this._connectionRows, rows.length'],
-        ['SessionsCockpitCard', '_renderSessions(', 'this._sessionRows, rows.length'],
-    ];
-    assertEqual({
-        apps: occurrenceCount(cardMethodBody('AppsCockpitCard', '_init('), rowLimitOf('APPS_CARD_ROW_LIMIT')),
-        connections: occurrenceCount(cardMethodBody('ConnectionsCockpitCard', '_init('),
-            rowLimitOf('CONNECTIONS_CARD_ROW_LIMIT')),
-        sessions: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_init('),
-            rowLimitOf('SESSIONS_CARD_ROW_LIMIT')),
-        updatePathsRead: updatePathBodies.map(body => body !== ''),
-        updatePathsMakingActors: updatePathBodies.filter(body => body.includes('new ')).length,
-        destroys: occurrenceCount(source, 'destroy('),
-        hidesTheRest: occurrenceCount(cardMethodBody('CockpitCardBase', '_hideRowsFrom('),
-            'row.actor.visible = false;'),
-        eachListHidesItsRest: listsHidingTheirRest.map(([className, declaration, rowsArguments]) =>
-            occurrenceCount(cardMethodBody(className, declaration), `this._hideRowsFrom(${rowsArguments});`)),
-    }, {
-        apps: 2, connections: 1, sessions: 1, updatePathsRead: updatePathBodies.map(() => true),
-        updatePathsMakingActors: 0, destroys: 0, hidesTheRest: 1, eachListHidesItsRest: [1, 1, 1, 1],
-    });
-});
-
-test('cockpitCards.js: every icon name comes from COCKPIT_ICON_NAMES through lib/cockpitFormat.js (no -symbolic ' +
-    'literal), and every St.Icon is COCKPIT_ROW_ICON_SIZE_PX, which is 16', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const iconNameValues = [...source.matchAll(/\biconName: ([^,\n]+)/g)].map(([, value]) => value.trim());
-    assertEqual({
-        symbolicLiterals: occurrenceCount(source, SYMBOLIC_SUFFIX),
-        icons: occurrenceCount(source, 'new St.Icon('),
-        sizedIcons: occurrenceCount(source, 'icon_size: COCKPIT_ROW_ICON_SIZE_PX,'),
-        headerIconName: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_addStateCount('),
-            'icon_name: stateIconName(state),'),
-        iconNameValues,
-        rowIconTakesTheName: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRowIcon('),
-            'row.icon.icon_name = iconName;'),
-        iconSizePx: COCKPIT_ROW_ICON_SIZE_PX,
-    }, {
-        symbolicLiterals: 0, icons: 2, sizedIcons: 2, headerIconName: 1,
-        iconNameValues: ['null', 'connectionRow.icon', 'row.iconName'],
-        rowIconTakesTheName: 1, iconSizePx: ROW_ICON_SIZE_PX,
-    });
-});
-
-test('cockpitCards.js: setInteractive sets reactive on the card and on every row and nothing else, and ' +
-    'setInteractive(false) also hides the tooltip', () =>
-    assertEqual(statementsOf(cardMethodBody('CockpitCardBase', 'setInteractive(')), [
-        'setInteractive(isInteractive) {',
-        'this.reactive = isInteractive;',
-        'for (const row of this._rows)',
-        'row.actor.reactive = isInteractive;',
-        'if (!isInteractive)',
-        'this._tooltip.hide();',
-        '}',
-    ]));
-
-test('cockpitCards.js: no St.DrawingArea or cairo: the bar is a widget whose width is its fraction of the track; ' +
-    'the bar is set only when its width changed', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    assertEqual({
-        drawingAreas: occurrenceCount(source, 'DrawingArea'),
-        cairoContexts: occurrenceCount(source, 'get_context('),
-        bar: occurrenceCount(cardMethodBody('CockpitCardBase', '_buildRow('), 'bar: new St.Widget({'),
-        showRowBar: statementsOf(cardMethodBody('CockpitCardBase', '_showRowBar(')),
-    }, {
-        drawingAreas: 0, cairoContexts: 0, bar: 1,
-        showRowBar: [
-            '_showRowBar(row) {',
-            'const barWidthPx = rowBarWidthPx(row.barFraction, this._barTrackWidthPx);',
-            'if (barWidthPx === row.barWidthPx)',
-            'return;',
-            'row.bar.set_width(barWidthPx);',
-            'row.barWidthPx = barWidthPx;',
-            '}',
-        ],
-    });
-});
-
-test('cockpitCards.js: a card\'s width gives its rows\' bars their track: setCardWidth sets the card\'s ' +
-    'width and every row\'s track to its share of that width, redrawing each bar, and nothing more when the track\'s ' +
-    'width is unchanged; it sets no height (the dropdown gives a card only a width), and setCellSize goes through ' +
-    'it, then sets the height', () =>
-    assertEqual({
-        setCardWidth: statementsOf(cardMethodBody('CockpitCardBase', 'setCardWidth(')),
-        setCellSize: statementsOf(cardMethodBody('CockpitCardBase', 'setCellSize(')),
-    }, {
-        setCardWidth: [
-            'setCardWidth(widthPx) {',
-            'this.set_width(widthPx);',
-            'const barTrackWidthPx = Math.round(widthPx * COCKPIT_ROW_BAR_TRACK_SHARE_OF_CELL_WIDTH);',
-            'if (barTrackWidthPx === this._barTrackWidthPx)',
-            'return;',
-            'this._barTrackWidthPx = barTrackWidthPx;',
-            'for (const row of this._rows) {',
-            'row.barTrack.set_width(barTrackWidthPx);',
-            'this._showRowBar(row);',
-            '}',
-            '}',
-        ],
-        setCellSize: [
-            'setCellSize(widthPx, heightPx) {', 'this.setCardWidth(widthPx);', 'this.set_height(heightPx);', '}',
-        ],
-    }));
-
-test('cockpitCards.js: a handler is either on the card itself or tied to it by connectObject(..., this), and ' +
-    'destroying a card hides the shared tooltip', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const buildRowBody = cardMethodBody('CockpitCardBase', '_buildRow(');
-    assertEqual({
-        connects: occurrenceCount(source, '.connect('),
-        connectsOnTheCardItself: occurrenceCount(source, 'this.connect('),
-        destroyHandler: occurrenceCount(cardMethodBody('CockpitCardBase', '_init('),
-            "this.connect('destroy', () => this._onDestroy());"),
-        connectObjects: occurrenceCount(source, '.connectObject('),
-        rowHandlersTiedToTheCard: /row\.actor\.connectObject\([^;]*\bthis\);/.test(buildRowBody),
-        pulseCardHandlerTiedToTheCard: /pulseCard\.connectObject\([^;]*\bthis\);/
-            .test(cardMethodBody('SystemCockpitCard', '_adoptPulseCard(')),
-        disconnects: occurrenceCount(source, 'disconnect'),
-        disconnectsTheAdoptedCard: occurrenceCount(cardMethodBody('SystemCockpitCard', '_releasePulseCard('),
-            'pulseCard.disconnectObject(this);'),
-        destroyHidesTheTooltip: occurrenceCount(cardMethodBody('CockpitCardBase', '_onDestroy('),
-            'this._tooltip?.hide();'),
-    }, {
-        connects: 2, connectsOnTheCardItself: 2, destroyHandler: 1, connectObjects: 2, rowHandlersTiedToTheCard: true,
-        pulseCardHandlerTiedToTheCard: true, disconnects: 1, disconnectsTheAdoptedCard: 1, destroyHidesTheTooltip: 1,
-    });
-});
-
-test('cockpitCards.js: every style class the cards name is selected in stylesheet.css', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const stylesheet = readExtensionFile(STYLESHEET_FILE).replace(CSS_COMMENT_PATTERN, '');
-    const namedClasses = [...new Set([...source.matchAll(QUOTED_STYLE_CLASSES_PATTERN)]
-        .flatMap(([, styleClasses]) => styleClasses.split(' ')))].sort();
-    const isSelected = className => new RegExp(`\\.${className}(?![\\w-])`).test(stylesheet);
-    assertEqual({namedClasses, unselected: namedClasses.filter(className => !isSelected(className))}, {
-        namedClasses: [
-            'resource-pulse-card', 'resource-pulse-card-label', 'rp-cockpit-cell', 'rp-cockpit-name-waiting',
-            'rp-cockpit-no-data', 'rp-cockpit-row', 'rp-cockpit-row-bar', 'rp-cockpit-row-long-idle', 'rp-tile-surface',
-        ],
-        unselected: [],
-    });
-});
-
-test('cockpitCards.js: entering a row shows its lines in the shared tooltip, leaving hides it, and a primary-button ' +
-    'release on a session row activates that session; only a session row carries an id', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const buildRowBody = cardMethodBody('CockpitCardBase', '_buildRow(');
-    assertEqual({
-        handlers: ["'enter-event', () => this._onRowEntered(row),", "'leave-event', () => this._onRowLeft(),",
-            "'button-release-event', (_actor, event) => this._onRowReleased(row, event),"]
-            .map(handler => occurrenceCount(buildRowBody, handler)),
-        entered: occurrenceCount(cardMethodBody('CockpitCardBase', '_onRowEntered('),
-            'this._tooltip.showFor(row.actor, row.tooltipLines);'),
-        left: occurrenceCount(cardMethodBody('CockpitCardBase', '_onRowLeft('), 'this._tooltip.hide();'),
-        released: statementsOf(cardMethodBody('CockpitCardBase', '_onRowReleased(')),
-        sessionIds: [...source.matchAll(/\bsessionId: ([^,\n]+)/g)].map(([, value]) => value.trim()),
-    }, {
-        handlers: [1, 1, 1], entered: 1, left: 1,
-        released: [
-            '_onRowReleased(row, event) {',
-            'if (row.sessionId === null || this._onRowActivated === null || ' +
-                'event.get_button() !== Clutter.BUTTON_PRIMARY)',
-            'return Clutter.EVENT_PROPAGATE;',
-            'this._onRowActivated(row.sessionId);',
-            'return Clutter.EVENT_STOP;',
-            '}',
-        ],
-        sessionIds: ['null', 'row.id', 'null'],
-    });
-});
-
-test('cockpitCards.js: a long-idle row gets rp-cockpit-row-long-idle AND the actor opacity ' +
-    'COCKPIT_LONG_IDLE_ROW_OPACITY, any other row opacity 255 (St reads no CSS opacity); a waiting ' +
-    'session\'s name is tinted', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    assertEqual({
-        showRowState: statementsOf(cardMethodBody('CockpitCardBase', '_showRowState(')),
-        opaque: occurrenceCount(source, 'const OPAQUE_OPACITY = 255;'),
-        fromTheSessionRow: ['isLongIdle: row.isLongIdle,', 'isWaiting: row.isWaiting,']
-            .map(field => occurrenceCount(methodBody(source, 'function sessionRowContent('), field)),
-        appliedToEveryShownRow: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRow('),
-            'this._showRowState(row, content);'),
-    }, {
-        showRowState: [
-            '_showRowState(row, {isLongIdle, isWaiting}) {',
-            'setStyleClass(row.actor, LONG_IDLE_ROW_STYLE_CLASS, isLongIdle);',
-            'setStyleClass(row.nameLabel, WAITING_NAME_STYLE_CLASS, isWaiting);',
-            'const rowOpacity = isLongIdle ? COCKPIT_LONG_IDLE_ROW_OPACITY : OPAQUE_OPACITY;',
-            'if (row.actor.opacity !== rowOpacity)',
-            'row.actor.opacity = rowOpacity;',
-            '}',
-        ],
-        opaque: 1, fromTheSessionRow: [1, 1], appliedToEveryShownRow: 1,
-    });
-});
-
-test('cockpitCards.js: a label\'s text, an icon\'s name, the hovered row\'s tooltip and a sessions header pair\'s ' +
-    'visibility are set only when they changed, so an unchanged update queues no relayout', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const showRowBody = cardMethodBody('CockpitCardBase', '_showRow(');
-    assertEqual({
-        setLabelText: statementsOf(methodBody(source, 'function setLabelText(')),
-        textAssignments: occurrenceCount(source, '.text = '),
-        setTextCalls: occurrenceCount(source, 'set_text('),
-        iconNameCompared: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRowIcon('),
-            'if (iconName !== null && row.icon.icon_name !== iconName)'),
-        hoveredTooltipCompared: occurrenceCount(showRowBody,
-            'if (row.actor.hover && !areSameLines(row.tooltipLines, content.tooltipLines))'),
-        setActorVisible: statementsOf(methodBody(source, 'function setActorVisible(')),
-        statePairVisibilityCompared: occurrenceCount(methodBody(source, 'function showStateCount('),
-            'setActorVisible(stateCountPair.box, isShown);'),
-    }, {
-        setLabelText: ['function setLabelText(label, text) {', 'if (label.text !== text)', 'label.text = text;', '}'],
-        textAssignments: 1, setTextCalls: 0, iconNameCompared: 1, hoveredTooltipCompared: 1,
-        setActorVisible: ['function setActorVisible(actor, isVisible) {', 'if (actor.visible !== isVisible)',
-            'actor.visible = isVisible;', '}'],
-        statePairVisibilityCompared: 1,
-    });
-});
-
-test('cockpitCards.js: a hovered row whose tooltip lines changed shows its new lines, as entering it does, or, when ' +
-    'its new content has none, hides the tooltip rather than showing an empty one or what the row showed before', () =>
-    assertEqual({
-        showRowTellsIt: occurrenceCount(cardMethodBody('CockpitCardBase', '_showRow('),
-            'this._showHoveredRowTooltip(row, content.tooltipLines);'),
-        hovered: statementsOf(cardMethodBody('CockpitCardBase', '_showHoveredRowTooltip(')),
-    }, {
-        showRowTellsIt: 1,
-        hovered: [
-            '_showHoveredRowTooltip(row, tooltipLines) {',
-            'if (tooltipLines.length > 0)',
-            'this._tooltip.showFor(row.actor, tooltipLines);',
-            'else',
-            'this._tooltip.hide();',
-            '}',
-        ],
-    }));
-
-test('cockpitCards.js: frozen, a card only records its latest render; unfreezing undims and draws it, the frozen ' +
-    'repaint draws it still dimmed, and every update and no-data line goes through that record', () => {
-    const renderThroughTheRecord = /this\._renderUnlessFrozen\(\(\) => this\._render\w+\(/;
-    assertEqual({
-        recordOrRender: statementsOf(cardMethodBody('CockpitCardBase', '_renderUnlessFrozen(')),
-        setFrozen: statementsOf(cardMethodBody('CockpitCardBase', 'setFrozen(')),
-        repaintFrozen: statementsOf(cardMethodBody('CockpitCardBase', 'repaintFrozen(')),
-        updatesThroughTheRecord: DATA_CARD_CLASS_NAMES.map(className =>
-            renderThroughTheRecord.test(cardMethodBody(className, 'update('))),
-        noDataThroughTheRecord: occurrenceCount(cardMethodBody('CockpitCardBase', 'showNoData('),
-            'this._renderUnlessFrozen(() => this._renderNoData(text));'),
-    }, {
-        recordOrRender: ['_renderUnlessFrozen(render) {', 'this._latestRender = render;', 'if (!this._isFrozen)',
-            'render();', '}'],
-        setFrozen: [
-            'setFrozen(isFrozen) {', 'if (isFrozen === this._isFrozen)', 'return;', 'this._isFrozen = isFrozen;',
-            'if (isFrozen) {', 'this.add_style_pseudo_class(FROZEN_PSEUDO_CLASS);', 'return;', '}',
-            'this.remove_style_pseudo_class(FROZEN_PSEUDO_CLASS);', 'this._latestRender?.();', '}',
-        ],
-        repaintFrozen: ['repaintFrozen() {', 'if (this._isFrozen)', 'this._latestRender?.();', '}'],
-        updatesThroughTheRecord: DATA_CARD_CLASS_NAMES.map(() => true),
-        noDataThroughTheRecord: 1,
-    });
-});
-
-test('cockpitCards.js: each card\'s update takes exactly what it draws, with no clock, the apps card the ' +
-    'system card\'s clock label too, so with no apps it says no data since when the system card does; a source it ' +
-    'cannot draw is no data, and a sessions source with herdr down says so, each returning before any render', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const updateDeclarations = CARD_CLASS_NAMES.map(className =>
-        statementsOf(cardMethodBody(className, 'update('))[0]);
-    const noDataBranch = guard => [guard, 'this.showNoData(NO_SOURCE_TEXT);', 'return;', '}'];
-    assertEqual({
-        updateDeclarations,
-        clocks: occurrenceCount(source, 'nowRealUsec'),
-        dataCardUpdates: DATA_CARD_CLASS_NAMES.map(className => statementsOf(cardMethodBody(className, 'update('))),
-        herdrLine: statementsOf(cardMethodBody('CockpitCardBase', 'showHerdrNotRunning(')),
-    }, {
-        updateDeclarations: ['update(snapshot, lastGoodClockLabel) {', 'update(apps, lastGoodClockLabel) {',
-            'update(network, mounts) {', 'update(sessions) {'],
-        clocks: 0,
-        dataCardUpdates: [
-            ['update(apps, lastGoodClockLabel) {', 'if (!canDrawApps(apps)) {',
-                'this.showNoData(appsNoDataText(lastGoodClockLabel));', 'return;', '}',
-                'this._renderUnlessFrozen(() => this._renderApps(apps));', '}'],
-            ['update(network, mounts) {', ...noDataBranch('if (!canDrawConnections(network, mounts)) {'),
-                'this._renderUnlessFrozen(() => this._renderConnections(network, mounts));', '}'],
-            ['update(sessions) {', 'if (sessions?.herdrRunning === false) {', 'this.showHerdrNotRunning();', 'return;',
-                '}', ...noDataBranch('if (!canDrawSessions(sessions)) {'),
-                'this._renderUnlessFrozen(() => this._renderSessions(sessions));', '}'],
-        ],
-        herdrLine: ['showHerdrNotRunning() {', 'this.showNoData(herdrNotRunningText);', '}'],
-    });
-});
-
-test('cockpitCards.js: the sessions card draws its header, rows and "+N more" from lib/cockpitFormat.js, each state ' +
-    'pair with the count and visibility sessionsHeader gives it, each row with the icon, class, tooltip and id ' +
-    'sessionRows gives it; no card reads a source row or a ranking entry by index', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const renderBody = cardMethodBody('SessionsCockpitCard', '_renderSessions(');
-    assertEqual({
-        header: occurrenceCount(renderBody, 'this._showHeader(sessionsHeader(sessions));'),
-        headerAssignsTexts: statementsOf(cardMethodBody('SessionsCockpitCard', '_showHeader(')),
-        rows: occurrenceCount(renderBody, 'const {rows, overflowText} = sessionRows(sessions);'),
-        rowContent: occurrenceCount(renderBody,
-            'this._showRow(this._sessionRows[rowIndex], sessionRowContent(row)));'),
-        sourceReadsByIndex: ['sessions.rows[', 'cpuRanking[', 'memoryRanking[']
-            .map(needle => occurrenceCount(source, needle)),
-        overflow: occurrenceCount(renderBody, "setOptionalLabelText(this._overflowLabel, overflowText ?? '');"),
-        sessionRowContent: statementsOf(methodBody(source, 'function sessionRowContent(')),
-        headerTitle: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_buildHeader('),
-            'headerBox.add_child(newMutedLabel(sessionsCardTitle));'),
-        stateCountsInOrder: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_buildHeader('),
-            'this._stateCountPairs = SESSION_STATES.map(state => this._addStateCount(state));'),
-        stateIconClass: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_addStateCount('),
-            'style_class: stateStyleClass(state),'),
-        stateCountPairKept: occurrenceCount(cardMethodBody('SessionsCockpitCard', '_addStateCount('),
-            'return {box: stateCountBox, countLabel: stateCountLabel};'),
-        showStateCount: statementsOf(methodBody(source, 'function showStateCount(')),
-    }, {
-        header: 1,
-        headerAssignsTexts: ['_showHeader(header) {', 'setLabelText(this._sessionCountLabel, header.count);',
-            'header.counts.forEach((stateCount, stateIndex) =>',
-            'showStateCount(this._stateCountPairs[stateIndex], stateCount));',
-            'setLabelText(this._totalMemoryLabel, header.totalMemory);', '}'],
-        rows: 1, rowContent: 1, sourceReadsByIndex: [0, 0, 0], overflow: 1,
-        sessionRowContent: [
-            'function sessionRowContent(row) {', 'return {', 'iconName: row.iconName,',
-            'iconStyleClass: row.iconStyleClass,', 'name: row.name,', 'firstValue: row.idleText,',
-            'secondValue: row.memoryText,', 'fraction: row.memoryFraction,',
-            'tooltipLines: row.tooltip,', 'isLongIdle: row.isLongIdle,',
-            'isWaiting: row.isWaiting,', 'sessionId: row.id,', '};', '}',
-        ],
-        headerTitle: 1, stateCountsInOrder: 1, stateIconClass: 1, stateCountPairKept: 1,
-        showStateCount: ['function showStateCount(stateCountPair, {count, isShown}) {',
-            'setLabelText(stateCountPair.countLabel, count);', 'setActorVisible(stateCountPair.box, isShown);', '}'],
-    });
-});
-
-test('cockpitCards.js: the apps card draws appsRows\' CPU rows, a divider, then its memory rows, each row\'s ' +
-    'tooltip the one appsRows gives it (its own entry\'s group key)', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const appsInitBody = cardMethodBody('AppsCockpitCard', '_init(');
-    const renderAppsBody = cardMethodBody('AppsCockpitCard', '_renderApps(');
-    assertEqual({
-        title: occurrenceCount(appsInitBody, 'this.add_child(newMutedLabel(appsCardTitle));'),
-        dividerBetween: appsInitBody.indexOf('this._cpuRows = ') < appsInitBody.indexOf(APPS_DIVIDER_STATEMENT) &&
-            appsInitBody.indexOf(APPS_DIVIDER_STATEMENT) < appsInitBody.indexOf('this._memoryRows = '),
-        rankings: occurrenceCount(renderAppsBody, 'const {cpu, memory} = appsRows(apps);'),
-        rowContents: ['appRowContent(entry.name, entry.cpuText, entry.cpuFraction, entry.tooltip)',
-            'appRowContent(entry.name, entry.memoryText, entry.memoryFraction, entry.tooltip)']
-            .map(rowContent => occurrenceCount(renderAppsBody, rowContent)),
-        appRowContent: statementsOf(methodBody(source, 'function appRowContent(')),
-    }, {
-        title: 1, dividerBetween: true, rankings: 1, rowContents: [1, 1],
-        appRowContent: ['function appRowContent(name, valueText, fraction, tooltipLines) {',
-            'return {...EMPTY_ROW_CONTENT, name, firstValue: valueText, fraction, tooltipLines};', '}'],
-    });
-});
-
-test('cockpitCards.js: the connections card draws connectionsRows and below them their "+N more" line, in a muted ' +
-    'label built once, so rows past CONNECTIONS_CARD_ROW_LIMIT never vanish silently', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    const initBody = cardMethodBody('ConnectionsCockpitCard', '_init(');
-    const renderBody = cardMethodBody('ConnectionsCockpitCard', '_renderConnections(');
-    const overflowLabelBuilt = 'this._overflowLabel = newMutedLabel();';
-    assertEqual({
-        title: occurrenceCount(initBody, 'this.add_child(newMutedLabel(connectionsCardTitle));'),
-        overflowLabelBelowTheRows: initBody.indexOf('this._connectionRows = ') < initBody.indexOf(overflowLabelBuilt),
-        overflowLabelAdded: [overflowLabelBuilt, 'rowsBox.add_child(this._overflowLabel);']
-            .map(statement => occurrenceCount(initBody, statement)),
-        rowsAndOverflow: occurrenceCount(renderBody, 'const {rows, overflowText} = connectionsRows(network, mounts);'),
-        overflowDrawn: occurrenceCount(renderBody, "setOptionalLabelText(this._overflowLabel, overflowText ?? '');"),
-        cutInTheCard: occurrenceCount(renderBody, '.slice('),
-        connectionContent: ['iconName: connectionRow.icon,', 'iconStyleClass: connectionRow.iconStyleClass,',
-            'name: connectionRow.text,', 'fraction: connectionRow.fraction,', 'tooltipLines: connectionRow.tooltip,']
-            .map(field => occurrenceCount(methodBody(source, 'function connectionRowContent('), field)),
-    }, {
-        title: 1, overflowLabelBelowTheRows: true, overflowLabelAdded: [1, 1], rowsAndOverflow: 1, overflowDrawn: 1,
-        cutInTheCard: 0, connectionContent: [1, 1, 1, 1, 1],
-    });
-});
-
-test('cockpitCards.js: the system card adopts the extension\'s v2 card: it reparents it into the cell ' +
-    'and lays it out there, forwards setCellSize, update, setFrozen and repaintFrozen, and gives it back on destroy, ' +
-    'never destroying it', () => {
-    const systemBody = declarationLine => statementsOf(cardMethodBody('SystemCockpitCard', declarationLine));
-    assertEqual({
-        init: systemBody('_init('),
-        adopt: systemBody('_adoptPulseCard('),
-        setCellSize: systemBody('setCellSize('),
-        update: systemBody('update('),
-        setFrozen: systemBody('setFrozen('),
-        repaintFrozen: systemBody('repaintFrozen('),
-        onDestroy: systemBody('_onDestroy('),
-    }, {
-        init: ['_init({pulseCard, tooltip}) {',
-            'super._init({tooltip, cellStyleClass: null, isDrawnThroughOwnTexture: false});',
-            'this._pulseCard = pulseCard;', 'this._adoptPulseCard();',
-            "this.connect('button-release-event', (_actor, event) => this._onCardReleased(event));", '}'],
-        adopt: ['_adoptPulseCard() {', 'const pulseCard = this._pulseCard;',
-            'pulseCard.get_parent()?.remove_child(pulseCard);', 'pulseCard.fixed_position_set = false;',
-            'this.add_child(pulseCard);',
-            "pulseCard.connectObject('destroy', () => this._onPulseCardDestroyed(), this);", '}'],
-        setCellSize: ['setCellSize(widthPx, heightPx) {', 'this.set_size(widthPx, heightPx);',
-            'this._pulseCard?.setCellSize(widthPx, heightPx);', '}'],
-        update: ['update(snapshot, lastGoodClockLabel) {', 'this._pulseCard?.update(snapshot, lastGoodClockLabel);',
-            '}'],
-        setFrozen: ['setFrozen(isFrozen) {', 'this._pulseCard?.setFrozen(isFrozen);', '}'],
-        repaintFrozen: ['repaintFrozen() {', 'this._pulseCard?.repaintFrozen();', '}'],
-        onDestroy: ['_onDestroy() {', 'this._releasePulseCard();', 'super._onDestroy();', '}'],
-    });
-});
-
-test('cockpitCards.js: the system card survives a v2 card destroyed before it: a destroy handler tied to the ' +
-    'system card clears the v2 card, every use of it is guarded, and giving it back releases the handler', () => {
-    const systemCode = classBody(codeOf(CARDS_SOURCE_FILE), 'SystemCockpitCard');
-    assertEqual({
-        connected: occurrenceCount(methodBody(systemCode, '_adoptPulseCard('),
-            "pulseCard.connectObject('destroy', () => this._onPulseCardDestroyed(), this);"),
-        cleared: statementsOf(methodBody(systemCode, '_onPulseCardDestroyed(')),
-        released: statementsOf(methodBody(systemCode, '_releasePulseCard(')),
-        guardedUses: occurrenceCount(systemCode, 'this._pulseCard?.'),
-        unguardedUses: occurrenceCount(systemCode, 'this._pulseCard.'),
-    }, {
-        connected: 1,
-        cleared: ['_onPulseCardDestroyed() {', 'this._pulseCard = null;', '}'],
-        released: ['_releasePulseCard() {', 'const pulseCard = this._pulseCard ?? null;', 'if (pulseCard === null)',
-            'return;', 'this._pulseCard = null;', 'pulseCard.disconnectObject(this);',
-            'if (pulseCard.get_parent() === this)', 'this.remove_child(pulseCard);', '}'],
-        guardedUses: 4,
-        unguardedUses: 0,
-    });
-});
-
-test('cockpitCards.js: hiding a row under the pointer hides the tooltip (no leave-event reaches an actor hidden ' +
-    'under the pointer); a row hidden already is left alone, and a hidden row keeps its actors', () =>
-    assertEqual(statementsOf(cardMethodBody('CockpitCardBase', '_hideRowsFrom(')), [
-        '_hideRowsFrom(rows, firstHiddenIndex) {',
-        'for (const row of rows.slice(firstHiddenIndex)) {',
-        'if (row.actor.visible && row.actor.hover)',
-        'this._tooltip.hide();',
-        'row.actor.visible = false;',
-        '}',
-        '}',
-    ]));
-
-test('cockpitCards.js: hiding a card\'s data (its no-data or herdr line) while one of its rows is under the pointer ' +
-    'hides the tooltip; a box hidden already, or no row of this card hovered, leaves the shared tooltip alone', () =>
-    assertEqual({
-        setDataShown: statementsOf(cardMethodBody('CockpitCardBase', '_setDataShown(')),
-        hasHoveredRow: statementsOf(cardMethodBody('CockpitCardBase', '_hasHoveredRow(')),
-        noDataGoesThroughIt: occurrenceCount(cardMethodBody('CockpitCardBase', '_renderNoData('),
-            'this._setDataShown(false);'),
-        sessionsOverrideGoesThroughIt: statementsOf(cardMethodBody('SessionsCockpitCard', '_setDataShown('))[1],
-    }, {
-        setDataShown: [
-            '_setDataShown(isDataShown) {',
-            'if (!isDataShown && this._contentBox.visible && this._hasHoveredRow())',
-            'this._tooltip.hide();',
-            'this._contentBox.visible = isDataShown;',
-            'this._noDataLabel.visible = !isDataShown;',
-            '}',
-        ],
-        hasHoveredRow: ['_hasHoveredRow() {', 'return this._rows.some(row => row.actor.visible && row.actor.hover);',
-            '}'],
-        noDataGoesThroughIt: 1,
-        sessionsOverrideGoesThroughIt: 'super._setDataShown(isDataShown);',
-    }));
-
-test('cockpitCards.js: no card paints itself (no vfunc_paint or vfunc_paint_node in the code), and the ' +
-    'base\'s one offscreen redirect is the file\'s only one (nor is the camelCase property set: GJS accepts ' +
-    'offscreenRedirect too), so a data card is drawn only through the texture the base gives it and the system cell ' +
-    'holds one texture, the adopted v2 card\'s', () => {
-    const source = codeOf(CARDS_SOURCE_FILE);
-    assertEqual({
-        paintVfuncs: occurrenceCount(source, 'vfunc_paint'),
-        offscreenRedirectUses: occurrenceCount(source, 'offscreen_redirect'),
-        offscreenRedirectPropertyUses: occurrenceCount(source, 'offscreenRedirect'),
-        // A kebab-case 'offscreen-redirect' constructor property matches neither needle above, but takes the enum.
-        offscreenRedirectEnumUses: occurrenceCount(source, 'OffscreenRedirect'),
-        baseRedirects: occurrenceCount(classBody(source, 'CockpitCardBase'),
-            'this.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);'),
-    }, {
-        paintVfuncs: 0, offscreenRedirectUses: 1, offscreenRedirectPropertyUses: 0, offscreenRedirectEnumUses: 1,
-        baseRedirects: 1,
-    });
-});
-
-test('cockpitCards.js: a primary-button release on the system card opens Resources; the system card draws no ' +
-    'no-data line of its own (the v2 card says "no data" itself)', () =>
-    assertEqual({
-        released: statementsOf(cardMethodBody('SystemCockpitCard', '_onCardReleased(')),
-        showNoData: statementsOf(cardMethodBody('SystemCockpitCard', 'showNoData(')),
-    }, {
-        released: ['_onCardReleased(event) {', 'if (event.get_button() !== Clutter.BUTTON_PRIMARY)',
-            'return Clutter.EVENT_PROPAGATE;', 'openResourcesApp();', 'return Clutter.EVENT_STOP;', '}'],
-        showNoData: ['showNoData(_text) {', '}'],
-    }));
-
-test('cockpitCards.js imports nothing from indicator.js, extension.js or cockpitLayer.js; it and indicator.js ' +
-    'take the Resources helpers from resourcesApp.js, which imports only the shared constants, and neither ' +
-    'keeps a copy nor takes anything from the other', () => {
-    const cardsSource = readExtensionFile(CARDS_SOURCE_FILE);
-    const indicatorSource = readExtensionFile(INDICATOR_SOURCE_FILE);
-    const relativeSpecifiersOf = sourceText =>
-        [...sourceText.matchAll(IMPORT_STATEMENT_PATTERN)].map(([, specifier]) => specifier)
-            .filter(specifier => specifier.startsWith(RELATIVE_SPECIFIER_PREFIX));
-    const relativeSpecifiers = relativeSpecifiersOf(cardsSource);
-    const namesTheIndicatorTakes = importedNames(indicatorSource, RESOURCES_APP_IMPORT_SPECIFIER);
+test('indicator.js and cockpitLayer.js take the Resources helpers from resourcesApp.js, which holds the two, each ' +
+    'once, and imports only the shared constants; neither keeps a copy of one', () => {
+    const resourcesAppSource = readExtensionFile(RESOURCES_APP_SOURCE_FILE);
+    const namesTheIndicatorTakes =
+        importedNames(readExtensionFile(INDICATOR_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER);
     const copyNeedles = ['_findResourcesApp', '_openResources()', 'Shell.AppSystem', 'lookup_app('];
     assertEqual({
-        relativeSpecifiers,
-        helpersModuleImports: relativeSpecifiersOf(readExtensionFile(RESOURCES_APP_SOURCE_FILE)),
-        cardsTake: importedNames(cardsSource, RESOURCES_APP_IMPORT_SPECIFIER),
-        indicatorTakesFromTheCards: importedNames(indicatorSource, CARDS_IMPORT_SPECIFIER),
+        helpersInTheirModule: RESOURCES_HELPER_NAMES.map(helperName =>
+            occurrenceCount(codeOf(RESOURCES_APP_SOURCE_FILE), `\nexport function ${helperName}() {`)),
+        helpersModuleImports: importStatementSpecifiers(resourcesAppSource)
+            .filter(specifier => specifier.startsWith(RELATIVE_SPECIFIER_PREFIX)),
         indicatorImportsThem: RESOURCES_HELPER_NAMES.filter(name => namesTheIndicatorTakes.includes(name)),
+        layerTakes: importedNames(readExtensionFile(LAYER_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER),
         indicatorCopies: copyNeedles.filter(needle => codeOf(INDICATOR_SOURCE_FILE).includes(needle)),
-        cardsCopies: copyNeedles.filter(needle => codeOf(CARDS_SOURCE_FILE).includes(needle)),
+        layerCopies: copyNeedles.filter(needle => codeOf(LAYER_SOURCE_FILE).includes(needle)),
     }, {
-        relativeSpecifiers: [
-            './lib/constants.js', './lib/drawingConstants.js', './lib/cockpitFormat.js', './lib/cockpitProtocol.js',
-            RESOURCES_APP_IMPORT_SPECIFIER,
-        ],
+        helpersInTheirModule: [1, 1],
         helpersModuleImports: ['./lib/constants.js'],
-        cardsTake: ['openResourcesApp'],
-        indicatorTakesFromTheCards: [],
         indicatorImportsThem: RESOURCES_HELPER_NAMES,
+        layerTakes: ['openResourcesApp'],
         indicatorCopies: [],
-        cardsCopies: [],
+        layerCopies: [],
     });
 });
 
@@ -1410,36 +846,37 @@ test('compactCardLayout.js and card.js: the form is the card\'s to set, and a ch
     });
 });
 
-test('card.js: setCellSize takes the cell\'s size and nothing else, clearCellSize gives the natural size back, the ' +
-    'card sizes itself nowhere else, its layout places the content inside whatever box it is given, and ' +
-    'placeOnPrimaryMonitor still places the card top right', () => {
+test('card.js: the card sizes itself nowhere, so wherever it is drawn it is its content\'s size, which its layout ' +
+    'asks for as both its least and its natural width; the layout places the content from its measures alone, ' +
+    'whatever box it is given, and placeOnPrimaryMonitor still places the card top right', () => {
     const cardSource = readExtensionFile(PULSE_CARD_SOURCE_FILE);
     const layoutSource = readExtensionFile(COMPACT_CARD_LAYOUT_SOURCE_FILE);
+    const allocateBody = methodBody(layoutSource, 'vfunc_allocate(container, contentBox) {');
+    const preferredWidthBody = methodBody(layoutSource, 'vfunc_get_preferred_width(container, _forHeightPx) {');
     assertEqual({
-        setCellSize: statementsOf(methodBody(cardSource, 'setCellSize(')),
-        clearCellSize: statementsOf(methodBody(cardSource, 'clearCellSize(')),
-        unsetSize: occurrenceCount(cardSource, '\nconst UNSET_SIZE = -1;\n'),
-        sizeSettings: occurrenceCount(cardSource, 'set_size(') + occurrenceCount(cardSource, 'set_width(') +
-            occurrenceCount(cardSource, 'set_height('),
-        allocatesInTheContentBox: [
+        sizeSettings: ['set_size(', 'set_width(', 'set_height('].filter(needle => cardSource.includes(needle)),
+        preferredWidth: statementsOf(preferredWidthBody).slice(1, -1),
+        allocatesFromItsMeasures: [
             'const meterRowMeasures = this._hasPressureHistory ? {} : this._meterRowMeasures(container);',
             'const measures = {...this._measures(container), ...meterRowMeasures};',
-            'compactCardGeometry(measures, contentBox.get_width());',
-        ].map(statement =>
-            occurrenceCount(methodBody(layoutSource, 'vfunc_allocate(container, contentBox) {'), statement)),
+            'const geometry = compactCardGeometry(measures);',
+        ].map(statement => occurrenceCount(allocateBody, statement)),
+        boxSizesRead: ['get_width(', 'get_height(', 'get_size('].filter(needle => allocateBody.includes(needle)),
         placesTopRight: occurrenceCount(methodBody(cardSource, 'placeOnPrimaryMonitor() {'),
             'this.set_position(Math.floor(x), Math.floor(y));'),
     }, {
-        setCellSize: ['setCellSize(widthPx, heightPx) {', 'this.set_size(widthPx, heightPx);', '}'],
-        clearCellSize: ['clearCellSize() {', 'this.set_size(UNSET_SIZE, UNSET_SIZE);', '}'],
-        unsetSize: 1,
-        sizeSettings: 2,
-        allocatesInTheContentBox: [1, 1, 1],
+        sizeSettings: [],
+        preferredWidth: [
+            'const contentWidthPx = compactCardContentWidthPx(this._measures(container).nowColumnWidthPx);',
+            'return [contentWidthPx, contentWidthPx];',
+        ],
+        allocatesFromItsMeasures: [1, 1, 1],
+        boxSizesRead: [],
         placesTopRight: 1,
     });
 });
 
-// cockpitLayer.js: the layer that holds the cockpit's grid in the background group.
+// cockpitLayer.js: the layer that holds the cockpit's tiles and plates in the background group.
 const LAYER_SOURCE_FILE = 'cockpitLayer.js';
 
 /**
@@ -1501,7 +938,7 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
     'each its layout from the one read of the lengths (lib/cockpitLayerParts.js), a plate found by its group\'s ' +
     'place in the layout; tileRects gives the tiles\' rectangles alone and plateRects the plates\', both of the ' +
     'last placement and none after a new layout; setLayout builds the parts cockpitLayerPartsOf names and draws ' +
-    'each tile; the layer composes nothing itself and reads no grid', () => {
+    'each tile; the layer composes nothing itself', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
         place: layerMethodStatements('placeComposition('),
@@ -1509,8 +946,7 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
         plateRects: layerMethodStatements('plateRects('),
         rectOf: statementsOf(methodBody(readExtensionFile(LAYER_SOURCE_FILE), 'function rectOf(')).slice(1, -1),
         setLayout: layerMethodStatements('setLayout('),
-        composesOrReadsAGrid: ['cockpitComposition(', 'cockpitGrid', 'cockpitCards', 'rp-cockpit-caption']
-            .filter(needle => source.includes(needle)),
+        compositionsComputed: occurrenceCount(source, 'cockpitComposition('),
     }, {
         place: [
             'const askedPlacement = cockpitPlacementOf(monitorIndex, composition, lengths);',
@@ -1551,7 +987,7 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
             'for (const cardId of this._tileCardIds)',
             'this._drawTile(cardId);',
         ],
-        composesOrReadsAGrid: [],
+        compositionsComputed: 0,
     });
 });
 
@@ -2264,7 +1700,6 @@ test('extension.js: a cockpit client event adds, removes or rebuilds the layer a
         putTopRight: [
             'this._card.get_parent()?.remove_child(this._card);',
             'Main.layoutManager._backgroundGroup.add_child(this._card);',
-            'this._card.clearCellSize();',
             'this._followCardWidth();',
         ],
     }));
@@ -2409,8 +1844,6 @@ test('extension.js: the layer is decided from the one composition of the cockpit
         noPlacement: occurrenceCount(extensionCode, 'const NO_COCKPIT_PLACEMENT = Object.freeze({\n' +
             '    monitorIndex: null, placementInputs: null, composition: null, lengths: null,\n});'),
         readerName: occurrenceCount(extensionCode, "const COCKPIT_LAYER_READER_NAME = 'the cockpit layer';"),
-        theGridsDecisionIsGone: ['cockpitGrid', 'isGridDrawable', 'cockpitLayerChange('].filter(needle =>
-            extensionCode.includes(needle)),
     }, {
         decide: [
             'const clientState = this._cockpitClient.state;',
@@ -2459,7 +1892,6 @@ test('extension.js: the layer is decided from the one composition of the cockpit
         ],
         noPlacement: 1,
         readerName: 1,
-        theGridsDecisionIsGone: [],
     });
 });
 
@@ -4076,7 +3508,7 @@ const LAY_OUT_SESSIONS_TILE_STATEMENT = 'this._layOutSessionsTile();';
  * What may size an actor whatever its content: neither the indicator nor its cockpit part calls one, the tile sizes
  * itself (setLayout).
  */
-const SIZE_SETTER_NEEDLES = ['setCardWidth(', 'set_height(', 'set_size(', 'setCellSize(', 'setTileSize('];
+const SIZE_SETTER_NEEDLES = ['set_height(', 'set_size(', 'setTileSize('];
 
 test('card.js and indicator.js: the series colours fill the top bar\'s CPU and memory graphs and the card\'s CPU ' +
     'and memory traces, and each file names each colour only there and in its import', () => {
@@ -5739,6 +5171,22 @@ test('cockpitTileBase.js: a title is one actor put first in the content box, abo
         titleActor: ['this._contentBox.insert_child_at_index(titleActor, 0);'],
     }));
 
+test('heaviestTile.js and connectionsTile.js: each tile\'s title is its own word, Heaviest and Connections, a ' +
+    'label added once through the base\'s _addTitleLabel', () =>
+    assertEqual([[HEAVIEST_TILE_SOURCE_FILE, 'Heaviest'], [CONNECTIONS_TILE_SOURCE_FILE, 'Connections']]
+        .map(([fileName, titleText]) => {
+            const tileCode = codeOf(fileName);
+            return {
+                titleWord: occurrenceCount(tileCode, `const TITLE_TEXT = '${titleText}';`),
+                titleAdded: occurrenceCount(tileCode,
+                    'this._titleLabel = this._addTitleLabel(TITLE_TEXT, TITLE_STYLE_CLASS);'),
+                titlesAddedAnywhere:
+                    occurrenceCount(tileCode, '._addTitleLabel(') + occurrenceCount(tileCode, '._addTitleActor('),
+            };
+        }), [
+        {titleWord: 1, titleAdded: 1, titlesAddedAnywhere: 1}, {titleWord: 1, titleAdded: 1, titlesAddedAnywhere: 1},
+    ]));
+
 const RETURN_IF_DESTROYED = ['if (this._isDestroyed)', 'return;'];
 
 test('the tiles: after destroy every call does nothing: destroying lets go of the tooltip, the handler, the latest ' +
@@ -6662,4 +6110,34 @@ test('stylesheet.css and machineMark.js: the fading class holds the stylesheet\'
         ],
         namedOnce: [1, 1],
     });
+});
+
+/**
+ * Every Shell module that draws a part of the cockpit: the tiles' base, the four tiles with their own modules, and
+ * the caption plate.
+ */
+const COCKPIT_PART_SOURCE_FILES = [
+    TILE_BASE_SOURCE_FILE, HEAVIEST_TILE_SOURCE_FILE, CONNECTIONS_TILE_SOURCE_FILE, ...MONITOR_SOURCE_FILES,
+    'sessionsTile.js', 'sessionsTileCells.js', 'sessionsTileColumns.js', 'sessionsTileRow.js', 'sessionsTileStrip.js',
+    PLATE_SOURCE_FILE,
+];
+
+test('the cockpit\'s parts: no tile and no plate paints or picks itself (no paint or pick override in their code), ' +
+    'so each is drawn only through the texture its own root asks for', () =>
+    assertEqual({
+        overridingFiles: COCKPIT_PART_SOURCE_FILES.filter(fileName => /vfunc_(?:paint|pick)/.test(codeOf(fileName))),
+        filesRead: COCKPIT_PART_SOURCE_FILES.filter(fileName => codeOf(fileName).length > 0).length,
+    }, {overridingFiles: [], filesRead: COCKPIT_PART_SOURCE_FILES.length}));
+
+test('the cockpit\'s parts: no icon name is written out in their code (no -symbolic literal): a state\'s comes ' +
+    'from lib/cockpitFormat.js stateIconName and a link\'s from its link, each one of COCKPIT_ICON_NAMES', () => {
+    const stateIconUsers = ['sessionsTile.js', 'lib/sessionsTileContent.js'];
+    assertEqual({
+        filesWithAnIconLiteral: [...COCKPIT_PART_SOURCE_FILES, LAYER_SOURCE_FILE]
+            .filter(fileName => codeOf(fileName).includes(SYMBOLIC_SUFFIX)),
+        stateIconsThroughTheFormat: stateIconUsers.map(fileName =>
+            occurrenceCount(codeOf(fileName), 'stateIconName(') > 0),
+        linkIconAssigned: occurrenceCount(codeOf(CONNECTIONS_TILE_SOURCE_FILE), 'slot.icon.icon_name = link.iconName;'),
+        rowMarkAssigned: occurrenceCount(codeOf('sessionsTileRow.js'), 'this._mark.icon_name = content.iconName;'),
+    }, {filesWithAnIconLiteral: [], stateIconsThroughTheFormat: [true, true], linkIconAssigned: 1, rowMarkAssigned: 1});
 });

@@ -1576,7 +1576,7 @@ log_reader_summary="$(log_reader_case rejection extension,clutter '' \
 log_reader_summary+=" $(log_reader_case disposed extension,clutter '' \
   "(gnome-shell:7): Gjs-CRITICAL **: 10:00:01.000: Object St.Label (0x5a1b2c3d4e50), $LOG_READER_DISPOSED_TEXT" \
   '== Stack trace for context 0x5a1b2c000f00 ==' \
-  "#0   5a1b2c3d4000 i   $LOG_READER_FRAME_DIR/cockpitCards.js:88 (1c1f98c2bab0 @ 58)" \
+  "#0   5a1b2c3d4000 i   $LOG_READER_FRAME_DIR/cockpitLayer.js:88 (1c1f98c2bab0 @ 58)" \
   '#1   5a1b2c3d3f00 i   resource:///org/gnome/shell/ui/init.js:21 (16f6826fb7e0 @ 119)')"
 LOG_READER_TOOLKIT_LINES=('' '(gnome-shell:7): GLib-CRITICAL **: 10:00:02.000: Source ID 4242 was not found when attempting to remove it'
   '' "(gnome-shell:7): Clutter-CRITICAL **: 10:00:02.100: clutter_actor_set_child_above_sibling: assertion 'sibling->priv->parent == self' failed"

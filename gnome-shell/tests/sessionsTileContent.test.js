@@ -26,6 +26,8 @@ const ICON_NAME_BY_STATE = {
     working: 'media-playback-start-symbolic', blocked: 'dialog-warning-symbolic',
     idle: 'media-playback-pause-symbolic', done: 'object-select-symbolic', unknown: 'dialog-question-symbolic',
 };
+/** The memory caveat every session tooltip ends with. */
+const MEMORY_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 /** Writes any microsecond wall-clock stamp as one fixed time of day, so the stale line's words are known. */
 const FIXED_CLOCK = () => '14:02';
 /** A second short of a hundred days: the oldest age a row writes in days. */
@@ -75,6 +77,23 @@ test('sessionsTileContent: a row in each state shows its mark, its name, its age
     const row = {...BASE_ROW, state: 'blocked'};
     assertEqual(sessionsTileContent.sessionRowContent(row, {hasStripColumn: true}).tooltipLines,
         sessionTooltip(row, row));
+});
+
+test('sessionsTileContent: each listed row shows its own session\'s name, mark and tooltip lines, whatever order ' +
+    'the service publishes the sessions in, so no row can show another session\'s details; a name the service ' +
+    'redacted is shown as it comes', () => {
+    const waiting = {
+        ...BASE_ROW, id: 'w2:p3', name: '—', state: 'blocked', paneId: 'p3', account: 'account-b', contextPercent: 7.5,
+    };
+    const ownDetailsOf = rows => Object.values(sessionsTileContent.sessionsInGroups(rows).rowsByState).flat()
+        .map(row => sessionsTileContent.sessionRowContent(row, {hasStripColumn: false}))
+        .map(content => [content.id, content.name, content.iconName, content.tooltipLines]);
+    const waitingDetails = ['w2:p3', '—', ICON_NAME_BY_STATE.blocked,
+        ['waiting on you', 'pane p3', 'account account-b', 'context 8%', MEMORY_NOTE]];
+    const workingDetails = ['w1:p1', 'home-sync', ICON_NAME_BY_STATE.working,
+        ['working', 'pane p1', 'account account-a', 'context 42%', MEMORY_NOTE]];
+    assertEqual({asPublished: ownDetailsOf([BASE_ROW, waiting]), reversed: ownDetailsOf([waiting, BASE_ROW])},
+        {asPublished: [waitingDetails, workingDetails], reversed: [waitingDetails, workingDetails]});
 });
 
 test('sessionsTileContent: an age read from the process\'s age keeps its *, and an age or a memory not known is a ' +

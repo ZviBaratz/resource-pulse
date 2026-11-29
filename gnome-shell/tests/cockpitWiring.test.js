@@ -29,7 +29,7 @@ const LAYOUT = {
     monitor: {vendor: 'ACM', product: 'ACME Display 27'},
     groups: [{id: 'machine', caption: 'MACHINE', columns: 2, cards: ['system', 'apps', 'connections']}],
 };
-/** LAYOUT edited: another grid, so another layout. */
+/** LAYOUT edited: other cards, so another layout. */
 const EDITED_LAYOUT = {
     monitor: LAYOUT.monitor,
     groups: [{id: 'machine', caption: 'MACHINE', columns: 2, cards: ['system', 'apps']}],
@@ -75,29 +75,6 @@ test('cockpitWiring: the layer is drawn while a layout is known (cached or recei
     });
 });
 
-test('cockpitWiring: a client event adds the layer once it is wanted, removes it once it is not, rebuilds a shown ' +
-    'layer on a layout event, and otherwise changes nothing (CockpitLayerChange, frozen)', () => {
-    const change = (isLayerShown, clientState, layout, isLayoutEvent) =>
-        wiring.cockpitLayerChange({isLayerShown, clientState, layout, isLayoutEvent, isGridDrawable: true});
-    assertEqual({
-        changes: wiring.CockpitLayerChange, isFrozen: Object.isFrozen(wiring.CockpitLayerChange),
-        cachedAtEnable: change(false, STARTING, LAYOUT, false),
-        firstLayoutArrives: change(false, LIVE, LAYOUT, true),
-        skipped: change(true, SKIPPED, LAYOUT, false),
-        layoutGone: change(true, LIVE, null, true),
-        layoutEdited: change(true, LIVE, LAYOUT, true),
-        sourcesWhileShown: change(true, LIVE, LAYOUT, false),
-        vanishedWhileShown: change(true, VANISHED, LAYOUT, false),
-        nothingKnown: change(false, STARTING, null, false),
-        layoutEventWhileSkipped: change(false, SKIPPED, LAYOUT, true),
-    }, {
-        changes: {ADD: 'add', REMOVE: 'remove', REBUILD: 'rebuild', NONE: 'none'}, isFrozen: true,
-        cachedAtEnable: 'add', firstLayoutArrives: 'add', skipped: 'remove', layoutGone: 'remove',
-        layoutEdited: 'rebuild', sourcesWhileShown: 'none', vanishedWhileShown: 'none', nothingKnown: 'none',
-        layoutEventWhileSkipped: 'none',
-    });
-});
-
 /**
  * LAYOUT as the client holds it after a later answer: a new object with the same JSON (cockpitClient.js replaces its
  * layout object on every GetState answer and every Changed that carries one, and tells a layout event only when the
@@ -108,105 +85,6 @@ test('cockpitWiring: a client event adds the layer once it is wanted, removes it
 function layoutFromALaterAnswer() {
     return JSON.parse(JSON.stringify(LAYOUT));
 }
-
-test('cockpitWiring: the layout that failed to build in this enable is not tried again while the client holds it ' +
-    '(the same JSON in a new object, as the client tells a changed layout), on any event; another layout is added ' +
-    'or rebuilt as usual, and a layer no longer wanted is still removed', () => {
-    const change = (isLayerShown, clientState, layout, isLayoutEvent) =>
-        wiring.cockpitLayerChange({
-            isLayerShown, clientState, layout, isLayoutEvent, failedLayout: LAYOUT, isGridDrawable: true,
-        });
-    assertEqual({
-        failedOneOnAState: change(false, LIVE, layoutFromALaterAnswer(), false),
-        failedOneOnALayoutEvent: change(false, LIVE, layoutFromALaterAnswer(), true),
-        anotherArrives: change(false, LIVE, EDITED_LAYOUT, true),
-        anotherWhileShown: change(true, LIVE, EDITED_LAYOUT, true),
-        skippedWhileShown: change(true, SKIPPED, layoutFromALaterAnswer(), false),
-        goneWhileShown: change(true, LIVE, null, true),
-    }, {
-        failedOneOnAState: 'none', failedOneOnALayoutEvent: 'none',
-        anotherArrives: 'add', anotherWhileShown: 'rebuild', skippedWhileShown: 'remove', goneWhileShown: 'remove',
-    });
-});
-
-test('cockpitWiring: the layout that failed comes back while a layer drawn from another is shown: the layer is ' +
-    'removed, so the v2 card is drawn top right as when it first failed, never the grid of a layout the client no ' +
-    'longer holds', () => {
-    const change = isLayoutEvent => wiring.cockpitLayerChange({
-        isLayerShown: true, clientState: LIVE, layout: layoutFromALaterAnswer(), isLayoutEvent, failedLayout: LAYOUT,
-        isGridDrawable: true,
-    });
-    assertEqual({onItsLayoutEvent: change(true), onALaterEvent: change(false)},
-        {onItsLayoutEvent: 'remove', onALaterEvent: 'remove'});
-});
-
-test('cockpitWiring: the layout that failed to build in this enable is not kept for the next (the same JSON in a new ' +
-    'object), which then starts with none and tries the layout the service sends once; another layout is kept', () => {
-    const kept = (layout, failedLayout) => wiring.cockpitLayoutToKeep({clientState: LIVE, layout, failedLayout});
-    assertEqual({
-        failedOne: kept(layoutFromALaterAnswer(), LAYOUT),
-        anotherAfterAFailure: kept(EDITED_LAYOUT, LAYOUT),
-        noFailure: kept(LAYOUT, null),
-    }, {failedOne: null, anotherAfterAFailure: EDITED_LAYOUT, noFailure: LAYOUT});
-});
-
-test('cockpitWiring: a work area too small for the grid keeps the layer away: never added, removed ' +
-    'while shown on any event, and added again once the grid fits, as when no layout is known', () => {
-    const change = (isLayerShown, clientState, layout, isLayoutEvent, isGridDrawable) => wiring.cockpitLayerChange({
-        isLayerShown, clientState, layout, isLayoutEvent, failedLayout: null, isGridDrawable,
-    });
-    assertEqual({
-        cachedAtEnable: change(false, STARTING, LAYOUT, false, false),
-        firstLayoutArrives: change(false, LIVE, LAYOUT, true, false),
-        shownOnAPlacement: change(true, LIVE, LAYOUT, false, false),
-        shownOnALayoutEvent: change(true, LIVE, LAYOUT, true, false),
-        fitsAgain: change(false, LIVE, LAYOUT, false, true),
-        skippedAndTooSmall: change(true, SKIPPED, LAYOUT, false, false),
-    }, {
-        cachedAtEnable: 'none', firstLayoutArrives: 'none', shownOnAPlacement: 'remove', shownOnALayoutEvent: 'remove',
-        fitsAgain: 'add', skippedAndTooSmall: 'remove',
-    });
-});
-
-test('cockpitWiring: the grid is held back by its work area only while a layout would be drawn (wanted, not the one ' +
-    'that failed) and does not fit; the journal line is written as that begins', () => {
-    const isHeldBack = (clientState, layout, failedLayout, isGridDrawable) =>
-        wiring.isCockpitGridHeldBack({clientState, layout, failedLayout, isGridDrawable});
-    assertEqual({
-        tooSmall: isHeldBack(LIVE, LAYOUT, null, false),
-        cachedAndTooSmall: isHeldBack(STARTING, LAYOUT, null, false),
-        fits: isHeldBack(LIVE, LAYOUT, null, true),
-        noLayout: isHeldBack(LIVE, null, null, false),
-        skipped: isHeldBack(SKIPPED, LAYOUT, null, false),
-        theLayoutThatFailed: isHeldBack(LIVE, layoutFromALaterAnswer(), LAYOUT, false),
-    }, {
-        tooSmall: true, cachedAndTooSmall: true, fits: false, noLayout: false, skipped: false,
-        theLayoutThatFailed: false,
-    });
-});
-
-test('cockpitWiring: the grid may be drawn on its monitor\'s work area when the layout\'s columns and rows fit ' +
-    'there, with no monitor at all (the layer stays as it is), and while DisplayConfig\'s answer could still move it ' +
-    'to another monitor (the add asks for that answer, which decides); a settled choice the layout does not fit ' +
-    'holds it back, so the layout decides with the work area', () => {
-    const smallPanel = {x: 0, y: 32, width: 800, height: 600};
-    const laptopPanel = {x: 0, y: 32, width: 1536, height: 928};
-    const external = {x: 1536, y: 32, width: 1920, height: 1048};
-    const threeRows = [{id: 'g', caption: 'G', columns: 1, cards: ['system', 'apps', 'sessions']}];
-    const isDrawableNow = (workArea, isMonitorChoiceSettled, groups = LAYOUT.groups) =>
-        wiring.isCockpitGridDrawableNow({workArea, groups, isMonitorChoiceSettled});
-    assertEqual({
-        settledAndTooSmall: isDrawableNow(smallPanel, true),
-        settledAndFitsTheLaptop: isDrawableNow(laptopPanel, true),
-        settledAndTooShortForThreeRows: isDrawableNow(laptopPanel, true, threeRows),
-        settledAndFits: isDrawableNow(external, true),
-        unsettledAndTooSmall: isDrawableNow(smallPanel, false),
-        noMonitor: isDrawableNow(null, true),
-    }, {
-        settledAndTooSmall: false, settledAndFitsTheLaptop: true, settledAndTooShortForThreeRows: false,
-        settledAndFits: true, unsettledAndTooSmall: true, noMonitor: true,
-    });
-});
 
 /** Compositions as lib/cockpitComposition.js gives them: one that draws the cockpit, and each that draws nothing. */
 const DRAWN_COMPOSITION = Object.freeze({isDrawn: true, arrangement: 'side-by-side', plates: [], tiles: []});
@@ -230,30 +108,77 @@ function changeForComposition(situation) {
     });
 }
 
-test('cockpitWiring: a composition that draws the cockpit adds the layer once its layout is wanted, rebuilds a ' +
-    'shown layer on a layout event and otherwise changes nothing; a layout no longer wanted, or the one that ' +
-    'failed in this enable, removes it whatever the composition', () => {
+test('cockpitWiring: the layout that failed to build in this enable is not tried again while the client holds it ' +
+    '(the same JSON in a new object, as the client tells a changed layout), on any event; another layout is added ' +
+    'or rebuilt as usual, and a layer no longer wanted is still removed', () => {
+    const afterAFailure = situation => changeForComposition({failedLayout: LAYOUT, ...situation});
     assertEqual({
+        failedOneOnAState: afterAFailure({layout: layoutFromALaterAnswer()}),
+        failedOneOnALayoutEvent: afterAFailure({layout: layoutFromALaterAnswer(), isLayoutEvent: true}),
+        anotherArrives: afterAFailure({layout: EDITED_LAYOUT, isLayoutEvent: true}),
+        anotherWhileShown: afterAFailure({layout: EDITED_LAYOUT, isLayoutEvent: true, isLayerShown: true}),
+        skippedWhileShown:
+            afterAFailure({layout: layoutFromALaterAnswer(), clientState: SKIPPED, isLayerShown: true}),
+        goneWhileShown:
+            afterAFailure({layout: null, composition: NO_COMPOSITION, isLayoutEvent: true, isLayerShown: true}),
+    }, {
+        failedOneOnAState: 'none', failedOneOnALayoutEvent: 'none',
+        anotherArrives: 'add', anotherWhileShown: 'rebuild', skippedWhileShown: 'remove', goneWhileShown: 'remove',
+    });
+});
+
+test('cockpitWiring: the layout that failed comes back while a layer drawn from another is shown: the layer is ' +
+    'removed, so the v2 card is drawn top right as when it first failed, never the cockpit of a layout the client ' +
+    'no longer holds', () => {
+    const change = isLayoutEvent => changeForComposition({
+        isLayerShown: true, layout: layoutFromALaterAnswer(), isLayoutEvent, failedLayout: LAYOUT,
+    });
+    assertEqual({onItsLayoutEvent: change(true), onALaterEvent: change(false)},
+        {onItsLayoutEvent: 'remove', onALaterEvent: 'remove'});
+});
+
+test('cockpitWiring: the layout that failed to build in this enable is not kept for the next (the same JSON in a new ' +
+    'object), which then starts with none and tries the layout the service sends once; another layout is kept', () => {
+    const kept = (layout, failedLayout) => wiring.cockpitLayoutToKeep({clientState: LIVE, layout, failedLayout});
+    assertEqual({
+        failedOne: kept(layoutFromALaterAnswer(), LAYOUT),
+        anotherAfterAFailure: kept(EDITED_LAYOUT, LAYOUT),
+        noFailure: kept(LAYOUT, null),
+    }, {failedOne: null, anotherAfterAFailure: EDITED_LAYOUT, noFailure: LAYOUT});
+});
+
+test('cockpitWiring: a composition that draws the cockpit adds the layer once its layout is wanted, rebuilds a ' +
+    'shown layer on a layout event and otherwise changes nothing (CockpitLayerChange, frozen); a layout no longer ' +
+    'wanted, or the one that failed in this enable, removes it whatever the composition', () => {
+    assertEqual({
+        changes: wiring.CockpitLayerChange, isFrozen: Object.isFrozen(wiring.CockpitLayerChange),
         cachedAtEnable: changeForComposition({clientState: STARTING}),
         firstLayoutArrives: changeForComposition({isLayoutEvent: true}),
         layoutEdited: changeForComposition({isLayerShown: true, isLayoutEvent: true}),
         sourcesWhileShown: changeForComposition({isLayerShown: true}),
+        vanishedWhileShown: changeForComposition({isLayerShown: true, clientState: VANISHED}),
         skipped: changeForComposition({isLayerShown: true, clientState: SKIPPED}),
+        layoutEventWhileSkipped: changeForComposition({clientState: SKIPPED, isLayoutEvent: true}),
         layoutGone: changeForComposition({isLayerShown: true, layout: null, composition: NO_COMPOSITION}),
+        layoutGoneOnItsEvent: changeForComposition(
+            {isLayerShown: true, layout: null, composition: NO_COMPOSITION, isLayoutEvent: true}),
         nothingKnown: changeForComposition({clientState: STARTING, layout: null, composition: NO_COMPOSITION}),
         theLayoutThatFailed: changeForComposition({layout: layoutFromALaterAnswer(), failedLayout: LAYOUT}),
         theLayoutThatFailedWhileShown:
             changeForComposition({isLayerShown: true, layout: layoutFromALaterAnswer(), failedLayout: LAYOUT}),
     }, {
+        changes: {ADD: 'add', REMOVE: 'remove', REBUILD: 'rebuild', NONE: 'none'}, isFrozen: true,
         cachedAtEnable: 'add', firstLayoutArrives: 'add', layoutEdited: 'rebuild', sourcesWhileShown: 'none',
-        skipped: 'remove', layoutGone: 'remove', nothingKnown: 'none', theLayoutThatFailed: 'none',
+        vanishedWhileShown: 'none', skipped: 'remove', layoutEventWhileSkipped: 'none', layoutGone: 'remove',
+        layoutGoneOnItsEvent: 'remove', nothingKnown: 'none', theLayoutThatFailed: 'none',
         theLayoutThatFailedWhileShown: 'remove',
     });
 });
 
 test('cockpitWiring: a composition that draws nothing keeps the layer away, whatever its reason (a work area too ' +
     'small, a layout that names no card this release draws, inputs it cannot use): never added, removed while ' +
-    'shown on any event, and added again once a composition draws', () => {
+    'shown on any event (as a layout no longer wanted is, too small or not), and added again once a composition ' +
+    'draws', () => {
     const changesFor = composition => [
         changeForComposition({composition, clientState: STARTING}),
         changeForComposition({composition, isLayoutEvent: true}),
@@ -263,24 +188,23 @@ test('cockpitWiring: a composition that draws nothing keeps the layer away, what
     const keptAway = ['none', 'none', 'remove', 'remove'];
     assertEqual({
         tooSmall: changesFor(TOO_SMALL_COMPOSITION), noTile: changesFor(NO_TILE_COMPOSITION),
-        badInput: changesFor(BAD_INPUT_COMPOSITION), drawsAgain: changeForComposition({composition: DRAWN_COMPOSITION}),
-    }, {tooSmall: keptAway, noTile: keptAway, badInput: keptAway, drawsAgain: 'add'});
+        badInput: changesFor(BAD_INPUT_COMPOSITION),
+        skippedAndTooSmall:
+            changeForComposition({composition: TOO_SMALL_COMPOSITION, isLayerShown: true, clientState: SKIPPED}),
+        drawsAgain: changeForComposition({composition: DRAWN_COMPOSITION}),
+    }, {tooSmall: keptAway, noTile: keptAway, badInput: keptAway, skippedAndTooSmall: 'remove', drawsAgain: 'add'});
 });
 
 test('cockpitWiring: the layer is decided from the composition for the monitor chosen now, with no word of whether ' +
     'DisplayConfig\'s answer could still move it: a fallback monitor too small for the cockpit has no layer while ' +
-    'the answer is awaited, where the grid\'s decision drew one there; and one that holds it has the layer', () => {
-    const whileTheAnswerIsAwaited = {isMonitorChoiceSettled: false};
-    assertEqual({
-        composed: [
-            changeForComposition({...whileTheAnswerIsAwaited, composition: TOO_SMALL_COMPOSITION}),
-            changeForComposition({...whileTheAnswerIsAwaited, composition: TOO_SMALL_COMPOSITION, isLayerShown: true}),
-            changeForComposition({...whileTheAnswerIsAwaited, composition: DRAWN_COMPOSITION}),
-        ],
-        theGridsDecision: wiring.isCockpitGridDrawableNow({
-            workArea: {x: 0, y: 32, width: 800, height: 600}, groups: LAYOUT.groups, ...whileTheAnswerIsAwaited,
-        }),
-    }, {composed: ['none', 'remove', 'add'], theGridsDecision: true});
+    'the answer is awaited, and one that holds it has the layer, as once the choice is settled', () => {
+    const changesWhen = isMonitorChoiceSettled => [
+        changeForComposition({isMonitorChoiceSettled, composition: TOO_SMALL_COMPOSITION}),
+        changeForComposition({isMonitorChoiceSettled, composition: TOO_SMALL_COMPOSITION, isLayerShown: true}),
+        changeForComposition({isMonitorChoiceSettled, composition: DRAWN_COMPOSITION}),
+    ];
+    assertEqual({whileTheAnswerIsAwaited: changesWhen(false), onceSettled: changesWhen(true)},
+        {whileTheAnswerIsAwaited: ['none', 'remove', 'add'], onceSettled: ['none', 'remove', 'add']});
 });
 
 test('cockpitWiring: with no monitor at all there is no composition, and the layer stays as it is: a shown one is ' +

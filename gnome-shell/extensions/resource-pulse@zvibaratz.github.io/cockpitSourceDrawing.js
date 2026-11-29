@@ -12,7 +12,7 @@
 //   (the dropdown closing); destroy() does the same for good, and nothing is drawn, armed or pulled after it.
 // - drawCockpitDataCard draws a data card (connections or sessions) from the cockpit client: "no data since HH:MM" (the
 //   oldest stamp of its sources, local time) while the service is gone or one of its sources is stale, else its
-//   sources, through the card's own update. A frozen card only records it (cockpitCards.js).
+//   sources, through the tile's own update. A frozen tile only records it (cockpitTileBase.js).
 //
 // It runs inside gnome-shell: the timeout's callback never throws out (a failure is logged, rate-limited by the
 // surface), and nothing it arms outlives reset() or destroy().
@@ -66,7 +66,8 @@ export function formatClockLabel(realUsec) {
  *
  * @param {object} drawing - The card and the client.
  * @param {string} drawing.cardId - The card's id: connections or sessions.
- * @param {import('./cockpitCards.js').CockpitCardBase} drawing.card - The card; a frozen one only records it.
+ * @param {import('./cockpitTileBase.js').CockpitTileBase} drawing.card - The tile that draws it; a frozen one only
+ *     records it.
  * @param {import('./cockpitClient.js').CockpitClient} drawing.cockpitClient - Its state, sources and their freshness.
  * @returns {void}
  */

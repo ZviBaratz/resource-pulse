@@ -6,11 +6,13 @@ import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as cockpitProtocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
-import {connectionsRows, sessionRows} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitFormat.js';
+import {connectionsRows} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitFormat.js';
 import {sessionsByUrgency} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 
 /** The length past which a session name counts as long, in the desk shape the nested fixture copies (characters). */
 const DESK_LONG_NAME_THRESHOLD_CHARS = 24;
+/** How many of the nested fixture's sessions, the most urgent first, the fixture's row names one by one. */
+const FIXTURE_MOST_URGENT_SESSION_COUNT = 6;
 
 /**
  * A state with every field set to a value its reader accepts, in the order the parser lists the fields: two session
@@ -444,15 +446,17 @@ test('cockpitProtocol: the nested harness\'s fixture state and focus reply read 
     assertEqual({readState, readReply}, {readState: {protocol: 1, ...stateTimes, ...state}, readReply: focusReply});
 });
 test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions in every state, counted as its rows ' +
-    'are, past the sessions card ("+36 more"), named as a busy desk\'s are (the card drawing the longest name and ' +
-    'two of one name); mounts past the connections card ("+4 more"), the two local disks first, one drawn whose ' +
-    'sizes did not answer, which says so; its first two sessions by urgency, the five waiting on you and then a ' +
-    'working one drawn, the ones the nested check hovers and clicks; no session with a missing cell', () => {
+    'are, forty-two of them, named as a busy desk\'s are (the six most urgent holding the longest name and two of ' +
+    'one name); mounts past the eight rows connectionsRows gives unless told ("+4 more"), the two local disks ' +
+    'first, one among those rows whose sizes did not answer, which says so; its first two sessions by urgency, ' +
+    'the ones the nested check hovers and clicks, the five waiting on you coming first and then a working one; no ' +
+    'session with a missing cell', () => {
     const {sessions, network, mounts} = JSON.parse(readFixture('nested-state.json')).state.sources;
     const sessionNames = sessions.rows.map(row => row.name);
     const longestNameChars = Math.max(...sessionNames.map(name => name.length));
     const isNameShared = name => sessionNames.filter(otherName => otherName === name).length > 1;
-    const drawnSessionNames = sessionRows(sessions).rows.map(row => row.name);
+    const mostUrgentSessions = sessionsByUrgency(sessions.rows).slice(0, FIXTURE_MOST_URGENT_SESSION_COUNT);
+    const mostUrgentNames = mostUrgentSessions.map(row => row.name);
     const rowCountByState = Object.fromEntries(cockpitProtocol.SESSION_STATES.map(sessionState =>
         [sessionState, sessions.rows.filter(row => row.state === sessionState).length]));
     const drawnConnections = connectionsRows(network, mounts);
@@ -466,17 +470,16 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
         statesWithNoRow: cockpitProtocol.SESSION_STATES.filter(sessionState => rowCountByState[sessionState] === 0),
         areCountsTheRows: JSON.stringify(sessions.counts) === JSON.stringify(rowCountByState),
         isTotalTheRowsSum: sessions.totalMemoryBytes === summedSessionMemoryBytes,
-        sessionsOverflowText: sessionRows(sessions).overflowText,
         firstSessions: sessionsByUrgency(sessions.rows).slice(0, 2).map(row => `${row.id} ${row.name}`),
-        drawnSessions: sessionRows(sessions).rows.map(row => `${row.state} ${row.name}`),
+        mostUrgentSessions: mostUrgentSessions.map(row => `${row.state} ${row.name}`),
         sessionsWithAMissingCell: sessions.rows.filter(row => row.idleSeconds === null || row.memoryBytes === null)
             .length,
         longestNameChars,
         longNameCount: sessionNames.filter(name => name.length > DESK_LONG_NAME_THRESHOLD_CHARS).length,
         sharedNameSessionCount: sessionNames.filter(isNameShared).length,
-        isLongestNameDrawn: drawnSessionNames.some(name => name.length === longestNameChars),
-        drawnSharedNames: [...new Set(drawnSessionNames.filter(name => drawnSessionNames.indexOf(name) !==
-            drawnSessionNames.lastIndexOf(name)))],
+        isLongestNameAmongTheMostUrgent: mostUrgentNames.some(name => name.length === longestNameChars),
+        sharedNamesAmongTheMostUrgent: [...new Set(mostUrgentNames.filter(name => mostUrgentNames.indexOf(name) !==
+            mostUrgentNames.lastIndexOf(name)))],
         mountRowCount: mounts.rows.length,
         connectionsOverflowText: drawnConnections.overflowText,
         unansweredMountsDrawn: unansweredMountLabels.filter(label => drawnMountTexts.includes(label)).length,
@@ -490,16 +493,17 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
         statesWithNoRow: [],
         areCountsTheRows: true,
         isTotalTheRowsSum: true,
-        sessionsOverflowText: '+36 more',
         firstSessions: ['w5:p5 consolidate-logging-config', 'w4:p5 api-v2'],
-        drawnSessions: ['blocked consolidate-logging-config', 'blocked api-v2', 'blocked triage-nightly-ci-failures',
-            'blocked fix-flaky-tests', 'blocked migrate-legacy-auth-to-oidc-flow', 'working fix-flaky-tests'],
+        mostUrgentSessions: [
+            'blocked consolidate-logging-config', 'blocked api-v2', 'blocked triage-nightly-ci-failures',
+            'blocked fix-flaky-tests', 'blocked migrate-legacy-auth-to-oidc-flow', 'working fix-flaky-tests',
+        ],
         sessionsWithAMissingCell: 0,
         longestNameChars: 32,
         longNameCount: 24,
         sharedNameSessionCount: 15,
-        isLongestNameDrawn: true,
-        drawnSharedNames: ['fix-flaky-tests'],
+        isLongestNameAmongTheMostUrgent: true,
+        sharedNamesAmongTheMostUrgent: ['fix-flaky-tests'],
         mountRowCount: 9,
         connectionsOverflowText: '+4 more',
         unansweredMountsDrawn: 1,

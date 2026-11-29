@@ -280,8 +280,8 @@ export default class ResourcePulseExtension extends Extension {
         // layer add asks again then (_askDisplayConfigAgainIfItFailed).
         this._hasDisplayConfigReadFailed = false;
         // The cockpit's layout the layer could not be built, rebuilt or placed with in this enable, or null: not drawn
-        // again while the cockpit client holds it (lib/cockpitWiring.js cockpitLayerChange), nor kept for the next
-        // enable (cockpitLayoutToKeep).
+        // again while the cockpit client holds it (lib/cockpitWiring.js cockpitLayerChangeForComposition), nor kept
+        // for the next enable (cockpitLayoutToKeep).
         this._failedCockpitLayout = null;
         this._cardPlacementLaterId = null;
         this._cardCoverListenerId = null;
@@ -332,7 +332,7 @@ export default class ResourcePulseExtension extends Extension {
         // the surfaces would say a bare "no data" after an unlock with the service down, rather than "no data since".
         this._lastGoodClockLabel = null;
         // Kept the same way: the cockpit's layout the layer was drawn from (lib/cockpitWiring.js cockpitLayoutToKeep),
-        // seeded into the next cockpit client, so after an unlock or a blank the grid is drawn at once.
+        // seeded into the next cockpit client, so after an unlock or a blank the cockpit is drawn at once.
         this._lastCockpitLayout = null;
         // Kept the same way: whether the journal line for a cockpit held back by its work area was written since
         // that began, so it is written once, and not again at each unlock or blank while it lasts.
@@ -697,15 +697,14 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * Puts the v2 card back where it is drawn with no cockpit: out of any parent (it has none while a layer is
-     * shown; this is for a failure that left it one), in the background group, at its natural size (clearCellSize),
-     * its width followed again so a change of it re-places the card.
+     * shown; this is for a failure that left it one), in the background group, its width followed again so a change
+     * of it re-places the card. Nothing sizes the card, so it is its natural size there.
      *
      * @returns {void}
      */
     _putCardTopRight() {
         this._card.get_parent()?.remove_child(this._card);
         Main.layoutManager._backgroundGroup.add_child(this._card);
-        this._card.clearCellSize();
         this._followCardWidth();
     }
 
@@ -1359,7 +1358,7 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * A cockpit client event: a layout that could not be read (the service's configError, lib/cockpitWiring.js
-     * cockpitConfigErrorLine) is one warning on the client log under its own template key, since the grid then goes
+     * cockpitConfigErrorLine) is one warning on the client log under its own template key, since the layer then goes
      * with no other word; then the layer follows the client's state and its layout (_syncCockpitLayer), and the
      * sessions' first answer after an enable, if one is awaited, decides the count of the Sessions tile's columns
      * (_decideColumnCountAtFirstSessionsAnswer); last the agents track's recorder takes the sessions reading
@@ -1515,7 +1514,7 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * Asks DisplayConfig which monitor is which, once for each set of monitors (_askDisplayConfig sets the mark, and
      * only a monitors change clears it: _onMonitorsChanged). The decision asks so, not the layer's add, so the answer
-     * also comes where no layer is drawn, as on a work area too small for the grid.
+     * also comes where no layer is drawn, as on a work area too small for the cockpit.
      *
      * @returns {void}
      */
@@ -1796,7 +1795,7 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * A click on a session row of the cockpit, on the layer's sessions card (which calls this unguarded) or the
+     * A click on a session row of the cockpit, on the layer's Sessions tile (which calls this unguarded) or the
      * dropdown's (which has closed the menu first): takes the user to the session (_focusSessionThenActivateWindow),
      * one at a time. A click while an activation is in flight does nothing; otherwise the activation is marked in
      * flight and started, and this returns at once, with nothing: the activation is asynchronous and never throws, so

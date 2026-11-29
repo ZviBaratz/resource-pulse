@@ -53,7 +53,7 @@
 //   Changed missed while unsubscribed, a restart included, and every Changed sent after that answer is delivered
 //   (serviceLink.js's setSubscribed says why the order matters). Unwanting it unsubscribes; a GetState still on its
 //   way is applied when it answers.
-// - The layout is seeded from cachedLayout (the extension keeps the last one across enables), so the grid can be built
+// - The layout is seeded from cachedLayout (the extension keeps the last one across enables), so the layer can be built
 //   before the first answer. A layout event is told only when the layout or the config error changed.
 // - Changed replaces the sources it carries and, when it carries one, the layout; a sources event names the sources
 //   whose object changed. A Changed before any state from this owner asks for the state instead (it holds the change).
@@ -465,7 +465,7 @@ export class CockpitClient {
      *     as a warning: console.info, which writes it at GLib's INFO level, so the journal shows it only when
      *     G_MESSAGES_DEBUG names the domain.
      * @param {object|null} [options.cachedLayout] - The last layout an earlier client received (the extension keeps
-     *     it across enables), so the grid can be built before this client's first answer.
+     *     it across enables), so the layer can be built before this client's first answer.
      */
     constructor({
         busType = Gio.BusType.SESSION,

@@ -25,13 +25,11 @@ import {
     COMPACT_AXIS_GAP_PX, COMPACT_FIGURE_LIFT_SHARE, COMPACT_HEAVIEST_NAME_GAP_PX, COMPACT_HEAVIEST_VALUE_GAP_PX,
     COMPACT_MEMORY_DETAIL_LINE_COUNT, COMPACT_SECTION_GAP_PX, COMPACT_SECTION_LABEL_GAP_PX, COMPACT_METER_NAME_GAP_PX,
     COMPACT_METER_PERCENT_GAP_PX, COMPACT_METER_ROW_CLEARANCE_PX, COMPACT_NOW_COLUMN_GAP_PX, COMPACT_NOW_RULE_GAP_PX,
-    COMPACT_NOW_RULE_WIDTH_PX, COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX, COMPACT_PLOT_WIDTH_PX, COMPACT_PRESSURE_ROW_GAP_PX,
-    COMPACT_PRESSURE_STRIP_HEIGHT_PX, COMPACT_TRACE_HEIGHT_PX, COMPACT_UNIT_GAP_PX, PRESSURE_METER_HEIGHT_PX,
-    PRESSURE_METER_WIDTH_PX, PRESSURE_RESOURCE_COUNT,
+    COMPACT_NOW_RULE_WIDTH_PX, COMPACT_PLOT_WIDTH_PX, COMPACT_PRESSURE_ROW_GAP_PX, COMPACT_PRESSURE_STRIP_HEIGHT_PX,
+    COMPACT_TRACE_HEIGHT_PX, COMPACT_UNIT_GAP_PX, PRESSURE_METER_HEIGHT_PX, PRESSURE_METER_WIDTH_PX,
+    PRESSURE_RESOURCE_COUNT,
 } from './drawingConstants.js';
 
-/** The least plot the card draws, in logical pixels: what is left when it has given up all it can. */
-const LEAST_PLOT_WIDTH_PX = COMPACT_PLOT_WIDTH_PX - COMPACT_PLOT_WIDTH_GIVEN_UP_LIMIT_PX;
 /** Everything across the card but the plot and the now column: the gap to the now rule and on to the figures. */
 const NOW_GAPS_WIDTH_PX = COMPACT_NOW_RULE_GAP_PX + COMPACT_NOW_COLUMN_GAP_PX;
 /** The resource scale of a monitor that is not scaled, taken where a label reports none that can be used. */
@@ -79,10 +77,9 @@ const UNSCALED_RESOURCE_SCALE = 1;
 
 /**
  * @typedef {object} CompactCardGeometry
- * @property {number} contentWidthPx - The content's width: the card's natural one, or a narrower content box's down
- *     to the least the plot leaves.
+ * @property {number} contentWidthPx - The content's width: the plot, the gaps and the now column.
  * @property {number} contentHeightPx - The content's height, the same in both forms.
- * @property {number} plotWidthPx - The plot's width: COMPACT_PLOT_WIDTH_PX, less what a narrow cell takes.
+ * @property {number} plotWidthPx - The plot's width: COMPACT_PLOT_WIDTH_PX.
  * @property {number} nowColumnLeftPx - The left of the figures.
  * @property {number} nowColumnWidthPx - The now column's width.
  * @property {number} detailLinePx - The pitch of the lines under a figure: one line box each.
@@ -121,15 +118,13 @@ export function logicalLayoutLengthPx(layoutLengthPx, resourceScale) {
 }
 
 /**
- * The card's natural content width, and the least it can be: the plot at full width or with all it gives up, beside
- * the gaps and the now column.
+ * The card's content width: the plot beside the gaps and the now column.
  *
  * @param {number} nowColumnWidthPx - The now column's width (9em, resolved by St).
- * @returns {{naturalWidthPx: number, leastWidthPx: number}} Both, in whole pixels.
+ * @returns {number} The width, in whole pixels.
  */
-export function compactCardContentWidths(nowColumnWidthPx) {
-    const besidePlotPx = NOW_GAPS_WIDTH_PX + wholeLengthPx(nowColumnWidthPx);
-    return {naturalWidthPx: COMPACT_PLOT_WIDTH_PX + besidePlotPx, leastWidthPx: LEAST_PLOT_WIDTH_PX + besidePlotPx};
+export function compactCardContentWidthPx(nowColumnWidthPx) {
+    return COMPACT_PLOT_WIDTH_PX + NOW_GAPS_WIDTH_PX + wholeLengthPx(nowColumnWidthPx);
 }
 
 /**
@@ -219,8 +214,8 @@ function meterLeftsWithClearancePx(contentWidthPx, rowWidthsPx, clearancePx) {
  * further right where the meter before it needs, showing its widest percentage, so that
  * COMPACT_METER_ROW_CLEARANCE_PX stays clear after it. The widths are the text's at the present size, never the
  * reading shown, so a meter never moves when a percentage gains a digit. Where the last row at its widest would then
- * end past the card's side padding (only in a cell narrower than the card), the two clearances give way equally, a
- * pixel at a time, down to nothing.
+ * end past the card's side padding (text wider than the default font's), the two clearances give way equally, a pixel
+ * at a time, down to nothing.
  *
  * @param {number} contentWidthPx - The content's width.
  * @param {number} sidePaddingPx - The card's side padding, beyond the content's right edge.
@@ -289,24 +284,17 @@ function meterWithName(leftPx, rowTopPx, meterNamePx) {
  *     of the size alone, or of the form with a history, may leave them out.
  * @param {number} [measures.widestMeterPercentWidthPx] - The widest percentage's width, "100%", at the present size.
  * @param {number} [measures.sidePaddingPx] - The card's side padding, which the last meter's row may reach into.
- * @param {number|null} [contentBoxWidthPx] - The content box's width where a cell sizes the card; null (or omitted)
- *     for the card's natural width. A box narrower than the natural width takes the difference from the plot, down to
- *     the least plot; a wider one leaves every part where it is, at the top left.
  * @returns {CompactCardGeometry} The places.
  */
 export function compactCardGeometry({lineBoxes: measuredLineBoxes, nowColumnWidthPx, hasPressureHistory,
-    meterNameWidthsPx = [], widestMeterPercentWidthPx = 0, sidePaddingPx = 0}, contentBoxWidthPx = null) {
+    meterNameWidthsPx = [], widestMeterPercentWidthPx = 0, sidePaddingPx = 0}) {
     const wholeLineBoxEntries = Object.entries(measuredLineBoxes).map(([part, px]) => [part, wholeLengthPx(px)]);
     const lineBoxes = Object.fromEntries(wholeLineBoxEntries);
     const nowColumnPx = wholeLengthPx(nowColumnWidthPx);
-    const {naturalWidthPx} = compactCardContentWidths(nowColumnPx);
-    const boxWidthPx = contentBoxWidthPx === null ? naturalWidthPx : wholeLengthPx(contentBoxWidthPx);
-    const plotWidthPx = Math.max(LEAST_PLOT_WIDTH_PX, Math.min(COMPACT_PLOT_WIDTH_PX, boxWidthPx - NOW_GAPS_WIDTH_PX -
-        nowColumnPx));
+    const plotWidthPx = COMPACT_PLOT_WIDTH_PX;
     const nowRuleLeftPx = plotWidthPx + COMPACT_NOW_RULE_GAP_PX;
     const nowColumnLeftPx = nowRuleLeftPx + COMPACT_NOW_COLUMN_GAP_PX;
-    // The plot alone takes up a narrower box, so the content is that box's width, its natural one, or its least.
-    const contentWidthPx = nowColumnLeftPx + nowColumnPx;
+    const contentWidthPx = compactCardContentWidthPx(nowColumnPx);
 
     const pressureRowHeightPx = lineBoxes.meterNamePx + COMPACT_PRESSURE_ROW_GAP_PX;
     const pressureRowCount = hasPressureHistory ? PRESSURE_RESOURCE_COUNT : 1;

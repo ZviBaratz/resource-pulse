@@ -7,7 +7,7 @@
 # (gnome-shell/extensions/resource-pulse@zvibaratz.github.io): rows that read the files, or run
 # a small helper over them, and need no bus, no stub of the live session and no
 # service. The Shell glue (extension.js, indicator.js, dropdownSessions.js, card.js,
-# resourcesApp.js and the cockpit's three Shell modules) must parse and get as far as its first
+# resourcesApp.js and the cockpit's two Shell modules) must parse and get as far as its first
 # `resource:///org/gnome/shell` import, and the measurer of the cockpit's lengths
 # load whole, with no St import; the pure modules must import no Shell
 # module, nothing may block the shell's main loop, and metadata.json must say what
@@ -50,8 +50,8 @@ printf '\nShell glue and packaging (%s)\n' "$EXT_DIR"
 # from: resource:///…", a parse error says "SyntaxError" and never gets there.
 SHELL_IMPORT_NEEDLE='resource:///org/gnome/shell'
 SYNTAX_ERROR_NEEDLE='SyntaxError'
-for glue_file in extension.js indicator.js dropdownSessions.js card.js cockpitTooltip.js cockpitCards.js \
-  cockpitLayer.js resourcesApp.js; do
+for glue_file in extension.js indicator.js dropdownSessions.js card.js cockpitTooltip.js cockpitLayer.js \
+  resourcesApp.js; do
   glue_path="$EXT_DIR/$glue_file"
   row_name="$glue_file parses and gets as far as its Shell imports"
   if [[ ! -r "$glue_path" ]]; then
@@ -590,7 +590,7 @@ fi
 check "extension.js keeps the last good clock label across enables: set once, saved from the client before teardown destroys it, never reset there, and seeded into each new client" \
   "set=$(method_body_lines 'constructor(metadata)' | grep -c -x -F 'this._lastGoodClockLabel = null;') saved-before-destroy=$label_saved_before_destroy reset-in-teardown=$(grep -c -E '^this\._lastGoodClockLabel = null;' <<<"$teardown_lines") seeded=$(method_body_lines 'enable()' | grep -c -F 'lastGoodClockLabel: this._lastGoodClockLabel')" \
   "set=1 saved-before-destroy=yes reset-in-teardown=0 seeded=1"
-# The cockpit's layout is kept the same way, so the grid is drawn
+# The cockpit's layout is kept the same way, so the cockpit is drawn
 # at once after an unlock or a blank: set once, saved from the cockpit client
 # before teardown destroys it (the layout lib/cockpitWiring.js
 # cockpitLayoutToKeep keeps: none once the cockpit is SKIPPED, nor one that
@@ -858,15 +858,13 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# ninety-six modules and the cockpit service's twenty-one (below), five of them
+# ninety-five modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
-# cockpitCards.js is not among them: nothing imports it any more (indicator.js
-# takes the Resources helpers from resourcesApp.js, and the layer draws tiles).
-# The shell's nine cockpit modules are its client
+# The shell's eight cockpit modules are its client
 # (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
 # and data-card drawing (cockpitSourceDrawing.js), the DisplayConfig reader
-# (displayConfig.js), and lib/'s cockpitGrid, cockpitInteraction, cockpitMonitor
-# and cockpitWiring. extension.js reaches all nine; the dropdown's cockpit part
+# (displayConfig.js), and lib/'s cockpitInteraction, cockpitMonitor
+# and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
 # (dropdownSessions.js, which indicator.js imports) imports three of them, for
 # its Sessions tile (cockpitSourceDrawing.js, cockpitTooltip.js and
 # lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share.
@@ -899,7 +897,7 @@ EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js heaviestTile.
 EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/cardRepaint.js lib/cockpitCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionGroups.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js lib/cockpitGrid.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitHeldBackLine.js lib/cockpitInteraction.js lib/cockpitLayerParts.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitLeastWorkAreas.js lib/cockpitMonitor.js lib/cockpitProtocol.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitWiring.js lib/compactCardGeometry.js '
@@ -1172,7 +1170,7 @@ check "no file under service/ or lib/ names a stat-only path outside lib/constan
   "real: $(stat_only_mentions "$EXT_DIR") fixture: $(stat_only_mentions "$STAT_ONLY_FIXTURE_DIR")" \
   "real: named-in=[] list=closed fixture: named-in=[lib/constants.js service/sources/planted.js service/sources/plantedLocal.js] list=closed"
 
-EXPECTED_ROWS=68
+EXPECTED_ROWS=67
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

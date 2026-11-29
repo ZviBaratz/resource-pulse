@@ -330,8 +330,8 @@ test('cockpitSourceDrawing: going unseen removes a fallback armed while seen and
 const DATA_CARD_IDS = ['connections', 'sessions'];
 
 /**
- * A data card as cockpitCards.js freezes and renders it: each update keeps its render as the latest, rendered at once
- * unless the card is frozen; unfreezing renders the latest.
+ * A data card as cockpitTileBase.js freezes and renders it: each update keeps its render as the latest, rendered at
+ * once unless the card is frozen; unfreezing renders the latest.
  */
 class FreezingCard {
     /**

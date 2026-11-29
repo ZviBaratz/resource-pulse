@@ -6,7 +6,7 @@
 // card unfrozen exactly while the menu is open; under it, once the cockpit has answered, the cockpit's Sessions tile,
 // live exactly while the menu is open (dropdownSessions.js, which this indicator makes last and hands the menu's open
 // state, each Sample of its history listener and each change of the measurer's lengths); and an "Open Resources" item
-// (resourcesApp.js finds and opens the app, as the cockpit's system card does).
+// (resourcesApp.js finds and opens the app, as a click on the cockpit's monitor tile does).
 //
 // The mark and the captions join the machine's lit captions (lib/machineCaptions.js), which the client judges from
 // every Sample, and the cockpit's (lib/cockpitCaptions.js CockpitCaptionsFollower), judged at each cockpit client

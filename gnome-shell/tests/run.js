@@ -37,7 +37,6 @@ import './visibility.test.js';
 import './protocol.test.js';
 import './cockpitProtocol.test.js';
 import './cockpitConfig.test.js';
-import './cockpitGrid.test.js';
 import './cockpitComposition.test.js';
 import './cockpitCompositionThresholds.test.js';
 import './cockpitCompositionReadings.test.js';

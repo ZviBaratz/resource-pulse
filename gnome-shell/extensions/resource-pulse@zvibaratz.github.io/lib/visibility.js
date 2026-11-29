@@ -1,6 +1,6 @@
 // The pure decisions behind the desktop cards' covered check (extension.js): which windows can cover a card, whether
 // the windows over it together hide all of it and which ones are over it, each drawn card on its own (the v2 card top
-// right, or each card of the cockpit's grid), how the windows it follows change, on which Sample covered cards are
+// right, or each tile of the cockpit's layer), how the windows it follows change, on which Sample covered cards are
 // checked again (the backstop), when the fallback timeout runs (only while every card is covered and the service is
 // silent), and when a frozen card is repainted. The cards sit above the wallpaper and below every window, so windows
 // hide them most of the day; while they do, the extension freezes the card (dimmed, repainted only every

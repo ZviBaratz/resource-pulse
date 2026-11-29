@@ -13,26 +13,22 @@
 // own notion of the same layout, the same JSON (lib/jsonFields.js isSameAsJson): the client holds a new object after
 // every answer, and tells a layout event only when the JSON differs.
 //
-// Nor is the layer drawn on a cockpit monitor whose work area does not hold the layout's grid: the layout decides with
-// the work area, since the grid needs room for the columns and rows the layout uses, each wide enough for the cards'
-// content (lib/cockpitGrid.js isCockpitGridDrawable). The v2 card then stays top right, as with no layout, until the
-// grid fits again, which the extension asks on every placement (a dock brings the grid back) and on every layout
-// event it hears. A layout the service could not read is one journal line (cockpitConfigErrorLine).
-//
-// The same decisions from the cockpit's composition stand beside the grid's (cockpitLayerChangeForComposition,
-// isCockpitHeldBack, cockpitHeldBackLineStep): one composition says both whether the cockpit is drawn on its work
-// area and where each part goes (lib/cockpitComposition.js), so the layer is decided from it for the monitor chosen
-// now, and only the journal line waits for DisplayConfig's answer.
+// Nor is the layer drawn on a cockpit monitor whose work area the cockpit's composition draws nothing on
+// (lib/cockpitComposition.js): one composition says both whether the cockpit is drawn on its work area and where each
+// part goes, so the layer is decided from it for the monitor chosen now (cockpitLayerChangeForComposition,
+// isCockpitHeldBack), and only the journal line waits for DisplayConfig's answer (cockpitHeldBackLineStep). The v2
+// card then stays top right, as with no layout, until a composition draws the cockpit again, which the extension asks
+// on every placement (a dock brings the cockpit back) and on every layout event it hears. A layout the service could
+// not read is one journal line (cockpitConfigErrorLine).
 import {
     COCKPIT_SNAPSHOT_CARD_IDS, COCKPIT_SOURCE_NAMES_BY_CARD_ID, CockpitClientEventType, CockpitClientState,
     CockpitSourcesCause,
 } from './constants.js';
-import {isCockpitGridDrawable} from './cockpitGrid.js';
 import {COCKPIT_SOURCE_NAMES} from './cockpitProtocol.js';
 import {isSameAsJson} from './jsonFields.js';
 import {isFrozenRepaintDue} from './visibility.js';
 
-/** What a cockpit client event does to the layer (cockpitLayerChange). */
+/** What a cockpit client event does to the layer (cockpitLayerChangeForComposition). */
 export const CockpitLayerChange = Object.freeze({ADD: 'add', REMOVE: 'remove', REBUILD: 'rebuild', NONE: 'none'});
 
 /**
@@ -61,7 +57,7 @@ function sourceNamesDrawnBy(cardId) {
 
 /**
  * Says whether the cockpit's layer is drawn: while a layout is known (the one cached from the last enable,
- * or one the service sent; the service gone keeps it, so the grid stays) and the cockpit is not SKIPPED (not
+ * or one the service sent; the service gone keeps it, so the cockpit stays) and the cockpit is not SKIPPED (not
  * configured). Otherwise the v2 card is drawn top right on the primary monitor, as without a cockpit.
  *
  * @param {object} cockpit - What the cockpit client knows.
@@ -75,9 +71,9 @@ export function isCockpitLayerWanted({clientState, layout}) {
 
 /**
  * The layout the extension keeps across enables (as it keeps the last good clock label): the one the layer is drawn
- * from, so the next enable rebuilds the grid at once; none once the cockpit is SKIPPED, so a user who removed the
- * cockpit's config does not see the grid for a moment after each unlock; and none when it is the layout that failed to
- * build in this enable, so the next enable starts without it, draws the v2 card, and tries the layout the
+ * from, so the next enable draws the cockpit at once; none once the cockpit is SKIPPED, so a user who removed the
+ * cockpit's config does not see the cockpit for a moment after each unlock; and none when it is the layout that
+ * failed to build in this enable, so the next enable starts without it, draws the v2 card, and tries the layout the
  * service then sends once.
  *
  * @param {object} cockpit - What the cockpit client knows, and the extension.
@@ -117,69 +113,6 @@ function isLayoutToDraw({clientState, layout, failedLayout}) {
  */
 export function isCockpitLayoutToDraw({clientState, layout, failedLayout}) {
     return isLayoutToDraw({clientState, layout, failedLayout});
-}
-
-/**
- * What a cockpit client event, or a placement, does to the layer: removes it once it is not wanted, while the client
- * holds the layout that failed to draw in this enable (that one is not tried again until the client holds
- * another, and a layer drawn since from another layout goes when it comes back, so the v2 card is drawn top right, as
- * when it first failed, never the grid of a layout the client no longer holds), or while the grid does not fit its
- * monitor's work area (the v2 card top right, as with no layout); otherwise adds it if it is not shown,
- * rebuilds a shown layer's grid on a layout event (its cards kept, re-placed), and otherwise nothing.
- *
- * @param {object} situation - The layer, the client and the extension.
- * @param {boolean} situation.isLayerShown - The layer exists now.
- * @param {string} situation.clientState - The client's CockpitClientState.
- * @param {object|null} situation.layout - The client's layout, or null.
- * @param {boolean} situation.isLayoutEvent - The event is a layout event.
- * @param {object|null} situation.failedLayout - The layout the layer could not be built, rebuilt or placed with in
- *     this enable, or null.
- * @param {boolean} situation.isGridDrawable - The layout's grid may be drawn on the cockpit monitor's work area
- *     (isCockpitGridDrawableNow).
- * @returns {string} One of CockpitLayerChange's values.
- */
-export function cockpitLayerChange({isLayerShown, clientState, layout, isLayoutEvent, failedLayout, isGridDrawable}) {
-    const isLayerWanted = isLayoutToDraw({clientState, layout, failedLayout}) && isGridDrawable;
-    if (!isLayerWanted)
-        return isLayerShown ? CockpitLayerChange.REMOVE : CockpitLayerChange.NONE;
-    if (!isLayerShown)
-        return CockpitLayerChange.ADD;
-    return isLayoutEvent ? CockpitLayerChange.REBUILD : CockpitLayerChange.NONE;
-}
-
-/**
- * Says whether the grid is held back by its work area: a layout would be drawn (wanted, and not the one
- * that failed in this enable) but the grid does not fit its monitor's work area, so the v2 card is drawn top right
- * instead. The extension writes one journal line as this becomes true.
- *
- * @param {object} situation - The client, the extension and the grid's fit.
- * @param {string} situation.clientState - The client's CockpitClientState.
- * @param {object|null} situation.layout - The client's layout, or null.
- * @param {object|null} situation.failedLayout - The layout that failed in this enable, or null.
- * @param {boolean} situation.isGridDrawable - The grid may be drawn on the cockpit monitor's work area.
- * @returns {boolean} True while the grid is held back by its work area alone.
- */
-export function isCockpitGridHeldBack({clientState, layout, failedLayout, isGridDrawable}) {
-    return isLayoutToDraw({clientState, layout, failedLayout}) && !isGridDrawable;
-}
-
-/**
- * Says whether the grid may be drawn on the cockpit monitor as the extension knows it now: when its work
- * area holds the layout's grid, the layout deciding with the work area (lib/cockpitGrid.js isCockpitGridDrawable: the
- * columns and rows it uses, each wide enough for the cards' content); with no monitor at all, since the layer is then
- * not placed and stays as it is; and while DisplayConfig's answer could still move it to another monitor
- * (lib/cockpitMonitor.js isCockpitMonitorChoiceSettled), so the layer is drawn on the fallback monitor until that
- * answer, asked for as the layer is decided, brings the placement that decides. The groups are read only in the
- * first case.
- *
- * @param {object} monitor - The cockpit monitor as chosen now, and the layout drawn on it.
- * @param {{width: number, height: number}|null} monitor.workArea - Its work area, or null with no monitor.
- * @param {Array<{columns: number, cards: string[]}>} monitor.groups - The layout's groups.
- * @param {boolean} monitor.isMonitorChoiceSettled - No DisplayConfig answer could move the grid to another monitor.
- * @returns {boolean} True when the grid may be drawn.
- */
-export function isCockpitGridDrawableNow({workArea, groups, isMonitorChoiceSettled}) {
-    return workArea === null || !isMonitorChoiceSettled || isCockpitGridDrawable(workArea, groups);
 }
 
 /**
@@ -287,7 +220,7 @@ export function cockpitHeldBackLineStep({
 
 /**
  * The journal line for a cockpit client event that says the layout could not be read: a layout event with a config
- * error and no layout (cockpit.json missing or not valid, a half-typed save too), after which the grid goes and the
+ * error and no layout (cockpit.json missing or not valid, a half-typed save too), after which the layer goes and the
  * v2 card is drawn top right. The error is the service's config parser's, which names the field and passes any value
  * of the file through the display-name guard (lib/cockpitConfig.js), or 'missing', so it is safe to print.
  *
@@ -467,7 +400,7 @@ export function cockpitCardIdsDrawing({drawnCardIds, sourceNames}) {
 }
 
 /**
- * What a data card draws: "no data since" the oldest stamp of its sources while the service is gone (the grid stays,
+ * What a data card draws: "no data since" the oldest stamp of its sources while the service is gone (the cockpit stays,
  * every data card says when it last had data) or while any of its sources is stale; with no stamp for one of them, a
  * plain "no data". Otherwise it draws its sources.
  *
