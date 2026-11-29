@@ -135,7 +135,9 @@ const NAMED_IMPORT_STATEMENT_PATTERN = /^import\s*\{([^}]*)\}\s*from\s+'([^']+)'
 const IMPORT_NAME_SEPARATOR = ',';
 const RELATIVE_SPECIFIER_PREFIX = './';
 const CARDS_IMPORT_SPECIFIER = './cockpitCards.js';
-/** The Resources helpers cockpitCards.js holds once. */
+/** The module that finds and opens the system monitor, and the two helpers it holds once. */
+const RESOURCES_APP_SOURCE_FILE = 'resourcesApp.js';
+const RESOURCES_APP_IMPORT_SPECIFIER = './resourcesApp.js';
 const RESOURCES_HELPER_NAMES = ['findResourcesApp', 'openResourcesApp'];
 /** The apps card's divider, between its CPU rows and its memory rows: the faint row bar's line, across the card. */
 const APPS_DIVIDER_STATEMENT = 'rowsBox.add_child(new St.Widget({style_class: ROW_BAR_STYLE_CLASS, x_expand: true}));';
@@ -533,16 +535,21 @@ test('COCKPIT_LONG_IDLE_ROW_OPACITY: an alpha of 0.55 on the 0-255 scale', () =>
 
 // The four cards (cockpitCards.js).
 
-test('cockpitCards.js: exports the base, the four cards (each a CockpitCardBase) and the two Resources helpers', () => {
+test('cockpitCards.js: exports the base and the four cards (each a CockpitCardBase), and no Resources helper: ' +
+    'resourcesApp.js holds the two, each once', () => {
     const source = codeOf(CARDS_SOURCE_FILE);
+    const resourcesAppSource = codeOf(RESOURCES_APP_SOURCE_FILE);
     const exportedClass = (className, baseName) => occurrenceCount(source,
         `export const ${className} = GObject.registerClass(\nclass ${className} extends ${baseName} {`);
+    const helperDeclarationCounts = sourceText => RESOURCES_HELPER_NAMES.map(helperName =>
+        occurrenceCount(sourceText, `function ${helperName}(`));
     assertEqual({
         base: exportedClass('CockpitCardBase', 'St.BoxLayout'),
         cards: CARD_CLASS_NAMES.map(className => exportedClass(className, 'CockpitCardBase')),
-        findResourcesApp: occurrenceCount(source, '\nexport function findResourcesApp() {'),
-        openResourcesApp: occurrenceCount(source, '\nexport function openResourcesApp() {'),
-    }, {base: 1, cards: CARD_CLASS_NAMES.map(() => 1), findResourcesApp: 1, openResourcesApp: 1});
+        helpersInTheCards: helperDeclarationCounts(source),
+        helpersInTheirModule: RESOURCES_HELPER_NAMES.map(helperName =>
+            occurrenceCount(resourcesAppSource, `\nexport function ${helperName}() {`)),
+    }, {base: 1, cards: CARD_CLASS_NAMES.map(() => 1), helpersInTheCards: [0, 0], helpersInTheirModule: [1, 1]});
 });
 
 test('cockpitCards.js: a card is a vertical box with the cell surface by default, built reactive: false and drawn ' +
@@ -1119,24 +1126,36 @@ test('cockpitCards.js: a primary-button release on the system card opens Resourc
         showNoData: ['showNoData(_text) {', '}'],
     }));
 
-test('cockpitCards.js imports nothing from indicator.js, extension.js or cockpitLayer.js, and indicator.js takes ' +
-    'the Resources helpers from it, keeping no copy', () => {
+test('cockpitCards.js imports nothing from indicator.js, extension.js or cockpitLayer.js; it and indicator.js ' +
+    'take the Resources helpers from resourcesApp.js, which imports only the shared constants, and neither ' +
+    'keeps a copy nor takes anything from the other', () => {
     const cardsSource = readExtensionFile(CARDS_SOURCE_FILE);
-    const indicatorCode = codeOf(INDICATOR_SOURCE_FILE);
-    const relativeSpecifiers = [...cardsSource.matchAll(IMPORT_STATEMENT_PATTERN)].map(([, specifier]) => specifier)
-        .filter(specifier => specifier.startsWith(RELATIVE_SPECIFIER_PREFIX));
-    const namesTakenFromTheCards = importedNames(readExtensionFile(INDICATOR_SOURCE_FILE), CARDS_IMPORT_SPECIFIER);
+    const indicatorSource = readExtensionFile(INDICATOR_SOURCE_FILE);
+    const relativeSpecifiersOf = sourceText =>
+        [...sourceText.matchAll(IMPORT_STATEMENT_PATTERN)].map(([, specifier]) => specifier)
+            .filter(specifier => specifier.startsWith(RELATIVE_SPECIFIER_PREFIX));
+    const relativeSpecifiers = relativeSpecifiersOf(cardsSource);
+    const namesTheIndicatorTakes = importedNames(indicatorSource, RESOURCES_APP_IMPORT_SPECIFIER);
+    const copyNeedles = ['_findResourcesApp', '_openResources()', 'Shell.AppSystem', 'lookup_app('];
     assertEqual({
         relativeSpecifiers,
-        indicatorImportsThem: RESOURCES_HELPER_NAMES.filter(name => namesTakenFromTheCards.includes(name)),
-        indicatorCopies: ['_findResourcesApp', '_openResources()', 'Shell.AppSystem', 'lookup_app(']
-            .filter(needle => indicatorCode.includes(needle)),
+        helpersModuleImports: relativeSpecifiersOf(readExtensionFile(RESOURCES_APP_SOURCE_FILE)),
+        cardsTake: importedNames(cardsSource, RESOURCES_APP_IMPORT_SPECIFIER),
+        indicatorTakesFromTheCards: importedNames(indicatorSource, CARDS_IMPORT_SPECIFIER),
+        indicatorImportsThem: RESOURCES_HELPER_NAMES.filter(name => namesTheIndicatorTakes.includes(name)),
+        indicatorCopies: copyNeedles.filter(needle => codeOf(INDICATOR_SOURCE_FILE).includes(needle)),
+        cardsCopies: copyNeedles.filter(needle => codeOf(CARDS_SOURCE_FILE).includes(needle)),
     }, {
         relativeSpecifiers: [
             './lib/constants.js', './lib/drawingConstants.js', './lib/cockpitFormat.js', './lib/cockpitProtocol.js',
+            RESOURCES_APP_IMPORT_SPECIFIER,
         ],
+        helpersModuleImports: ['./lib/constants.js'],
+        cardsTake: ['openResourcesApp'],
+        indicatorTakesFromTheCards: [],
         indicatorImportsThem: RESOURCES_HELPER_NAMES,
         indicatorCopies: [],
+        cardsCopies: [],
     });
 });
 
@@ -2350,7 +2369,7 @@ const BLOCK_CLOSING_PREFIX = '}';
  * Calls that would bring a window forward on the shell side: the shell's own activation (Main.activateWindow), a
  * workspace's (activate_with_focus), an app's for one of its windows (Shell.App.activate_window), Mutter's own
  * (Meta.Window.activate, which Main.activateWindow calls; the same needle matches Shell.App.activate, whose one use is
- * cockpitCards.js openResourcesApp's), and a window's focus, raise and unminimize.
+ * resourcesApp.js openResourcesApp's), and a window's focus, raise and unminimize.
  */
 const WINDOW_ACTIVATION_CALL_NEEDLES = [
     'activateWindow(', 'activate_with_focus(', 'activate_window(', '.activate(', '.unminimize(', '.raise(', '.focus(',
@@ -2527,11 +2546,11 @@ test('extension.js: the windows are read as pickWindowToActivate takes them: the
         windowTypes: 1,
     }));
 
-// The one .activate( this row allows in cockpitCards.js is openResourcesApp's: visibility.test.js's "Open Resources"
+// The one .activate( this row allows in resourcesApp.js is openResourcesApp's: visibility.test.js's "Open Resources"
 // row pins resourcesApp.activate() in openResourcesApp's body (launchActivates), and this row allows no second one.
 test('extension.js: Main.activateWindow is the shell side\'s one call that brings a window forward: exactly one, ' +
     'in extension.js, and no file outside service/ otherwise activates (Meta.Window.activate included), focuses, ' +
-    'raises or unminimizes one; the one other activation is cockpitCards.js openResourcesApp\'s ' +
+    'raises or unminimizes one; the one other activation is resourcesApp.js openResourcesApp\'s ' +
     'resourcesApp.activate(), which launches or raises the Resources app', () => {
     const activationCallsByFile = {};
     for (const fileName of shellSideFileNames()) {
@@ -2542,7 +2561,7 @@ test('extension.js: Main.activateWindow is the shell side\'s one call that bring
         if (callCounts.length > 0)
             activationCallsByFile[fileName] = Object.fromEntries(callCounts);
     }
-    assertEqual(activationCallsByFile, {'cockpitCards.js': {'.activate(': 1}, 'extension.js': {'activateWindow(': 1}});
+    assertEqual(activationCallsByFile, {'extension.js': {'activateWindow(': 1}, 'resourcesApp.js': {'.activate(': 1}});
 });
 
 test('extension.js: a click asks the cockpit service for FocusSession and nothing else: the activation uses no ' +

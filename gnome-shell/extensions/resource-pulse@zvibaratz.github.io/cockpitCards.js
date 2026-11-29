@@ -23,13 +23,9 @@
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
-import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {
-    APPS_CARD_ROW_LIMIT, CONNECTIONS_CARD_ROW_LIMIT, RESOURCES_APP_IDS, SESSIONS_CARD_ROW_LIMIT,
-} from './lib/constants.js';
+import {APPS_CARD_ROW_LIMIT, CONNECTIONS_CARD_ROW_LIMIT, SESSIONS_CARD_ROW_LIMIT} from './lib/constants.js';
 import {
     COCKPIT_LONG_IDLE_ROW_OPACITY, COCKPIT_ROW_BAR_TRACK_SHARE_OF_CELL_WIDTH, COCKPIT_ROW_ICON_SIZE_PX,
     COCKPIT_STATE_COUNT_SPACING_PX,
@@ -40,6 +36,7 @@ import {
     stateIconName, stateStyleClass,
 } from './lib/cockpitFormat.js';
 import {SESSION_STATES} from './lib/cockpitProtocol.js';
+import {openResourcesApp} from './resourcesApp.js';
 
 /**
  * The card surface: the v2 card's look, dimmed under :frozen (resource-pulse-card), with no fixed width, drawn with the
@@ -273,32 +270,6 @@ function sessionRowContent(row) {
 function showStateCount(stateCountPair, {count, isShown}) {
     setLabelText(stateCountPair.countLabel, count);
     setActorVisible(stateCountPair.box, isShown);
-}
-
-/**
- * Finds the first system monitor installed, in RESOURCES_APP_IDS order.
- *
- * @returns {Shell.App|undefined} The app, or undefined when none is installed.
- */
-export function findResourcesApp() {
-    const appSystem = Shell.AppSystem.get_default();
-    return RESOURCES_APP_IDS
-        .map(appId => appSystem.lookup_app(appId))
-        .find(app => app !== null);
-}
-
-/**
- * Opens the first system monitor installed and leaves the overview so it is seen: the dropdown's "Open Resources"
- * item and a click on the system card. With none installed it does nothing.
- *
- * @returns {void}
- */
-export function openResourcesApp() {
-    const resourcesApp = findResourcesApp();
-    if (resourcesApp === undefined)
-        return;
-    resourcesApp.activate();
-    Main.overview.hide();
 }
 
 /**
@@ -823,7 +794,8 @@ class SystemCockpitCard extends CockpitCardBase {
     }
 
     /**
-     * Opens Resources on a primary-button release (the card takes the pointer only while interactive).
+     * Opens Resources (resourcesApp.js) on a primary-button release (the card takes the pointer only while
+     * interactive).
      *
      * @param {Clutter.Event} event - The release.
      * @returns {boolean} Clutter.EVENT_STOP once handled, else Clutter.EVENT_PROPAGATE.

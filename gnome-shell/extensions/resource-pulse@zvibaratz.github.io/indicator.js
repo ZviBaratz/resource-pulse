@@ -6,7 +6,7 @@
 // card unfrozen exactly while the menu is open; under it, once the cockpit has answered, the cockpit's Sessions tile,
 // live exactly while the menu is open (dropdownSessions.js, which this indicator makes last and hands the menu's open
 // state, each Sample of its history listener and each change of the measurer's lengths); and an "Open Resources" item
-// (cockpitCards.js finds and opens the app, as the cockpit's system card does).
+// (resourcesApp.js finds and opens the app, as the cockpit's system card does).
 //
 // The mark and the captions join the machine's lit captions (lib/machineCaptions.js), which the client judges from
 // every Sample, and the cockpit's (lib/cockpitCaptions.js CockpitCaptionsFollower), judged at each cockpit client
@@ -35,7 +35,6 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {PulseCard} from './card.js';
-import {findResourcesApp, openResourcesApp} from './cockpitCards.js';
 import {DropdownSessions} from './dropdownSessions.js';
 import {drawAreaGraph, padWithLeadingGaps} from './graph.js';
 import {
@@ -54,6 +53,7 @@ import {isDataHistoryChange} from './lib/pulseSnapshots.js';
 import {columnFractions, deviceLevelCount, isGraphRepaintNeeded, quantisedColumns} from './lib/topbarColumns.js';
 import {MachineCaptionsRow} from './machineCaptionsRow.js';
 import {MachineMarkSlot} from './machineMark.js';
+import {findResourcesApp, openResourcesApp} from './resourcesApp.js';
 
 const ACCESSIBLE_NAME = 'Resource Pulse';
 /** PanelMenu.Button's menu alignment: 0.5 puts the dropdown's arrow under the middle of the graphs. */

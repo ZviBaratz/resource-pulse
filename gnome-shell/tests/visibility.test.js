@@ -1904,13 +1904,13 @@ test('indicator.js is a PanelMenu.Button with a menu of its own, and the click t
 });
 
 test('indicator.js: the menu holds a non-reactive item with the second card, and an "Open Resources" item that ' +
-    'launches the first installed id in RESOURCES_APP_IDS (cockpitCards.js finds and opens it) and is hidden when ' +
+    'launches the first installed id in RESOURCES_APP_IDS (resourcesApp.js finds and opens it) and is hidden when ' +
     'none is installed', () => {
     const indicatorSource = readExtensionFile(INDICATOR_SOURCE_FILE);
-    const cockpitCardsSource = readExtensionFile('cockpitCards.js');
+    const resourcesAppSource = readExtensionFile('resourcesApp.js');
     const buildBody = declarationBody(indicatorSource, '_buildDropdown() {');
-    const findBody = declarationBody(cockpitCardsSource, 'export function findResourcesApp() {');
-    const openBody = declarationBody(cockpitCardsSource, 'export function openResourcesApp() {');
+    const findBody = declarationBody(resourcesAppSource, 'export function findResourcesApp() {');
+    const openBody = declarationBody(resourcesAppSource, 'export function openResourcesApp() {');
     const visibilityBody = declarationBody(indicatorSource, '_syncOpenResourcesVisibility() {');
     assertEqual({
         cardItemIsInert: buildBody.includes('new PopupMenu.PopupBaseMenuItem(CARD_ITEM_PROPERTIES)') &&

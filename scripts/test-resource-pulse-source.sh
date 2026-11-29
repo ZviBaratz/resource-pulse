@@ -6,8 +6,8 @@
 # State table for the SOURCE of the Resource Pulse GNOME Shell extension
 # (gnome-shell/extensions/resource-pulse@zvibaratz.github.io): rows that read the files, or run
 # a small helper over them, and need no bus, no stub of the live session and no
-# service. The Shell glue (extension.js, indicator.js, dropdownSessions.js, card.js
-# and the cockpit's three Shell modules) must parse and get as far as its first
+# service. The Shell glue (extension.js, indicator.js, dropdownSessions.js, card.js,
+# resourcesApp.js and the cockpit's three Shell modules) must parse and get as far as its first
 # `resource:///org/gnome/shell` import, and the measurer of the cockpit's lengths
 # load whole, with no St import; the pure modules must import no Shell
 # module, nothing may block the shell's main loop, and metadata.json must say what
@@ -51,7 +51,7 @@ printf '\nShell glue and packaging (%s)\n' "$EXT_DIR"
 SHELL_IMPORT_NEEDLE='resource:///org/gnome/shell'
 SYNTAX_ERROR_NEEDLE='SyntaxError'
 for glue_file in extension.js indicator.js dropdownSessions.js card.js cockpitTooltip.js cockpitCards.js \
-  cockpitLayer.js; do
+  cockpitLayer.js resourcesApp.js; do
   glue_path="$EXT_DIR/$glue_file"
   row_name="$glue_file parses and gets as far as its Shell imports"
   if [[ ! -r "$glue_path" ]]; then
@@ -857,11 +857,11 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# seventy-nine modules and the cockpit service's twenty-one (below), five of them
+# eighty modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both. The
 # shell side reaches cockpitCards.js and its three lib modules (cockpitFormat,
-# cockpitProtocol, cockpitStaleness) through indicator.js (the Resources helpers)
-# and through the layer. The shell's nine cockpit modules are its client
+# cockpitProtocol, cockpitStaleness) through the layer alone: indicator.js takes
+# the Resources helpers from resourcesApp.js, which the system card imports too. The shell's nine cockpit modules are its client
 # (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
 # and data-card drawing (cockpitSourceDrawing.js), the DisplayConfig reader
 # (displayConfig.js), and lib/'s cockpitGrid, cockpitInteraction, cockpitMonitor
@@ -902,7 +902,7 @@ EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js li
 EXPECTED_SHELL_CLOSURE+='lib/tileLineBoxes.js lib/tileRenderGate.js lib/topbarColumns.js lib/traceRaster.js '
 EXPECTED_SHELL_CLOSURE+='lib/visibility.js '
 EXPECTED_SHELL_CLOSURE+='lib/wiring.js lib/wrappedRows.js machineCaptionsRow.js machineMark.js pulseClient.js '
-EXPECTED_SHELL_CLOSURE+='pulseServiceStart.js serviceLink.js sessionsTile.js sessionsTileCells.js '
+EXPECTED_SHELL_CLOSURE+='pulseServiceStart.js resourcesApp.js serviceLink.js sessionsTile.js sessionsTileCells.js '
 EXPECTED_SHELL_CLOSURE+='sessionsTileColumns.js sessionsTileRow.js sessionsTileStrip.js traceGraph.js '
 EXPECTED_SHELL_CLOSURE+='wrappedRowsLayout.js '
 check "closure: on the real tree, extension.js gives exactly the modules it imports, directly or not" \
@@ -1157,7 +1157,7 @@ check "no file under service/ or lib/ names a stat-only path outside lib/constan
   "real: $(stat_only_mentions "$EXT_DIR") fixture: $(stat_only_mentions "$STAT_ONLY_FIXTURE_DIR")" \
   "real: named-in=[] list=closed fixture: named-in=[lib/constants.js service/sources/planted.js service/sources/plantedLocal.js] list=closed"
 
-EXPECTED_ROWS=67
+EXPECTED_ROWS=68
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
