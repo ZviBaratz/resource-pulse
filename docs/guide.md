@@ -842,6 +842,12 @@ for 300 ms.
   layout or an update moves the row under the pointer, its tooltip hides until the pointer enters a row again.
   Each draws through its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js`
   with the line boxes the measurer reads, so a tile's heights are the composition's.
+- **A tile or a plate whose drawing throws** holds up no other part. A draw that throws leaves one journal line for
+  the draws of every part, `cockpit layer could not draw a part`, at most once in ten minutes. A part that cannot be
+  laid out as the cockpit is placed leaves a line of its own, which names it (`cockpit layer could not lay out its
+  part sessions at a placement`), so it is written whatever was written before it; the other parts are placed, and
+  the part is asked again at the next placement. Only a cockpit that cannot be placed at all gives way to the desktop
+  card.
 
 **The monitor tile** (`monitorTile.js`, laid out by `monitorLayout.js`, on the same base) is the layout's `system`
 card. In its wide, medium and small forms:
@@ -1759,7 +1765,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1622 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1624 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

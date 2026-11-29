@@ -5,8 +5,8 @@ import {LAYOUTS, TEMPLATE_GROUPS, layoutOf} from './cockpitCompositionFixtures.j
 import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
 import {DEFAULT_COCKPIT_SIZES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
 import {
-    DEFAULT_COCKPIT_LENGTHS, annunciatorCellHeightPx, cockpitLayerPartsOf, cockpitPlacementOf, cockpitPlateLayout,
-    cockpitTileLayout, isSameCockpitPlacement,
+    DEFAULT_COCKPIT_LENGTHS, annunciatorCellHeightPx, cockpitLayerPartsOf, cockpitPartLayoutFailureContext,
+    cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout, isSameCockpitPlacement,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
 import {LineKind} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
 import {DEFAULT_SESSIONS_TILE_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsFlow.js';
@@ -208,5 +208,21 @@ test('cockpitLayerParts: a placement asked of the layer is the one it already ma
     }, {
         theSameAgain: true, lengthsReadAgainTheSame: true, areTheLengthsReadAgainNewObjects: true,
         aLengthChanged: false, composedAgain: false, anotherMonitor: false, noneMadeYet: false,
+    });
+});
+
+test('cockpitLayerParts: the journal line for a part that could not be laid out at a placement names the part, ' +
+    'so each tile and each plate has a context, and with it a rate limit, of its own, and none is the draws\' ' +
+    'one', () => {
+    const partIds = ['system', 'apps', 'connections', 'sessions', 'plate:0', 'plate:1'];
+    const contexts = partIds.map(cockpitPartLayoutFailureContext);
+    assertEqual({
+        contexts,
+        distinctCount: new Set(contexts).size,
+        isAnyTheDrawsOwn: contexts.includes('cockpit layer could not draw a part'),
+    }, {
+        contexts: partIds.map(partId => `cockpit layer could not lay out its part ${partId} at a placement`),
+        distinctCount: partIds.length,
+        isAnyTheDrawsOwn: false,
     });
 });

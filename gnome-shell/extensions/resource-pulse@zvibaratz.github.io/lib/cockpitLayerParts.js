@@ -12,6 +12,8 @@
 //   own lengths where the tile takes one (Heaviest's stop, the gap between two columns of Sessions).
 // - With nothing measured (no measurer, or a read that threw) the lengths are DEFAULT_COCKPIT_LENGTHS, and each tile
 //   and plate takes its own defaults for what was not read.
+// - A part that cannot be laid out at a placement has a journal line of its own, named by the part
+//   (cockpitPartLayoutFailureContext), so one part's failure is written whatever another's was.
 import {COCKPIT_TILE_CARD_ID} from './cockpitCompositionGroups.js';
 import {DEFAULT_COCKPIT_SIZES} from './cockpitCompositionSizes.js';
 import {cockpitPlateId} from './cockpitWiring.js';
@@ -177,4 +179,21 @@ export function isSameCockpitPlacement(madePlacement, askedPlacement) {
     return madePlacement !== null && madePlacement.monitorIndex === askedPlacement.monitorIndex &&
         madePlacement.composition === askedPlacement.composition &&
         madePlacement.lengthsJson === askedPlacement.lengthsJson;
+}
+
+/** How the journal line for a part that could not be laid out at a placement starts and ends, its id between. */
+const PART_LAYOUT_FAILURE_CONTEXT_START = 'cockpit layer could not lay out its part';
+const PART_LAYOUT_FAILURE_CONTEXT_END = 'at a placement';
+
+/**
+ * The context of the journal line for a part whose layout threw at a placement (lib/errorLog.js runLoggingFailure,
+ * where a line's context is also the key its rate limit is kept by). It names the part, so each part has a key of its
+ * own: a part that cannot be laid out is written though another part's line, or any part's failed draw, was written a
+ * moment before, and the line says which part it was.
+ *
+ * @param {string} partId - The part's id: a card id, or a plate's id (lib/cockpitWiring.js cockpitPlateId).
+ * @returns {string} The context.
+ */
+export function cockpitPartLayoutFailureContext(partId) {
+    return `${PART_LAYOUT_FAILURE_CONTEXT_START} ${partId} ${PART_LAYOUT_FAILURE_CONTEXT_END}`;
 }

@@ -32,7 +32,10 @@
 // - It draws through no texture of its own (each tile and plate draws through its own) and paints nothing itself.
 // - Each part's draw runs under its own guard (_guardPartDraw), its layout at a placement among them, since a
 //   part's setLayout draws its latest render at once: a part that throws is logged, rate-limited, and holds up
-//   neither the other parts nor the extension's cover check or placement that called the layer.
+//   neither the other parts nor the extension's cover check or placement that called the layer. The draws share
+//   one journal line; a layout at a placement has a line of that part's own, which names it
+//   (lib/cockpitLayerParts.js cockpitPartLayoutFailureContext), so a part that cannot be laid out is written
+//   whatever was written before it.
 //
 // destroy() removes everything the layer added outside itself, each step guarded: both client listeners and the
 // pacing (its fallback timeout) first, so nothing runs against a half-destroyed tile; then the tiles, the plates,
@@ -50,7 +53,8 @@ import {HeaviestTile} from './heaviestTile.js';
 import {COCKPIT_SYSTEM_CARD_ID} from './lib/constants.js';
 import {appsNoDataSinceClockLabel} from './lib/cockpitFormat.js';
 import {
-    cockpitLayerPartsOf, cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout, isSameCockpitPlacement,
+    cockpitLayerPartsOf, cockpitPartLayoutFailureContext, cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout,
+    isSameCockpitPlacement,
 } from './lib/cockpitLayerParts.js';
 import {cockpitPlateId, isPlateFrozenWithItsGroup} from './lib/cockpitWiring.js';
 import {describeErrorWithStack, runLoggingFailure} from './lib/errorLog.js';
@@ -62,7 +66,11 @@ import {SessionsTile} from './sessionsTile.js';
 const LAYER_STYLE_CLASS = 'rp-cockpit-layer';
 /** The layer, as its pacing's journal line names it (cockpitSourceDrawing.js). */
 const PACING_SURFACE_NAME = 'the cockpit layer';
-/** The context of the journal line for a part whose draw threw: one template key for every part (lib/errorLog.js). */
+/**
+ * The context of the journal line for a part whose draw threw: one template key for every part's draw
+ * (lib/errorLog.js). A layout at a placement has a context of its part's own
+ * (lib/cockpitLayerParts.js cockpitPartLayoutFailureContext).
+ */
 const PART_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a part';
 
 /** Makes the tile of each card this release draws (lib/constants.js COCKPIT_DRAWN_CARD_IDS), by the card's id. */
@@ -210,8 +218,11 @@ class CockpitLayer extends St.Widget {
      * its lengths (lib/cockpitLayerParts.js) from the read the composition was computed with. A placement already
      * made (isSameCockpitPlacement: the same monitor, composition and lengths' values) places nothing again, so the
      * placements an enable asks for one after another lay the tiles out once. Each part is laid out under its own
-     * guard (_guardPartDraw): one that throws is logged and left as it was, the others are laid out, and the
-     * placement is not taken as made, so the next one asked lays every part out again.
+     * guard (_guardPartDraw), with a journal line of its own that names it: one that throws is logged, the others
+     * are laid out, and the placement is not taken as made, so the next one asked asks every part again. The part
+     * that threw has already been moved to its place, and a tile sizes itself before the draw that can throw, so it
+     * stands at its new rectangle with what it drew before; a plate keeps a layout before it draws it and touches
+     * nothing when handed the same one again, so a plate that threw draws that layout at its next lights or reveal.
      *
      * @param {number} monitorIndex - The cockpit monitor, whose work area the composition is for.
      * @param {object} composition - A composition that draws the cockpit (lib/cockpitComposition.js), of the layer's
@@ -228,8 +239,10 @@ class CockpitLayer extends St.Widget {
         this._monitorIndex = monitorIndex;
         this._placedComposition = composition;
         const hasSessionsTile = composition.sessions !== null;
-        // Every part's layout is worked out before any part moves: a layout that cannot be worked out is a
-        // placement that failed whole, which the extension answers by falling back to the desktop card.
+        // Every part's layout is worked out before any part moves, so a layout that cannot be worked out moves
+        // nothing. That, and a composition naming a part the layer does not hold (which throws below, after the
+        // parts before it have moved), is a placement that failed, which the extension answers by destroying the
+        // layer and falling back to the desktop card.
         const tilePlacements = composition.tiles.map(tile =>
             ({partId: tile.cardId, place: tile, layout: cockpitTileLayout({tile, lengths, hasSessionsTile})}));
         const platePlacements = composition.plates.map(plate => ({
@@ -240,8 +253,9 @@ class CockpitLayer extends St.Widget {
             const part = this._partsById.get(partId);
             part.set_position(place.x, place.y);
             // A part's setLayout draws its latest render at once, so it runs under the part's guard as every
-            // draw does: a render that throws on the data at hand leaves that part as it was and no other.
-            const isLaidOut = this._guardPartDraw(() => part.setLayout(layout));
+            // draw does: a render that throws on the data at hand stops that part's layout and no other's.
+            const isLaidOut =
+                this._guardPartDraw(() => part.setLayout(layout), cockpitPartLayoutFailureContext(partId));
             isEveryPartLaidOut = isEveryPartLaidOut && isLaidOut;
         }
         if (isEveryPartLaidOut)
@@ -512,14 +526,16 @@ class CockpitLayer extends St.Widget {
      * frozen repaint or layout at a placement throws holds up neither the other parts nor what called the layer,
      * such as the extension's cover
      * check, which records what is visible, updates the watches and follows the covering windows after it. The
-     * failure is the layer's own, logged on its error log under one context for every part, so once per interval
-     * however often it repeats.
+     * failure is the layer's own, logged on its error log under its context, so once per interval however often
+     * it repeats: one context for every part's draw, and one of the part's own for a layout at a placement.
      *
      * @param {function(): void} drawStep - The draw.
+     * @param {string} [context] - What the journal line says failed, which is also the key its rate limit is kept
+     *     by: the draws' one context unless the caller names another.
      * @returns {boolean} True when the draw ran to its end, false when it threw and was logged.
      */
-    _guardPartDraw(drawStep) {
-        return runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: PART_DRAW_FAILURE_CONTEXT});
+    _guardPartDraw(drawStep, context = PART_DRAW_FAILURE_CONTEXT) {
+        return runLoggingFailure({run: drawStep, errorLog: this._errorLog, context});
     }
 
     /**
