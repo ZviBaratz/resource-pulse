@@ -3198,35 +3198,26 @@ test('cockpit check: layer-removed is ok with no layer, the v2 card top right in
 });
 
 test('cockpit check: dropdown-order is ok for the sessions item second, under the card\'s, above "Open Resources", ' +
-    'shown, its Sessions tile holding no row before the menu\'s first open; bad for each fault; could-not-judge while ' +
-    'the cockpit is not live', async () => {
-    const removeTheRows = shell => {
-        shell.stateObj._indicator._dropdownSessions._sessionsTile._columns._rows = [];
-    };
-    const beforeTheFirstOpen = breakShell => shell => {
-        removeTheRows(shell);
-        breakShell(shell);
-    };
+    'shown; bad for each fault; could-not-judge while the cockpit is not live', async () => {
     assertEqual(await verdictsOfCases('dropdown-order', {
-        healthy: {breakShell: removeTheRows},
-        'rows-before-the-first-open': {needle: "the Sessions tile holds 3 row(s) before the menu's first open"},
-        'out-of-order': {breakShell: beforeTheFirstOpen(shell => {
+        healthy: {},
+        'out-of-order': {breakShell: shell => {
             const indicator = shell.stateObj._indicator;
             indicator.menu._getMenuItems = () => [indicator._dropdownCard.get_parent(), indicator._openResourcesItem,
                 indicator._dropdownSessions._sessionsItem];
-        }), needle: 'the sessions item is item 2, not 1'},
-        hidden: {breakShell: beforeTheFirstOpen(shell => {
+        }, needle: 'the sessions item is item 2, not 1'},
+        hidden: {breakShell: shell => {
             shell.stateObj._indicator._dropdownSessions._sessionsItem.visible = false;
-        }), needle: 'hidden while the cockpit is live'},
-        'no-item': {breakShell: beforeTheFirstOpen(shell => {
+        }, needle: 'hidden while the cockpit is live'},
+        'no-item': {breakShell: shell => {
             shell.stateObj._indicator._dropdownSessions._sessionsItem = null;
-        }), needle: 'the dropdown has no sessions item'},
-        'not-live': {breakShell: beforeTheFirstOpen(shell => {
+        }, needle: 'the dropdown has no sessions item'},
+        'not-live': {breakShell: shell => {
             shell.stateObj._cockpitClient.state = 'vanished';
-        })},
+        }},
     }), {
-        healthy: OK, 'rows-before-the-first-open': `${BAD}+needle`, 'out-of-order': `${BAD}+needle`,
-        hidden: `${BAD}+needle`, 'no-item': `${BAD}+needle`, 'not-live': COULD_NOT_JUDGE,
+        healthy: OK, 'out-of-order': `${BAD}+needle`, hidden: `${BAD}+needle`, 'no-item': `${BAD}+needle`,
+        'not-live': COULD_NOT_JUDGE,
     });
 });
 
@@ -3272,22 +3263,22 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
     'lib/dropdownSessionsLayout.js gives for the sessions its headings count and the menu\'s max-height less the ' +
     'rest of the menu at the measurer\'s lengths: a list past the room fills it, a short one stands at its own ' +
     'height, bad for a short one that fills the room or a heading that counts no number; the menu\'s content not ' +
-    'squeezed but at the floor, no strip, its own texture, in its item, nothing cut but a session\'s name, each row ' +
-    'it built given a session, each label its header shows given its natural width less its margins, inside the ' +
-    'header\'s content box, and each part that may give way shown where the header\'s rule shows it and not where it ' +
-    'leaves it out), bad for each fault (a header label squeezed, past the header\'s edge or into its padding, but ' +
-    'for one hidden, transparent or that may be ellipsized; a part left out with room for it, or shown without; the ' +
-    'memory not judged with no session), could-not-judge closed or with no measurer field; pending with no tile ' +
-    'while the cockpit has not answered, bad with none once it is live; bad for a menu that ends past the work ' +
-    'area\'s foot, its content\'s natural height asked at its width (at no width the captions\' line counts a row a ' +
-    'cell); with litCaptions or unlitCaptions, pending until the captions\' line shows them lit or out, then judged ' +
-    'after the next Sample and naming the line\'s rows, could-not-judge with no Sample or with names not in a list; ' +
-    'with followsFrom too, a right tile could-not-judge unless the line\'s rows and the tile\'s height both changed ' +
-    'from those, a wrong one still bad, and followsFrom not two numbers or with no captions could-not-judge; with ' +
-    'isHeaderOverfull, pending while the header\'s rule leaves nothing out, ok once it leaves the memory out, bad ' +
-    'for a header that shows it anyway; with isListShort, pending while the list the headings count fills the room, ' +
-    'then judged; dropdown-closed is ok closed with the tile frozen, handed nothing while closed and its tooltip ' +
-    'hidden, could-not-judge before an open or a close watched the tile, or once it is another tile', async () => {
+    'squeezed but at the floor, no strip, its own texture, in its item, nothing cut but a session\'s name, each ' +
+    'label its header shows given its natural width less its margins, inside the header\'s content box, and each ' +
+    'part that may give way shown where the header\'s rule shows it and not where it leaves it out), bad for each ' +
+    'fault (a header label squeezed, past the header\'s edge or into its padding, but for one hidden, transparent or ' +
+    'that may be ellipsized; a part left out with room for it, or shown without; the memory not judged with no ' +
+    'session), could-not-judge closed or with no measurer field; pending with no tile while the cockpit has not ' +
+    'answered, bad with none once it is live; bad for a menu that ends past the work area\'s foot, its content\'s ' +
+    'natural height asked at its width (at no width the captions\' line counts a row a cell); with litCaptions or ' +
+    'unlitCaptions, pending until the captions\' line shows them lit or out, then judged after the next Sample and ' +
+    'naming the line\'s rows, could-not-judge with no Sample or with names not in a list; with followsFrom too, a ' +
+    'right tile could-not-judge unless the line\'s rows and the tile\'s height both changed from those, a wrong one ' +
+    'still bad, and followsFrom not two numbers or with no captions could-not-judge; with isHeaderOverfull, pending ' +
+    'while the header\'s rule leaves nothing out, ok once it leaves the memory out, bad for a header that shows it ' +
+    'anyway; with isListShort, pending while the list the headings count fills the room, then judged; ' +
+    'dropdown-closed is ok closed with the tile frozen, handed nothing while closed and its tooltip hidden, ' +
+    'could-not-judge before an open or a close watched the tile, or once it is another tile', async () => {
     const open = shell => check(shell, 'dropdown-open');
     const sessionsTile = shell => shell.stateObj._indicator._dropdownSessions._sessionsTile;
     const menuActor = shell => shell.stateObj._indicator.menu.actor;
@@ -3365,9 +3356,6 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'hidden-row-strip': {breakShell: openAnd(shell => {
             dropdownTileRow(shell, 'stale-row')._strip.opacity = OPAQUE;
         })},
-        'row-with-no-session': {breakShell: openAnd(shell => {
-            dropdownTileRow(shell, 'stale-row').sessionId = null;
-        }), needle: '1 row(s) built that no draw gave a session'},
         'no-texture': {breakShell: openAnd(shell => {
             sessionsTile(shell).redirect = 0;
         }), needle: 'does not draw through its own texture'},
@@ -3504,7 +3492,6 @@ test('cockpit check: dropdown-tile is ok open (unfrozen, the system card\'s widt
         'list-short-not-drawn-yet': `${PENDING}+needle`, 'list-short-at-its-height': `${OK}+needle`,
         'list-short-filling-the-room': `${BAD}+needle`, squeezed: `${BAD}+needle`,
         'squeezed-at-floor': OK, 'row-strip': `${BAD}+needle`, 'strip-axis': `${BAD}+needle`, 'hidden-row-strip': OK,
-        'row-with-no-session': `${BAD}+needle`,
         'no-texture': `${BAD}+needle`, 'out-of-item': `${BAD}+needle`, 'cut-heading': `${BAD}+needle`,
         'cut-more-line': `${BAD}+needle`, 'cut-name': OK, 'cut-hidden': OK, closed: COULD_NOT_JUDGE,
         'no-measurer-field': COULD_NOT_JUDGE, 'header-squeezed': `${BAD}+needle`, 'header-spilled': `${BAD}+needle`,

@@ -4704,14 +4704,16 @@ test('indicator.js and dropdownSessions.js: the indicator makes its cockpit part
 
 test('dropdownSessions.js: the sessions item is a non-reactive, unfocusable PopupBaseMenuItem of class ' +
     'rp-cockpit-menu-sessions-item holding a SessionsTile with its own CockpitTooltip, whose row click reaches ' +
-    '_onSessionActivated, built with no row (its first draw, at the menu\'s first open, builds them); the tile is ' +
-    'interactive (the menu is above every window) and frozen at build, paced by its own CockpitSourcePacing of the ' +
-    'one sessions card id, and placed only when shown', () => {
+    '_onSessionActivated; the tile is interactive (the menu is above every window) and frozen at build, paced by ' +
+    'its own CockpitSourcePacing of the one sessions card id, and, last, drawn from the client and laid out while ' +
+    'frozen and not mapped, in a guarded step of its own, so the measurer\'s first read with no layout to draw, and ' +
+    'the rows its list shows, come at the build, with the menu closed, and not at its first open; it is placed ' +
+    'nowhere else at the build', () => {
     const code = codeOf(DROPDOWN_SESSIONS_SOURCE_FILE);
     const buildStatements = dropdownSessionsMethodStatements('_buildSessionsItem() {');
     assertEqual({
         build: buildStatements,
-        placedWhenShown: buildStatements.filter(statement => statement.includes('setLayout(') ||
+        placedElsewhere: buildStatements.filter(statement => statement.includes('setLayout(') ||
             statement === LAY_OUT_SESSIONS_TILE_STATEMENT),
         constants: [
             "const SESSIONS_ITEM_STYLE_CLASS = 'rp-cockpit-menu-sessions-item';",
@@ -4735,8 +4737,9 @@ test('dropdownSessions.js: the sessions item is a non-reactive, unfocusable Popu
             'cockpitClient: this._cockpitClient, drawnCardIds: () => DROPDOWN_COCKPIT_CARD_IDS,',
             'drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: DROPDOWN_SURFACE_NAME,',
             '});',
+            "this._runCockpitStep('be drawn as it is built', () => this._drawSessionsTile());",
         ],
-        placedWhenShown: [],
+        placedElsewhere: [],
         constants: [1, 1, 1, 1],
     });
 });

@@ -121,12 +121,14 @@ export class DropdownSessions {
     }
 
     /**
-     * Builds the sessions item: a SessionsTile with its own tooltip, whose row click reaches _onSessionActivated,
-     * with no row yet (its first draw, at the menu's first open, builds the rows it lists: sessionsTile.js), in a
-     * non-reactive, unfocusable item, put in the menu right under the card item. The tile always takes the pointer
+     * Builds the sessions item: a SessionsTile with its own tooltip, whose row click reaches _onSessionActivated, in
+     * a non-reactive, unfocusable item, put in the menu right under the card item. The tile always takes the pointer
      * (the open menu is above every window) and is frozen until it is shown with the menu open, as the system card
-     * is; its own CockpitSourcePacing paces it. It is placed when it is shown (_showLatestSessions), never here: the
-     * menu's room is read only as it opens.
+     * is; its own CockpitSourcePacing paces it. Last it is handed the sessions the client holds and laid out
+     * (_drawSessionsTile), frozen and not mapped, so it draws nothing: with no layout to draw that is the measurer's
+     * first read, and the tile builds the rows its list shows (sessionsTile.js), both as the cockpit service first
+     * answers with the menu closed. That step is guarded: a failure is logged, and the item stays. Each open lays it
+     * out again to the room the menu leaves then, and draws it.
      *
      * @returns {void}
      * @throws {Error} Whatever a step threw; _addSessionsItem destroys what was built.
@@ -145,6 +147,8 @@ export class DropdownSessions {
             cockpitClient: this._cockpitClient, drawnCardIds: () => DROPDOWN_COCKPIT_CARD_IDS,
             drawCard: () => this._drawSessionsTile(), errorLog: this._errorLog, surfaceName: DROPDOWN_SURFACE_NAME,
         });
+        // Its own step, so a draw or layout that throws leaves the item built, to be drawn at the next open.
+        this._runCockpitStep('be drawn as it is built', () => this._drawSessionsTile());
     }
 
     /**
@@ -242,7 +246,9 @@ export class DropdownSessions {
      * preferred (natural) width is known as the menu opens; its allocated width is not, until the open menu is laid
      * out on the next frame. The shell sets the menu's max-height as it opens (PanelMenu.Button, whose handler runs
      * before the indicator's), from the panel's monitor's work area, so it is read back from the menu's theme node:
-     * the shell's own figure. Every figure is a preferred size or a style, read outside any allocation and any paint.
+     * the shell's own figure. At the item's build, with the menu closed, it reads the max-height the menu last had:
+     * none before its first open, which leaves the cap, so the rows built then are no fewer than the first open lists
+     * of the same sessions. Every figure is a preferred size or a style, read outside any allocation and any paint.
      * A placement the same as the last one handed is not handed again, so a Sample that changes nothing draws
      * nothing. Nothing while the tile is not built or its item is hidden: an item shown while the menu is open is laid
      * out then (_syncSessionsItem).
@@ -355,8 +361,9 @@ export class DropdownSessions {
      * Draws the Sessions tile from the cockpit client (cockpitSourceDrawing.js drawCockpitDataCard: its sessions, or
      * "no data since HH:MM" while the service is gone or the source is stale), then lays it out for what it drew
      * (_layOutSessionsTile), so it is as tall as its list: a list that grows or shrinks takes its height in the same
-     * draw. A frozen tile only records it; a height that changes draws the list again at the new one. It runs only
-     * while the menu is open: from the open, from an item shown while open, and from the pacing.
+     * draw. A frozen tile only records it; a height that changes draws the list again at the new one. It runs while
+     * the menu is open (from the open, from an item shown while open, and from the pacing), and once with it closed,
+     * as the item is built, where the tile only records it.
      *
      * @returns {void}
      */

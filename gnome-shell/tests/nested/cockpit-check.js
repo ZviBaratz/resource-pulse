@@ -494,18 +494,6 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * A tile builds a row only as it records a render that lists more sessions than it has rows, and the draw that
-     * follows gives the row its session, so a tile seen from its first render has a session in every row it built.
-     *
-     * @param {Array<object>} rows - A surface's session rows (sessionRowsOf).
-     * @returns {string[]} A fault for the rows no draw gave a session; none where there are none.
-     */
-    function unusedRowFaults(rows) {
-        const unusedRowCount = rows.filter(row => row.sessionId === null).length;
-        return unusedRowCount === 0 ? [] : [`${unusedRowCount} row(s) built that no draw gave a session`];
-    }
-
-    /**
      * @param {Array<object>} rows - A surface's session rows, in the order they stand (sessionRowsOf).
      * @returns {object|null} The first shown with a session, or null.
      */
@@ -1076,7 +1064,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * The layer takes the pointer, no DESKTOP window shows, and the Sessions tile's shown rows are reactive, each row
-     * it built given a session (unusedRowFaults).
+     * it built given a session. A tile builds a row only as it records a render that lists more sessions than it has
+     * rows, and the draw that follows gives the row its session; a hidden row keeps its session's id. So a layer seen
+     * from its first render has a session in every row it built, where one built ahead of its sessions has some
+     * with none.
      *
      * @returns {object} layer-interactive's answer.
      */
@@ -1096,7 +1087,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push('the Sessions tile shows no row');
         else if (!shownRows.every(row => row.actor.reactive))
             faults.push('a shown session row does not take the pointer');
-        faults.push(...unusedRowFaults(rows));
+        const unusedRowCount = rows.filter(row => row.sessionId === null).length;
+        if (unusedRowCount > 0)
+            faults.push(`${unusedRowCount} row(s) built that no draw gave a session`);
         return judged(faults, 'the layer takes the pointer; no DESKTOP window; the session rows are reactive, each ' +
             'built for a session');
     }
@@ -1910,12 +1903,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             "dropdown's sessions item shown, the cockpit live");
     }
 
-    /**
-     * The sessions item second, under the system card's and above "Open Resources", shown; asked before the menu's
-     * first open, its Sessions tile holds no row yet, since a tile not mapped draws nothing.
-     *
-     * @returns {object} dropdown-order's answer.
-     */
+    /** @returns {object} dropdown-order's answer. */
     function judgeDropdownOrder() {
         const stateObj = extensionObject();
         const indicator = topBarIndicator(stateObj);
@@ -1937,11 +1925,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push(`"Open Resources" is not item ${OPEN_RESOURCES_ITEM_INDEX}`);
         if (!sessionsItem.visible)
             faults.push('the sessions item is hidden while the cockpit is live');
-        const builtRowCount = sessionRowsOf(stateObj, DROPDOWN_SURFACE).length;
-        if (builtRowCount > 0)
-            faults.push(`the Sessions tile holds ${builtRowCount} row(s) before the menu's first open`);
-        return judged(faults, 'the sessions item second, under the card and above "Open Resources", shown; no row ' +
-            'built before the first open');
+        return judged(faults, 'the sessions item second, under the card and above "Open Resources", shown');
     }
 
     /**
@@ -2272,9 +2256,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * rest of the menu (the menu's allocated height less the tile's), at the measurer's lengths; the menu's content
      * given its natural height (none of it squeezed under the max-height), except where the tile stands at its floor,
      * where the menu cannot fit by design; no strip shown, the rows' nor the labels'; drawn through its own texture,
-     * in its item; no label cut but a session's name; every label its header shows whole inside it
-     * (headerLabelFaults); and every row it built given a session (unusedRowFaults). Every figure is read after the
-     * modules are loaded, in one stretch.
+     * in its item; no label cut but a session's name; and every label its header shows whole inside it
+     * (headerLabelFaults). Every figure is read after the modules are loaded, in one stretch.
      *
      * With captions named, the tile is judged only once the captions' line shows each of litCaptions and none of
      * unlitCaptions, and then at the frame after the next Sample: the line follows the cockpit at once, at a client
@@ -2529,15 +2512,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push(`cut short, and not a session's name: ${cutTexts.join(', ')}`);
         faults.push(...headerLabelFaults(tile));
         faults.push(...headerPartFaults(tile, headerPartsTheRuleShows(tile, modules)));
-        faults.push(...unusedRowFaults(rows));
         const headerText = isHeaderOverfull ? 'its header leaves a part out, the rest whole inside it'
             : 'its header whole';
         const heightText = listHeightPx < roomPx ? `its list's height, under its ${roomPx} px of room`
             : 'the room the menu leaves';
         const followedFigures = {tileHeightPx: tile.height, captionsRowCount: captionsLineRowCount(indicator)};
         return judged(faults, `the open tile is ${tile.width}x${tile.height} px: the system card's width, ` +
-            `${heightText}; no strip; nothing cut but a name; ${headerText}; each row built for a session`,
-            followedFigures);
+            `${heightText}; no strip; nothing cut but a name; ${headerText}`, followedFigures);
     }
 
     /**

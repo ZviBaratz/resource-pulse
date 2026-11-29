@@ -1012,11 +1012,13 @@ with the menu open, or a line that wraps onto a second row, takes its room from 
 tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
 come from the extension's one measurer, made at `enable()`, which the cockpit's layer reads too. Where a layout is to be
 drawn, the layer's decision reads it first, inside `enable()` or as the service's layout arrives, and the tile is built
-from that read as the cockpit service first answers, with no row: its rows are built at the menu's first open, as it
-first draws. With no layout to draw, the tile's build is the first read, usually with the menu closed. A text size
-changed while the menu is closed is read for the layer before the next frame, or only marked stale where no layout is to
-be drawn ([What it costs](#what-it-costs)); either way the tile takes the new lengths at the next open, before it is
-laid out. Should the measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
+from that read as the cockpit service first answers. With no layout to draw, the tile's build is the first read, usually
+with the menu closed. The build also hands the tile the sessions and lays it out, frozen and with the menu closed, so it
+draws nothing but builds the rows its list shows; before the first open the menu has no max-height, so they are the rows
+the tile's cap lists. Each open lays it out again to the room the menu leaves then, and draws it. A text size changed
+while the menu is closed is read for the layer before the next frame, or only marked stale where no layout is to be
+drawn ([What it costs](#what-it-costs)); either way the tile takes the new lengths at the next open, before it is laid
+out. Should the measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The tiles take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
