@@ -414,9 +414,12 @@ export default class ResourcePulseExtension extends Extension {
      * (_newLengthsAnchor), against the composition's default sizes and the Sessions tile's default lengths, with St
      * handed in. It reads nothing now: its first read is the first reader's asking (the layer's decision once a
      * layout is to be drawn, or the dropdown's Sessions tile, built when the cockpit first answers), so an install
-     * with no cockpit service never reads. A theme `changed` or a measureAgain is read at once while a reader shows
-     * (a layout to draw, or the dropdown's menu open), and _onCockpitLengthsChanged called when what it gives has
-     * changed; with none showing, it is read at the next reader's asking. Making the anchor and the measurer is all
+     * with no cockpit service never reads. A measureAgain is read at once while a reader shows (a layout to draw,
+     * or the dropdown's menu open), and so is a theme `changed` while the menu is open; while the layer's decision
+     * is the only reader, a theme `changed` is read once before the next frame however many came
+     * (_queueLengthsRead), so the stylesheets other extensions load at an unlock cost one read. Either way
+     * _onCockpitLengthsChanged is called when what it gives has changed. With no reader showing, it is read at the
+     * next reader's asking. Making the anchor and the measurer is all
      * that is guarded: either that throws is one journal line and null, the cockpit and the dropdown then draw at the
      * defaults, and enable() goes on.
      *
@@ -429,11 +432,36 @@ export default class ResourcePulseExtension extends Extension {
                 St, parentActor: this._lengthsAnchor, themeContext: St.ThemeContext.get_for_stage(global.stage),
                 defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
                 onLengthsChanged: () => this._onCockpitLengthsChanged(),
+                frameReads: {
+                    readerNames: [COCKPIT_LAYER_READER_NAME],
+                    queue: readStep => this._queueLengthsRead(readStep),
+                    remove: laterId => global.compositor.get_laters().remove(laterId),
+                },
             });
         } catch (error) {
             this._logLengthsFailure(error, LENGTHS_MEASURER_FAILURE_CONSEQUENCE);
             return null;
         }
+    }
+
+    /**
+     * Queues the measurer's read of a theme change to run once before the next frame, as the cover check and the
+     * placement are queued: one later, which never repeats. The measurer queues none while one is queued, and
+     * removes it when it is destroyed (teardown) or reads at once in its place. A read that throws there is one
+     * journal line, as a read again that throws at a monitors change is, and the lengths stay as last read.
+     *
+     * @param {function(): void} readStep - The measurer's read.
+     * @returns {number} The later's id, which the measurer hands back to remove it.
+     */
+    _queueLengthsRead(readStep) {
+        return global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            try {
+                readStep();
+            } catch (error) {
+                this._logLengthsFailure(error, LENGTHS_REMEASURE_FAILURE_CONSEQUENCE);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     /**

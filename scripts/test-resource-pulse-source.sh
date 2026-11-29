@@ -635,7 +635,10 @@ check "indicator.js re-places a shown hover label when its width or the display 
 # the extension in a guarded step of _tearDown (the step itself is counted,
 # not just the remove() it calls), the indicator inside _onDestroy. extension.js
 # has a second later, the coalesced cover check, pinned by its own row in
-# gnome-shell/tests/visibility.test.js. cockpitLayer.js queues no later and
+# gnome-shell/tests/visibility.test.js, and a third, the text measurer's read of
+# a theme change, which the measurer removes when it is destroyed or reads at
+# once (gnome-shell/tests/cockpitLengthsMeasurer.test.js, and cockpitGlue's row
+# on _queueLengthsRead). cockpitLayer.js queues no later and
 # follows no width: the extension places it, in its own later (0/0/0).
 deferred_placement_summary=""
 for glue_file in extension.js indicator.js cockpitLayer.js; do
@@ -648,7 +651,7 @@ teardown_cancels_placement="$(grep -c -F "{name: 'cancel the pending card placem
 on_destroy_removes_later="$(sed -n '/^    _onDestroy() {/,/^    }/p' "$EXT_DIR/indicator.js" 2>/dev/null | grep -c -F 'get_laters().remove(')"
 check "a width change moves the card and the hover label in a BEFORE_REDRAW later, never during allocation" \
   "$deferred_placement_summary| teardown-step=$teardown_cancels_placement on-destroy=$on_destroy_removes_later" \
-  "extension.js:2/2/1 indicator.js:1/1/1 cockpitLayer.js:0/0/0 | teardown-step=1 on-destroy=1"
+  "extension.js:3/3/1 indicator.js:1/1/1 cockpitLayer.js:0/0/0 | teardown-step=1 on-destroy=1"
 
 # The top bar asks for a frame only when a graph's columns change by a whole
 # device pixel, and only while the indicator is mapped. The arithmetic is

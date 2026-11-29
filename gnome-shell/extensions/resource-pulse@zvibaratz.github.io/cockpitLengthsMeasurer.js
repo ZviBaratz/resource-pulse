@@ -40,7 +40,16 @@
 //   getters give (setReaderShowing); with none showing, it only marks the read stale, and the next getter asked reads
 //   again. A change read at once tells the caller, once, when anything the getters give has changed:
 //   onLengthsChanged. A read on a getter's asking tells nobody: its asker reads what it gives.
-// - Readers by name, so more than one can show: the dropdown's Sessions tile while its menu is open.
+// - Readers by name, so more than one can show: the dropdown's Sessions tile while its menu is open, and the
+//   cockpit layer's decision while a layout is to be drawn.
+// - **A theme's `changed` may wait for the next frame** (`frameReads`): while every reader showing is one the caller
+//   named as content with that (the cockpit layer, which is placed before the next frame anyway), the signal only
+//   marks the read stale and queues one call before the next frame, and none while one is queued. So a burst of
+//   signals (every other extension's stylesheet loaded at an unlock, each its own `changed`) costs one read, not
+//   one each. The queued call reads if no getter has read meanwhile, and tells the caller when what the getters give
+//   has changed since the first signal of the burst. A reader that is not so named (the dropdown, its menu open)
+//   still gets the read at once, which takes the queued call's place. setGroups and measureAgain are read at once,
+//   as before: their caller asks a getter in the same turn.
 // - A label's read that throws (its style, its preferred sizes) is logged and read as null, a bad reading
 //   (lib/measuredLengths.js). Building the labels (the hidden parent, a label, an add_child) is not guarded: a throw
 //   there reaches the caller of the read, the last read stays, and the hidden parent is still destroyed (the
@@ -173,14 +182,32 @@ export class CockpitLengthsMeasurer {
      * @param {object} params.defaultSessionsLengths - The Sessions tile's default lengths, the same way.
      * @param {function(): void} [params.onLengthsChanged] - Told when a change read while a reader shows changes what
      *     the getters give.
+     * @param {object} [params.frameReads] - How a theme's `changed` is read for readers that need its lengths only by
+     *     the next frame. Left out, every reader showing gets the read at once.
+     * @param {string[]} params.frameReads.readerNames - Those readers, by the names they show under.
+     * @param {function(function(): void): *} params.frameReads.queue - Queues a call to run once before the next
+     *     frame, and gives back what `remove` takes.
+     * @param {function(*): void} params.frameReads.remove - Removes a call queued and not yet run.
      */
-    constructor({St, parentActor, themeContext, defaultSheet, defaultSessionsLengths, onLengthsChanged = () => {}}) {
+    constructor({
+        St, parentActor, themeContext, defaultSheet, defaultSessionsLengths, onLengthsChanged = () => {},
+        frameReads = null,
+    }) {
         this._St = St;
         this._parentActor = parentActor;
         this._themeContext = themeContext;
         this._defaultSheet = defaultSheet;
         this._defaultSessionsLengths = defaultSessionsLengths;
         this._onLengthsChanged = onLengthsChanged;
+        this._frameReads = frameReads;
+        this._frameReaderNames = new Set(frameReads?.readerNames ?? []);
+        /**
+         * The read queued before the next frame, null with none: what `remove` takes, and the lengths' JSON as the
+         * caller last knew them, which the read is compared with.
+         *
+         * @type {{handle: *, lengthsJsonBefore: string}|null}
+         */
+        this._queuedRead = null;
         this._groups = [];
         // The last read, null until the first; stale once a change came with no reader showing.
         this._lengths = null;
@@ -188,7 +215,7 @@ export class CockpitLengthsMeasurer {
         // The readers showing what the getters give now, by name.
         this._showingReaderNames = new Set();
         this._isListening = true;
-        this._themeChangedId = themeContext.connect('changed', () => this._followChange());
+        this._themeChangedId = themeContext.connect('changed', () => this._followThemeChange());
         this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());
     }
 
@@ -290,7 +317,8 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * Stops listening to the theme and reading: on destroy, and when the caller's actor is destroyed.
+     * Stops listening to the theme and reading: on destroy, and when the caller's actor is destroyed. A read queued
+     * before the next frame is removed.
      *
      * @returns {void}
      */
@@ -299,6 +327,70 @@ export class CockpitLengthsMeasurer {
             return;
         this._isListening = false;
         this._themeContext.disconnect(this._themeChangedId);
+        this._takeQueuedRead();
+    }
+
+    /**
+     * The theme's `changed`. While every reader showing can wait for the next frame, the read is only marked stale
+     * and one call is queued before that frame, none while one is queued; otherwise it is followed as any change
+     * (_followChange). Nothing once stopped.
+     *
+     * @returns {void}
+     */
+    _followThemeChange() {
+        if (!this._isListening)
+            return;
+        if (!this._canAThemeChangeWaitForTheNextFrame()) {
+            this._followChange();
+            return;
+        }
+        if (this._queuedRead === null) {
+            const lengthsJsonBefore = JSON.stringify(this._lengths);
+            const handle = this._frameReads.queue(() => this._readQueuedBeforeTheFrame());
+            this._queuedRead = {handle, lengthsJsonBefore};
+        }
+        this._isStale = this._lengths !== null;
+    }
+
+    /**
+     * @returns {boolean} Whether a theme's `changed` can be read before the next frame and not at once: the caller
+     *     handed in a way to queue, a reader shows, and every reader showing is one it named for it.
+     */
+    _canAThemeChangeWaitForTheNextFrame() {
+        if (this._frameReads === null || this._showingReaderNames.size === 0)
+            return false;
+        return [...this._showingReaderNames].every(readerName => this._frameReaderNames.has(readerName));
+    }
+
+    /**
+     * The call queued before the next frame: reads where no getter has read since the change, and tells the caller
+     * when what the getters give differs from what it gave at the change. With no reader showing any more, the read
+     * stays stale for the next getter. Nothing once stopped, or with nothing queued.
+     *
+     * @returns {void}
+     */
+    _readQueuedBeforeTheFrame() {
+        const queuedRead = this._queuedRead;
+        this._queuedRead = null;
+        if (queuedRead === null || !this._isListening || this._showingReaderNames.size === 0)
+            return;
+        if (JSON.stringify(this._freshLengths()) !== queuedRead.lengthsJsonBefore)
+            this._onLengthsChanged();
+    }
+
+    /**
+     * Takes the read queued before the next frame, if any, off the queue.
+     *
+     * @returns {string|null} The lengths' JSON as the caller last knew them, which that read was to be compared
+     *     with; null with none queued.
+     */
+    _takeQueuedRead() {
+        const queuedRead = this._queuedRead;
+        if (queuedRead === null)
+            return null;
+        this._queuedRead = null;
+        this._frameReads.remove(queuedRead.handle);
+        return queuedRead.lengthsJsonBefore;
     }
 
     /**
@@ -331,13 +423,16 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
-     * Reads, and tells the caller when what the getters give has changed.
+     * Reads, and tells the caller when what the getters give has changed. It takes the place of a read queued
+     * before the next frame: that one is removed, and the change is told against what the caller knew when it was
+     * queued, so a getter's read in between does not hide it.
      *
      * @returns {void}
      */
     _readAndTell() {
+        const lengthsJsonBefore = this._takeQueuedRead() ?? JSON.stringify(this._lengths);
         const lengths = this._read();
-        const isChanged = JSON.stringify(lengths) !== JSON.stringify(this._lengths);
+        const isChanged = JSON.stringify(lengths) !== lengthsJsonBefore;
         this._lengths = lengths;
         this._isStale = false;
         if (isChanged)

@@ -4163,7 +4163,9 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
     'clients, the overview\'s watch and the agents track\'s follow, and before the indicator; its anchor and its ' +
     'construction the two statements of a narrow try, a failure one journal line under its own key and null, so ' +
     'enable() goes on; under the extension\'s own anchor, ' +
-    'against the composition\'s default sizes and the tile\'s default lengths; its changes forwarded to the ' +
+    'against the composition\'s default sizes and the tile\'s default lengths; handed the shell\'s laters to read ' +
+    'a theme change before the next frame for the layer\'s decision alone, one later that never repeats; its ' +
+    'changes forwarded to the ' +
     'indicator and answered by a placement; destroyed in _tearDown right after the indicator, which reads it, and ' +
     'before its anchor, whose destroy it follows, both fields cleared first', () => {
     const enableStatements = extensionMethodStatements('enable() {');
@@ -4178,6 +4180,7 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
         madeOnce: madeCounts.reduce((total, madeCount) => total + madeCount, 0),
         madeBetween: measurerIndex < 1 ? [] : enableStatements.slice(measurerIndex - 1, measurerIndex + 2),
         make: extensionMethodStatements('_newLengthsMeasurer() {'),
+        queueRead: extensionMethodStatements('_queueLengthsRead(readStep) {'),
         measureAgain: extensionMethodStatements('_measureLengthsAgain() {'),
         logFailure: extensionMethodStatements('_logLengthsFailure(error, consequence) {'),
         forwarded: extensionMethodStatements('_onCockpitLengthsChanged() {'),
@@ -4201,11 +4204,26 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
             'St, parentActor: this._lengthsAnchor, themeContext: St.ThemeContext.get_for_stage(global.stage),',
             'defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,',
             'onLengthsChanged: () => this._onCockpitLengthsChanged(),',
+            'frameReads: {',
+            'readerNames: [COCKPIT_LAYER_READER_NAME],',
+            'queue: readStep => this._queueLengthsRead(readStep),',
+            'remove: laterId => global.compositor.get_laters().remove(laterId),',
+            '},',
             '});',
             '} catch (error) {',
             'this._logLengthsFailure(error, LENGTHS_MEASURER_FAILURE_CONSEQUENCE);',
             'return null;',
             '}',
+        ],
+        queueRead: [
+            'return global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {',
+            'try {',
+            'readStep();',
+            '} catch (error) {',
+            'this._logLengthsFailure(error, LENGTHS_REMEASURE_FAILURE_CONSEQUENCE);',
+            '}',
+            'return GLib.SOURCE_REMOVE;',
+            '});',
         ],
         measureAgain: [
             'try {',
@@ -4312,6 +4330,46 @@ function shellSideFileNames() {
 function activationStatements() {
     return extensionMethodStatements(FOCUS_THEN_ACTIVATE_DECLARATION);
 }
+
+test('extension.js, its own method on a stand-in: the measurer\'s read of a theme change is queued as one later ' +
+    'before the next redraw, whose id is handed back for the measurer to remove; run, it reads once and never ' +
+    'repeats; a read that throws there is one journal line saying the last lengths are kept, and still never ' +
+    'repeats', () => {
+    const SOURCE_REMOVE = false;
+    const BEFORE_REDRAW = 'before-redraw';
+    const LATER_ID = 7;
+    const addedLaters = [];
+    const loggedFailures = [];
+    const queueLengthsRead = compiledExtensionMethod('_queueLengthsRead(readStep) {', ['readStep'], {
+        global: {compositor: {get_laters: () => ({
+            add: (laterType, laterCall) => {
+                addedLaters.push({laterType, laterCall});
+                return LATER_ID;
+            },
+        })}},
+        Meta: {LaterType: {BEFORE_REDRAW}}, GLib: {SOURCE_REMOVE},
+        LENGTHS_REMEASURE_FAILURE_CONSEQUENCE: 'so the lengths last read are kept',
+    });
+    const standIn = {
+        _logLengthsFailure: (error, consequence) => loggedFailures.push(`${error.message}, ${consequence}`),
+    };
+    let readCount = 0;
+    const handedBack = queueLengthsRead.call(standIn, () => readCount++);
+    const readsBeforeTheLaterRan = readCount;
+    const laterAnswer = addedLaters[0].laterCall();
+    queueLengthsRead.call(standIn, () => {
+        throw new Error('a label could not be made');
+    });
+    const throwingLaterAnswer = addedLaters[1].laterCall();
+    assertEqual({
+        handedBack, laterTypes: addedLaters.map(({laterType}) => laterType), readsBeforeTheLaterRan, readCount,
+        laterAnswer, throwingLaterAnswer, loggedFailures,
+    }, {
+        handedBack: LATER_ID, laterTypes: [BEFORE_REDRAW, BEFORE_REDRAW], readsBeforeTheLaterRan: 0, readCount: 1,
+        laterAnswer: SOURCE_REMOVE, throwingLaterAnswer: SOURCE_REMOVE,
+        loggedFailures: ['a label could not be made, so the lengths last read are kept'],
+    });
+});
 
 test('extension.js: one activation at a time: a click while one is in flight does nothing; otherwise ' +
     '_activateSession marks one in flight, starts it and returns nothing, and the activation clears the mark in ' +
@@ -5749,8 +5807,8 @@ test('cockpitLengthsMeasurer.js: every read builds a hidden parent with the tile
 });
 
 test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter asked reads) and listens to the ' +
-    'theme\'s changed, which it follows as a change, and to the caller\'s actor\'s destroy, which stops it; it ' +
-    'builds no label of its own', () => {
+    'theme\'s changed, which it follows as a theme change (at once, or before the next frame), and to the ' +
+    'caller\'s actor\'s destroy, which stops it; it builds no label of its own', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const constructorStatements = statementsOf(methodBody(source, 'constructor('));
     assertEqual({
@@ -5762,7 +5820,7 @@ test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter
         lastStatements: [
             'this._lengths = null;', 'this._isStale = false;', 'this._showingReaderNames = new Set();',
             'this._isListening = true;',
-            "this._themeChangedId = themeContext.connect('changed', () => this._followChange());",
+            "this._themeChangedId = themeContext.connect('changed', () => this._followThemeChange());",
             "this._parentDestroyId = parentActor.connect('destroy', () => this._stopListening());",
         ],
         readsInConstructor: 0,
@@ -5771,21 +5829,24 @@ test('cockpitLengthsMeasurer.js: the constructor reads nothing (the first getter
     });
 });
 
-test('cockpitLengthsMeasurer.js: destroy stops listening to the caller\'s actor and the theme, once; after it, or ' +
-    'after the caller\'s actor is destroyed, a change or a new layout does nothing', () => {
+test('cockpitLengthsMeasurer.js: destroy stops listening to the caller\'s actor and the theme, once, and takes a ' +
+    'read queued before the next frame off the queue; after it, or after the caller\'s actor is destroyed, a ' +
+    'change, a theme change or a new layout does nothing', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     const guard = ['if (!this._isListening)', 'return;'];
     assertEqual({
         destroy: statementsOf(methodBody(source, 'destroy() {')),
         stopListening: statementsOf(methodBody(source, '_stopListening() {')),
         followChangeGuard: statementsOf(methodBody(source, '_followChange() {')).slice(1, 3),
+        followThemeChangeGuard: statementsOf(methodBody(source, '_followThemeChange() {')).slice(1, 3),
         setGroupsGuard: statementsOf(methodBody(source, 'setGroups(groups) {')).slice(1, 3),
     }, {
         destroy: ['destroy() {', ...guard, 'this._parentActor.disconnect(this._parentDestroyId);',
             'this._stopListening();', '}'],
         stopListening: ['_stopListening() {', ...guard, 'this._isListening = false;',
-            'this._themeContext.disconnect(this._themeChangedId);', '}'],
+            'this._themeContext.disconnect(this._themeChangedId);', 'this._takeQueuedRead();', '}'],
         followChangeGuard: guard,
+        followThemeChangeGuard: guard,
         setGroupsGuard: guard,
     });
 });
@@ -5795,15 +5856,16 @@ test('cockpitLengthsMeasurer.js: the caller is told when anything the getters gi
     const source = codeOf(MEASURER_SOURCE_FILE);
     assertEqual({
         comparison: occurrenceCount(methodBody(source, '_readAndTell() {'),
-            'const isChanged = JSON.stringify(lengths) !== JSON.stringify(this._lengths);'),
+            'const isChanged = JSON.stringify(lengths) !== lengthsJsonBefore;'),
         groupsCopied: occurrenceCount(methodBody(source, 'setGroups(groups) {'),
             'this._groups = copiedGroups(groups);'),
     }, {comparison: 1, groupsCopied: 1});
 });
 
 test('cockpitLengthsMeasurer.js: a read happens only at a getter\'s asking (_freshLengths: a first read, or a stale ' +
-    'one) and at a change while a reader shows (_followChange, of the theme\'s changed, setGroups and ' +
-    'measureAgain): the labels are read only by _read, which only those two call', () => {
+    'one) and at a change while a reader shows (_followChange, of setGroups, measureAgain and a theme\'s changed ' +
+    'that cannot wait for the next frame): the labels are read only by _read, which only those two call; the ' +
+    'call queued before the next frame reads through _freshLengths, so not where a getter has read meanwhile', () => {
     const source = codeOf(MEASURER_SOURCE_FILE);
     assertEqual({
         readLabels: occurrenceCount(source, 'this._readLabels()'),
@@ -5813,12 +5875,17 @@ test('cockpitLengthsMeasurer.js: a read happens only at a getter\'s asking (_fre
         readInReadAndTell: occurrenceCount(methodBody(source, '_readAndTell() {'), 'const lengths = this._read();'),
         readAndTellCalls: occurrenceCount(source, 'this._readAndTell()'),
         readAndTellInFollowChange: occurrenceCount(methodBody(source, '_followChange() {'), 'this._readAndTell()'),
-        followChange: ['constructor(', 'setGroups(groups) {', 'measureAgain() {']
+        followChange: ['_followThemeChange() {', 'setGroups(groups) {', 'measureAgain() {']
             .map(declaration => occurrenceCount(methodBody(source, declaration), 'this._followChange()')),
         followChangeCalls: occurrenceCount(source, 'this._followChange()'),
+        queuedReadThroughFreshLengths: occurrenceCount(methodBody(source, '_readQueuedBeforeTheFrame() {'),
+            'if (JSON.stringify(this._freshLengths()) !== queuedRead.lengthsJsonBefore)'),
+        freshLengthsCalls: occurrenceCount(methodBody(source, '_readQueuedBeforeTheFrame() {'),
+            'this._freshLengths()'),
     }, {
         readLabels: 1, readLabelsInRead: 1, read: 2, readInFreshLengths: 1, readInReadAndTell: 1,
         readAndTellCalls: 1, readAndTellInFollowChange: 1, followChange: [1, 1, 1], followChangeCalls: 3,
+        queuedReadThroughFreshLengths: 1, freshLengthsCalls: 1,
     });
 });
 
