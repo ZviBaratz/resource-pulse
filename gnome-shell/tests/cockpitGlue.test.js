@@ -3652,10 +3652,15 @@ test('extension.js: the cockpit\'s text is measured under an anchor of the exten
             'width: LENGTHS_ANCHOR_SIZE_PX, height: LENGTHS_ANCHOR_SIZE_PX, opacity: 0, reactive: false,',
             '});',
             'Main.uiGroup.add_child(lengthsAnchor);',
+            'try {',
             'lengthsAnchor.connectObject(',
             "'resource-scale-changed', () => this._measureLengthsAgain(),",
             "'destroy', () => this._onLengthsAnchorDestroyed(lengthsAnchor),",
             'this);',
+            '} catch (error) {',
+            'lengthsAnchor.destroy();',
+            'throw error;',
+            '}',
             'return lengthsAnchor;',
         ],
         side: 1,
@@ -3727,6 +3732,40 @@ test('extension.js, its own methods on a stand-in: the anchor is made 1 px a sid
         calls: ['measured again', 'anchor at 1920,240'], isHeldAfterAnothersDestroy: true,
         isHeldAfterItsOwnDestroy: false,
     });
+});
+
+test('extension.js, its own method on a stand-in: an anchor whose signals cannot be connected is destroyed before ' +
+    'the failure reaches the caller, which is told the very error: the anchor is not held yet, so nothing else ' +
+    'would take it off the stage', () => {
+    const connectFailure = new Error('the signals could not be connected');
+    const uiGroupChildren = [];
+    class UnconnectableWidget {
+        constructor() {
+            this.isDestroyed = false;
+        }
+
+        connectObject() {
+            throw connectFailure;
+        }
+
+        destroy() {
+            this.isDestroyed = true;
+        }
+    }
+    const newLengthsAnchor = compiledExtensionMethod('_newLengthsAnchor() {', [], {
+        St: {Widget: UnconnectableWidget}, LENGTHS_ANCHOR_SIZE_PX: 1,
+        Main: {uiGroup: {add_child: actor => uiGroupChildren.push(actor)}},
+    });
+    let thrown = null;
+    try {
+        newLengthsAnchor.call({});
+    } catch (error) {
+        thrown = error;
+    }
+    assertEqual({
+        isTheFailureThrown: thrown === connectFailure, anchorsAdded: uiGroupChildren.length,
+        isTheAnchorDestroyed: uiGroupChildren[0]?.isDestroyed ?? null,
+    }, {isTheFailureThrown: true, anchorsAdded: 1, isTheAnchorDestroyed: true});
 });
 
 test('extension.js, its own methods on a stand-in: a placement reads the cockpit\'s lengths once, all six from the ' +

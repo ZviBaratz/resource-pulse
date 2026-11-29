@@ -444,19 +444,27 @@ export default class ResourcePulseExtension extends Extension {
      * lies on every monitor, it was measured at the highest scale of any. A change of the anchor's scale (it moved to
      * a monitor of another scale, or its monitor's scale changed) measures again. Until a layout is known it stays
      * where it is made, at the stage's origin. Destroyed by anything but teardown (the shell's own end destroys
-     * the uiGroup under an enabled extension), it is forgotten, so nothing places a destroyed actor.
+     * the uiGroup under an enabled extension), it is forgotten, so nothing places a destroyed actor. An anchor whose
+     * signals cannot be connected is destroyed before the failure reaches the caller: it is not held yet, so
+     * teardown would not find it on the stage.
      *
      * @returns {St.Widget} The anchor, on the stage.
+     * @throws {Error} What making it or connecting its signals threw, with no anchor left on the stage.
      */
     _newLengthsAnchor() {
         const lengthsAnchor = new St.Widget({
             width: LENGTHS_ANCHOR_SIZE_PX, height: LENGTHS_ANCHOR_SIZE_PX, opacity: 0, reactive: false,
         });
         Main.uiGroup.add_child(lengthsAnchor);
-        lengthsAnchor.connectObject(
-            'resource-scale-changed', () => this._measureLengthsAgain(),
-            'destroy', () => this._onLengthsAnchorDestroyed(lengthsAnchor),
-            this);
+        try {
+            lengthsAnchor.connectObject(
+                'resource-scale-changed', () => this._measureLengthsAgain(),
+                'destroy', () => this._onLengthsAnchorDestroyed(lengthsAnchor),
+                this);
+        } catch (error) {
+            lengthsAnchor.destroy();
+            throw error;
+        }
         return lengthsAnchor;
     }
 
