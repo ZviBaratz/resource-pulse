@@ -3,9 +3,9 @@
 A top-bar CPU and memory indicator, and a desktop card that adds swap, pressure and the heaviest apps
 to answer "why is this machine slow right now". It lives in
 `gnome-shell/extensions/resource-pulse@zvibaratz.github.io/` (GNOME Shell 50 only). The sampling runs outside the
-shell, in a service of its own, so the shell never waits on a read. An optional cockpit turns one monitor's desktop
-into a grid of cards, served by a second service ([The cockpit service](#the-cockpit-service),
-[Drawing the cockpit](#drawing-the-cockpit)).
+shell, in a service of its own, so the shell never waits on a read. An optional cockpit covers one monitor's desktop
+with tiles (the machine, its heaviest apps, its connections and the coding agents' sessions), served by a second
+service ([The cockpit service](#the-cockpit-service), [Drawing the cockpit](#drawing-the-cockpit)).
 
 You install it by hand from a checkout: [Adopting it, step by step](#adopting-it-step-by-step) has the procedure,
 and [Enabling it](#enabling-it) and [Checking that it runs](#checking-that-it-runs) the details. Commands in this
@@ -28,7 +28,7 @@ It has two parts, and an optional third ([The cockpit service](#the-cockpit-serv
   `scripts/resource-pulse-sampler-build.sh` ([The compiled sampler](#the-compiled-sampler)). It is the only
   sampler: it replaced an earlier one written in gjs.
 - **The extension**, which only draws: the top-bar graphs, the desktop card, the dropdown and, where the
-  cockpit is configured, the cockpit's grid. It
+  cockpit is configured, the cockpit's plates and tiles. It
   reads no file and starts no process, and each of its D-Bus calls is asynchronous with a 2 s timeout,
   so the shell never waits on the service.
 
@@ -145,16 +145,16 @@ is fullscreen (ding's desktop window never counts, and any part of it left open,
 While covered it is **dimmed**, repaints only every 30 s (still dimmed, from the latest state) and releases its
 detail watch, so a card wrongly judged covered reads as stale, never as live; on reveal it repaints at once,
 undimmed, and takes the watch again. `Super+D` reveals it without waiting for a sample. With the cockpit drawn, the
-card sits in the grid's system cell and is judged on the cockpit monitor, as each card of the grid is
-([Drawing the cockpit](#drawing-the-cockpit)).
+card is drawn nowhere: the cockpit's monitor tile stands for it, and each tile is judged on the cockpit monitor
+as the card is ([Drawing the cockpit](#drawing-the-cockpit)).
 
 **Nothing on a timer.** While samples flow the shell side wakes for nothing else: the sample is the tick.
 The top bar's graphs are redrawn only when a column changes by a whole device pixel, and only while the
 top bar is shown. The card is drawn through an offscreen texture, so a window drawing over it does not
 repaint it. Whether the card is covered is checked again on window changes, on the moves of every window
 over it while it is covered, and on a sample: every one while the card is visible, every fifteenth while
-it is covered. Only while the service is silent and the card covered (with the cockpit, every card of the
-grid) does a 10-second check run. The cockpit adds no repeating timer; "Freshness" in
+it is covered. Only while the service is silent and the card covered (with the cockpit, every tile)
+does a 10-second check run. The cockpit adds no repeating timer; "Freshness" in
 [Drawing the cockpit](#drawing-the-cockpit) says when a change is drawn. The budgets, and the request that
 checks them: [What it costs](#what-it-costs).
 
@@ -528,7 +528,7 @@ set). The unit is linked, never enabled: it has no `[Install]` section. Its
 file too) makes systemd skip every start while that file is absent. The unit stays inactive, and that is
 not a failure. To opt in, copy the template, `examples/resource-pulse-cockpit.json.template`, from this repository's
 root, as the commands below do. The extension starts the service at its next enable (the next
-login, unlock or blank); start it by hand to have the grid drawn now, since the extension follows the
+login, unlock or blank); start it by hand to have the cockpit drawn now, since the extension follows the
 service's bus name whatever systemd answered it before.
 
 ```bash
@@ -558,7 +558,7 @@ publishes the `configError` `missing`. The sources are served either way.
 | `mounts` | 30 s while a watch is held, 120 s otherwise | the first watch being taken; a mount or an unmount (the mount monitor's `mounts-changed`) |
 
 - With no watch held nothing draws the sources, so each runs at its slower interval, and the first watch
-  samples every source at once, so a grid that appears draws fresh data (for `sessions`, a watch taken again
+  samples every source at once, so a cockpit that appears draws fresh data (for `sessions`, a watch taken again
   within 25 s of a full sample gets a snapshot tick: fresh states, with idle ages and memory up to 25 s old).
   A source whose first watched sample
   fails keeps its last object, stamped with the unwatched interval it ran under, so its card goes stale only
@@ -665,9 +665,10 @@ publishes the `configError` `missing`. The sources are served either way.
 
 ## Drawing the cockpit
 
-With the cockpit service configured, the extension draws its layout as a grid of cards on one monitor's
-desktop, behind every window, and the desktop card moves into the grid. The top bar and its dropdown stay
-where they are.
+With the cockpit service configured, the extension draws its layout on one monitor's desktop, behind every window:
+a caption plate over each group and a tile for each card, composed to fit that monitor's work area. While the
+cockpit is drawn its monitor tile stands for the desktop card, which is drawn nowhere. The top bar and its dropdown
+stay where they are.
 
 **Turning it on**, once the extension runs ([Adopting it, step by step](#adopting-it-step-by-step)):
 
@@ -679,34 +680,40 @@ where they are.
    ```
 
 2. Start the service, `systemctl --user start resource-pulse-cockpit.service`, or wait for the extension's next
-   enable (the next login, unlock or blank). The extension follows the service's bus name, so the grid is drawn as
+   enable (the next login, unlock or blank). The extension follows the service's bus name, so the cockpit is drawn as
    soon as the service answers, with no new login ([Opt-in by file](#the-cockpit-service)).
 3. For hovers and clicks, turn the desktop icons off ([Hover, clicks and ding](#drawing-the-cockpit)): on Ubuntu,
    `gnome-extensions disable ding@rastersoft.com`.
 4. `bash scripts/resource-pulse-status.sh` says `cockpit: active, protocol 1, …`.
 
-The template fills three of the grid's four columns: the `machine` group, two columns wide, holds `system`, `apps`
-and `connections`, and the `agents` group, one column wide, holds `sessions`.
+The template has two groups: `machine` holds `system`, `apps` and `connections`, and `agents` holds `sessions`.
 
 **Where.** The cockpit monitor is the one the config's `monitor` block names, its `vendor` and `product`
 both equal to what Mutter's DisplayConfig reports; else the only monitor; else the largest one that is not
-primary. It is chosen again whenever the monitors change, so an undock moves the grid to the monitor that is
-left. The grid is drawn where the columns and rows the layout uses fit the work area, each column wide enough
-for the cards' content and each row as tall as the system card. For the template that is a work area of at least
-1274×644, so a 1536×960 laptop panel draws it, under its top bar too, and so does a 1280×720 one. A layout of
-three rows needs 952 pixels of height, more than that panel has under its top bar, and one of four columns
-needs 1691 to 1736 pixels of width. Where the layout does not fit,
-the desktop card is drawn top right instead, as with no layout, and the journal says so once, naming the length
-that is short (`the cockpit grid needs a work area at least … for this layout`). The remedy is fewer columns or
-rows in `cockpit.json`, or a larger monitor: the grid comes back when it fits again, at a dock. An edit to the
-layout made while the grid is held back draws the grid as soon as the service hears it, if the new layout fits:
-the extension follows the service's `Changed` while it is enabled, whether anything of the cockpit can be seen or
-not. At a login's first enable the desktop card sits top right until
-the service's layout arrives (a first answer that fails or does not come in 2 s is asked for again after 5 s,
-then 30 s, then every 300 s), then the grid replaces it; from then on the extension keeps the last layout
-across disables, so an unlock or a blank draws the grid at once. A layout that names no `system` card draws
-no system card. The overview hides the grid as it hides the card. The lock screen draws none of it, since
-GNOME turns the extension off there: it shows the lock screen's own background.
+primary. It is chosen again whenever the monitors change, so an undock moves the cockpit to the monitor that is
+left. The cockpit is drawn where one of its arrangements fits that monitor's work area ("The composition", below).
+For the template, at GNOME's default text size, that is a work area of at least 1229 × 664 with the two groups side
+by side, or 619 × 984 with them stacked: so a 1536 × 960 laptop panel draws it, under its top bar too, a 1280 × 720
+one does, and so does a monitor turned upright. Where no arrangement fits, the desktop card is drawn top right
+instead, as with no layout, and the journal says so once, naming the least work area of each arrangement that
+draws the layout (`the cockpit needs a work area at least 1229x664, or 619x984 with its groups stacked, for this
+layout`). The remedy is fewer cards in `cockpit.json`, a smaller text size, or a larger monitor, and not fewer
+columns: a group's `columns` is read and arranges nothing. The cockpit comes back when it fits again, at a dock. An
+edit to the layout made while the cockpit is held back draws it as soon as the service hears it, if the new layout
+fits: the extension follows the service's `Changed` while it is enabled, whether anything of the cockpit can be seen
+or not.
+
+While Mutter has not yet said which monitor is which, a layout that names its monitor is drawn on the fallback
+monitor if it fits there, and moves when the answer comes; the journal line waits for that answer, so it never
+names a monitor the layout does not mean (an answer that fails counts, and leaves the cockpit on the fallback). At
+a login's first enable the desktop card sits top right until the shell has finished starting up, with its panels
+in the work area, and the service's layout has arrived (a first answer that fails or does not come in 2 s is asked
+for again after 5 s, then 30 s, then every 300 s); then the cockpit replaces it. From then on the extension keeps
+the last layout across disables, with the number of columns its Sessions tile held, so an unlock or a blank draws
+the cockpit at once, as it was. A layout that names no `system` card draws no monitor tile, and the desktop card
+stays away all the same. One that names no card this release draws gives the desktop card top right, and one
+journal line. The overview hides the cockpit as it hides the card. The lock screen draws none of it, since GNOME
+turns the extension off there: it shows the lock screen's own background.
 
 The template names no monitor, so a config made from it takes the only monitor, else the largest that is not
 primary. To name one, add `"monitor": {"vendor": "…", "product": "…"}` to the config, with the values Mutter
@@ -717,170 +724,125 @@ its `vendor` and `product` (the first is its connector, such as `DP-1`):
 gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState
 ```
 
-**The grid.** Up to four columns by three rows: as wide as the columns the layout uses and as tall as the rows
-it uses, centred on the cockpit monitor's work area. The groups sit left to right, each `columns` cells wide under
-its caption, and fill their cells left to right, then down. At a work area of 1920 × 1080 logical pixels the cells
-are 420 × 300, 24 apart inside a group and between rows, 48 between groups, under a 28-pixel caption row. On a
-larger work area every length scales by the smaller of its width over 1920 and its height over 1080, up to double.
-On a smaller one the lengths keep their 1920 × 1080 size while the grid fits inside a 12-pixel margin on every
-side, and shrink just enough to fit where it does not. Every length is rounded down. A card fills its cell, and a
-row is never shorter than the system card, which is 286 pixels tall at the default text size: where the scaled rows
-would be shorter, each keeps 286 and the grid is taller by the difference. The system card's content keeps its own
-size, so in a cell larger than the card (420 × 300 at a work area of 1920 × 1080, and larger on a larger one) it
-stands at the cell's top left and the rest of the cell is the card's empty surface. The sizes assume GNOME's default
-text size and font: with larger text, or a larger font, the system card is both wider and taller than its cell,
-and runs into the next card ([issue #12](https://github.com/ZviBaratz/resource-pulse/issues/12)). There are four cards,
-`system`, `apps`, `connections` and `sessions`, each drawn in the first cell of its id: a second cell of the same
-id stays empty under its caption, and a group's cards past its `columns` × 3 cells get none.
+**The composition.** One rule places everything (`lib/cockpitComposition.js`): from the work area, the layout, the
+lengths its text measures at and the number of columns the Sessions tile holds, it gives a rectangle to every plate
+and tile and a form to every tile, or says that the cockpit is not drawn there. It has three arrangements, tried in
+this order, and the first that fits is centred in the work area, inside a margin of 24 px on every side:
 
-**The cards.** Every card, the desktop card too, has one surface: a dark vertical gradient, a faint highlight
-along its top edge and a faint border, with no shadow. The desktop card, which the system cell holds, draws CPU in
-teal and memory in purple, as the top bar does; a working session and a VPN that is up take the CPU's teal. Every
-row of the apps, connections and sessions cards shows a tooltip once the pointer has rested on it for 300 ms.
+- **One row,** on a work area wider than 2.2 to 1: every tile in one row. For the template, from 2944 px of width
+  (a 3440 × 1440 monitor).
+- **Side by side:** the group that holds `sessions` in a column of its own beside the other groups, which share
+  one. For the template, from 1229 px of width.
+- **Stacked:** every group in one column. On a work area taller than it is wide, where side by side would hold one
+  column of sessions at the most (for the template, up to 1593 px of width), it is tried before side by side.
 
-- **System** is the desktop card itself, as [How it runs](#how-it-runs) describes it. A click opens
-  Resources (else System Monitor).
-- **Apps** lists up to six of the heaviest by CPU ("kernel" and "short jobs" among them when they rank),
-  each with its share of the whole machine and a faint bar of it, then, under a divider, up to six apps by
-  memory, each with a bar against the largest: the sampler's rankings
-  ([Every number, defined](#every-number-defined)). A row's tooltip names the group it was ranked as, such
-  as `unit:docker.service`.
-- **Connections** lists the uplink, what kind of link it is and whether the internet is reachable over it:
-  `wired` (`wired · wifi off` when Wi-Fi is turned off) or `wifi`; `wired · limited` or `wifi · portal` when
-  NetworkManager reaches the internet only in part; `wired · no internet`, with the offline icon, when not at
-  all; `online` when the primary connection is neither, such as a VPN on a full tunnel or a tethered phone
-  (its tooltip says so), and `offline` when NetworkManager finds no internet over it, as with no link at all;
-  `uplink unknown` without NetworkManager, or while it has not judged a link that is neither. Its tooltip
-  gives NetworkManager's verdict, `internet: <connectivity>`. Then the VPN (`VPN up (tun0)` or `VPN down`,
-  its icon teal while up and grey while down or unknown), the SSH masters (`3 live ssh masters`), then one
-  row per mount, in the service's order: its icon (a disk for a local disk, a remote folder for a network
-  share, a removable drive for a removable disk), its label and free space, with a bar of the space used, and
-  its mount point, filesystem type and size in the tooltip, a line too long for the tooltip cut at its end.
-  Five mounts at most; the rest are counted on a `+N more` line. The service lists the local disks first, so
-  they are always among the five.
-- **Sessions** has a header (`SESSIONS`, how many, each state's icon with its count, and their memory in
-  all; working, blocked, idle and done keep their places at 0, and unknown shows only while a session is
-  in it), then up to six sessions by urgency, the rest counted on a `+N more` line. The order puts the sessions in
-  groups: first those waiting on you (blocked), the longest idle first; then those working, the largest memory
-  first; then done, idle and unknown, each the most recently active first. Done comes before idle, since herdr's
-  `done` is ready for input and not yet seen. So a session waiting on you is never hidden behind a session that is
-  not waiting on you. A waiting session with no transcript is ordered by its Claude process's age, which is an upper
-  bound on its wait, so for it "the longest wait first" may not hold. A session missing the one value its group is
-  ordered by (memory for working, idle age for the others) goes last in that group, and ties are by name. A row
-  shows its state's icon (working: a teal play; blocked, waiting on you: an amber warning; idle: a grey pause;
-  done: a green check; unknown: a grey question mark), the name, the idle age (`*` when only the Claude
-  process's age is known), the memory and a bar against the largest session's, drawn or not. An idle or done
-  session idle 30 minutes or more is dimmed, and a blocked one's name is tinted amber. The tooltip gives the state (a
-  blocked one's as `waiting on you`), the herdr pane, the account and the context used when they are known,
-  and says the memory is the Claude process's alone (MCP servers and tool shells not counted). Without herdr
-  the card says `herdr not running`.
+Where none of them fits, one row is tried once more whatever the work area's shape, and after that the cockpit is
+not drawn.
 
-**Take me there.** A click on a session row asks the cockpit service to focus that session's herdr pane,
-then brings forward the window that shows it, as a dock click does: it switches to the window's workspace,
-unminimizes and raises it, which ends `Super+D`. Clicks are taken one at a time: a click while the last
-one's answer is awaited (up to 2 s) does nothing. The window is found by process: one whose process is the
-herdr client or one of the client's parents, preferring one on the active workspace, then the topmost. So
-herdr running inside tmux matches no window (the tmux server, not the terminal, is the client's parent): the
-pane is focused and nothing comes forward. A terminal that runs all its windows in one process can bring
-forward another of its windows. Each reason nothing came forward is one line in the shell's journal, at
-most once in 10 minutes for each reason ([Checking that it runs](#checking-that-it-runs)).
+Nothing scales. A work area larger than the composition needs adds margin: with the template side by side the
+composition is at most 1551 × 839 with one column of sessions held, 2046 × 839 with two and 2561 × 839 with three.
+Inside an arrangement each tile takes the form its room allows. With the template side by side: from 664 px of
+height the monitor stands in its small form over Heaviest with six rows and Connections as a list beside it; from
+686 the monitor is in its medium form and from 719 in its wide one; from 815 the three stand as bands, one over the
+next, Connections in one line, and Heaviest gains a row every 24 px up to ten at 887. The Sessions tile is as tall
+as the group beside it.
 
-**Freshness.** Each card is judged covered on its own, as the desktop card is, on the cockpit monitor. A
-covered card is frozen and dimmed, and repainted, still dimmed, at most every 30 seconds; a revealed card
-(`Super+D` reveals them all) draws at once the latest the extension holds. Only while a card of the grid
-can be seen outside the overview, or while the dropdown is open, does the extension hold the cockpit
-service's watch (which samples every source at once, then the sessions every 10 s rather than 60: the
-sessions a reveal draws at once give way to those sampled at the reveal from the next sample on). It follows the
-service's `Changed` whatever is seen, at the unwatched pace while nothing is: the grid then holds what it hears and
-draws none of it, and the first card seen again draws the latest at once. While a card is seen, a change is drawn
-on the next sample, about 2 seconds later, or, by a one-shot timeout, after 3 seconds if the sampler is silent. A source the service stopped refreshing makes its whole card give way to
-`no data since HH:MM`, the oldest last sample of the card's sources: a stale mounts source hides the uplink,
-VPN and SSH rows too. A source's last sample is judged against three of its intervals; one taken while the watch
-was held, judged after it was dropped, against three of its unwatched ones, since the service samples it next only
-at that pace. So a card revealed soon after it was covered is not called stale, and a source that truly stopped
-still is, within three unwatched intervals of its last sample. If the cockpit service goes away the grid stays: the system and apps cards keep drawing
-from the sampler, the others say `no data since HH:MM`, and the extension starts the service again at its next
-enable (systemd restarts one that crashed before then).
+- **A group's `columns` arranges nothing.** The config's reader still takes it, so every `cockpit.json` that loaded
+  before loads now. Every known card a layout names is drawn, once, at the first place the layout names it.
+- **A card id this release does not know takes no room,** and a group of such cards alone has no plate.
+- **The Sessions tile's columns** are the one thing that follows the sessions. With the template side by side it
+  holds one column up to 1593 px of width, two from 1594 and three from 1979; stacked, two from 826. The count is
+  held, and changes only when nobody is looking: as the cockpit is laid out (its layout, its work area or its
+  text's lengths changed), as it comes back from being wholly unseen (a covering window gone, or the overview
+  closed), and at the sessions' first answer after an enable that drew the cockpit before any. It takes the fewest
+  columns that list every session; once one is held, it gains a column only while three sessions or more go
+  unlisted, and gives one up only when the sessions and three more would all be listed without it, so a desk whose
+  count wavers keeps its columns (`lib/sessionsColumnCount.js`). While the sessions are not known (no answer yet,
+  a stale source, the service gone) it keeps the count it holds. While the tile is seen, sessions that no longer
+  fit are counted on a "+N more" line.
+- **The sizes follow the text size.** Every length that holds text is measured in its own style
+  (`cockpitLengthsMeasurer.js`), under an actor the extension keeps on the cockpit monitor, and measured again when
+  the text size, the font or that monitor's scale changes, which places the cockpit again with no new login. So the
+  figures here are those of Ubuntu Sans at 11 pt and text scaling 1, and follow the text: at text scaling 1.25 the
+  template needs 1341 × 834 side by side or 686 × 1086 stacked; at 1.5, 1457 × 936 or 758 × 1191. Should a read
+  fail, one line in the shell's journal says so and the cockpit is placed at its default lengths.
+- **One composition, kept.** The same composition says whether the cockpit is drawn and where each part goes, and
+  the extension keeps it with what it was computed from (`lib/keptCockpitComposition.js`): an event that changes
+  neither the work area, the layout, the lengths nor the held count computes nothing.
 
-**The dropdown** shows the Sessions tile (`sessionsTile.js`, which `dropdownSessions.js` builds, places and paces) under
-its system card once the cockpit service has answered: the sessions by what each needs from you, those waiting on you
-first, each with how long it has waited, then working, done, idle and unknown, each heading with its count, and a group
-cut short ends with "+N more". It is one column as wide as the system card, so it shows no strips, no taller than what
-it lists and never more than the room the menu leaves it (`lib/dropdownSessionsLayout.js`): a short list gives a short
-tile, and so a short menu, and a longer one fills the room, the menu's max-height, which the shell sets at each open
-from the panel's monitor's work area, less everything else the menu draws. It is at most 560 px, and never less than the
-tile's title, column labels and five headings, so a list of none or one stands at that floor. On a work area too short
-for the floor (at text scaling 1, one under about 600 px) the menu runs past the screen's foot, as any menu taller than
-its screen does. It is live while the menu is open: it opens on the sessions the extension holds, laid out and drawn
-before the menu's first frame, and those sampled as it opens follow within a few seconds; a list that grows or shrinks
-takes its new height as it is drawn. A new text size with the menu open lays it out again at once; a new work area is
-followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that lights
-with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample, and the
-tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
-come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first built, as the
-cockpit service first answers, and then reads once, usually with the menu closed; a text size changed while the menu is
-closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in the shell's journal
-says so and the tile draws at its default lengths.
+**The tiles.** Each card of the layout is drawn as a tile, on the base every tile shares (`cockpitTileBase.js`):
+`system` as the monitor, `apps` as Heaviest, `connections` as Connections and `sessions` as Sessions. Every tile,
+the desktop card too, has one surface: a dark vertical gradient, a faint highlight along its top edge and a faint
+border, with no shadow. CPU is teal and memory purple, as in the top bar; a working session and a VPN that is up
+take the CPU's teal. A row of Heaviest, Connections or Sessions shows a tooltip once the pointer has rested on it
+for 300 ms.
 
-**Hover, clicks and ding.** The cards take the pointer only while no desktop-icons window (ding's) shows on
-the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
-tooltip and no click. Turning ding off is step 3 of turning the cockpit on (above); it costs the desktop's
-icons and its right-click menu.
+- **The monitor** stands for the desktop card: CPU and memory over five minutes, the pressure under them and the
+  agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor), as a click on the
+  desktop card does.
+- **Heaviest** (`heaviestTile.js`) puts the sampler's two rankings side by side, "by CPU" and "by memory"
+  ([Every number, defined](#every-number-defined)): a name, a bar against the largest of its own ranking (teal for
+  CPU, purple for memory; an idle machine's rows read 0 %, each bar its 1 px mark) and the value. By CPU the value
+  is the share of the whole machine, with "kernel" and "short jobs" among the names when they rank; by memory it is
+  the app's memory. It lists six to ten rows of each, as its height allows. A row's tooltip names the group it was
+  ranked as, such as `unit:docker.service`. Under its stop width the rankings stand 24 px apart; at the stop and
+  wider, 40 px, and each name gains 36 px. With no rankings it says "no data" under its title, or "no data since
+  HH:MM" after a scan that had them.
+- **Connections** (`connectionsTile.js`) comes in two forms. As a list: its title, the uplink's, the VPN's and the
+  SSH masters' rows, then under a rule each mount with its bar and free space ("212G free": whole GiB from 10 G, one
+  decimal under), the mounts at fault first ("no answer", amber), then the local disks, then the rest; every mount
+  where all fit and there are at most five, else as many as leave a line for "+N more". In one line: no title,
+  "Wi-Fi", "VPN tun0", "SSH 5", then as many mounts as fit, each with its free space, and "+N more", the links 32 px
+  apart from the left.
+  - The uplink is "Wired" or "Wi-Fi" by the kind of link ("Wired" with "Wi-Fi off" after it when Wi-Fi is turned
+    off), with "limited" or "portal" after it when NetworkManager reaches the internet only in part; "Online" when
+    the primary connection is neither kind, such as a VPN on a full tunnel or a tethered phone; "Uplink unknown"
+    without NetworkManager, or while it has not judged such a link. Its tooltip gives NetworkManager's verdict,
+    `internet: <connectivity>`.
+  - A caution (no internet, a mount at fault) is amber; in the line it is its amber icon alone. A wired or Wi-Fi
+    link with no internet says "no internet"; with no link at all the tile says "Offline", amber words in the list
+    and plain words beside the amber icon in the line.
+  - The VPN says its interface, teal, while it is up, and "down" or "unknown" in grey otherwise; the SSH masters
+    their count ("3 masters" in the list).
+  - A mount has its icon (a disk for a local disk, a remote folder for a network share, a removable drive for a
+    removable disk), and its mount point, filesystem type and size in its tooltip, a line too long for the tooltip
+    cut at its end. One whose sizes are not known has a dashed rule in place of its bar.
+- **Sessions** (`sessionsTile.js`) has a header ("Sessions 42", each state's mark with its count, and the memory of
+  them all), then the sessions in groups by what each needs from you, each group under a heading with its count:
+  "Waiting on you" (blocked), the longest wait first; "Working", the largest memory first; then "Done", "Idle" and
+  "Unknown", each the most recently active first. Done comes before idle, since herdr's `done` is ready for input
+  and not yet seen. The groups flow down one column and on into the next (`lib/sessionsFlow.js`), a group that runs
+  on standing under its heading again ("Done, continued"); where they do not all fit, rows are given up from the
+  least urgent group that still shows one, which then ends with "+N more". So a session waiting on you is never
+  hidden behind one that is not.
+  - A row shows its state's mark (working: a teal play; waiting on you: an amber warning; idle: a grey pause; done:
+    a green check; unknown: a grey question mark), the name, the idle age (`*` when only the Claude process's age is
+    known) and the memory. A session waiting on you has a taller row on a lighter ground, with an amber edge and
+    its wait on an amber chip. An idle or done session idle 30 minutes or more is dimmed.
+  - A column wide enough has a strip for each row, under "1 h" and "now": the session's last hour, a minute a cell,
+    a low teal band for a minute of work and a full-height cell for a minute it waited on you. A waiting row has
+    none, since its age says what the strip's last cells would, nor a row with no working or waiting minute in its
+    hour.
+  - A context from 80 % is a tag in an amber outline ("ctx 82%"); a waiting row in a column with strips shows its
+    context at any value, since it helps to choose which session to answer first.
+  - A waiting session with no transcript is ordered by its Claude process's age, which is an upper bound on its
+    wait, so for it "the longest wait first" may not hold. A session missing the one value its group is ordered by
+    (memory for working, idle age for the others) goes last in that group, and ties are by name.
+  - The tooltip gives the state (a blocked one's as `waiting on you`), the herdr pane, the account and the context
+    used when they are known, and says the memory is the Claude process's alone (MCP servers and tool shells not
+    counted). Without herdr the tile says `herdr not running` under its title; with herdr and no session,
+    `no sessions`.
+  - Where the header does not fit its width, the memory gives way first, then the title's word, each whole; no
+    count gives way.
+- **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only
+  where it changed. Covered, a tile records its update and dims its content (not its surface) to 42 %; the reveal
+  draws the latest, and a tile covered before it ever drew draws its first update as soon as it is shown. When a
+  layout or an update moves the row under the pointer, its tooltip hides until the pointer enters a row again.
+  Each draws through its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js`
+  with the line boxes the measurer reads, so a tile's heights are the composition's.
 
-**Without the file,** the extension draws exactly what it draws with no cockpit: the card top right of the
-primary monitor, and the dropdown with its system card and **Open Resources**. systemd skips the unit at each
-enable, which ends the extension's asking until the next. Masking the unit
-(`systemctl --user mask resource-pulse-cockpit.service`) turns the cockpit off the same way from the next login,
-the file kept: the extension takes the mask as it takes a missing file, with no retry and no warning. The status
-report does warn, though: with the file there it reports `cannot load (LoadState=masked)` with a ⚠ on every run, so
-removing the file is the quiet way off.
-
-**When the grid cannot be drawn,** because a layout cannot be built, rebuilt or placed, the card stays top
-right, as without a cockpit, and the shell's journal holds one line saying so
-([Checking that it runs](#checking-that-it-runs)). That layout is not tried again until the service sends
-another, nor kept for the next enable.
-
-**Tiles built and not yet drawn.** The Heaviest and Connections tiles (`heaviestTile.js`, `connectionsTile.js`, on
-the base every tile shares, `cockpitTileBase.js`) are in the extension but nothing draws them yet: the grid above
-draws the cards. What they will show:
-
-- **Heaviest** puts the two rankings side by side, "by CPU" and "by memory": a name, a bar against the largest of
-  its own ranking (teal for CPU, purple for memory; an idle machine's rows read 0 %, each bar its 1 px mark) and the
-  value, in the apps card's words and tooltips. Under its stop width the rankings stand 24 px apart; at the stop and
-  wider, 40 px, and each name gains 36 px. With no rankings it shows the apps card's "no data" line under its title.
-- **Connections** comes in two forms. As a list: its title, the uplink's, the VPN's and the SSH masters' rows, then
-  under a rule each mount with its bar and free space ("212G free": whole GiB from 10 G, one decimal under), the
-  mounts at fault first ("no answer", amber), then the local disks, then the rest; every mount where all fit and
-  there are at most five, else as many as leave a line for "+N more". In one line: no title, "Wi-Fi", "VPN tun0",
-  "SSH 5", then as many mounts as fit, each with its free space, and "+N more", the links 32 px apart from the left.
-  A caution (no internet, a mount at fault) is amber; in the line it is its amber icon alone. A wired or Wi-Fi link
-  with no internet says "no internet"; with no link at all the tile says "Offline", amber words in the list and
-  plain words beside the amber icon in the line. The VPN's interface is teal while it is up. A mount whose sizes are
-  not known has a dashed rule in place of its bar.
-- **Both** are built once, with every actor either form shows; an update sets a text, class or length only where it
-  changed. Covered, a tile records its update and dims its content (not its surface) to 42 %; the reveal draws the
-  latest, and a tile covered before it ever drew draws its first update as soon as it is shown. When a layout or an
-  update moves the row under the pointer, its tooltip hides until the pointer enters a row again. Each draws through
-  its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js` with the line boxes the
-  measurer reads, so a tile's heights are the layout's.
-
-**The tiles' widths that hold text.** Heaviest's, Connections', the monitor's and the Sessions tile's
-(`sessionsTile.js`, which the dropdown draws) are fixed parts with the widths the measurer reads of each tile's
-sample texts in their own classes: Heaviest's `docker.service` and its widest value; a mount's `nas-media` and the
-wider of `888G free` and `no answer`; the line's words; a Sessions row's widest age and memory and its two names;
-the monitor's widest figure with its unit, its detail lines, and a meter's name and percentage. Each is the tile's
-own sum (`lib/measuredTextWidths.js`) and a width of the composition's default sizes (`DEFAULT_COCKPIT_SIZES`).
-Heaviest and Sessions are handed the widths they are summed from; the monitor is handed its now column's width, the
-widest of its parts, which its three widths are counted from; Connections lays itself out from its own texts'
-widths, and its widths size it in the layout alone. A tile is measured whole or not at all: where a reading it
-needs is bad, every width of it keeps its default, in the tile and in the layout, and the layout's defaults hold
-the tile's. So at any text size the width the layout gives Heaviest, Sessions or the monitor is the width it lays
-itself out against, or, fallen back, holds it. In Ubuntu Sans at 11 pt, at text scaling 1, they are Heaviest's
-least 438 and stop 622, the list's 255 and 331, the line's least 571, a Sessions column's least 373 and stop 503,
-and the monitor's least 536 (736 beside another column) and stop 960, with a now column of 160 px.
-
-**The monitor tile** (`monitorTile.js`, laid out by `monitorLayout.js`, on the same base) is built the same way, and
-nothing draws it yet either. In its wide, medium and small forms:
+**The monitor tile** (`monitorTile.js`, laid out by `monitorLayout.js`, on the same base) is the layout's `system`
+card. In its wide, medium and small forms:
 
 - CPU and memory are traces on one five-minute plot, each under its label and its scale: "CPU" and "100%",
   "Memory" and the memory installed ("30.3 GiB"), a faint dash while there is no memory reading. They follow
@@ -906,8 +868,9 @@ nothing draws it yet either. In its wide, medium and small forms:
   do, so a calm machine redraws neither.
 - In the wide form, where the layout has a sessions card, the agents track under the strips, with "7 agents working"
   beside it ("1 agent working", "0 agents working"; a dash while the count is not known). The tile draws the cells of
-  the recorder it is handed and records nothing itself: whoever places it tells the recorder each Sample and each
-  sessions reading, then tells the tile (`showAgentsWorkingCount`). A count that comes between two Samples is shown at
+  the recorder it is handed and records nothing itself: the extension tells the recorder each Sample and each
+  sessions reading, then the layer, which tells the tile (`showAgentsWorkingCount`). A count that comes between two
+  Samples is shown at
   once while the tile can be seen, and otherwise at the reveal, or as the tile is mapped, Sample or not. The extension
   tells the recorder the reading the cockpit client holds at each of the client's events
   (`lib/agentsTrack.js` `cockpitClientSessionsReading`), covered or not: the client follows the sessions from enable
@@ -941,21 +904,21 @@ nothing draws it yet either. In its wide, medium and small forms:
   clock set forward while locked moves the kept cells left by as much. Keeping only each cell's cap and no id is a
   change to one constant (`AGENTS_TRACK_KEPT_ACROSS_DISABLE`).
 
-**Caption plates built and not yet drawn.** A caption plate (`cockpitCaptionPlate.js`, its cells from
-`lib/plateCells.js`) stands over each group of the cockpit: the group's caption, then each annunciator whose
-evidence the group draws (`lib/plateCaptions.js`), on a dark surface of its own. Nothing places one yet. Its
-annunciators are the captions the hover label and the dropdown name, by the same words and in their one order
-(`lib/cockpitCaptions.js` `CAPTION_ORDER`): "Waiting on you" first, then the machine's waits and Swapping, Offline and
-Mount. It lights what the indicator's one answer says is lit (`litCaptionsOf`).
+**The caption plates.** A caption plate (`cockpitCaptionPlate.js`, its cells from `lib/plateCells.js`) stands over
+each group of the layout that draws a card: the group's caption, then each annunciator whose evidence the group
+draws (`lib/plateCaptions.js`), on a dark surface of its own. Its annunciators are the captions the hover label and
+the dropdown name, by the same words and in their one order (`lib/cockpitCaptions.js` `CAPTION_ORDER`): "Waiting on
+you" first, then the machine's waits and Swapping, Offline and Mount. It lights what the indicator's one answer says
+is lit (`litCaptionsOf`), as the extension hands it on at each change.
 
 - **Unlit** an annunciator is its words at 32 % white. **Lit** it is amber words in a 1 px amber outline, but
   "Waiting on you", which is a filled amber cell with dark words and its count ("2 WAITING ON YOU"; from 100 up it
   says 99): the dropdown's two shapes, colour for colour. Every cell keeps one size lit or not, and "Waiting on you"
   keeps the one width of its measured count slot, so nothing beside a caption moves when it lights.
 - **One "Stale" a plate**, last, for Machine stale and Agents stale both: lit while a source that a card of its group
-  draws its own data from is stale, as the answer names them: the sampler for the system and apps cards, the cockpit
+  draws its own data from is stale, as the answer names them: the sampler for the monitor and Heaviest, the cockpit
   service's sources for Connections and Sessions. So where the machine's tiles are split between two groups, a silent
-  sampler lights only the plate whose group draws the system or apps card. The monitor tile's agents track, drawn
+  sampler lights only the plate whose group draws the monitor or Heaviest. The monitor tile's agents track, drawn
   from the sessions source, does not light its own plate's Stale: it is drawn only where the layout has a sessions
   card, whose plate does, and one stale source is said once.
 - **The short form,** for a plate wider than its group: the group caption and the lit captions only, clipped at the
@@ -964,6 +927,89 @@ Mount. It lights what the indicator's one answer says is lit (`litCaptionsOf`).
   measurer's legend adds, a cell's 1 px border inside its 8 px each side, so a plate given its legend's width is
   filled exactly. Covered, it records its update and dims its content, as a tile does. It takes no pointer and has no
   transition.
+
+**The tiles' widths that hold text.** Heaviest's, Connections', the monitor's and the Sessions tile's
+(`sessionsTile.js`, which the dropdown draws too) are fixed parts with the widths the measurer reads of each tile's
+sample texts in their own classes: Heaviest's `docker.service` and its widest value; a mount's `nas-media` and the
+wider of `888G free` and `no answer`; the line's words; a Sessions row's widest age and memory and its two names;
+the monitor's widest figure with its unit, its detail lines, and a meter's name and percentage. Each is the tile's
+own sum (`lib/measuredTextWidths.js`) and a width of the composition's default sizes (`DEFAULT_COCKPIT_SIZES`).
+Heaviest and Sessions are handed the widths they are summed from; the monitor is handed its now column's width, the
+widest of its parts, which its three widths are counted from; Connections lays itself out from its own texts'
+widths, and its widths size it in the layout alone. A tile is measured whole or not at all: where a reading it
+needs is bad, every width of it keeps its default, in the tile and in the layout, and the layout's defaults hold
+the tile's. So at any text size the width the layout gives Heaviest, Sessions or the monitor is the width it lays
+itself out against, or, fallen back, holds it. In Ubuntu Sans at 11 pt, at text scaling 1, they are Heaviest's
+least 438 and stop 622, the list's 255 and 331, the line's least 571, a Sessions column's least 373 and stop 503,
+and the monitor's least 536 (736 beside another column) and stop 960, with a now column of 160 px.
+
+**Take me there.** A click on a session row asks the cockpit service to focus that session's herdr pane,
+then brings forward the window that shows it, as a dock click does: it switches to the window's workspace,
+unminimizes and raises it, which ends `Super+D`. Clicks are taken one at a time: a click while the last
+one's answer is awaited (up to 2 s) does nothing. The window is found by process: one whose process is the
+herdr client or one of the client's parents, preferring one on the active workspace, then the topmost. So
+herdr running inside tmux matches no window (the tmux server, not the terminal, is the client's parent): the
+pane is focused and nothing comes forward. A terminal that runs all its windows in one process can bring
+forward another of its windows. Each reason nothing came forward is one line in the shell's journal, at
+most once in 10 minutes for each reason ([Checking that it runs](#checking-that-it-runs)).
+
+**Freshness.** Each tile is judged covered on its own, as the desktop card is, on the cockpit monitor. A plate is
+not judged: it is frozen while every tile of its group is, so it is never the only part of its group seen or
+dimmed. A covered tile is frozen and dimmed, and repainted, still dimmed, at most every 30 seconds; a revealed tile
+(`Super+D` reveals them all) draws at once the latest the extension holds. Only while a tile of the cockpit
+can be seen outside the overview, or while the dropdown is open, does the extension hold the cockpit
+service's watch (which samples every source at once, then the sessions every 10 s rather than 60: the
+sessions a reveal draws at once give way to those sampled at the reveal from the next sample on). It follows the
+service's `Changed` whatever is seen, at the unwatched pace while nothing is: the cockpit then holds what it hears
+and draws none of it, and the first tile seen again draws the latest at once. While a tile is seen, a change is
+drawn on the next sample, about 2 seconds later, or, by a one-shot timeout, after 3 seconds if the sampler is
+silent. A source the service stopped refreshing makes its whole tile give way to `no data since HH:MM`, the oldest
+last sample of the tile's sources: a stale mounts source hides the uplink, the VPN and the SSH masters too. A
+source's last sample is judged against three of its intervals; one taken while the watch was held, judged after it
+was dropped, against three of its unwatched ones, since the service samples it next only at that pace. So a tile
+revealed soon after it was covered is not called stale, and a source that truly stopped still is, within three
+unwatched intervals of its last sample. If the cockpit service goes away the cockpit stays: the monitor and
+Heaviest keep drawing from the sampler, Connections and Sessions say `no data since HH:MM`, each plate lights its
+"Stale", and the extension starts the service again at its next enable (systemd restarts one that crashed before
+then).
+
+**The dropdown** shows the Sessions tile (`sessionsTile.js`, which `dropdownSessions.js` builds, places and paces) under
+its system card once the cockpit service has answered: the sessions by what each needs from you, those waiting on you
+first, each with how long it has waited, then working, done, idle and unknown, each heading with its count, and a group
+cut short ends with "+N more". It is one column as wide as the system card, so it shows no strips, no taller than what
+it lists and never more than the room the menu leaves it (`lib/dropdownSessionsLayout.js`): a short list gives a short
+tile, and so a short menu, and a longer one fills the room, the menu's max-height, which the shell sets at each open
+from the panel's monitor's work area, less everything else the menu draws. It is at most 560 px, and never less than the
+tile's title, column labels and five headings, so a list of none or one stands at that floor. On a work area too short
+for the floor (at text scaling 1, one under about 600 px) the menu runs past the screen's foot, as any menu taller than
+its screen does. It is live while the menu is open: it opens on the sessions the extension holds, laid out and drawn
+before the menu's first frame, and those sampled as it opens follow within a few seconds; a list that grows or shrinks
+takes its new height as it is drawn. A new text size with the menu open lays it out again at once; a new work area is
+followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that lights
+with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample, and the
+tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
+come from the extension's one measurer, made at `enable()`, which reads nothing until the tile is first built, as the
+cockpit service first answers, and then reads once, usually with the menu closed; a text size changed while the menu is
+closed is read at the next open, before the tile is laid out. Should the measurer fail, one line in the shell's journal
+says so and the tile draws at its default lengths.
+
+**Hover, clicks and ding.** The tiles take the pointer only while no desktop-icons window (ding's) shows on
+the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
+tooltip and no click. Turning ding off is step 3 of turning the cockpit on (above); it costs the desktop's
+icons and its right-click menu. The plates never take the pointer.
+
+**Without the file,** the extension draws exactly what it draws with no cockpit: the card top right of the
+primary monitor, and the dropdown with its system card and **Open Resources**. systemd skips the unit at each
+enable, which ends the extension's asking until the next. Masking the unit
+(`systemctl --user mask resource-pulse-cockpit.service`) turns the cockpit off the same way from the next login,
+the file kept: the extension takes the mask as it takes a missing file, with no retry and no warning. The status
+report does warn, though: with the file there it reports `cannot load (LoadState=masked)` with a ⚠ on every run, so
+removing the file is the quiet way off.
+
+**When the cockpit cannot be drawn,** because its layer cannot be built, rebuilt or placed, the card stays top
+right, as without a cockpit, and the shell's journal holds one line saying so
+([Checking that it runs](#checking-that-it-runs)). That layout is not tried again until the service sends
+another, nor kept for the next enable.
 
 ## Every number, defined
 
@@ -1093,20 +1139,27 @@ message appears at most once per 10 minutes. The cockpit service logs to its own
 `journalctl --user -u resource-pulse-cockpit.service`, every line prefixed `cockpit:`. Among the cockpit's lines in the
 shell's journal:
 
-- `resource-pulse: could not draw the cockpit layer, so the card is drawn top right: <error>`: the grid
-  could not be built, rebuilt or placed from the service's layout ([Drawing the cockpit](#drawing-the-cockpit)).
-- `resource-pulse: the cockpit grid needs a work area at least <n> px tall for this layout (it is
-  <width>x<height>), so the card is drawn top right`: the layout's grid does not fit the cockpit monitor's work
-  area, written once as that begins. It says `<n> px wide` when the width is what is short, and
-  `<width>x<height>` when both are ([Drawing the cockpit](#drawing-the-cockpit)).
+- `resource-pulse: could not draw the cockpit layer, so the card is drawn top right: <error>`: the cockpit's
+  layer could not be built, rebuilt or placed from the service's layout
+  ([Drawing the cockpit](#drawing-the-cockpit)).
+- `resource-pulse: the cockpit needs a work area at least 1229x664, or 619x984 with its groups stacked, for this
+  layout (it is <width>x<height>), so the card is drawn top right`: no arrangement of the layout fits the cockpit
+  monitor's work area. It is written once as that begins, and only once Mutter has said which monitor is which.
+  Each size is the least work area one arrangement is drawn in, at the text size in use (those above are the
+  template's at the default one); a layout drawn in one arrangement only names one size. Its two rarer wordings:
+  `the cockpit's layout names no card this release draws, so the card is drawn top right`, and `the cockpit cannot
+  be drawn for this layout at these text sizes (the work area is <width>x<height>), so the card is drawn top
+  right`, which only lengths that could not be measured sensibly give
+  ([Drawing the cockpit](#drawing-the-cockpit)).
+- `resource-pulse: could not measure the cockpit's text, so the cockpit is placed at the default lengths: <error>`:
+  a read of the text's lengths failed as the cockpit was placed. With `so the cockpit and the dropdown draw at the
+  default lengths`, the measurer could not be made at all.
 - `resource-pulse: could not read the cockpit layout (<error>), so the card is drawn top right`: the service
   could not read `cockpit.json`, as the status report says it. Among the errors: `missing` with no file or one
   that cannot be read, `config: malformed JSON` for text that is not JSON (a half-typed save included),
   `config: expected a JSON object` for JSON that is not an object, or the first field it found wrong, such as
-  `groups[1].caption: expected a non-empty string`; the grid goes. Once the file reads again the grid comes back
-  the next time the extension reads the cockpit's state, which is when the dropdown opens, when the screen comes
-  back from a lock or a blank, or when `resource-pulse-cockpit.service` starts again: it does not come back by itself while only
-  the card top right is on screen.
+  `groups[1].caption: expected a non-empty string`; the cockpit goes. The service watches the file, so once it
+  reads again the cockpit comes back as soon as the service has read it, with no dropdown, unlock or restart.
 - `resource-pulse: cockpit: focus: <reason>`: a session row's click brought no window forward. The reason is
   one of `FocusSession`'s five error codes ([The cockpit service](#the-cockpit-service); `internal` also when
   the call itself failed or got no answer in 2 s), `not focused`, or `no window for pids [<pids>]` when herdr
@@ -1159,15 +1212,15 @@ The cockpit runs in fixture mode ([The cockpit service](#the-cockpit-service)): 
 `state/cockpit-fixture.json`, written at the start from `gnome-shell/tests/fixtures/cockpit/nested-state.json`
 with every source stamped then and none going stale within the run, and answers every `FocusSession` with
 the fixture's reply, which names no window until `window` names one; it asks no herdr. The fixture's layout
-is the template's groups with no monitor named, so the grid is drawn on the nested shell's one monitor. Its
-lists are full, so every card is measured at its most: 42 sessions in every state (the sessions card shows six
-and `+36 more`: by urgency, its five waiting on you and the working one of the most memory), named as a busy desk's
-are, the longest 32 characters and 15 sharing a name with another (the card's fourth and sixth rows share a name; at
-the default size its cells are wide enough to draw even the longest whole, which is its fifth), each with an hour's
-state history ending in its own state (four of them younger than the hour), and nine mounts, the two local disks
-first and one a share whose sizes did not answer, which its `noSizesReason` says (the connections card shows five
-and `+4 more`). The replay ranks ten apps by CPU and ten by memory, as the sampler publishes; the apps card shows
-six of each.
+is the template's groups with no monitor named, so the cockpit is drawn on the nested shell's one monitor. Its
+lists are full, so every tile is measured at its most: 42 sessions in every state, five of them waiting on you (at
+the default size the Sessions tile lists them all, in two columns), named as a busy desk's are, the longest 32
+characters and 15 sharing a name with another (at the default size a waiting row draws the longest whole, and a
+row whose name stands beside a context tag cuts a long one), each with an hour's state history ending in its own
+state (four of them younger than the hour), and nine mounts, the two local disks first and one a share whose
+sizes did not answer, which its `noSizesReason` says (at the default size Connections is one line: that share
+first, by its amber icon, then the two local disks with their free space, and `+6 more`). The replay ranks ten
+apps by CPU and ten by memory, as the sampler publishes; Heaviest lists all ten of each.
 It sends the three pressure histories as the sampler does. Its `strained` scenario plays busy's CPU
 walk under a 150 s cycle: 20 s calm, then cpu and io pressure past 25 % for 30 s and past 50 % for 30 s, 20 s past
 25 % again and 50 s calm, while swap on disk grows by 1 MiB a tick through the first minute of strain and then
@@ -1185,8 +1238,8 @@ processes in the run's own session, only while that session is still led by the 
 that already ended is just cleaned up, since its session id may since belong to something else. Any isolation
 step that fails stops the run with exit 2, and a shell whose unsafe-mode helper did not load is reported
 within 15 s. `start` returns once the shell answers with unsafe mode on and its own startup complete: until
-then its startup animation scales the stage and the extension has not placed the grid for good, so a request
-made at once would read a grid in passing. It needs gnome-shell and a GPU, so CI does not run it; its hermetic
+then its startup animation scales the stage and the extension has not placed the cockpit for good, so a request
+made at once would read a cockpit in passing. It needs gnome-shell and a GPU, so CI does not run it; its hermetic
 rows are in the suite below.
 
 **The monitor's size and scale.** The nested monitor is 3072 × 1920 unless `start --monitor-size
@@ -1296,7 +1349,7 @@ adds over the same shell with it disabled, in % of one core.
 | card covered, top bar on, idle machine | 0.08 |
 | card covered, top bar on, busy machine | 0.20 |
 | card visible | 0.25 |
-| cockpit visible: its four cards and the top bar | 0.5 |
+| cockpit visible: its tiles, its caption plates and the top bar | 0.5 |
 | card covered, under a window redrawing 60 times a second | 0.3 |
 | the main thread's median per 2 s tick, card covered: idle, busy | 1 ms, 3 ms |
 
@@ -1583,7 +1636,7 @@ profile of that state split it as follows:
 - the service around them (D-Bus, the scheduler, JIT compilation, the main loop): about 0.023%.
 
 Over the budget, the levers are the full sample's age (`SESSION_FACTS_MAX_AGE_SECONDS`) and the network's watched
-interval (`NETWORK_WATCHED_INTERVAL_SECONDS`). A longer one makes its figures that much staler while the grid is in
+interval (`NETWORK_WATCHED_INTERVAL_SECONDS`). A longer one makes its figures that much staler while the cockpit is in
 view.
 
 `scripts/resource-pulse-cost.sh` measures them, and is what `perf` reads the nested shell with. On the

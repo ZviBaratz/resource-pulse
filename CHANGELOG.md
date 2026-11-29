@@ -7,6 +7,59 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The cockpit is drawn anew: a caption plate over each group and a tile for each card, composed to fit the work
+  area in one of three arrangements (the groups side by side, stacked, or every tile in one row on a very wide
+  screen), where it was a grid of cells scaled to the screen.
+  - **Where it is drawn.** With the template at the default text size, from a work area of 1229 × 664 side by side
+    or 619 × 984 stacked, where the grid needed 1274 × 644. So an upright monitor and a narrow one now draw the
+    cockpit, and a work area under 664 px high no longer does: it gets the desktop card top right, and one journal
+    line naming both sizes.
+  - **Nothing scales.** On a work area larger than the cockpit needs it keeps its size, centred, with more margin;
+    the grid grew its cells up to double. The margin is 24 px, where it was 12.
+  - **The sizes follow the text size.** Every length that holds text is measured on the cockpit monitor, and
+    measured again when the text size, the font or the monitor's scale changes; the cockpit is then placed again at
+    once. So larger text no longer runs one card into the next
+    ([#12](https://github.com/ZviBaratz/resource-pulse/issues/12)); it needs a larger work area instead (at text
+    scaling 1.25, 1341 × 834 or 686 × 1086 stacked).
+  - **A group's `columns` arranges nothing.** It is still read, so every `cockpit.json` loads as before. Every known
+    card a layout names is drawn; under the grid a group's cards past `columns` × 3 got no cell.
+  - **A card id this release does not know takes no room,** and a group of such cards alone has no caption. Under
+    the grid it kept an empty cell.
+  - **A layout that names no known card** gives the desktop card top right and a journal line, where the grid drew
+    empty cells and no card.
+  - **A layout of one group** can need more room than before: one group of all four cards is drawn from 1221 × 664
+    or 619 × 942 stacked, where the grid drew it from 835 × 636.
+- The system card's place in the cockpit is taken by the monitor tile: CPU and memory as traces on one five-minute
+  plot with the pressure strips under them, the figures beside the present, and, where the layout has a sessions
+  card, how many agents were working over the same five minutes. A click on it opens Resources, as a click on the
+  system card did. The desktop card itself is drawn only where the cockpit is not.
+- Heaviest takes the apps card's place, with the two rankings side by side and up to ten rows each; Connections
+  the connections card's, as one line or a list; and the Sessions tile the sessions card's, listing the sessions by
+  what each needs from you in as many columns as the screen holds, where the card listed six. The number of
+  columns changes only while nobody is looking: as the cockpit is laid out, as it comes back from behind a window
+  or the overview, and at the sessions' first answer after an unlock.
+- Each group's caption is a plate that also carries its annunciators (CPU wait, Mem wait, IO wait, Swapping,
+  Offline, Mount, Waiting on you with its count, Stale), lit as the top bar's mark and the dropdown's line are.
+- The journal line for a cockpit its work area does not hold names the least work area of each arrangement, and is
+  written only once Mutter has said which monitor is which: `the cockpit needs a work area at least 1229x664, or
+  619x984 with its groups stacked, for this layout (it is 1024x736), so the card is drawn top right`.
+- At a login the cockpit is drawn once the shell has finished starting up, with its panels in the work area; until
+  then the desktop card sits top right.
+- The new cockpit is drawn from the next login, since the shell loads an extension's code once a login. Until
+  then a running session keeps the grid as it looked: the stylesheet keeps the grid's rules, which no code sets
+  any more, and a note at its end names them, to be cut in a later release.
+- `check cockpit` and `perf` judge the tiles and plates. The check's `composition` step takes the `grid` step's
+  place: the composition the extension keeps must be the one its own module gives for what the check reads, and
+  every tile and plate must stand at its rectangle of it. `perf` wants an offscreen texture on every tile, the
+  monitor's among them, and on every plate.
+
+### Removed
+
+- The grid's geometry and the cards it placed (`lib/cockpitGrid.js`, `cockpitCards.js`), with what only they used.
+  Nothing restarts either service: no file the cockpit service loads changed.
+
 ## [0.2.6] - 2026-11-29
 
 ### Changed
