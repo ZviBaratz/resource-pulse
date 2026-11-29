@@ -6546,9 +6546,9 @@ test('the tiles: a bar starts at its track\'s start (a BinLayout centres a child
             'valueLabel.clutter_text.x_align = Clutter.ActorAlign.END;'),
     }, {fillsAtStart: [1, 1], valueAtEnd: 1}));
 
-test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_OPACITY and never its root; every ' +
-    'render is recorded, and drawn when lib/tileRenderGate.js says: at once, at the reveal, the frozen repaint or ' +
-    'the mapping', () =>
+test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_OPACITY and never its root, and ' +
+    'hides the tooltip of a row hovered as it freezes; every render is recorded, and drawn when ' +
+    'lib/tileRenderGate.js says: at once, at the reveal, the frozen repaint or the mapping', () =>
     assertEqual({
         rootOpacity: TILE_SOURCE_FILES.map(fileName => /this\.opacity\b/.test(codeOf(fileName))),
         mappedConnection: occurrenceCount(methodBody(readExtensionFile(TILE_BASE_SOURCE_FILE), '_init({'),
@@ -6562,6 +6562,7 @@ test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_
         rootOpacity: [false, false, false], mappedConnection: 1,
         setFrozen: [
             'setFrozen(isFrozen) {', 'if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;',
+            'if (isFrozen)', 'this._hideTooltipIfAnyRowHovered();',
             'this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;',
             'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._latestRender();', '}',
         ],
@@ -6584,9 +6585,9 @@ test('cockpitTileBase.js: frozen, a tile dims its content box by FROZEN_CONTENT_
         ],
     }));
 
-test('cockpitTileBase.js: the tooltip\'s life: a row entered shows its lines; left, hidden, hidden with the data ' +
-    '(a row of the data box), moved, moved by a layout or destroyed while hovered hides it; a hovered row given new ' +
-    'lines shows them', () =>
+test('cockpitTileBase.js: the tooltip\'s life: a row entered shows its lines, built at the enter for a row with ' +
+    'a builder, and none while the tile is frozen; left, hidden, hidden with the data (a row of the data box), ' +
+    'moved, moved by a layout or destroyed while hovered hides it; a hovered row given new lines shows them', () =>
     assertEqual(Object.fromEntries([
         '_onHoverRowEntered(hoverRow) {', '_onHoverRowLeft() {', '_hideHoverRow(hoverRow) {',
         '_hideTooltipIfHovered(hoverRow) {', '_hideTooltipIfAnyRowHovered() {', '_hasHoveredDataRow() {',
@@ -6595,6 +6596,9 @@ test('cockpitTileBase.js: the tooltip\'s life: a row entered shows its lines; le
     ].map(declarationLine => [declarationLine, tileMethodStatements(TILE_BASE_SOURCE_FILE, declarationLine)
         .slice(1, -1)])), {
         '_onHoverRowEntered(hoverRow) {': [
+            'if (this._renderGate.isFrozen)', 'return Clutter.EVENT_PROPAGATE;',
+            'if (hoverRow.tooltipLinesWhenHovered !== null)',
+            'hoverRow.tooltipLines = hoverRow.tooltipLinesWhenHovered();',
             'if (hoverRow.tooltipLines.length > 0)', 'this._tooltip.showFor(hoverRow.actor, hoverRow.tooltipLines);',
             'return Clutter.EVENT_PROPAGATE;',
         ],

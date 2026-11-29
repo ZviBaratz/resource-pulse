@@ -50,6 +50,7 @@ import './cockpitMonitor.test.js';
 import './cockpitStaleness.test.js';
 import './cockpitFormat.test.js';
 import './cockpitTooltipLines.test.js';
+import './cockpitPointerGlue.test.js';
 import './plateCaptions.test.js';
 import './plateCells.test.js';
 import './measuredLengths.test.js';
