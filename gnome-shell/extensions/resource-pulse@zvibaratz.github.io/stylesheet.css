@@ -869,3 +869,16 @@
    .resource-pulse-card:frozen. They are kept because GNOME re-reads this file on every enable but the code only at
    login: a copy of the code loaded before an update still draws the grid's cards with them until the next login. For
    this code they are dead rules, to be cut in a later release, once no loaded copy sets them. */
+
+/* Added with the waiting fades. Every block above stays byte for byte as it was, and a table pins each one: GNOME
+   re-reads this file on every enable but the code only at login, so an older version of the code may meet this
+   stylesheet until the next login, and keeps its own look until then. Each rule selects a class of these fades' own,
+   which no older code sets. Each fade is St's, as the mark's is: a mapped widget whose style changes cross-fades what
+   its theme node paints (a cell's amber ground and border, not its words) from the old style to the new, over the
+   new style's transition-duration (lib/fadeIn.js FADE_IN_DURATION_MS). With the mark's fade's block, this block
+   holds the stylesheet's only transitions. */
+
+/* Lit where somebody starts waiting on you: a caption plate's "Waiting on you", its amber faded in once. */
+.rp-waiting-fade-in {
+  transition-duration: 200ms;
+}

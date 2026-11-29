@@ -17,6 +17,13 @@
 //   undims it and draws the latest, and repaintFrozen() draws it still dimmed (lib/tileRenderGate.js decides when).
 // - No label of it ellipsizes: St cuts a letter-spaced label short of its own natural width, and a plate given its
 //   legend's width must draw every word it was measured with.
+// - "Waiting on you" fades in as it lights where somebody starts waiting on you (lib/fadeIn.js waitingLightingOf): in
+//   a draw of new lights, as they come, mapped and unfrozen, where the indicator says the change may fade. Its cell is
+//   given its filled shape and the fading class in one assignment, so St cross-fades its amber ground and border
+//   from the unlit cell, which paints neither, behind its dark words; the fading class stays while it is lit. A
+//   reveal, a mapping, a frozen repaint and a layout draw what they draw at once, and so does a plate built at a
+//   layout change, which is given its lights before it is mapped. In the short form the cell takes its room before
+//   its classes, so the lit cells beside it move at once.
 // - Its cells alone take the pointer, while the cockpit does (setInteractive): each is hover-tracked, with no :hover
 //   rule, so an enter changes no pixel and starts no fade. A hovered cell shows its caption's tooltip in the layer's
 //   shared tooltip (lib/hoveredCaptionTooltip.js), its lines asked of the provider it is handed
@@ -25,7 +32,6 @@
 //   none, one that freezes hides it, and the reveal shows it again at once. Unmapped (the overview hides the
 //   cockpit), it forgets its hovered cell, since no leave-event is promised there.
 //   A primary release on "Waiting on you" drawn lit calls onWaitingActivated; any other release goes on.
-// - No rule of its block has a transition.
 //
 // After destroy every call does nothing.
 import Clutter from 'gi://Clutter';
@@ -33,8 +39,9 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText, swapStyleClass} from './cockpitTileBase.js';
+import {pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText} from './cockpitTileBase.js';
 import {FROZEN_CONTENT_OPACITY} from './lib/drawingConstants.js';
+import {FadeLighting, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf} from './lib/fadeIn.js';
 import {HoveredCaptionTooltip} from './lib/hoveredCaptionTooltip.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
 import {
@@ -48,6 +55,8 @@ const PLATE_ROOT_STYLE_CLASS = `rp-caption-plate ${TILE_TEXT_CLASS}`;
 const GROUP_CAPTION_STYLE_CLASS = `${LineKind.GROUP_CAPTION} rp-plate-group-caption`;
 const CELL_STYLE_CLASS = 'rp-plate-cell';
 const OPAQUE_OPACITY = 255;
+/** A draw of what waited, at a reveal, a mapping or a frozen repaint: never live, so nothing in it fades. */
+const DRAWN_AT_ONCE = Object.freeze({mayFade: false, isLiveDraw: false});
 
 /** The plate's border and its paddings, inline from the lengths the legend adds. */
 const PLATE_ROOT_STYLE = pixelLengthStyle('border-width', PLATE_BOX_LENGTHS_PX.plateBorderPx) +
@@ -60,7 +69,14 @@ const GROUP_CAPTION_STYLE = pixelLengthStyle('margin-right', PLATE_BOX_LENGTHS_P
  * @typedef {object} PlateCellActors One cell's actors and what they show.
  * @property {St.Bin} cell - The cell: its border, padding and gap.
  * @property {St.Label} label - Its words.
- * @property {string|null} shapeStyleClass - The shape class it carries.
+ * @property {string} shape - The shape it is drawn in (lib/plateCells.js CellShape).
+ */
+
+/**
+ * @typedef {object} PlateDraw How a draw of the plate came, which says whether "Waiting on you" may fade in.
+ * @property {boolean} mayFade - The draw is of new lights whose change may fade (the indicator's lib/markFace.js
+ *     mayMarkFade); false for any other draw.
+ * @property {boolean} isLiveDraw - The draw is of an update, drawn as it comes, the plate mapped and unfrozen.
  */
 
 /**
@@ -83,6 +99,18 @@ const GROUP_CAPTION_STYLE = pixelLengthStyle('margin-right', PLATE_BOX_LENGTHS_P
 function cellLengthsStyle(cellLengthsPx) {
     return Object.entries(cellLengthsPx).map(([property, lengthPx]) => pixelLengthStyle(property, lengthPx))
         .join('');
+}
+
+/**
+ * A cell's classes: its own and its shape's, and the fading class where a fade lights it.
+ *
+ * @param {string} shapeStyleClass - Its shape's class (lib/plateCells.js CELL_SHAPE_STYLE_CLASSES).
+ * @param {boolean} isFadingIn - A fade lights it.
+ * @returns {string} The classes, for one assignment.
+ */
+function cellStyleClassName(shapeStyleClass, isFadingIn) {
+    const cellStyleClass = `${CELL_STYLE_CLASS} ${shapeStyleClass}`;
+    return isFadingIn ? `${cellStyleClass} ${WAITING_FADE_IN_STYLE_CLASS}` : cellStyleClass;
 }
 
 /**
@@ -159,7 +187,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this.connect('destroy', () => {
             this._isDestroyed = true;
         });
-        this._recordRender();
+        this._recordRender({mayFade: false});
     }
 
     /** @returns {boolean} Whether a cell of the plate is under the pointer, so a Sample has a tooltip to refresh. */
@@ -176,9 +204,10 @@ class CockpitCaptionPlate extends St.BoxLayout {
      */
     _buildCell(plateCaption) {
         const label = newUncutLabel(LineKind.ANNUNCIATOR, {x_align: Clutter.ActorAlign.CENTER});
-        const shapeStyleClass = CELL_SHAPE_STYLE_CLASSES[CellShape.UNLIT];
+        const shape = CellShape.UNLIT;
         const cell = new St.Bin({
-            style_class: `${CELL_STYLE_CLASS} ${shapeStyleClass}`, y_align: Clutter.ActorAlign.CENTER, child: label,
+            style_class: cellStyleClassName(CELL_SHAPE_STYLE_CLASSES[shape], false),
+            y_align: Clutter.ActorAlign.CENTER, child: label,
             track_hover: true,
         });
         cell.connectObject(
@@ -187,7 +216,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
             'button-release-event', (_actor, event) => this._onCellReleased(plateCaption, event),
             this);
         this._contentBox.add_child(cell);
-        return {cell, label, shapeStyleClass};
+        return {cell, label, shape};
     }
 
     /**
@@ -275,23 +304,28 @@ class CockpitCaptionPlate extends St.BoxLayout {
             return;
         this._layout = layout;
         this.set_size(widthPx, heightPx);
-        this._recordRender();
+        this._recordRender({mayFade: false});
     }
 
     /**
-     * Shows what is lit, and refreshes a hovered cell's tooltip. The same lights again, by identity, touch nothing, so
-     * a caller that hands out the same object until something lights or unlights draws only on a change.
+     * Shows what is lit, and refreshes a hovered cell's tooltip; "Waiting on you" fades in as it lights where the
+     * change may fade and the plate draws it as it comes, mapped and unfrozen. The same lights again, by identity,
+     * touch nothing, so a caller that hands out the same object until something lights or unlights draws only on a
+     * change.
      *
      * @param {import('./lib/cockpitCaptions.js').CaptionsLit|null} lights - What is lit, the indicator's one answer
      *     (lib/cockpitCaptions.js litCaptionsOf), which it keeps the same object while nothing changes; null for
      *     nothing.
+     * @param {object} [change] - How the lights changed.
+     * @param {boolean} [change.mayFade] - The change may fade (the indicator's lib/markFace.js mayMarkFade); false,
+     *     the default, where it comes with a first state, or for a plate built at a layout change.
      * @returns {void}
      */
-    setLights(lights) {
+    setLights(lights, {mayFade = false} = {}) {
         if (this._isDestroyed || lights === this._lights)
             return;
         this._lights = lights;
-        this._recordRender();
+        this._recordRender({mayFade});
         this.refreshHoveredCaption();
     }
 
@@ -310,7 +344,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
             this._captionHover.hide();
         this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;
         if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))
-            this._drawCells();
+            this._drawCells(DRAWN_AT_ONCE);
         if (!isFrozen)
             this.refreshHoveredCaption();
     }
@@ -323,17 +357,20 @@ class CockpitCaptionPlate extends St.BoxLayout {
      */
     repaintFrozen() {
         if (!this._isDestroyed && this._renderGate.frozenRepaint({isMapped: this.mapped}))
-            this._drawCells();
+            this._drawCells(DRAWN_AT_ONCE);
     }
 
     /**
-     * Records that what the plate shows changed, and draws it now if the gate says (mapped and unfrozen).
+     * Records that what the plate shows changed, and draws it now if the gate says (mapped and unfrozen): a live draw,
+     * unless the plate is frozen and draws for the first time.
      *
+     * @param {{mayFade: boolean}} change - Whether the change may fade: only new lights' may (setLights).
      * @returns {void}
      */
-    _recordRender() {
+    _recordRender({mayFade}) {
+        const isLiveDraw = !this._renderGate.isFrozen;
         if (this._renderGate.recorded({isMapped: this.mapped}))
-            this._drawCells();
+            this._drawCells({mayFade, isLiveDraw});
     }
 
     /**
@@ -349,27 +386,50 @@ class CockpitCaptionPlate extends St.BoxLayout {
         if (!this.mapped)
             this._captionHover.forget();
         if (this._renderGate.mapped({isMapped: this.mapped}))
-            this._drawCells();
+            this._drawCells(DRAWN_AT_ONCE);
     }
 
     /**
-     * Draws what the plate shows now: the group caption's words, and each cell's words, shape and room; and keeps the
-     * lights drawn, which a click reads.
+     * Draws what the plate shows now: the group caption's words, and each cell's words, room and shape, the room
+     * first, so a cell faded in takes its room at once; and keeps the lights drawn, which a click reads.
      *
+     * @param {PlateDraw} draw - How the draw came.
      * @returns {void}
      */
-    _drawCells() {
+    _drawCells(draw) {
         this._drawnLights = this._lights;
         const {groupCaptionText, cells} = plateCellsOf({
             plateCaptions: this._plateCaptions, lights: this._lights, layout: this._layout,
         });
         setLabelText(this._groupCaptionLabel, groupCaptionText);
-        cells.forEach(({text, shapeStyleClass, isShown, cellLengthsPx}, cellIndex) => {
+        cells.forEach(({text, shape, shapeStyleClass, isShown, cellLengthsPx}, cellIndex) => {
             const cellActors = this._cells[cellIndex];
             setLabelText(cellActors.label, text);
-            cellActors.shapeStyleClass = swapStyleClass(cellActors.cell, cellActors.shapeStyleClass, shapeStyleClass);
             setActorStyle(cellActors.cell, cellLengthsStyle(cellLengthsPx));
+            this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);
             setActorOpaque(cellActors.label, isShown);
         });
+    }
+
+    /**
+     * Gives a cell its shape where it changed, in one assignment of its classes: with the fading class where it lights
+     * "Waiting on you" by a fade (lib/fadeIn.js waitingLightingOf), and without it otherwise, which ends any fade still
+     * running. A cell that keeps its shape is not restyled, so a filled cell keeps its fading class while it is lit and
+     * a new count changes only its words.
+     *
+     * @param {PlateCellActors} cellActors - The cell.
+     * @param {{shape: string, shapeStyleClass: string}} cellShape - Its next shape and that shape's class.
+     * @param {PlateDraw} draw - How the draw came.
+     * @returns {void}
+     */
+    _shapeCell(cellActors, {shape, shapeStyleClass}, {mayFade, isLiveDraw}) {
+        if (shape === cellActors.shape)
+            return;
+        const lighting = waitingLightingOf({
+            wasWaitingShown: cellActors.shape === CellShape.FILLED, isWaitingShown: shape === CellShape.FILLED,
+            mayFade, isLiveDraw,
+        });
+        cellActors.shape = shape;
+        cellActors.cell.style_class = cellStyleClassName(shapeStyleClass, lighting === FadeLighting.FADE_IN);
     }
 });

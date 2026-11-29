@@ -25,7 +25,8 @@
 //   COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS; each drawn by drawCockpitDataCard, so the service gone, or a source
 //   stale, draws "no data since HH:MM". A tile revealed is first given what the clients hold now, so the reveal
 //   draws the latest at once; each Sample while the cockpit is seen pulls its suspect sources (pullIfSuspicious).
-//   The plates show what is lit, as the layer is told it (setLights).
+//   The plates show what is lit, as the layer is told it (setLights), and whether its change may fade "Waiting on
+//   you" in; a plate built at a layout change is given what is lit with no fade.
 // - A click on the monitor opens the system monitor (resourcesApp.js), while the tiles and the plates take the pointer
 //   (setInteractive, which follows ding's DESKTOP window, as the extension reads it). Each plate shares the tiles'
 //   tooltip, asks the extension for a caption's lines (captionTooltipLinesNow) only while a cell is hovered, and
@@ -395,16 +396,20 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Takes what is lit and hands it to every plate, each guarded (_guardPartDraw). A plate given the same object
-     * again draws nothing, so the caller hands out one object until something lights or unlights.
+     * Takes what is lit and hands it to every plate, with whether its change may fade, each guarded (_guardPartDraw).
+     * A plate given the same object again draws nothing, so the caller hands out one object until something lights or
+     * unlights.
      *
      * @param {import('./lib/cockpitCaptions.js').CaptionsLit|null} lights - What is lit; null for nothing known.
+     * @param {object} [change] - How the lights changed.
+     * @param {boolean} [change.mayFade] - The change may fade "Waiting on you" in (the indicator's
+     *     lib/markFace.js mayMarkFade); false, the default, for the layer's first lights.
      * @returns {void}
      */
-    setLights(lights) {
+    setLights(lights, {mayFade = false} = {}) {
         this._lights = lights;
         for (const {plateId} of this._plates)
-            this._guardPartDraw(() => this._partsById.get(plateId).setLights(lights));
+            this._guardPartDraw(() => this._partsById.get(plateId).setLights(lights, {mayFade}));
     }
 
     /**

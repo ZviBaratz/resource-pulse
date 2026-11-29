@@ -409,7 +409,7 @@ export default class ResourcePulseExtension extends Extension {
                 cockpitClient: this._cockpitClient, errorLog: this._errorLog,
                 onSessionActivated: sessionId => this._activateSession(sessionId),
                 lengthsMeasurer: this._lengthsMeasurer,
-                onLitCaptionsChanged: litCaptions => this._layer?.setLights(litCaptions),
+                onLitCaptionsChanged: (litCaptions, {mayFade}) => this._layer?.setLights(litCaptions, {mayFade}),
                 onWaitingActivated: () => this._activateLongestWait(),
                 captionTooltipLinesNow: caption => this._captionTooltipLinesNow(caption),
             });
@@ -1915,7 +1915,7 @@ export default class ResourcePulseExtension extends Extension {
             sessionsSidePaddingPx: sheet.sessions.sidePaddingPx,
         });
         this._layer.setSeen(this._isCockpitSeen);
-        this._layer.setLights(this._indicator?.litCaptions ?? null);
+        this._layer.setLights(this._indicator?.litCaptions ?? null, {mayFade: false});
         this._showAgentsWorkingCount();
         this._askDisplayConfigAgainIfItFailed();
     }

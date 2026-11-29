@@ -114,6 +114,8 @@ const COCKPIT_CLASS_OR_PREFIX_PATTERN = /\brp-cockpit-[\w-]*/g;
 const COCKPIT_BLOCK_NAME = 'the cockpit grid';
 /** The block that is a note and no rule, as its pin names it, and what its comment opens with. */
 const KEPT_RULES_BLOCK_NAME = 'the rules kept for an older copy';
+/** The waiting fades' block: a plate's "Waiting on you" and the waiting bay fading in. */
+const WAITING_FADES_BLOCK_NAME = 'the waiting fades';
 const KEPT_RULES_BLOCK_MARKER = 'Added with the removal of the grid\'s cards.';
 const OPACITY_PROPERTY_PATTERN = /(?:^|[\s{;])opacity\s*:/;
 const TEXT_TRANSFORM_PROPERTY_PATTERN = /(?:^|[\s{;])text-transform\s*:/;
@@ -186,6 +188,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
     {block: KEPT_RULES_BLOCK_NAME, length: 32011,
         sha256: 'bf90a63df74dd3bdc03c7858d0b160aeb8e8cd6674742e7c45aa1513eed677ec'},
+    {block: WAITING_FADES_BLOCK_NAME, length: 32915,
+        sha256: 'a73e37478e690a4f1b58e21d7afa1a14a56208419e043e074d527deb34889f27'},
 ];
 /** The length the first pin covers: the two blocks from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -1370,19 +1374,22 @@ test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed
     });
 });
 
-test('cockpitLayer.js: what is lit is kept and handed to every plate, and the sessions working now are kept and ' +
-    'handed to the monitor tile if the layer holds one, each under the part\'s guard; a plate or a monitor made ' +
-    'later is handed what was last told', () =>
+test('cockpitLayer.js: what is lit is kept and handed to every plate with whether its change may fade (no fade ' +
+    'unless told), and the sessions working now are kept and handed to the monitor tile if the layer holds one, ' +
+    'each under the part\'s guard; a plate or a monitor made later is handed what was last told, a plate with no ' +
+    'fade', () =>
     assertEqual({
+        lightsDeclaration: codeOf(LAYER_SOURCE_FILE).includes('    setLights(lights, {mayFade = false} = {}) {'),
         lights: layerMethodStatements('setLights('),
         working: layerMethodStatements('showAgentsWorkingCount('),
         aNewPlateIsToldTheLights: layerMethodStatements('_rebuildPlates(').includes('plate.setLights(this._lights);'),
         aNewMonitorIsToldTheCount: layerMethodStatements('_addTile(').slice(-2),
     }, {
+        lightsDeclaration: true,
         lights: [
             'this._lights = lights;',
             'for (const {plateId} of this._plates)',
-            'this._guardPartDraw(() => this._partsById.get(plateId).setLights(lights));',
+            'this._guardPartDraw(() => this._partsById.get(plateId).setLights(lights, {mayFade}));',
         ],
         working: [
             'this._agentsWorkingCount = workingCount;',
@@ -2374,7 +2381,7 @@ test('extension.js: a layer that cannot be built or rebuilt never takes the exte
             'sessionsSidePaddingPx: sheet.sessions.sidePaddingPx,',
             '});',
             'this._layer.setSeen(this._isCockpitSeen);',
-            'this._layer.setLights(this._indicator?.litCaptions ?? null);',
+            'this._layer.setLights(this._indicator?.litCaptions ?? null, {mayFade: false});',
             'this._showAgentsWorkingCount();',
             'this._askDisplayConfigAgainIfItFailed();',
         ],
@@ -4521,8 +4528,8 @@ test('extension.js: each tick, after the cover and the frozen repaint, hands the
 
 test('extension.js: a session row\'s click, on the layer\'s tile or the dropdown\'s, reaches _activateSession; the ' +
     'indicator is made with the cockpit client, the shared error log and the lengths measurer, tells the ' +
-    'layer\'s plates what is lit whenever that changes, if a layer is shown, and is handed the longest wait\'s path ' +
-    'and the captions\' tooltip lines for its caption line', () => {
+    'layer\'s plates what is lit whenever that changes, if a layer is shown, with whether the change may fade, and ' +
+    'is handed the longest wait\'s path and the captions\' tooltip lines for its caption line', () => {
     const enableStatements = extensionMethodStatements('enable() {');
     const indicatorIndex = enableStatements.indexOf('this._indicator = new PulseIndicator(this._client, {');
     assertEqual({
@@ -4536,7 +4543,7 @@ test('extension.js: a session row\'s click, on the layer\'s tile or the dropdown
             'cockpitClient: this._cockpitClient, errorLog: this._errorLog,',
             'onSessionActivated: sessionId => this._activateSession(sessionId),',
             'lengthsMeasurer: this._lengthsMeasurer,',
-            'onLitCaptionsChanged: litCaptions => this._layer?.setLights(litCaptions),',
+            'onLitCaptionsChanged: (litCaptions, {mayFade}) => this._layer?.setLights(litCaptions, {mayFade}),',
             'onWaitingActivated: () => this._activateLongestWait(),',
             'captionTooltipLinesNow: caption => this._captionTooltipLinesNow(caption),',
             '});',
@@ -5505,8 +5512,8 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
     'and the cockpit\'s half as last followed are joined in the one order only when either changed, the answer kept ' +
     'held while unchanged, and handed to the mark (with the waiting count, and whether its change may fade by ' +
     'which half changed and which had reported) and the dropdown\'s caption line, and then, only where the ' +
-    'answer held is a new one, to whoever follows what is lit; the hover label names their words after its ' +
-    'summary', () => {
+    'answer held is a new one, to whoever follows what is lit, with the mark\'s own mayFade; the hover label names ' +
+    'their words after its summary', () => {
     const initStatements = indicatorMethodStatements(INDICATOR_INIT_DECLARATION);
     assertEqual({
         graphBox: initStatements.filter(statement => statement.includes('graphBox')),
@@ -5547,7 +5554,7 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
             '});',
             'this._captionsRow.setCaptions(this._litCaptions);',
             'if (this._litCaptions !== previousLitCaptions)',
-            'this._onLitCaptionsChanged(this._litCaptions);',
+            'this._onLitCaptionsChanged(this._litCaptions, {mayFade});',
         ],
         hover: [
             'const client = this._client;',
@@ -7599,32 +7606,51 @@ test('cockpitCaptionPlate.js: built once: every actor is made and put in the tre
         labelsUncut: 3, uncut: 1,
     }));
 
-test('cockpitCaptionPlate.js: a draw keeps the lights it drew, for a click, and sets each cell\'s words, shape, ' +
-    'room and opacity through the base\'s helpers, each only when it changed, and never a visibility (the ' +
-    'tooltip\'s own hide aside), an allocation or a pixel literal', () => {
+test('cockpitCaptionPlate.js: a draw keeps the lights it drew, for a click, and sets each cell\'s words, room and ' +
+    'opacity through the base\'s helpers, its room before its shape, and its shape in one assignment of its ' +
+    'classes, each only when it changed; and never a visibility (the tooltip\'s own hide aside), an allocation or a ' +
+    'pixel literal', () => {
     const plateCode = codeOf(PLATE_SOURCE_FILE);
     assertEqual({
-        drawCells: plateMethodStatements('_drawCells() {'),
+        drawCells: plateMethodStatements('_drawCells(draw) {'),
+        shapeCell: plateMethodStatements('_shapeCell(cellActors, {shape, shapeStyleClass}, {mayFade, isLiveDraw}) {'),
+        cellClasses: statementsOf(methodBody(plateCode, 'function cellStyleClassName(')),
         visibility: /\.visible\b|setActorVisible|(?<!_tooltip|_captionHover)\.(?:show|hide)\(/.test(plateCode),
         allocationReads: plateCode.match(ALLOCATION_READ_PATTERN) ?? [],
         pixelLiterals: PIXEL_LITERAL_PATTERN.test(plateCode),
         unnamedLengths: pixelLengthArguments(plateCode).filter(lengthText => !NAMED_LENGTH_PATTERN.test(lengthText)),
     }, {
         drawCells: [
-            '_drawCells() {',
+            '_drawCells(draw) {',
             'this._drawnLights = this._lights;',
             'const {groupCaptionText, cells} = plateCellsOf({',
             'plateCaptions: this._plateCaptions, lights: this._lights, layout: this._layout,',
             '});',
             'setLabelText(this._groupCaptionLabel, groupCaptionText);',
-            'cells.forEach(({text, shapeStyleClass, isShown, cellLengthsPx}, cellIndex) => {',
+            'cells.forEach(({text, shape, shapeStyleClass, isShown, cellLengthsPx}, cellIndex) => {',
             'const cellActors = this._cells[cellIndex];',
             'setLabelText(cellActors.label, text);',
-            'cellActors.shapeStyleClass = swapStyleClass(cellActors.cell, cellActors.shapeStyleClass, ' +
-                'shapeStyleClass);',
             'setActorStyle(cellActors.cell, cellLengthsStyle(cellLengthsPx));',
+            'this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);',
             'setActorOpaque(cellActors.label, isShown);',
             '});', '}',
+        ],
+        shapeCell: [
+            '_shapeCell(cellActors, {shape, shapeStyleClass}, {mayFade, isLiveDraw}) {',
+            'if (shape === cellActors.shape)', 'return;',
+            'const lighting = waitingLightingOf({',
+            'wasWaitingShown: cellActors.shape === CellShape.FILLED, isWaitingShown: shape === CellShape.FILLED,',
+            'mayFade, isLiveDraw,',
+            '});',
+            'cellActors.shape = shape;',
+            'cellActors.cell.style_class = cellStyleClassName(shapeStyleClass, lighting === FadeLighting.FADE_IN);',
+            '}',
+        ],
+        cellClasses: [
+            'function cellStyleClassName(shapeStyleClass, isFadingIn) {',
+            'const cellStyleClass = `${CELL_STYLE_CLASS} ${shapeStyleClass}`;',
+            'return isFadingIn ? `${cellStyleClass} ${WAITING_FADE_IN_STYLE_CLASS}` : cellStyleClass;',
+            '}',
         ],
         visibility: false, allocationReads: [], pixelLiterals: false, unnamedLengths: [],
     });
@@ -7632,13 +7658,14 @@ test('cockpitCaptionPlate.js: a draw keeps the lights it drew, for a click, and 
 
 test('cockpitCaptionPlate.js: each setter returns at once after destroy and on the value it has: a layout field by ' +
     'field, the lights by identity; a new layout sizes the plate at once, frozen or not; new lights are kept for the ' +
-    'draw, and then refresh a hovered caption\'s tooltip', () =>
+    'draw, with whether their change may fade (no fade unless told), and then refresh a hovered caption\'s tooltip',
+    () =>
     assertEqual({
         returns: [
             ['setLayout({widthPx, heightPx, isLegendShort, countSlotWidthPx, cellHeightPx}) {', 2],
-            ['setLights(lights) {', 1],
+            ['setLights(lights, {mayFade = false} = {}) {', 1],
         ].map(([declaration, fromIndex]) => plateMethodStatements(declaration).slice(fromIndex, fromIndex + 2)),
-        setLights: plateMethodStatements('setLights(lights) {'),
+        setLights: plateMethodStatements('setLights(lights, {mayFade = false} = {}) {'),
         sizedAtOnce: plateMethodStatements('setLayout({widthPx, heightPx, isLegendShort, countSlotWidthPx, ' +
             'cellHeightPx}) {').slice(4, 6),
         sameLayout: statementsOf(methodBody(codeOf(PLATE_SOURCE_FILE), 'function isSameLayout(')).slice(1, 2),
@@ -7648,8 +7675,9 @@ test('cockpitCaptionPlate.js: each setter returns at once after destroy and on t
             ['if (this._isDestroyed || lights === this._lights)', 'return;'],
         ],
         setLights: [
-            'setLights(lights) {', 'if (this._isDestroyed || lights === this._lights)', 'return;',
-            'this._lights = lights;', 'this._recordRender();', 'this.refreshHoveredCaption();', '}',
+            'setLights(lights, {mayFade = false} = {}) {', 'if (this._isDestroyed || lights === this._lights)',
+            'return;',
+            'this._lights = lights;', 'this._recordRender({mayFade});', 'this.refreshHoveredCaption();', '}',
         ],
         sizedAtOnce: ['this._layout = layout;', 'this.set_size(widthPx, heightPx);'],
         sameLayout: [
@@ -7659,44 +7687,52 @@ test('cockpitCaptionPlate.js: each setter returns at once after destroy and on t
     }));
 
 test('cockpitCaptionPlate.js: frozen, the plate dims its content box by FROZEN_CONTENT_OPACITY and never its root; ' +
-    'every change is recorded, and drawn when lib/tileRenderGate.js says: at once, at the reveal, the frozen repaint ' +
-    'or the mapping; a freeze first hides the tooltip of a caption hovered', () =>
+    'every change is recorded, and drawn when lib/tileRenderGate.js says: at once, live while unfrozen, with only ' +
+    'new lights\' mayFade; and at the reveal, the frozen repaint or the mapping, never live and with no fade; a ' +
+    'freeze first hides the tooltip of a caption hovered', () =>
     assertEqual({
         rootOpacity: /this\.opacity\b/.test(codeOf(PLATE_SOURCE_FILE)),
         mappedConnection: occurrenceCount(codeOf(PLATE_SOURCE_FILE),
             'this.connect(\'notify::mapped\', () => this._onMappedChanged());'),
         setFrozen: plateMethodStatements('setFrozen(isFrozen) {'),
         repaintFrozen: plateMethodStatements('repaintFrozen() {'),
-        recordRender: plateMethodStatements('_recordRender() {'),
+        recordRender: plateMethodStatements('_recordRender({mayFade}) {'),
         onMappedChanged: plateMethodStatements('_onMappedChanged() {'),
         recordedBy: [
             plateMethodStatements('setLayout({widthPx, heightPx, isLegendShort, countSlotWidthPx, cellHeightPx}) {')
                 .at(-2),
-            plateMethodStatements('setLights(lights) {').at(-3),
+            plateMethodStatements('setLights(lights, {mayFade = false} = {}) {').at(-3),
         ],
+        recordedAtConstruction: occurrenceCount(methodBody(codeOf(PLATE_SOURCE_FILE), '_init({'),
+            'this._recordRender({mayFade: false});'),
+        drawnAtOnce: statementsOf(codeOf(PLATE_SOURCE_FILE)).filter(statement =>
+            statement.startsWith('const DRAWN_AT_ONCE')),
     }, {
         rootOpacity: false, mappedConnection: 1,
         setFrozen: [
             'setFrozen(isFrozen) {', 'if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;',
             'if (isFrozen)', 'this._captionHover.hide();',
             'this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;',
-            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._drawCells();',
+            'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._drawCells(DRAWN_AT_ONCE);',
             'if (!isFrozen)', 'this.refreshHoveredCaption();', '}',
         ],
         repaintFrozen: [
             'repaintFrozen() {',
             'if (!this._isDestroyed && this._renderGate.frozenRepaint({isMapped: this.mapped}))',
-            'this._drawCells();', '}',
+            'this._drawCells(DRAWN_AT_ONCE);', '}',
         ],
         recordRender: [
-            '_recordRender() {', 'if (this._renderGate.recorded({isMapped: this.mapped}))', 'this._drawCells();', '}',
+            '_recordRender({mayFade}) {', 'const isLiveDraw = !this._renderGate.isFrozen;',
+            'if (this._renderGate.recorded({isMapped: this.mapped}))', 'this._drawCells({mayFade, isLiveDraw});', '}',
         ],
         onMappedChanged: [
             '_onMappedChanged() {', 'if (this._isDestroyed)', 'return;', 'if (!this.mapped)',
             'this._captionHover.forget();', 'if (this._renderGate.mapped({isMapped: this.mapped}))',
-            'this._drawCells();', '}',
+            'this._drawCells(DRAWN_AT_ONCE);', '}',
         ],
-        recordedBy: ['this._recordRender();', 'this._recordRender();'],
+        recordedBy: ['this._recordRender({mayFade: false});', 'this._recordRender({mayFade});'],
+        recordedAtConstruction: 1,
+        drawnAtOnce: ['const DRAWN_AT_ONCE = Object.freeze({mayFade: false, isLiveDraw: false});'],
     }));
 
 test('cockpitCaptionPlate.js: the plate\'s root takes no pointer; its cells alone take it, through an enter, a ' +
@@ -7754,8 +7790,9 @@ test('stylesheet.css: the mark\'s fade\'s block opens with its comment after eve
     });
 });
 
-test('stylesheet.css and machineMark.js: the fading class holds the stylesheet\'s only transition, so nothing else ' +
-    'the extension draws fades; machineMark.js names each of the fade\'s classes once', () => {
+test('stylesheet.css and machineMark.js: the mark\'s fading class and the waiting fades\' hold the stylesheet\'s ' +
+    'only transitions, so nothing else the extension draws fades; machineMark.js names each of the mark\'s ' +
+    'fade\'s classes once', () => {
     const transitionRules = stylesheetRulesOf(readExtensionFile(STYLESHEET_FILE))
         .map(({selector, declarations}) => ({
             selector, declarations: declarations.filter(declaration => TRANSITION_PROPERTY_PATTERN.test(declaration)),
@@ -7768,6 +7805,7 @@ test('stylesheet.css and machineMark.js: the fading class holds the stylesheet\'
     }, {
         transitionRules: [
             {selector: '.rp-machine-mark-fade-in', declarations: [`transition-duration: ${FADE_IN_DURATION_MS}ms;`]},
+            {selector: '.rp-waiting-fade-in', declarations: [`transition-duration: ${FADE_IN_DURATION_MS}ms;`]},
         ],
         namedOnce: [1, 1],
     });

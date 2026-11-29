@@ -33,6 +33,8 @@ const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
 const SESSIONS_COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
 const SESSIONS_TILE_SOURCE_FILE = 'sessionsTile.js';
 const PLATE_SOURCE_FILE = 'cockpitCaptionPlate.js';
+/** The plate's DRAWN_AT_ONCE, a draw not live that may not fade; cockpitGlue.test.js pins its value. */
+const PLATE_DRAWN_AT_ONCE = Object.freeze({mayFade: false, isLiveDraw: false});
 const LAYER_SOURCE_FILE = 'cockpitLayer.js';
 const EXTENSION_SOURCE_FILE = 'extension.js';
 const PULSE_CLIENT_SOURCE_FILE = 'pulseClient.js';
@@ -649,7 +651,7 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
         return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
     };
     const scope = {
-        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit,
+        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit, DRAWN_AT_ONCE: PLATE_DRAWN_AT_ONCE,
         FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
     };
     const plate = {
@@ -679,7 +681,7 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
         ['refreshHoveredCaption() {', []],
         ['setFrozen(isFrozen) {', ['isFrozen']],
         ['setInteractive(isInteractive) {', ['isInteractive']],
-        ['setLights(lights) {', ['lights']],
+        ['setLights(lights, {mayFade = false} = {}) {', ['lights', '{mayFade = false} = {}']],
     ]) {
         const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
         plate[methodName] = compiledMethodOf(PLATE_SOURCE_FILE, declarationLine, parameterNames, scope);
@@ -812,7 +814,8 @@ test('cockpitCaptionPlate.js: a plate revealed under a still pointer shows the h
     const draws = [];
     plate._renderGate.mapped = ({isMapped}) => isMapped;
     plate._drawCells = () => draws.push('draw');
-    plate._onMappedChanged = compiledMethodOf(PLATE_SOURCE_FILE, '_onMappedChanged() {', []);
+    plate._onMappedChanged = compiledMethodOf(PLATE_SOURCE_FILE, '_onMappedChanged() {', [],
+        {DRAWN_AT_ONCE: PLATE_DRAWN_AT_ONCE});
     plate.mapped = false;
     plate._onMappedChanged();
     const unmapped = {tooltip: plate._tooltip.calls.splice(0), hoveredCaption: plate._captionHover.hoveredCaption};

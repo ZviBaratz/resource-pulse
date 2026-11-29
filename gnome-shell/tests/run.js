@@ -87,6 +87,7 @@ import './displayConfig.test.js';
 import './cockpitSourceDrawing.test.js';
 import './cockpitGlue.test.js';
 import './sessionsTileGlue.test.js';
+import './waitingFadesGlue.test.js';
 import './graph.test.js';
 import './topbarColumns.test.js';
 import './lifecycle.test.js';
