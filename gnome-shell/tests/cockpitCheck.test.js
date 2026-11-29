@@ -7,8 +7,10 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
+import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
+import {DEFAULT_COCKPIT_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
 import {
-    APPS_CARD_ROW_LIMIT, COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS,
+    COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 import {
     DROPDOWN_SESSIONS_MOST_HEIGHT_PX, dropdownSessionsLeastHeightPx,
@@ -36,8 +38,10 @@ const SOURCE_CONTINUE = true;
 const MONITOR = Object.freeze({index: 0, x: 0, y: 0, width: 3072, height: 1920});
 const WORK_AREA = Object.freeze({x: 0, y: 32, width: 3072, height: 1888});
 /**
- * The fixture's layout (the four cards the cockpit draws, and one id it does not, whose cell stays empty), its captions,
- * and the cells the layer placed the four known cards in.
+ * The fixture's layout (the four cards the cockpit draws, and one id it does not, which takes no room), its captions,
+ * and the composition the extension keeps for it: the extension's own, of that layout on the work area at the
+ * lengths with nothing measured, two columns of Sessions held. The fake layer's tiles and plates stand at its
+ * rectangles.
  */
 const LAYOUT = Object.freeze({groups: [
     {caption: 'MACHINE', cards: ['system', 'apps', 'connections', 'weather']},
@@ -46,16 +50,30 @@ const LAYOUT = Object.freeze({groups: [
 const CAPTIONS = ['MACHINE', 'AGENTS'];
 const KNOWN_CARD_IDS = ['system', 'apps', 'connections', 'sessions'];
 const UNKNOWN_CARD_IDS = ['weather'];
-const CELLS_BY_CARD_ID = Object.freeze({
-    system: {x: 40, y: 80, width: 600, height: 500},
-    apps: {x: 680, y: 80, width: 600, height: 500},
-    connections: {x: 40, y: 620, width: 600, height: 500},
-    sessions: {x: 1320, y: 80, width: 600, height: 500},
+const HELD_SESSIONS_COLUMN_COUNT = 2;
+const COMPOSITION_INPUTS = Object.freeze({
+    workArea: WORK_AREA, groups: LAYOUT.groups, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+    plateLegendWidthsPx: DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx, sessionsColumnCount: HELD_SESSIONS_COLUMN_COUNT,
 });
-const GRID_OPTIONS = Object.freeze({
+const COMPOSITION = cockpitComposition(COMPOSITION_INPUTS);
+/** Each tile's rectangle of that composition, by its card id, and each plate's, by its plate id. */
+const TILE_RECTS_BY_CARD_ID = Object.freeze(Object.fromEntries(COMPOSITION.tiles.map(
+    ({cardId, x, y, width, height}) => [cardId, Object.freeze({x, y, width, height})])));
+const PLATE_RECTS_BY_PLATE_ID = Object.freeze(Object.fromEntries(COMPOSITION.plates.map(
+    ({groupIndex, x, y, width, height}) => [`plate:${groupIndex}`, Object.freeze({x, y, width, height})])));
+/** The cards each group of the layout draws, by its plate's id: a plate is frozen with these tiles. */
+const GROUP_CARD_IDS_BY_PLATE_ID = Object.freeze({
+    'plate:0': ['system', 'apps', 'connections'], 'plate:1': ['sessions'],
+});
+const COMPOSITION_OPTIONS = Object.freeze({
     expectedCaptions: CAPTIONS, expectedCardIds: KNOWN_CARD_IDS, unknownCardIds: UNKNOWN_CARD_IDS,
 });
+/** The rows that composition gives each of Heaviest's rankings, and the row slots the tile builds (heaviestTile.js). */
+const HEAVIEST_RANKING_ROW_COUNT = COMPOSITION.tiles.find(tile => tile.cardId === 'apps').rankingRowCount;
+const HEAVIEST_ROW_SLOT_COUNT = 10;
 const SESSION_NAMES = ['alpha-sync', 'beta-docs'];
+/** The session the fake layer's Sessions tile lists atop its second column. */
+const SECOND_COLUMN_SESSION_NAME = 'gamma-ml';
 /** The waiting count the healthy shell's disc shows. */
 const FIXTURE_WAITING_COUNT_TEXT = '5';
 /** The CPU busy percent the fake's apps card was drawn at; any figure gives the replay's names. */
@@ -483,31 +501,6 @@ class FakeCockpitClient {
 }
 
 /**
- * A sessions card with one row per name, each shown, reactive, with a bar, a tooltip and a session id.
- *
- * @param {{x: number, y: number}} origin - Where its rows start, in stage pixels.
- * @returns {FakeActor} The card.
- */
-function makeSessionsCard(origin) {
-    const card = new FakeActor({rect: {...origin, width: DROPDOWN_CARD_WIDTH_PX, height: 300}});
-    card.redirect = OFFSCREEN_REDIRECT.ALWAYS;
-    card._sessionRows = SESSION_NAMES.map((name, rowIndex) => {
-        const rowRect = {x: origin.x + 10, y: origin.y + 40 + rowIndex * 30, width: 300, height: 24};
-        const row = {
-            actor: new FakeActor({rect: rowRect, reactive: true}),
-            nameLabel: new FakeActor({text: name}),
-            bar: new FakeActor({rect: {x: 0, y: 0, width: 30, height: 4}}),
-            barTrack: new FakeActor({rect: {x: 0, y: 0, width: 60, height: 4}}),
-            tooltipLines: [name, `pane p${rowIndex + 1}`],
-            sessionId: `w1:p${rowIndex + 1}`,
-        };
-        card.add_child(row.actor);
-        return row;
-    });
-    return card;
-}
-
-/**
  * A label whose Pango layout is ellipsized or not, as the check reads a ClutterText's.
  *
  * @param {FakeActor} label - The label.
@@ -541,16 +534,17 @@ function makeTileSlot(columns, topPx, parts) {
  *
  * @param {FakeActor} columns - The columns' area.
  * @param {{x: number, y: number}} origin - The columns' area's top left, in stage pixels.
- * @param {{name: string, paneId: string, topPx: number, isShown?: boolean}} session - What it shows (its session id
- *     is the pane's in window w1), and where.
+ * @param {{name: string, paneId: string, topPx: number, leftPx?: number, isShown?: boolean}} session - What it
+ *     shows (its session id is the pane's in window w1), and where: its top, and its column's left (the first
+ *     column's unless given).
  * @returns {object} The row.
  */
-function makeTileRow(columns, origin, {name, paneId, topPx, isShown = true}) {
-    const rowRect = {x: origin.x + 10, y: origin.y + topPx, width: 300, height: 24};
+function makeTileRow(columns, origin, {name, paneId, topPx, leftPx = 0, isShown = true}) {
+    const rowRect = {x: origin.x + 10 + leftPx, y: origin.y + topPx, width: 300, height: 24};
     const row = {
         sessionId: `w1:${paneId}`, actor: columns.add_child(new FakeActor({rect: rowRect, reactive: true})),
         _name: setLabelCut(new FakeActor({text: name}), false), hoverRow: {tooltipLines: [name, `pane ${paneId}`]},
-        _place: {xPx: 0, yPx: topPx}, _strip: new FakeActor(),
+        _place: {xPx: leftPx, yPx: topPx}, _strip: new FakeActor(),
     };
     row.actor.visible = isShown;
     row._strip.opacity = TRANSPARENT;
@@ -713,21 +707,142 @@ function dropdownTileRow(shell, name) {
 }
 
 /**
- * One ranking's rows of the apps card, as cockpitCards.js builds them (APPS_CARD_ROW_LIMIT, each an actor and a name
- * label in the card's content box): one shown per name, the rest hidden.
- *
- * @param {FakeActor} contentBox - The card's content box.
- * @param {string[]} names - The names the ranking shows, in order.
- * @returns {Array<{actor: FakeActor, nameLabel: FakeActor}>} The rows.
+ * @param {object} shell - From makeHealthyShell.
+ * @param {string} cardId - A card id.
+ * @returns {FakeActor} The fake layer's tile of that card.
  */
-function makeAppRows(contentBox, names) {
-    return Array.from({length: APPS_CARD_ROW_LIMIT}, (_, rowIndex) => {
-        const row = {actor: new FakeActor(), nameLabel: new FakeActor({text: names[rowIndex] ?? ''})};
-        row.actor.visible = rowIndex < names.length;
-        row.actor.add_child(row.nameLabel);
-        contentBox.add_child(row.actor);
-        return row;
+function layerTileOf(shell, cardId) {
+    return shell.stateObj._layer._partsById.get(cardId);
+}
+
+/**
+ * The fake layer's Sessions tile's rows down its first column, in SESSION_NAMES' order.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @returns {object[]} The rows.
+ */
+function layerSessionRows(shell) {
+    return layerTileOf(shell, 'sessions')._columns._rows.filter(row => row._place.xPx === 0);
+}
+
+/**
+ * One ranking of Heaviest, as heaviestTile.js builds it (HEAVIEST_ROW_SLOT_COUNT row slots, each a hover row's actor
+ * and a name label in the tile's data box): one shown per name, up to the rows the layout gives a ranking, the rest
+ * hidden.
+ *
+ * @param {FakeActor} dataBox - The tile's data box.
+ * @param {string[]} names - The names the ranking has, in order.
+ * @returns {{rowSlots: Array<{hoverRow: {actor: FakeActor}, nameLabel: FakeActor}>}} The ranking.
+ */
+function makeRanking(dataBox, names) {
+    const rowSlots = Array.from({length: HEAVIEST_ROW_SLOT_COUNT}, (_, rowIndex) => {
+        const isShown = rowIndex < Math.min(names.length, HEAVIEST_RANKING_ROW_COUNT);
+        const rowSlot = {
+            hoverRow: {actor: new FakeActor()}, nameLabel: new FakeActor({text: isShown ? names[rowIndex] : ''}),
+        };
+        rowSlot.hoverRow.actor.visible = isShown;
+        rowSlot.hoverRow.actor.add_child(rowSlot.nameLabel);
+        dataBox.add_child(rowSlot.hoverRow.actor);
+        return rowSlot;
     });
+    return {rowSlots};
+}
+
+/**
+ * One tile of the layer, as cockpitTileBase.js builds every tile: at its rectangle of the composition, drawn through
+ * its own texture, unfrozen, with its data box shown and its no-data line hidden.
+ *
+ * @param {string} cardId - The tile's card id.
+ * @returns {FakeActor} The tile.
+ */
+function makeLayerTile(cardId) {
+    const tile = new FakeActor({
+        styleClasses: ['rp-tile-surface', 'rp-tile-text'], rect: TILE_RECTS_BY_CARD_ID[cardId],
+    });
+    tile.redirect = OFFSCREEN_REDIRECT.ALWAYS;
+    tile._renderGate = {isFrozen: false};
+    tile._noDataLabel = tile.add_child(new FakeActor({text: ''}));
+    tile._noDataLabel.visible = false;
+    tile._dataBox = tile.add_child(new FakeActor());
+    return tile;
+}
+
+/**
+ * The layer's Sessions tile, in two columns: one row per name down the first, each shown, reactive, with a tooltip and
+ * a session id, and one row atop the second column, higher than either, so the first row by its place is the first
+ * column's first.
+ *
+ * @returns {FakeActor} The tile.
+ */
+function makeLayerSessionsTile() {
+    const tile = makeLayerTile('sessions');
+    const columns = tile._dataBox.add_child(new FakeActor());
+    const origin = TILE_RECTS_BY_CARD_ID.sessions;
+    columns._rows = [
+        makeTileRow(columns, origin, {name: SECOND_COLUMN_SESSION_NAME, paneId: 'p3', topPx: 10, leftPx: 520}),
+        ...SESSION_NAMES.map((name, rowIndex) =>
+            makeTileRow(columns, origin, {name, paneId: `p${rowIndex + 1}`, topPx: 40 + rowIndex * 30})),
+    ];
+    tile._columns = columns;
+    return tile;
+}
+
+/**
+ * A group's caption plate, as cockpitCaptionPlate.js builds it: at its rectangle of the composition, unfrozen, showing
+ * its group's caption.
+ *
+ * @param {string} plateId - The plate's id.
+ * @param {string} groupCaption - Its group's caption.
+ * @returns {FakeActor} The plate.
+ */
+function makeLayerPlate(plateId, groupCaption) {
+    const plate = new FakeActor({
+        styleClasses: ['rp-caption-plate', 'rp-tile-text'], rect: PLATE_RECTS_BY_PLATE_ID[plateId],
+    });
+    plate.redirect = OFFSCREEN_REDIRECT.ALWAYS;
+    plate._renderGate = {isFrozen: false};
+    plate._groupCaptionLabel = plate.add_child(new FakeActor({text: groupCaption}));
+    return plate;
+}
+
+/**
+ * What lib/keptCockpitComposition.js keeps of the composition: a copy of the composition, and its inputs as it
+ * compares them.
+ *
+ * @returns {object} The kept record.
+ */
+function makeKeptComposition() {
+    return {
+        composition: JSON.parse(JSON.stringify(COMPOSITION)), workArea: {...WORK_AREA},
+        groupsJson: JSON.stringify(LAYOUT.groups), sizes: DEFAULT_COCKPIT_LENGTHS.sheet, sizesJson: undefined,
+        legendsJson: JSON.stringify(DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx),
+        sessionsColumnCount: HELD_SESSIONS_COLUMN_COUNT,
+    };
+}
+
+/**
+ * Freezes or shows one part of the fake layer, as its own render gate records it.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {string} partId - A tile's card id or a plate's id.
+ * @param {boolean} isFrozen - Whether it is frozen.
+ * @returns {void}
+ */
+function setPartFrozen(shell, partId, isFrozen) {
+    shell.stateObj._layer._partsById.get(partId)._renderGate.isFrozen = isFrozen;
+}
+
+/**
+ * Freezes or shows every plate with its group, as the layer does after a tile's freeze or reveal: frozen exactly
+ * while every tile of its group is.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @returns {void}
+ */
+function freezePlatesWithTheirGroups(shell) {
+    const partsById = shell.stateObj._layer._partsById;
+    for (const [plateId, groupCardIds] of Object.entries(GROUP_CARD_IDS_BY_PLATE_ID))
+        setPartFrozen(shell, plateId, groupCardIds.every(cardId => partsById.get(cardId)._renderGate.isFrozen));
 }
 
 /**
@@ -743,6 +858,7 @@ function takeLayerAway(shell) {
     stateObj._layer = null;
     backgroundGroup.add_child(stateObj._card);
     stateObj._card.rect = {...V2_CARD_TOP_RIGHT_RECT};
+    stateObj._card._repaintPlanner.isFrozen = false;
 }
 
 /**
@@ -758,48 +874,47 @@ function makeTooltip(labelParent) {
 }
 
 /**
- * Builds one enable's worth of the extension's parts into the shell's actor tree: the layer with its four cards and
- * three captions, the v2 card in the system cell, the indicator with its dropdown, and both clients.
+ * Builds one enable's worth of the extension's parts into the shell's actor tree: the layer with its four tiles and
+ * two plates at their rectangles of the kept composition, the v2 card drawn nowhere and frozen, the measurer's anchor
+ * in the uiGroup, the indicator with its dropdown, and both clients.
  *
  * @param {object} shell - The shell being built (its groups exist already).
  * @returns {object} The parts, as the extension's fields hold them.
  */
 function buildExtensionParts(shell) {
     const layer = shell.backgroundGroup.add_child(new FakeActor({styleClasses: ['rp-cockpit-layer']}));
-    const cardsById = new Map();
+    const partsById = new Map();
     for (const cardId of KNOWN_CARD_IDS) {
-        const cell = CELLS_BY_CARD_ID[cardId];
-        const card = cardId === 'sessions' ? makeSessionsCard(cell)
-            : new FakeActor({styleClasses: ['rp-cockpit-cell'], rect: cell});
-        card.rect = {...cell};
-        card.redirect = cardId === 'system' ? 0 : OFFSCREEN_REDIRECT.ALWAYS;
-        card._noDataLabel = card.add_child(new FakeActor({text: ''}));
-        card._noDataLabel.visible = false;
-        card._contentBox = card.add_child(new FakeActor());
+        const tile = cardId === 'sessions' ? makeLayerSessionsTile() : makeLayerTile(cardId);
         if (cardId === 'apps') {
-            card._cpuRows = makeAppRows(card._contentBox, REPLAY_APPS_OPTIONS.cpuNames);
-            card._memoryRows = makeAppRows(card._contentBox, REPLAY_APPS_OPTIONS.memoryNames);
+            tile._cpuColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.cpuNames);
+            tile._memoryColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.memoryNames);
+            tile._rankingRowCount = HEAVIEST_RANKING_ROW_COUNT;
         }
-        cardsById.set(cardId, layer.add_child(card));
+        partsById.set(cardId, layer.add_child(tile));
     }
-    const v2Card = cardsById.get('system')
-        .add_child(new FakeActor({styleClasses: ['rp-compact-card', 'rp-tile-surface']}));
+    const plates = LAYOUT.groups.map((group, groupIndex) => {
+        const plateId = `plate:${groupIndex}`;
+        partsById.set(plateId, layer.add_child(makeLayerPlate(plateId, group.caption)));
+        const drawnCardIds = GROUP_CARD_IDS_BY_PLATE_ID[plateId];
+        return {plateId, groupIndex, plateCaptions: {groupCaption: group.caption, captions: [], drawnCardIds}};
+    });
+    const v2Card = new FakeActor({styleClasses: ['rp-compact-card', 'rp-tile-surface']});
+    // Held out of sight while the layer is shown: no parent, and frozen (lib/cardRepaint.js CardRepaintPlanner).
+    v2Card._repaintPlanner = {isFrozen: true};
     Object.assign(layer, {
         monitorIndex: 0,
         layout: LAYOUT,
-        _cardsById: cardsById,
-        _captionLabels: CAPTIONS.map((caption, captionIndex) => layer.add_child(new FakeActor({
-            styleClasses: ['rp-cockpit-caption'], text: caption,
-            rect: {x: 40 + captionIndex * 1280, y: 40, width: 120, height: 30},
-        }))),
+        _partsById: partsById,
+        _plates: plates,
         _isInteractive: true,
         // The layer's pacing: its one-shot fallback's id, null while none is armed (cockpitSourceDrawing.js).
         _pacing: {_fallbackSourceId: null},
-        _frozenCardIds: new Set(),
         _tooltip: makeTooltip(shell.uiGroup),
-        cardRects: () => KNOWN_CARD_IDS.map(cardId => ({cardId, rect: {...CELLS_BY_CARD_ID[cardId]}})),
+        tileRects: () => KNOWN_CARD_IDS.map(cardId => ({cardId, rect: {...TILE_RECTS_BY_CARD_ID[cardId]}})),
+        plateRects: () => plates.map(({plateId}) => ({plateId, rect: {...PLATE_RECTS_BY_PLATE_ID[plateId]}})),
     });
-    Object.defineProperty(layer, 'drawnCardIds', {get: () => [...cardsById.keys()]});
+    Object.defineProperty(layer, 'drawnCardIds', {get: () => KNOWN_CARD_IDS.filter(cardId => partsById.has(cardId))});
     const menuActor = shell.uiGroup.add_child(new FakeActor({rect: {x: 2590, y: 32, width: 420,
         height: DROPDOWN_REST_OF_MENU_HEIGHT_PX + DROPDOWN_SESSIONS_MOST_HEIGHT_PX}}));
     const menuContentHeightsPx = {...DROPDOWN_MENU_CONTENT_HEIGHTS_PX};
@@ -886,6 +1001,10 @@ function buildExtensionParts(shell) {
     return {
         _layer: layer, _card: v2Card, _client: pulseClient, _cockpitClient: new FakeCockpitClient(),
         _indicator: indicator, _isCardVisible: true, _visibleCardIds: [...KNOWN_CARD_IDS], _lengthsMeasurer: null,
+        // The actor the measurer builds its labels under, in the uiGroup; it carries no class.
+        _lengthsAnchor: shell.uiGroup.add_child(new FakeActor()),
+        _keptCockpitComposition: {_kept: makeKeptComposition()},
+        _heldSessionsColumnCount: HELD_SESSIONS_COLUMN_COUNT,
         _isCockpitSeen: true,
         _displayConfigState: [1, [[['Virtual-1', 'MetaVendor', 'MetaVirtualMonitor', '0x1'], [], {}]],
             [[0, 0, 1, 0, true, [['Virtual-1', 'MetaVendor', 'MetaVirtualMonitor', '0x1']], {}]], {}],
@@ -942,13 +1061,21 @@ function wrapLastCaptionCell(shell) {
  * Takes one enable's parts out of the shell, as disable() does, but for the hover label when asked to leave it.
  *
  * @param {object} stateObj - The extension's object.
- * @param {{leaveHoverLabelBehind?: boolean}} [faults] - What this disable leaves behind.
+ * @param {{leaveHoverLabelBehind?: boolean, leaveMeasurerListening?: boolean, leaveLengthsAnchorBehind?: boolean,
+ *     keepLengthsAnchor?: boolean}} [faults] - What this disable leaves behind.
  * @returns {void}
  */
-function tearDownExtensionParts(stateObj, {leaveHoverLabelBehind = false, leaveMeasurerListening = false} = {}) {
+function tearDownExtensionParts(stateObj, {
+    leaveHoverLabelBehind = false, leaveMeasurerListening = false, leaveLengthsAnchorBehind = false,
+    keepLengthsAnchor = false,
+} = {}) {
     // disable() destroys the measurer it holds (cockpitLengthsMeasurer.js destroy), which stops it listening.
     if (stateObj._lengthsMeasurer && !leaveMeasurerListening)
         stateObj._lengthsMeasurer._isListening = false;
+    // And then the anchor the measurer read under, which leaves the uiGroup.
+    const lengthsAnchor = stateObj._lengthsAnchor;
+    if (!leaveLengthsAnchorBehind)
+        lengthsAnchor?.get_parent()?.remove_child(lengthsAnchor);
     const layer = stateObj._layer;
     layer?.get_parent()?.remove_child(layer);
     for (const tooltip of [layer?._tooltip, stateObj._indicator?._dropdownSessions?._sessionsTooltip])
@@ -959,7 +1086,7 @@ function tearDownExtensionParts(stateObj, {leaveHoverLabelBehind = false, leaveM
     const menuActor = stateObj._indicator?.menu.actor;
     menuActor?.get_parent()?.remove_child(menuActor);
     Object.assign(stateObj, {_layer: null, _card: null, _client: null, _cockpitClient: null, _indicator: null,
-        _lengthsMeasurer: null});
+        _lengthsMeasurer: null, _lengthsAnchor: keepLengthsAnchor ? lengthsAnchor : null});
 }
 
 /**
@@ -1014,10 +1141,11 @@ function makeHealthyShell() {
     display.windows.push(decoyWindow, probeWindow);
     display.stackOrder.push(decoyWindow, probeWindow);
     display.focus_window = probeWindow;
-    const lifecycle = {leaveActorBehind: false, leaveHoverLabelBehind: false, leaveCaptionBehind: false,
+    const lifecycle = {leaveActorBehind: false, leaveHoverLabelBehind: false, leavePlateBehind: false,
         leaveCardBehind: false, leaveDropdownTileBehind: false, leaveMeasurerParentBehind: false,
-        keepLengthsMeasurer: false, leaveMeasurerListening: false, buildLayerAfterActivation: false,
-        reuseOldCard: false, reuseOldLengthsMeasurer: false, neverDeactivates: false,
+        keepLengthsMeasurer: false, leaveMeasurerListening: false, leaveLengthsAnchorBehind: false,
+        keepLengthsAnchor: false, buildLayerAfterActivation: false,
+        reuseOldCard: false, reuseOldLengthsMeasurer: false, reuseOldLengthsAnchor: false, neverDeactivates: false,
         enableThrows: false};
     const extensionManager = {
         lookup: uuid => (uuid === EXTENSION_UUID ? extension : undefined),
@@ -1027,11 +1155,12 @@ function makeHealthyShell() {
             if (lifecycle.neverDeactivates)
                 return true;
             shell.oldLengthsMeasurer = stateObj._lengthsMeasurer;
+            shell.oldLengthsAnchor = stateObj._lengthsAnchor;
             const keptLayer = stateObj._layer;
             const keptCard = stateObj._card;
             const keptDropdownTile = stateObj._indicator._dropdownSessions._sessionsTile;
-            if (lifecycle.leaveCaptionBehind)
-                backgroundGroup.add_child(keptLayer._captionLabels[0]);
+            if (lifecycle.leavePlateBehind)
+                backgroundGroup.add_child(keptLayer._partsById.get('plate:0'));
             tearDownExtensionParts(stateObj, lifecycle);
             if (lifecycle.leaveActorBehind)
                 backgroundGroup.add_child(keptLayer);
@@ -1061,6 +1190,10 @@ function makeHealthyShell() {
                 newParts._card = oldCard;
             if (lifecycle.reuseOldLengthsMeasurer)
                 newParts._lengthsMeasurer = shell.oldLengthsMeasurer;
+            if (lifecycle.reuseOldLengthsAnchor) {
+                uiGroup.remove_child(newParts._lengthsAnchor);
+                newParts._lengthsAnchor = uiGroup.add_child(shell.oldLengthsAnchor);
+            }
             const builtLayer = newParts._layer;
             if (lifecycle.buildLayerAfterActivation)
                 newParts._layer = null;
@@ -1133,6 +1266,7 @@ function makeHealthyShell() {
         scope: {
             Main: {
                 extensionManager,
+                uiGroup,
                 layoutManager: {
                     _backgroundGroup: backgroundGroup, monitors: [{...MONITOR}], uiGroup,
                     getWorkAreaForMonitor: () => ({...WORK_AREA}),
@@ -1236,8 +1370,10 @@ test('cockpit check: extension-active is ok while ACTIVE, bad naming another sta
     }), {healthy: OK, error: `${BAD}+needle`, unknown: COULD_NOT_JUDGE});
 });
 
-test('cockpit check: layer-placement is ok for one layer on the only monitor, named by DisplayConfig, the v2 card in ' +
-    'the system cell; bad for each fault; could-not-judge without the layer field or with two monitors', async () => {
+test('cockpit check: layer-placement is ok for one layer on the only monitor, named by DisplayConfig, the v2 card ' +
+    'drawn nowhere (no parent) and frozen; bad for each fault, a v2 card with a parent, one not frozen and one top ' +
+    'right among them; could-not-judge without the layer field, the card\'s frozen mark or with two monitors',
+async () => {
     assertEqual(await verdictsOfCases('layer-placement', {
         healthy: {},
         'no-layer': {breakShell: shell => {
@@ -1262,6 +1398,18 @@ test('cockpit check: layer-placement is ok for one layer on the only monitor, na
         'v2-card-top-right': {breakShell: shell => {
             shell.backgroundGroup.add_child(shell.stateObj._card);
         }, needle: 'is also top right'},
+        'v2-card-in-the-layer': {breakShell: shell => {
+            layerTileOf(shell, 'system').add_child(shell.stateObj._card);
+        }, needle: 'the v2 card has a parent'},
+        'v2-card-not-frozen': {breakShell: shell => {
+            shell.stateObj._card._repaintPlanner.isFrozen = false;
+        }, needle: 'the v2 card is not frozen while it is drawn nowhere'},
+        'no-v2-card': {breakShell: shell => {
+            shell.stateObj._card = null;
+        }, needle: 'the extension holds no v2 card'},
+        'no-frozen-mark': {breakShell: shell => {
+            delete shell.stateObj._card._repaintPlanner.isFrozen;
+        }},
         'no-layer-field': {breakShell: shell => {
             delete shell.stateObj._layer;
         }},
@@ -1272,52 +1420,193 @@ test('cockpit check: layer-placement is ok for one layer on the only monitor, na
         healthy: OK, 'no-layer': `${BAD}+needle`, 'two-layers': `${BAD}+needle`, 'another-layer': `${BAD}+needle`,
         'monitor-1': `${BAD}+needle`, 'no-display-config': `${BAD}+needle`,
         'display-config-elsewhere': `${BAD}+needle`, 'v2-card-top-right': `${BAD}+needle`,
-        'no-layer-field': COULD_NOT_JUDGE, 'two-monitors': COULD_NOT_JUDGE,
+        'v2-card-in-the-layer': `${BAD}+needle`, 'v2-card-not-frozen': `${BAD}+needle`, 'no-v2-card': `${BAD}+needle`,
+        'no-frozen-mark': COULD_NOT_JUDGE, 'no-layer-field': COULD_NOT_JUDGE, 'two-monitors': COULD_NOT_JUDGE,
     });
 });
 
-test('cockpit check: grid-geometry is ok for the known cards at their cells and the three captions; bad for a card ' +
-    'off its cell or not shown, an unknown card drawn, a known one missing, a known card with no cell (none at all ' +
-    'included), a cell off the work area, a caption wrong or hidden; could-not-judge without its options', async () => {
-    assertEqual(await verdictsOfCases('grid-geometry', {
-        healthy: {options: GRID_OPTIONS},
-        'card-off-cell': {breakShell: shell => {
-            shell.stateObj._layer._cardsById.get('apps').rect.x += 5;
-        }, options: GRID_OPTIONS, needle: 'the apps card is at 600x500+685+80, not its cell 600x500+680+80'},
-        'card-not-shown': {breakShell: shell => {
-            shell.stateObj._layer._cardsById.get('connections').mapped = false;
-        }, options: GRID_OPTIONS, needle: 'the connections card is not on screen'},
+/**
+ * @param {{x: number, y: number, width: number, height: number}} rect - A rectangle.
+ * @returns {string} It as the check describes one: "WxH+X+Y".
+ */
+function describedRect({x, y, width, height}) {
+    return `${width}x${height}+${x}+${y}`;
+}
+
+test('cockpit check: composition-geometry is ok for the four tiles and the two plates at their rectangles of the ' +
+    'composition the extension keeps, which the extension\'s own module gives again for the work area, the layout, ' +
+    'the sizes, the legends and the count held, as the check reads them; could-not-judge without its options, ' +
+    'the kept composition or the layer\'s parts', async () => {
+    const healthyShell = makeHealthyShell();
+    const healthyAnswer = await check(healthyShell, 'composition-geometry', COMPOSITION_OPTIONS);
+    assertEqual({
+        healthy: [healthyAnswer.verdict, healthyAnswer.detail],
+        arrangement: COMPOSITION.arrangement,
+        tilesPlaced: COMPOSITION.tiles.map(tile => tile.cardId), platesPlaced: Object.keys(PLATE_RECTS_BY_PLATE_ID),
+        unjudged: await verdictsOfCases('composition-geometry', {
+            'no-options': {options: {}},
+            'no-kept-field': {breakShell: shell => {
+                delete shell.stateObj._keptCockpitComposition;
+            }, options: COMPOSITION_OPTIONS, needle: '(_keptCockpitComposition)'},
+            'parts-unreadable': {breakShell: shell => {
+                delete shell.stateObj._layer._partsById;
+            }, options: COMPOSITION_OPTIONS, needle: '(_partsById)'},
+            'no-held-count-field': {breakShell: shell => {
+                delete shell.stateObj._heldSessionsColumnCount;
+            }, options: COMPOSITION_OPTIONS, needle: '(_heldSessionsColumnCount)'},
+        }),
+    }, {
+        healthy: [OK, 'apps, connections, sessions, system and 2 plate(s) at their rectangles of the kept ' +
+            'composition (side-by-side); captions MACHINE, AGENTS'],
+        arrangement: 'side-by-side',
+        tilesPlaced: ['system', 'apps', 'connections', 'sessions'], platesPlaced: ['plate:0', 'plate:1'],
+        unjudged: {
+            'no-options': COULD_NOT_JUDGE, 'no-kept-field': `${COULD_NOT_JUDGE}+needle`,
+            'parts-unreadable': `${COULD_NOT_JUDGE}+needle`, 'no-held-count-field': `${COULD_NOT_JUDGE}+needle`,
+        },
+    });
+});
+
+test('cockpit check: composition-geometry is bad for a tile or a plate off its rectangle or not on screen, a ' +
+    'rectangle the layer gives that is not the composition\'s (none at all included), a part for an unknown card, ' +
+    'a known tile missing, a part the composition does not place, and a plate that reads another caption',
+async () => {
+    const appsRect = TILE_RECTS_BY_CARD_ID.apps;
+    const movedAppsRect = {...appsRect, x: appsRect.x + 5};
+    const machinePlateRect = PLATE_RECTS_BY_PLATE_ID['plate:0'];
+    const raisedPlateRect = {...machinePlateRect, y: machinePlateRect.y - 3};
+    assertEqual(await verdictsOfCases('composition-geometry', {
+        'tile-off-its-rectangle': {breakShell: shell => {
+            layerTileOf(shell, 'apps').rect.x += 5;
+        }, options: COMPOSITION_OPTIONS,
+        needle: `the apps tile is at ${describedRect(movedAppsRect)}, not at ${describedRect(appsRect)}`},
+        'tile-not-shown': {breakShell: shell => {
+            layerTileOf(shell, 'connections').mapped = false;
+        }, options: COMPOSITION_OPTIONS, needle: 'the connections tile is not on screen'},
+        'plate-off-its-rectangle': {breakShell: shell => {
+            shell.stateObj._layer._partsById.get('plate:0').rect.y -= 3;
+        }, options: COMPOSITION_OPTIONS,
+        needle: `the plate of group 0 is at ${describedRect(raisedPlateRect)}, not at`},
+        'plate-not-shown': {breakShell: shell => {
+            shell.stateObj._layer._partsById.get('plate:1').mapped = false;
+        }, options: COMPOSITION_OPTIONS, needle: 'the plate of group 1 is not on screen'},
+        'layer-gives-another-rectangle': {breakShell: shell => {
+            shell.stateObj._layer.tileRects = () => KNOWN_CARD_IDS.map(cardId => ({
+                cardId, rect: cardId === 'apps' ? movedAppsRect : {...TILE_RECTS_BY_CARD_ID[cardId]},
+            }));
+        }, options: COMPOSITION_OPTIONS,
+        needle: `the layer gives ${describedRect(movedAppsRect)} for the apps tile, not ${describedRect(appsRect)}`},
+        'layer-gives-no-tile-rectangle': {breakShell: shell => {
+            shell.stateObj._layer.tileRects = () => [];
+        }, options: COMPOSITION_OPTIONS, needle: 'the layer gives no rectangle for the system tile'},
+        'layer-gives-no-plate-rectangle': {breakShell: shell => {
+            shell.stateObj._layer.plateRects = () => [];
+        }, options: COMPOSITION_OPTIONS, needle: 'the layer gives no rectangle for the plate of group 1'},
         'unknown-drawn': {breakShell: shell => {
-            shell.stateObj._layer._cardsById.set('weather', new FakeActor());
-        }, options: GRID_OPTIONS, needle: 'a card for the unknown weather'},
+            shell.stateObj._layer._partsById.set('weather', new FakeActor());
+        }, options: COMPOSITION_OPTIONS, needle: 'the layer holds a part for the unknown weather'},
         'known-missing': {breakShell: shell => {
-            shell.stateObj._layer._cardsById.delete('apps');
-        }, options: GRID_OPTIONS, needle: 'the layer draws connections, sessions, system, not apps,'},
-        'no-cells': {breakShell: shell => {
-            shell.stateObj._layer.cardRects = () => [];
-        }, options: GRID_OPTIONS, needle: 'the layer lays out cells for no card, not apps, connections, sessions, system'},
-        'cell-missing': {breakShell: shell => {
-            shell.stateObj._layer.cardRects = () => KNOWN_CARD_IDS.filter(cardId => cardId !== 'apps')
-                .map(cardId => ({cardId, rect: {...CELLS_BY_CARD_ID[cardId]}}));
-        }, options: GRID_OPTIONS,
-        needle: 'the layer lays out cells for connections, sessions, system, not apps, connections, sessions, system'},
-        'cell-off-work-area': {breakShell: shell => {
-            const sessionsCell = {x: 1320, y: 10, width: 600, height: 500};
-            shell.stateObj._layer.cardRects = () => [{cardId: 'sessions', rect: sessionsCell}];
-            shell.stateObj._layer._cardsById.get('sessions').rect = {...sessionsCell};
-        }, options: GRID_OPTIONS, needle: 'the sessions cell 600x500+1320+10 is outside the work area'},
-        'caption-wrong': {breakShell: shell => {
-            shell.stateObj._layer._captionLabels[1].text = 'LATER';
-        }, options: GRID_OPTIONS, needle: "caption 1 reads 'LATER', not 'AGENTS'"},
-        'caption-hidden': {breakShell: shell => {
-            shell.stateObj._layer._captionLabels[1].mapped = false;
-        }, options: GRID_OPTIONS, needle: 'the caption AGENTS is not drawn'},
-        'no-options': {options: {}},
+            shell.stateObj._layer._partsById.delete('apps');
+        }, options: COMPOSITION_OPTIONS, needle: 'the layer draws connections, sessions, system, not apps,'},
+        'known-missing-names-its-tile': {breakShell: shell => {
+            shell.stateObj._layer._partsById.delete('apps');
+        }, options: COMPOSITION_OPTIONS, needle: 'the layer holds no apps tile'},
+        'plate-missing': {breakShell: shell => {
+            shell.stateObj._layer._partsById.delete('plate:1');
+        }, options: COMPOSITION_OPTIONS, needle: 'the layer holds no plate of group 1'},
+        'part-not-placed': {breakShell: shell => {
+            shell.stateObj._layer._partsById.set('plate:7', new FakeActor());
+        }, options: COMPOSITION_OPTIONS, needle: 'the layer holds parts the composition does not place: plate:7'},
+        'plate-reads-another-caption': {breakShell: shell => {
+            shell.stateObj._layer._partsById.get('plate:1')._groupCaptionLabel.text = 'LATER';
+        }, options: COMPOSITION_OPTIONS, needle: "the plate of group 1 reads 'LATER', not 'AGENTS'"},
+        'another-layout': {breakShell: shell => {
+            shell.stateObj._layer.layout = {groups: [{caption: 'ONLY', cards: ['sessions']}]};
+        }, options: COMPOSITION_OPTIONS, needle: "the layer's layout has the groups ONLY, not MACHINE, AGENTS"},
     }), {
-        healthy: OK, 'card-off-cell': `${BAD}+needle`, 'card-not-shown': `${BAD}+needle`,
-        'unknown-drawn': `${BAD}+needle`, 'known-missing': `${BAD}+needle`, 'no-cells': `${BAD}+needle`,
-        'cell-missing': `${BAD}+needle`, 'cell-off-work-area': `${BAD}+needle`,
-        'caption-wrong': `${BAD}+needle`, 'caption-hidden': `${BAD}+needle`, 'no-options': COULD_NOT_JUDGE,
+        'tile-off-its-rectangle': `${BAD}+needle`, 'tile-not-shown': `${BAD}+needle`,
+        'plate-off-its-rectangle': `${BAD}+needle`, 'plate-not-shown': `${BAD}+needle`,
+        'layer-gives-another-rectangle': `${BAD}+needle`, 'layer-gives-no-tile-rectangle': `${BAD}+needle`,
+        'layer-gives-no-plate-rectangle': `${BAD}+needle`, 'unknown-drawn': `${BAD}+needle`,
+        'known-missing': `${BAD}+needle`, 'known-missing-names-its-tile': `${BAD}+needle`,
+        'plate-missing': `${BAD}+needle`, 'part-not-placed': `${BAD}+needle`,
+        'plate-reads-another-caption': `${BAD}+needle`, 'another-layout': `${BAD}+needle`,
+    });
+});
+
+test('cockpit check: composition-geometry is bad for a kept composition that was not computed from what the check ' +
+    'reads (another work area, layout, sizes, legends or held count), one the extension\'s own module does not ' +
+    'give for them, one that draws nothing, none kept, a rectangle outside the work area, two parts that overlap, ' +
+    'a tile or a plate the composition lacks, and with a measurer the sizes and legends are the measurer\'s',
+async () => {
+    const keptOf = shell => shell.stateObj._keptCockpitComposition._kept;
+    const tallerSheet = {...DEFAULT_COCKPIT_LENGTHS.sheet, marginPx: DEFAULT_COCKPIT_LENGTHS.sheet.marginPx + 10};
+    assertEqual(await verdictsOfCases('composition-geometry', {
+        'another-work-area': {breakShell: shell => {
+            keptOf(shell).workArea = {...WORK_AREA, height: WORK_AREA.height - 40};
+        }, options: COMPOSITION_OPTIONS,
+        needle: `the kept composition is for ${describedRect({...WORK_AREA, height: WORK_AREA.height - 40})}, not the`},
+        'another-layout-kept': {breakShell: shell => {
+            keptOf(shell).groupsJson = JSON.stringify([LAYOUT.groups[1]]);
+        }, options: COMPOSITION_OPTIONS, needle: "the kept composition is for another layout than the layer's"},
+        'other-sizes': {breakShell: shell => {
+            keptOf(shell).sizes = tallerSheet;
+        }, options: COMPOSITION_OPTIONS, needle: 'the kept composition is for other sizes than the measured ones'},
+        'other-legends': {breakShell: shell => {
+            keptOf(shell).legendsJson = JSON.stringify([500, 200]);
+        }, options: COMPOSITION_OPTIONS, needle: 'the kept composition is for other plate legends than the measured'},
+        'another-count': {breakShell: shell => {
+            keptOf(shell).sessionsColumnCount = 1;
+        }, options: COMPOSITION_OPTIONS,
+        needle: 'the kept composition holds 1 columns of Sessions, not the 2 the extension holds'},
+        'not-the-modules-composition': {breakShell: shell => {
+            keptOf(shell).composition.bounds.x += 1;
+        }, options: COMPOSITION_OPTIONS,
+        needle: "the kept composition is not the one the extension's own module gives"},
+        'draws-nothing': {breakShell: shell => {
+            keptOf(shell).composition = {isDrawn: false, reason: 'too-small'};
+        }, options: COMPOSITION_OPTIONS, needle: 'the kept composition draws nothing (too-small)'},
+        'none-kept': {breakShell: shell => {
+            shell.stateObj._keptCockpitComposition._kept = null;
+        }, options: COMPOSITION_OPTIONS, needle: 'the extension keeps no composition'},
+        'outside-the-work-area': {breakShell: shell => {
+            const sessionsTile = keptOf(shell).composition.tiles.find(tile => tile.cardId === 'sessions');
+            sessionsTile.y = 10;
+        }, options: COMPOSITION_OPTIONS, needle: 'is outside the work area'},
+        'two-parts-overlap': {breakShell: shell => {
+            const {tiles} = keptOf(shell).composition;
+            tiles.find(tile => tile.cardId === 'apps').y = tiles.find(tile => tile.cardId === 'system').y;
+        }, options: COMPOSITION_OPTIONS, needle: 'the system tile and the apps tile overlap'},
+        'composition-lacks-a-tile': {breakShell: shell => {
+            const {composition} = keptOf(shell);
+            composition.tiles = composition.tiles.filter(tile => tile.cardId !== 'connections');
+        }, options: COMPOSITION_OPTIONS,
+        needle: 'the composition places apps, sessions, system, not apps, connections,'},
+        'composition-lacks-a-plate': {breakShell: shell => {
+            keptOf(shell).composition.plates.pop();
+        }, options: COMPOSITION_OPTIONS,
+        needle: 'the composition has a plate for the groups [0], not for each that draws a card, [0, 1]'},
+        'with-a-measurer': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {
+                sheet: DEFAULT_COCKPIT_LENGTHS.sheet, plateLegendWidthsPx: DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx,
+            };
+        }, options: COMPOSITION_OPTIONS},
+        'a-measurer-with-other-sizes': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {
+                sheet: tallerSheet, plateLegendWidthsPx: DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx,
+            };
+        }, options: COMPOSITION_OPTIONS, needle: 'the kept composition is for other sizes than the measured ones'},
+        'a-measurer-without-its-sheet': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {plateLegendWidthsPx: []};
+        }, options: COMPOSITION_OPTIONS, needle: '(sheet)'},
+    }), {
+        'another-work-area': `${BAD}+needle`, 'another-layout-kept': `${BAD}+needle`, 'other-sizes': `${BAD}+needle`,
+        'other-legends': `${BAD}+needle`, 'another-count': `${BAD}+needle`,
+        'not-the-modules-composition': `${BAD}+needle`, 'draws-nothing': `${BAD}+needle`, 'none-kept': `${BAD}+needle`,
+        'outside-the-work-area': `${BAD}+needle`, 'two-parts-overlap': `${BAD}+needle`,
+        'composition-lacks-a-tile': `${BAD}+needle`, 'composition-lacks-a-plate': `${BAD}+needle`,
+        'with-a-measurer': OK, 'a-measurer-with-other-sizes': `${BAD}+needle`,
+        'a-measurer-without-its-sheet': `${COULD_NOT_JUDGE}+needle`,
     });
 });
 
@@ -1334,13 +1623,13 @@ test('cockpit check: layer-interactive is ok while the layer takes the pointer w
             shell.display.windows.push(desktopWindow);
         }, needle: 'a DESKTOP window shows'},
         'row-not-reactive': {breakShell: shell => {
-            shell.stateObj._layer._cardsById.get('sessions')._sessionRows[1].actor.reactive = false;
+            layerSessionRows(shell)[1].actor.reactive = false;
         }, needle: 'a shown session row does not take the pointer'},
         'no-row': {breakShell: shell => {
-            shell.stateObj._layer._cardsById.get('sessions')._sessionRows.forEach(row => {
+            layerTileOf(shell, 'sessions')._columns._rows.forEach(row => {
                 row.actor.visible = false;
             });
-        }, needle: 'the sessions card shows no row'},
+        }, needle: 'the Sessions tile shows no row'},
         'no-mark': {breakShell: shell => {
             delete shell.stateObj._layer._isInteractive;
         }},
@@ -1350,21 +1639,29 @@ test('cockpit check: layer-interactive is ok while the layer takes the pointer w
     });
 });
 
-test('cockpit check: session-row-point gives the middle of the first session row of the layer\'s card or the ' +
-    'dropdown\'s tile (the first shown by its place, whatever its index) with its id, name and tooltip; bad with no ' +
-    'row shown or off screen, or no tile; could-not-judge for an unknown surface or rows it cannot read', async () => {
+test('cockpit check: session-row-point gives the middle of the first session row of the layer\'s Sessions tile ' +
+    '(the first of its first column, though a row atop its second column stands higher) or the dropdown\'s (the ' +
+    'first shown by its place, whatever its index) with its id, name and tooltip; bad with no row shown or off ' +
+    'screen, or no tile; could-not-judge for an unknown surface or rows it cannot read', async () => {
     const shell = makeHealthyShell();
     const layerPoint = check(shell, 'session-row-point', {surface: 'layer'});
     const dropdownPoint = check(shell, 'session-row-point', {surface: 'dropdown'});
     const pick = ({verdict, x, y, sessionId, name, tooltipText}) => ({verdict, x, y, sessionId, name, tooltipText});
-    assertEqual({layer: pick(layerPoint), dropdown: pick(dropdownPoint)}, {
-        layer: {verdict: OK, x: 1480, y: 132, sessionId: 'w1:p1', name: 'alpha-sync', tooltipText: 'alpha-sync\npane p1'},
+    // The fake's first row of the first column: 10 px in from the tile's left and 40 px down, 300 x 24.
+    const firstLayerRowMiddle = {x: TILE_RECTS_BY_CARD_ID.sessions.x + 160, y: TILE_RECTS_BY_CARD_ID.sessions.y + 52};
+    assertEqual({
+        layer: pick(layerPoint), dropdown: pick(dropdownPoint),
+        rowsInTheirBuiltOrder: layerTileOf(shell, 'sessions')._columns._rows.map(row => row._name.text),
+    }, {
+        layer: {verdict: OK, ...firstLayerRowMiddle, sessionId: 'w1:p1', name: 'alpha-sync',
+            tooltipText: 'alpha-sync\npane p1'},
         dropdown: {verdict: OK, x: 2760, y: 312, sessionId: 'w1:p1', name: 'alpha-sync',
             tooltipText: 'alpha-sync\npane p1'},
+        rowsInTheirBuiltOrder: [SECOND_COLUMN_SESSION_NAME, ...SESSION_NAMES],
     });
     assertEqual(await verdictsOfCases('session-row-point', {
         'no-row': {breakShell: shell_ => {
-            shell_.stateObj._layer._cardsById.get('sessions')._sessionRows.forEach(row => {
+            layerTileOf(shell_, 'sessions')._columns._rows.forEach(row => {
                 row.sessionId = null;
             });
         }, options: {surface: 'layer'}, needle: 'shows no session row'},
@@ -1379,11 +1676,15 @@ test('cockpit check: session-row-point gives the middle of the first session row
         }, options: {surface: 'dropdown'}},
         'unknown-surface': {options: {surface: 'panel'}},
         'rows-unreadable': {breakShell: shell_ => {
-            delete shell_.stateObj._layer._cardsById.get('sessions')._sessionRows;
+            delete layerTileOf(shell_, 'sessions')._columns._rows;
         }, options: {surface: 'layer'}},
+        'no-layer-sessions-tile': {breakShell: shell_ => {
+            shell_.stateObj._layer._partsById.delete('sessions');
+        }, options: {surface: 'layer'}, needle: 'the layer draws no sessions tile'},
     }), {
         'no-row': `${BAD}+needle`, 'off-screen': `${BAD}+needle`, 'no-dropdown-tile': `${BAD}+needle`,
         'tile-rows-unreadable': COULD_NOT_JUDGE, 'unknown-surface': COULD_NOT_JUDGE, 'rows-unreadable': COULD_NOT_JUDGE,
+        'no-layer-sessions-tile': `${BAD}+needle`,
     });
 });
 
@@ -1417,8 +1718,8 @@ function openDropdown(shell) {
     shell.stateObj._indicator.menu.open(false);
 }
 
-test('cockpit check: tooltip-shown is ok for the row\'s text drawn above the card or the open menu; bad when not ' +
-    'shown, off screen, with another text, or under the card or the menu (a label not raised since the menu opened ' +
+test('cockpit check: tooltip-shown is ok for the row\'s text drawn above the tile or the open menu; bad when not ' +
+    'shown, off screen, with another text, or under the tile or the menu (a label not raised since the menu opened ' +
     'raised itself); could-not-judge when the stacking cannot be told; tooltip-hidden judges the reverse', async () => {
     const shownText = 'alpha-sync\npane p1';
     const shownOptions = surface => ({surface, tooltipText: shownText});
@@ -1434,12 +1735,12 @@ test('cockpit check: tooltip-shown is ok for the row\'s text drawn above the car
         }, options: shownOptions('layer'), needle: 'marked shown but not on screen'},
         'other-text': {breakShell: shell => showTooltip(shell, 'layer', 'beta-docs'), options: shownOptions('layer'),
             needle: "reads 'beta-docs'"},
-        'under-the-card': {breakShell: shell => {
+        'under-the-tile': {breakShell: shell => {
             const label = showTooltip(shell, 'layer', shownText)._label;
             shell.windowGroup.add_child(label);
             shell.windowGroup.remove_child(shell.backgroundGroup);
             shell.windowGroup.add_child(shell.backgroundGroup);
-        }, options: shownOptions('layer'), needle: 'drawn under the card'},
+        }, options: shownOptions('layer'), needle: 'drawn under the tile'},
         'under-the-menu': {breakShell: shell => {
             openDropdown(shell);
             showTooltip(shell, 'dropdown', shownText, {isRaised: false});
@@ -1450,7 +1751,7 @@ test('cockpit check: tooltip-shown is ok for the row\'s text drawn above the car
         }, options: shownOptions('layer')},
     }), {
         'layer-shown': OK, 'dropdown-shown': OK, 'not-shown': `${BAD}+needle`, 'off-screen': `${BAD}+needle`,
-        'other-text': `${BAD}+needle`, 'under-the-card': `${BAD}+needle`, 'under-the-menu': `${BAD}+needle`,
+        'other-text': `${BAD}+needle`, 'under-the-tile': `${BAD}+needle`, 'under-the-menu': `${BAD}+needle`,
         'no-shared-ancestor': COULD_NOT_JUDGE,
     });
     assertEqual(await verdictsOfCases('tooltip-hidden', {
@@ -1471,13 +1772,13 @@ test('cockpit check: window-count counts normal windows; window-shown is ok for 
     const count = check(shell, 'window-count');
     const shown = check(shell, 'window-shown', PROBE_OPTIONS);
     const notYet = check(shell, 'window-shown', {pid: 77});
-    // The sessions cell starts at the work area's top-left corner here, so the first corner does not do.
-    shell.stateObj._layer.cardRects = () => [{cardId: 'sessions', rect: {x: 0, y: 32, width: 600, height: 500}}];
+    // The Sessions tile starts at the work area's top-left corner here, so the first corner does not do.
+    shell.stateObj._layer.tileRects = () => [{cardId: 'sessions', rect: {x: 0, y: 32, width: 600, height: 500}}];
     const placed = check(shell, 'place-window-clear', {pid: PROBE_PID, cardId: 'sessions'});
     const clear = check(shell, 'window-clear', {pid: PROBE_PID, cardId: 'sessions'});
     shell.probeWindow.frame = {x: 10, y: 40, ...WINDOW_SIZE};
     const overlapping = check(shell, 'window-clear', {pid: PROBE_PID, cardId: 'sessions'});
-    shell.stateObj._layer.cardRects = () => [{cardId: 'sessions', rect: {...WORK_AREA}}];
+    shell.stateObj._layer.tileRects = () => [{cardId: 'sessions', rect: {...WORK_AREA}}];
     const nowhere = check(shell, 'place-window-clear', {pid: PROBE_PID, cardId: 'sessions'});
     const noWindow = check(shell, 'place-window-clear', {pid: 77, cardId: 'sessions'});
     assertEqual({
@@ -1594,12 +1895,15 @@ test('cockpit check: focus-calls counts the extension\'s FocusSession calls betw
 function coverEveryCard(shell) {
     Object.assign(shell.stateObj, {_isCardVisible: false, _visibleCardIds: [], _isCockpitSeen: false});
     shell.stateObj._cockpitClient._isWatchWanted = false;
-    KNOWN_CARD_IDS.forEach(cardId => shell.stateObj._layer._frozenCardIds.add(cardId));
+    KNOWN_CARD_IDS.forEach(cardId => setPartFrozen(shell, cardId, true));
+    freezePlatesWithTheirGroups(shell);
 }
 
-test('cockpit check: cover-state is ok covered (nothing visible, every card frozen, the cockpit unseen and its watch ' +
-    'dropped, the subscription held) and visible (every card visible, none frozen, the cockpit seen, its watch and ' +
-    'the subscription held); bad for each part that does not match', async () => {
+test('cockpit check: cover-state is ok covered (nothing visible, every tile frozen by its own render gate, each ' +
+    'plate with its group, the cockpit unseen and its watch dropped, the subscription held) and visible (every ' +
+    'tile visible, none frozen, the cockpit seen, its watch and the subscription held); bad for each part that does ' +
+    'not match, a plate not frozen with its group or frozen without it among them; could-not-judge for a part with ' +
+    'no render gate', async () => {
     const covered = {expect: 'covered'};
     const visible = {expect: 'visible'};
     assertEqual(await verdictsOfCases('cover-state', {
@@ -1611,8 +1915,22 @@ test('cockpit check: cover-state is ok covered (nothing visible, every card froz
         }, options: covered, needle: '_isCardVisible is true'},
         'covered-one-not-frozen': {breakShell: shell => {
             coverEveryCard(shell);
-            shell.stateObj._layer._frozenCardIds.delete('apps');
+            setPartFrozen(shell, 'apps', false);
+            freezePlatesWithTheirGroups(shell);
         }, options: covered, needle: 'apps not frozen'},
+        'covered-plate-not-frozen': {breakShell: shell => {
+            coverEveryCard(shell);
+            setPartFrozen(shell, 'plate:1', false);
+        }, options: covered, needle: "plate:1 is not frozen with its group's tiles"},
+        'visible-plate-frozen': {breakShell: shell => {
+            setPartFrozen(shell, 'plate:0', true);
+        }, options: visible, needle: "plate:0 is frozen without its group's tiles"},
+        'no-render-gate': {breakShell: shell => {
+            delete layerTileOf(shell, 'apps')._renderGate;
+        }, options: visible},
+        'no-plates-field': {breakShell: shell => {
+            delete shell.stateObj._layer._plates;
+        }, options: visible},
         'covered-watch-held': {breakShell: shell => {
             coverEveryCard(shell);
             shell.stateObj._cockpitClient._isWatchWanted = true;
@@ -1629,7 +1947,8 @@ test('cockpit check: cover-state is ok covered (nothing visible, every card froz
             shell.stateObj._cockpitClient._isWatchWanted = false;
         }, options: visible, needle: 'the cockpit is not seen, its watch dropped'},
         'visible-one-frozen': {breakShell: shell => {
-            shell.stateObj._layer._frozenCardIds.add('sessions');
+            setPartFrozen(shell, 'sessions', true);
+            freezePlatesWithTheirGroups(shell);
         }, options: visible, needle: 'sessions still frozen'},
         'visible-one-not-seen': {breakShell: shell => {
             shell.stateObj._visibleCardIds = ['system', 'apps', 'connections'];
@@ -1637,7 +1956,9 @@ test('cockpit check: cover-state is ok covered (nothing visible, every card froz
         'unknown-expectation': {options: {expect: 'dim'}},
     }), {
         covered: OK, visible: OK, 'covered-but-marked-visible': `${BAD}+needle`,
-        'covered-one-not-frozen': `${BAD}+needle`, 'covered-watch-held': `${BAD}+needle`,
+        'covered-one-not-frozen': `${BAD}+needle`, 'covered-plate-not-frozen': `${BAD}+needle`,
+        'visible-plate-frozen': `${BAD}+needle`, 'no-render-gate': COULD_NOT_JUDGE, 'no-plates-field': COULD_NOT_JUDGE,
+        'covered-watch-held': `${BAD}+needle`,
         'covered-still-seen': `${BAD}+needle`, 'covered-subscription-dropped': `${BAD}+needle`,
         'visible-watch-dropped': `${BAD}+needle`,
         'visible-one-frozen': `${BAD}+needle`, 'visible-one-not-seen': `${BAD}+needle`,
@@ -1656,12 +1977,14 @@ function openOnlyTheSystemCard(shell) {
     coverEveryCard(shell);
     Object.assign(shell.stateObj, {_isCardVisible: true, _visibleCardIds: ['system'], _isCockpitSeen: true});
     shell.stateObj._cockpitClient._isWatchWanted = true;
-    shell.stateObj._layer._frozenCardIds.delete('system');
+    setPartFrozen(shell, 'system', false);
+    freezePlatesWithTheirGroups(shell);
 }
 
-test('cockpit check: cover-state cards is ok with exactly the named cards visible and unfrozen, every other card ' +
-    'frozen and the cockpit seen; bad for a card left frozen, another visible, or the watch dropped; with ' +
-    'followedPids it is bad unless the windows followed are exactly those', async () => {
+test('cockpit check: cover-state cards is ok with exactly the named cards visible and unfrozen, every other tile ' +
+    'frozen, the plate of a group with a tile revealed shown and the other frozen, and the cockpit seen; bad for a ' +
+    'tile left frozen, another visible, or the watch dropped; with followedPids it is bad unless the windows ' +
+    'followed are exactly those', async () => {
     const onlySystem = {expect: 'cards', visible: ['system']};
     const coveredFollowingBoth = {expect: 'covered', followedPids: [PROBE_PID, DECOY_PID]};
     const followBoth = shell => {
@@ -1672,12 +1995,13 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
         onlySystem: {breakShell: openOnlyTheSystemCard, options: onlySystem},
         'system-still-frozen': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
-            shell.stateObj._layer._frozenCardIds.add('system');
+            setPartFrozen(shell, 'system', true);
+            freezePlatesWithTheirGroups(shell);
         }, options: onlySystem, needle: 'system still frozen'},
         'apps-visible-too': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
             shell.stateObj._visibleCardIds = ['system', 'apps'];
-            shell.stateObj._layer._frozenCardIds.delete('apps');
+            setPartFrozen(shell, 'apps', false);
         }, options: onlySystem, needle: 'apps not frozen'},
         'watch-dropped': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
@@ -1698,10 +2022,15 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
 });
 
 test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and tiles them over the work area, the ' +
-    'seam at the middle of the first card wide enough and the right window the sliver right of it, and names the ' +
-    'cards the open column crosses (none while closed, not one that only touches it); with no card, or none wide ' +
-    'enough, it could not judge', () => {
+    'seam at the middle of the layer\'s first tile wide enough and the right window the sliver right of it, and ' +
+    'names the cards the open column crosses (none while closed, every tile of the column the seam runs down, not ' +
+    'one that only touches it); with no tile, or none wide enough, it could not judge', () => {
     const tiling = sliverPx => ({leftPid: DECOY_PID, rightPid: PROBE_PID, sliverPx});
+    const systemRect = TILE_RECTS_BY_CARD_ID.system;
+    const seamX = Math.round(systemRect.x + systemRect.width / 2);
+    const workAreaRight = WORK_AREA.x + WORK_AREA.width;
+    const leftFrame = {x: WORK_AREA.x, y: WORK_AREA.y, width: seamX - WORK_AREA.x, height: WORK_AREA.height};
+    const rightFrameFrom = x => ({x, y: WORK_AREA.y, width: workAreaRight - x, height: WORK_AREA.height});
     const shell = makeHealthyShell();
     shell.decoyWindow.minimized = true;
     shell.probeWindow.isMaximized = true;
@@ -1712,21 +2041,21 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
     const sliverAnswer = check(shell, 'tile-at-card', tiling(1));
     const sliverFrames = [shell.decoyWindow.get_frame_rect(), shell.probeWindow.get_frame_rect()];
     const narrowShell = makeHealthyShell();
-    narrowShell.stateObj._layer.cardRects = () => [
+    narrowShell.stateObj._layer.tileRects = () => [
         {cardId: 'apps', rect: {x: 680, y: 80, width: 7, height: 500}},
-        {cardId: 'sessions', rect: {...CELLS_BY_CARD_ID.sessions}},
+        {cardId: 'sessions', rect: {...TILE_RECTS_BY_CARD_ID.sessions}},
     ];
-    // Cells either side of the open column x 340 to 341, each touching it: neither is open.
+    // Tiles either side of the open column, seamX to seamX + 1, each touching it: neither is open.
     const touchingShell = makeHealthyShell();
-    touchingShell.stateObj._layer.cardRects = () => [
-        {cardId: 'system', rect: {...CELLS_BY_CARD_ID.system}},
-        {cardId: 'apps', rect: {x: 341, y: 620, width: 600, height: 500}},
-        {cardId: 'connections', rect: {x: 300, y: 620, width: 40, height: 500}},
+    touchingShell.stateObj._layer.tileRects = () => [
+        {cardId: 'system', rect: {...systemRect}},
+        {cardId: 'apps', rect: {x: seamX + 1, y: 1000, width: 600, height: 300}},
+        {cardId: 'connections', rect: {x: seamX - 40, y: 1000, width: 40, height: 300}},
     ];
     const noCardShell = makeHealthyShell();
-    noCardShell.stateObj._layer.cardRects = () => [];
+    noCardShell.stateObj._layer.tileRects = () => [];
     const tooNarrowShell = makeHealthyShell();
-    tooNarrowShell.stateObj._layer.cardRects = () => [{cardId: 'apps', rect: {x: 680, y: 80, width: 7, height: 500}}];
+    tooNarrowShell.stateObj._layer.tileRects = () => [{cardId: 'apps', rect: {x: 680, y: 80, width: 7, height: 500}}];
     assertEqual({
         closed: [closedAnswer.verdict, closedAnswer.cardId, closedAnswer.seamX, closedAnswer.placements],
         closedFrames, unmaximizeArgumentLists, shownAgain, sliverFrames,
@@ -1736,15 +2065,15 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         noCard: Object.values(check(noCardShell, 'tile-at-card', tiling(0))),
         tooNarrow: check(tooNarrowShell, 'tile-at-card', tiling(0)).verdict,
     }, {
-        closed: [OK, 'system', 340, [
-            {pid: DECOY_PID, rect: {x: 0, y: 32, width: 340, height: 1888}},
-            {pid: PROBE_PID, rect: {x: 340, y: 32, width: 2732, height: 1888}},
+        closed: [OK, 'system', 972, [
+            {pid: DECOY_PID, rect: {x: 0, y: 32, width: 972, height: 1888}},
+            {pid: PROBE_PID, rect: {x: 972, y: 32, width: 2100, height: 1888}},
         ]],
-        closedFrames: [{x: 0, y: 32, width: 340, height: 1888}, {x: 340, y: 32, width: 2732, height: 1888}],
+        closedFrames: [leftFrame, rightFrameFrom(seamX)],
         unmaximizeArgumentLists: [[]],
         shownAgain: true,
-        sliverFrames: [{x: 0, y: 32, width: 340, height: 1888}, {x: 341, y: 32, width: 2731, height: 1888}],
-        openCardIds: [[], ['system', 'connections'], ['system']],
+        sliverFrames: [leftFrame, rightFrameFrom(seamX + 1)],
+        openCardIds: [[], ['system', 'apps', 'connections'], ['system']],
         skipsANarrowCard: 'sessions',
         noCard: [COULD_NOT_JUDGE, 'the layer draws no card to tile the windows across'],
         tooNarrow: COULD_NOT_JUDGE,
@@ -1867,7 +2196,7 @@ test('cockpit check: draw-watch is ok for the name drawn on the first Sample aft
      */
     const playAndRead = play => {
         const shell = makeHealthyShell();
-        const nameLabel = shell.stateObj._layer._cardsById.get('sessions')._sessionRows[0].nameLabel;
+        const nameLabel = layerSessionRows(shell)[0]._name;
         check(shell, 'draw-watch-arm', watchOptions);
         play(clientEvents(shell), nameLabel, shell);
         const answer = check(shell, 'draw-watch-read');
@@ -1877,7 +2206,7 @@ test('cockpit check: draw-watch is ok for the name drawn on the first Sample aft
     const openDropdownShell = makeHealthyShell();
     openDropdown(openDropdownShell);
     const handlerShell = makeHealthyShell();
-    const handlerLabel = handlerShell.stateObj._layer._cardsById.get('sessions')._sessionRows[0].nameLabel;
+    const handlerLabel = layerSessionRows(handlerShell)[0]._name;
     check(handlerShell, 'draw-watch-arm', watchOptions);
     const armedCounts = [handlerShell.stateObj._client.historyListeners.count,
         handlerShell.stateObj._cockpitClient.listeners.count, handlerLabel.handlerCount];
@@ -1924,7 +2253,7 @@ test('cockpit check: draw-watch is ok for the name drawn on the first Sample aft
         closedDropdown: check(makeHealthyShell(), 'draw-watch-arm', {surface: 'dropdown', name: newName}).verdict,
         openDropdown: check(openDropdownShell, 'draw-watch-arm', {surface: 'dropdown', name: newName}).verdict,
         alreadyShown: (() => {
-            alreadyShell.stateObj._layer._cardsById.get('sessions')._sessionRows[0].nameLabel.text = newName;
+            layerSessionRows(alreadyShell)[0]._name.text = newName;
             return check(alreadyShell, 'draw-watch-arm', watchOptions).verdict;
         })(),
         unarmed: check(makeHealthyShell(), 'draw-watch-read').verdict,
@@ -1969,7 +2298,7 @@ test('cockpit check: draw-watch takes a name drawn with no Sample since the chan
             openDropdown(shell);
         prepare(shell);
         const firstNameLabel = surface === 'dropdown' ? dropdownTileRow(shell, 'alpha-sync')._name
-            : shell.stateObj._layer._cardsById.get('sessions')._sessionRows[0].nameLabel;
+            : layerSessionRows(shell)[0]._name;
         const events = clientEvents(shell);
         check(shell, 'draw-watch-arm', {surface, name: newName});
         events.sample();
@@ -2048,7 +2377,7 @@ test('cockpit check: draw-watch takes a name drawn more than SAMPLE_OWN_DRAW_MAX
      */
     const drawnThenSampledAt = ({drawnAtMs, sampleAtMs}) => {
         const shell = makeHealthyShell();
-        const nameLabel = shell.stateObj._layer._cardsById.get('sessions')._sessionRows[0].nameLabel;
+        const nameLabel = layerSessionRows(shell)[0]._name;
         const events = clientEvents(shell);
         check(shell, 'draw-watch-arm', {surface: 'layer', name: newName});
         events.sample();
@@ -2099,7 +2428,7 @@ test('cockpit check: draw-watch-read gives its final answer again on every read 
     const newName = 'alpha-sync-2';
     const watchOptions = {surface: 'layer', name: newName};
     const shell = makeHealthyShell();
-    const nameLabel = shell.stateObj._layer._cardsById.get('sessions')._sessionRows[0].nameLabel;
+    const nameLabel = layerSessionRows(shell)[0]._name;
     const events = clientEvents(shell);
     const readTwice = () => [check(shell, 'draw-watch-read'), check(shell, 'draw-watch-read')]
         .map(({verdict, detail}) => `${verdict}: ${detail}`);
@@ -2127,75 +2456,116 @@ test('cockpit check: draw-watch-read gives its final answer again on every read 
     });
 });
 
-test('cockpit check: stale-card is ok stale while the card shows "no data since", fresh while it shows its rows, bad ' +
-    'otherwise, could-not-judge for an unknown expectation or a card without its no-data line', async () => {
+test('cockpit check: stale-card is ok stale while the tile shows "no data since" in place of its data, fresh while ' +
+    'it shows its data, bad otherwise (the line beside the data still shown among them), could-not-judge for an ' +
+    'unknown expectation or a tile without its no-data line or its data box', async () => {
     const showStale = shell => {
-        const card = shell.stateObj._layer._cardsById.get('connections');
-        card._noDataLabel.visible = true;
-        card._noDataLabel.text = 'no data since 09:41';
-        card._contentBox.visible = false;
+        const tile = layerTileOf(shell, 'connections');
+        tile._noDataLabel.visible = true;
+        tile._noDataLabel.text = 'no data since 09:41';
+        tile._dataBox.visible = false;
     };
     assertEqual(await verdictsOfCases('stale-card', {
         stale: {breakShell: showStale, options: {cardId: 'connections', expect: 'stale'}},
         'not-stale': {options: {cardId: 'connections', expect: 'stale'}, needle: "shows no 'no data since …' line"},
+        'not-stale-names-the-data': {options: {cardId: 'connections', expect: 'stale'},
+            needle: 'the connections tile still shows its data'},
         fresh: {options: {cardId: 'connections', expect: 'fresh'}},
         'not-fresh': {breakShell: showStale, options: {cardId: 'connections', expect: 'fresh'},
-            needle: "does not show its rows (it reads 'no data since 09:41')"},
+            needle: "the connections tile does not show its data (it reads 'no data since 09:41')"},
+        'stale-line-beside-the-data': {breakShell: shell => {
+            showStale(shell);
+            layerTileOf(shell, 'connections')._dataBox.visible = true;
+        }, options: {cardId: 'connections', expect: 'stale'}, needle: 'the connections tile still shows its data'},
         'unknown-expectation': {options: {cardId: 'connections', expect: 'old'}},
         'no-line': {breakShell: shell => {
-            delete shell.stateObj._layer._cardsById.get('connections')._noDataLabel;
+            delete layerTileOf(shell, 'connections')._noDataLabel;
         }, options: {cardId: 'connections', expect: 'stale'}},
+        'no-data-box': {breakShell: shell => {
+            delete layerTileOf(shell, 'connections')._dataBox;
+        }, options: {cardId: 'connections', expect: 'fresh'}},
+        'no-such-tile': {breakShell: shell => {
+            shell.stateObj._layer._partsById.delete('connections');
+        }, options: {cardId: 'connections', expect: 'stale'}, needle: 'the layer draws no connections tile'},
     }), {
-        stale: OK, 'not-stale': `${BAD}+needle`, fresh: OK, 'not-fresh': `${BAD}+needle`,
-        'unknown-expectation': COULD_NOT_JUDGE, 'no-line': COULD_NOT_JUDGE,
+        stale: OK, 'not-stale': `${BAD}+needle`, 'not-stale-names-the-data': `${BAD}+needle`, fresh: OK,
+        'not-fresh': `${BAD}+needle`, 'stale-line-beside-the-data': `${BAD}+needle`,
+        'unknown-expectation': COULD_NOT_JUDGE, 'no-line': COULD_NOT_JUDGE, 'no-data-box': COULD_NOT_JUDGE,
+        'no-such-tile': `${BAD}+needle`,
     });
 });
 
-test('cockpit check: apps-rows is ok for the replay\'s rankings shown (as many rows of each as the card shows, each ' +
-    'named, the first the replay\'s first entry), bad for a card with no rows, a wrong first row, a short ranking or a ' +
-    'row with no name, could-not-judge for rankings it is not given or rows it cannot read', async () => {
-    const appsCardOf = shell => shell.stateObj._layer._cardsById.get('apps');
+test('cockpit check: apps-rows is ok for the replay\'s rankings shown in Heaviest\'s row slots (as many rows of ' +
+    'each as the tile\'s own layout gives a ranking, each named, the first the replay\'s first entry), bad for a ' +
+    'tile that shows no data, a wrong first row, a short ranking or a row with no name, could-not-judge for rankings ' +
+    'it is not given or rows it cannot read', async () => {
+    const heaviestOf = shell => layerTileOf(shell, 'apps');
     const longerCpuNames = [...REPLAY_APPS_OPTIONS.cpuNames, 'Extra one', 'Extra two', 'Extra three', 'Extra four'];
-    const okNeedle = `${APPS_CARD_ROW_LIMIT} CPU and ${APPS_CARD_ROW_LIMIT} memory rows`;
+    const okNeedle = `${HEAVIEST_RANKING_ROW_COUNT} CPU and ${HEAVIEST_RANKING_ROW_COUNT} memory rows`;
+    const fewerRowsCount = 6;
     assertEqual(await verdictsOfCases('apps-rows', {
         shown: {options: REPLAY_APPS_OPTIONS, needle: okNeedle},
         'more-sent-than-shown': {options: {...REPLAY_APPS_OPTIONS, cpuNames: longerCpuNames}, needle: okNeedle},
+        'a-layout-of-fewer-rows': {breakShell: shell => {
+            const tile = heaviestOf(shell);
+            tile._rankingRowCount = fewerRowsCount;
+            for (const ranking of [tile._cpuColumn, tile._memoryColumn]) {
+                ranking.rowSlots.slice(fewerRowsCount).forEach(rowSlot => {
+                    rowSlot.hoverRow.actor.visible = false;
+                });
+            }
+        }, options: REPLAY_APPS_OPTIONS, needle: `${fewerRowsCount} CPU and ${fewerRowsCount} memory rows`},
+        'fewer-rows-than-the-layout-gives': {breakShell: shell => {
+            heaviestOf(shell)._cpuColumn.rowSlots.slice(fewerRowsCount).forEach(rowSlot => {
+                rowSlot.hoverRow.actor.visible = false;
+            });
+        }, options: REPLAY_APPS_OPTIONS,
+        needle: `the CPU ranking shows ${fewerRowsCount} row(s) (Chromium, herdr agents, Code, Terminal, Slack, ` +
+            `Files), not ${HEAVIEST_RANKING_ROW_COUNT} of the`},
         'no-rows': {breakShell: shell => {
-            const card = appsCardOf(shell);
-            card._contentBox.visible = false;
-            card._noDataLabel.visible = true;
-            card._noDataLabel.text = 'no data';
-        }, options: REPLAY_APPS_OPTIONS, needle: "the apps card shows no row but 'no data'"},
+            const tile = heaviestOf(shell);
+            tile._dataBox.visible = false;
+            tile._noDataLabel.visible = true;
+            tile._noDataLabel.text = 'no data';
+        }, options: REPLAY_APPS_OPTIONS, needle: "Heaviest shows no row but 'no data'"},
         'wrong-first-cpu-row': {breakShell: shell => {
-            appsCardOf(shell)._cpuRows[0].nameLabel.text = 'Firefox';
+            heaviestOf(shell)._cpuColumn.rowSlots[0].nameLabel.text = 'Firefox';
         }, options: REPLAY_APPS_OPTIONS, needle: "the CPU ranking's first row reads 'Firefox', not the replay's 'Chromium'"},
         'wrong-first-memory-row': {breakShell: shell => {
-            appsCardOf(shell)._memoryRows[0].nameLabel.text = 'Chromium';
+            heaviestOf(shell)._memoryColumn.rowSlots[0].nameLabel.text = 'Chromium';
         }, options: REPLAY_APPS_OPTIONS,
         needle: "the memory ranking's first row reads 'Chromium', not the replay's 'herdr agents'"},
         'short-ranking': {breakShell: shell => {
-            appsCardOf(shell)._memoryRows.slice(2).forEach(row => {
-                row.actor.visible = false;
+            heaviestOf(shell)._memoryColumn.rowSlots.slice(2).forEach(rowSlot => {
+                rowSlot.hoverRow.actor.visible = false;
             });
         }, options: REPLAY_APPS_OPTIONS,
-        needle: `the memory ranking shows 2 row(s) (herdr agents, Chromium), not ${APPS_CARD_ROW_LIMIT} of the`},
+        needle: `the memory ranking shows 2 row(s) (herdr agents, Chromium), not ${HEAVIEST_RANKING_ROW_COUNT} of the`},
         'unnamed-row': {breakShell: shell => {
-            appsCardOf(shell)._cpuRows[3].nameLabel.text = '';
+            heaviestOf(shell)._cpuColumn.rowSlots[3].nameLabel.text = '';
         }, options: REPLAY_APPS_OPTIONS, needle: 'a row of the CPU ranking shows no name'},
         'no-rankings-given': {options: {}, needle: 'apps-rows needs cpuNames and memoryNames'},
         'empty-ranking-sent': {options: {...REPLAY_APPS_OPTIONS, cpuNames: []},
             needle: "the replay's CPU ranking is empty: nothing to judge"},
         'rows-unreadable': {breakShell: shell => {
-            delete appsCardOf(shell)._memoryRows;
-        }, options: REPLAY_APPS_OPTIONS, needle: '(_memoryRows)'},
-        'no-apps-card': {breakShell: shell => shell.stateObj._layer._cardsById.delete('apps'),
-            options: REPLAY_APPS_OPTIONS, needle: 'the layer draws no apps card'},
+            delete heaviestOf(shell)._memoryColumn;
+        }, options: REPLAY_APPS_OPTIONS, needle: '(_memoryColumn)'},
+        'row-slots-unreadable': {breakShell: shell => {
+            delete heaviestOf(shell)._cpuColumn.rowSlots;
+        }, options: REPLAY_APPS_OPTIONS, needle: '(rowSlots)'},
+        'row-count-unreadable': {breakShell: shell => {
+            delete heaviestOf(shell)._rankingRowCount;
+        }, options: REPLAY_APPS_OPTIONS, needle: '(_rankingRowCount)'},
+        'no-apps-tile': {breakShell: shell => shell.stateObj._layer._partsById.delete('apps'),
+            options: REPLAY_APPS_OPTIONS, needle: 'the layer draws no apps tile'},
     }), {
-        shown: `${OK}+needle`, 'more-sent-than-shown': `${OK}+needle`, 'no-rows': `${BAD}+needle`,
+        shown: `${OK}+needle`, 'more-sent-than-shown': `${OK}+needle`, 'a-layout-of-fewer-rows': `${OK}+needle`,
+        'fewer-rows-than-the-layout-gives': `${BAD}+needle`, 'no-rows': `${BAD}+needle`,
         'wrong-first-cpu-row': `${BAD}+needle`, 'wrong-first-memory-row': `${BAD}+needle`,
         'short-ranking': `${BAD}+needle`, 'unnamed-row': `${BAD}+needle`,
         'no-rankings-given': `${COULD_NOT_JUDGE}+needle`, 'empty-ranking-sent': `${COULD_NOT_JUDGE}+needle`,
-        'rows-unreadable': `${COULD_NOT_JUDGE}+needle`, 'no-apps-card': `${BAD}+needle`,
+        'rows-unreadable': `${COULD_NOT_JUDGE}+needle`, 'row-slots-unreadable': `${COULD_NOT_JUDGE}+needle`,
+        'row-count-unreadable': `${COULD_NOT_JUDGE}+needle`, 'no-apps-tile': `${BAD}+needle`,
     });
 });
 
@@ -2753,10 +3123,11 @@ test('cockpit check: captions-room narrows the open dropdown\'s captions\' line 
     });
 });
 
-test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the grid back at ' +
-    'once; bad for an actor left behind (the layer, the top bar\'s hover label, a caption, the desktop card, the ' +
-    'dropdown\'s Sessions tile, the lengths measurer\'s hidden parent), the lengths measurer still held or let go ' +
-    'without being destroyed (still listening; one destroyed is ok), no layer at ' +
+test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the cockpit back ' +
+    'at once; bad for an actor left behind (the layer, the top bar\'s hover label, a caption plate, the desktop ' +
+    'card, the dropdown\'s Sessions tile, the lengths measurer\'s hidden parent), the lengths measurer still held ' +
+    'or let go without being destroyed (still listening; one destroyed is ok), the lengths anchor still held or ' +
+    'left in the uiGroup, no layer at ' +
     'the activation, an old part kept (the lengths measurer among them, unless neither enable had one), or an ' +
     'enable() that throws (the extension ERROR, its error named, at once); ' +
     'could-not-judge when the extension never becomes INACTIVE', async () => {
@@ -2769,9 +3140,16 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         'hover-label-left': {breakShell: shell => {
             shell.lifecycle.leaveHoverLabelBehind = true;
         }, options: timeoutOptions, needle: 'after disable, 1 actors of the extension are left in the stage'},
-        'caption-left': {breakShell: shell => {
-            shell.lifecycle.leaveCaptionBehind = true;
+        'plate-left': {breakShell: shell => {
+            shell.lifecycle.leavePlateBehind = true;
         }, options: timeoutOptions, needle: 'after disable, 1 actors of the extension are left in the stage'},
+        'anchor-left': {breakShell: shell => {
+            shell.lifecycle.leaveLengthsAnchorBehind = true;
+        }, options: timeoutOptions,
+        needle: "after disable, the lengths anchor it held is still in the shell's uiGroup"},
+        'anchor-kept': {breakShell: shell => {
+            shell.lifecycle.keepLengthsAnchor = true;
+        }, options: timeoutOptions, needle: 'after disable, the extension still holds its lengths anchor'},
         'card-left': {breakShell: shell => {
             shell.lifecycle.leaveCardBehind = true;
         }, options: timeoutOptions, needle: 'after disable, 1 actors of the extension are left in the stage'},
@@ -2793,7 +3171,7 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         }, options: timeoutOptions, needle: 'after disable, the lengths measurer it held still listens to the theme'},
         'layer-later': {breakShell: shell => {
             shell.lifecycle.buildLayerAfterActivation = true;
-        }, options: timeoutOptions, needle: 'the grid is not back at once'},
+        }, options: timeoutOptions, needle: 'the cockpit is not back at once'},
         'old-card-kept': {breakShell: shell => {
             shell.lifecycle.reuseOldCard = true;
         }, options: timeoutOptions, needle: 'after enable, card are the old objects'},
@@ -2804,6 +3182,12 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         'no-measurer-either-time': {breakShell: shell => {
             shell.lifecycle.reuseOldLengthsMeasurer = true;
         }, options: timeoutOptions},
+        'old-anchor-kept': {breakShell: shell => {
+            shell.lifecycle.reuseOldLengthsAnchor = true;
+        }, options: timeoutOptions, needle: 'after enable, lengths anchor are the old objects'},
+        'no-anchor-field': {breakShell: shell => {
+            delete shell.stateObj._lengthsAnchor;
+        }, options: timeoutOptions},
         'never-inactive': {breakShell: shell => {
             shell.lifecycle.neverDeactivates = true;
         }, options: timeoutOptions},
@@ -2812,10 +3196,12 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         }, options: timeoutOptions, needle: `enable() failed: the extension is ERROR: ${ENABLE_THROWS_ERROR_TEXT}`},
     }), {
         healthy: OK, 'left-behind': `${BAD}+needle`, 'hover-label-left': `${BAD}+needle`,
-        'caption-left': `${BAD}+needle`, 'card-left': `${BAD}+needle`, 'dropdown-tile-left': `${BAD}+needle`,
+        'plate-left': `${BAD}+needle`, 'anchor-left': `${BAD}+needle`, 'anchor-kept': `${BAD}+needle`,
+        'card-left': `${BAD}+needle`, 'dropdown-tile-left': `${BAD}+needle`,
         'measurer-parent-left': `${BAD}+needle`, 'measurer-kept': `${BAD}+needle`, 'measurer-destroyed': OK,
         'measurer-not-destroyed': `${BAD}+needle`, 'layer-later': `${BAD}+needle`,
         'old-card-kept': `${BAD}+needle`, 'old-measurer-kept': `${BAD}+needle`, 'no-measurer-either-time': OK,
+        'old-anchor-kept': `${BAD}+needle`, 'no-anchor-field': COULD_NOT_JUDGE,
         'never-inactive': COULD_NOT_JUDGE, 'enable-throws': `${BAD}+needle`,
     });
 });
@@ -2827,8 +3213,8 @@ test('cockpit check: monotonic-time answers the shell\'s own monotonic clock, th
     assertEqual([answer.verdict, answer.monotonicUsec], [OK, shell.scope.GLib.get_monotonic_time()]);
 });
 
-test('cockpit check: an unknown request could not be judged, and a failure that is neither a fault nor a missing ' +
-    'part is thrown out to Eval', () => {
+test('cockpit check: an unknown request could not be judged (the old grid-geometry among them), and a failure that ' +
+    'is neither a fault nor a missing part is thrown out to Eval', () => {
     const shell = makeHealthyShell();
     const unknown = check(shell, 'everything');
     shell.scope.Main.layoutManager.getWorkAreaForMonitor = () => {
@@ -2836,11 +3222,13 @@ test('cockpit check: an unknown request could not be judged, and a failure that 
     };
     let thrownMessage = null;
     try {
-        check(shell, 'grid-geometry', GRID_OPTIONS);
+        check(shell, 'tile-at-card', {leftPid: DECOY_PID, rightPid: PROBE_PID, sliverPx: 0});
     } catch (error) {
         thrownMessage = error.message;
     }
-    assertEqual([unknown.verdict, thrownMessage], [COULD_NOT_JUDGE, 'no work area']);
+    const oldRequest = check(makeHealthyShell(), 'grid-geometry', COMPOSITION_OPTIONS);
+    assertEqual([unknown.verdict, oldRequest.verdict, thrownMessage],
+        [COULD_NOT_JUDGE, COULD_NOT_JUDGE, 'no work area']);
 });
 
 /**

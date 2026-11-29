@@ -713,7 +713,8 @@ check "nested: perf takes an enabled state's counts only when the probe shows it
 # layer), each part's offscreen redirect, and the fallback timeouts armed. Its
 # answer is taken for done like a read's: the enabled mode, and no refusal.
 # This row runs the real jq.
-PERF_COCKPIT_DESIGNED_REDIRECTS_JSON='{"layer":"NONE","system":"NONE","apps":"ALWAYS","connections":"ALWAYS","sessions":"ALWAYS"}'
+PERF_COCKPIT_DESIGNED_REDIRECTS_JSON='{"layer":"NONE","system":"ALWAYS","apps":"ALWAYS","connections":"ALWAYS",'
+PERF_COCKPIT_DESIGNED_REDIRECTS_JSON+='"sessions":"ALWAYS","plate-0":"ALWAYS","plate-1":"ALWAYS"}'
 PERF_GRID_CARD_IDS_JSON='["apps","connections","sessions","system"]'
 PERF_READ_COCKPIT_ANSWER="{\"mode\":\"enabled\",\"visibleCardIds\":[],\"layerCardIds\":$PERF_GRID_CARD_IDS_JSON,"
 PERF_READ_COCKPIT_ANSWER+="\"cockpitRedirects\":$PERF_COCKPIT_DESIGNED_REDIRECTS_JSON,\"armedCockpitTimers\":[]}"
@@ -786,12 +787,12 @@ perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-busy '[]' '"a
 perf_cockpit_setup_summary+=" $(perf_cockpit_setup_verdict covered-busy '[1]' "$PERF_GRID_CARD_IDS_JSON" \
   "$PERF_COCKPIT_NOT_OF_TYPES")"
 # perf_fixture_grid_word prints "same" when perf's expected cards are what the checkout's fixture lays out of the cards
-# this release draws (check cockpit's GRID_OPTIONS_JQ over it), else both.
+# this release draws (check cockpit's COMPOSITION_OPTIONS_JQ over it), else both.
 perf_fixture_grid_word() {
   # shellcheck disable=SC2016  # Expanded by the child bash.
   bash -c '
     source "$1" || exit 99
-    fixture_word="$(jq -r --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$GRID_OPTIONS_JQ | .expectedCardIds | join(\",\")" \
+    fixture_word="$(jq -r --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$COMPOSITION_OPTIONS_JQ | .expectedCardIds | join(\",\")" \
       "$COCKPIT_FIXTURE_TEMPLATE")" || exit 99
     if [[ "$fixture_word" == "$PERF_FIXTURE_GRID_CARD_IDS_WORD" ]]; then printf same
     else printf "%s, not %s" "$PERF_FIXTURE_GRID_CARD_IDS_WORD" "$fixture_word"; fi
@@ -853,12 +854,15 @@ check "nested: perf takes a card-alone run's enabled state as set up only with n
   "no-grid=0/0 grid=2/1 empty=2/1 card-alone=0/1/1/1/0/0 card-alone-armed=1/1/1/0/1/0 card-alone-breach=1/0/1/1/0/0 fallbacks-missing=2/1/1/0/0/1 fallbacks-malformed=2/1/1/0/0/1 fallbacks-twice=1/1 cockpit-run=2/1/0/0/0/1"
 
 # perf's cockpit verdict, a pure function of each enabled state's record
-# "<redirects> <armed fallbacks>": the layer and the system cell's wrapper draw
-# through no texture of their own, each data card through its own,
+# "<redirects> <armed fallbacks>": the layer draws through no texture of its
+# own, each tile (the monitor's, the system card's, among them) and each
+# group's caption plate through its own,
 # and no fallback timeout is armed while Samples flow (each is one-shot, armed
 # only with the sampler silent). Records in perf's order: covered-idle,
 # covered-busy, topbar-hidden-covered, visible-busy.
-PERF_COCKPIT_DESIGNED_REDIRECTS='layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS'
+PERF_COCKPIT_TILE_REDIRECTS='system:ALWAYS,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS'
+PERF_COCKPIT_PLATE_REDIRECTS='plate-0:ALWAYS,plate-1:ALWAYS'
+PERF_COCKPIT_DESIGNED_REDIRECTS="layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,$PERF_COCKPIT_PLATE_REDIRECTS"
 PERF_COCKPIT_DESIGNED_RECORDS=("$PERF_COCKPIT_DESIGNED_REDIRECTS none" "$PERF_COCKPIT_DESIGNED_REDIRECTS none"
   "$PERF_COCKPIT_DESIGNED_REDIRECTS none" "$PERF_COCKPIT_DESIGNED_REDIRECTS none")
 # perf_cockpit_verdict_case <state index> <record> <needle> runs the verdict with one state's record replaced, and
@@ -875,14 +879,22 @@ perf_cockpit_verdict_case() {
 perf_cockpit_pass_output="$(nested_call perf_cockpit_verdict "${PERF_COCKPIT_DESIGNED_RECORDS[@]}" 2>&1)"
 perf_cockpit_verdict_summary="designed=$?/$(wc -l <<<"$perf_cockpit_pass_output")/$(grep -c -F 'perf: cockpit: PASS: ' \
   <<<"$perf_cockpit_pass_output")"
-perf_cockpit_verdict_summary+=" data-card=$(perf_cockpit_verdict_case 1 \
-  'layer:NONE,system:NONE,apps:1,connections:ALWAYS,sessions:ALWAYS none' \
+perf_cockpit_verdict_summary+=" tile=$(perf_cockpit_verdict_case 1 \
+  "layer:NONE,system:ALWAYS,apps:1,connections:ALWAYS,sessions:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
   "cockpit-redirect: covered-busy found apps's offscreen redirect 1, not ALWAYS")"
-perf_cockpit_verdict_summary+=" system-wrapper=$(perf_cockpit_verdict_case 3 \
-  'layer:NONE,system:ALWAYS,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS none' \
-  "cockpit-redirect: visible-busy found system's offscreen redirect ALWAYS, not NONE")"
+# The monitor's tile draws through its own texture like any other: the none the v2 card's wrapper kept is a breach.
+perf_cockpit_verdict_summary+=" monitor-tile=$(perf_cockpit_verdict_case 3 \
+  "layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
+  "cockpit-redirect: visible-busy found system's offscreen redirect NONE, not ALWAYS")"
+perf_cockpit_verdict_summary+=" plate=$(perf_cockpit_verdict_case 2 \
+  "layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,plate-0:ALWAYS,plate-1:NONE none" \
+  "cockpit-redirect: topbar-hidden-covered found plate-1's offscreen redirect NONE, not ALWAYS")"
+# A plate the fixture does not lay out is judged too, by the plates' pattern: a layer that drew one more.
+perf_cockpit_verdict_summary+=" plate-more=$(perf_cockpit_verdict_case 2 \
+  "$PERF_COCKPIT_DESIGNED_REDIRECTS,plate-12:NONE none" \
+  "cockpit-redirect: topbar-hidden-covered found plate-12's offscreen redirect NONE, not ALWAYS")"
 perf_cockpit_verdict_summary+=" layer=$(perf_cockpit_verdict_case 0 \
-  'layer:ALWAYS,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS none' \
+  "layer:ALWAYS,$PERF_COCKPIT_TILE_REDIRECTS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
   "cockpit-redirect: covered-idle found layer's offscreen redirect ALWAYS, not NONE")"
 perf_cockpit_verdict_summary+=" armed=$(perf_cockpit_verdict_case 3 "$PERF_COCKPIT_DESIGNED_REDIRECTS layer-pacing-fallback" \
   'fallback-timers: visible-busy found layer-pacing-fallback armed while Samples flowed')"
@@ -897,13 +909,19 @@ perf_cockpit_verdict_summary+=" state-missing=$(perf_cockpit_unjudgeable "${PERF
 perf_cockpit_verdict_summary+=" one-word=$(perf_cockpit_unjudgeable "$PERF_COCKPIT_DESIGNED_REDIRECTS" \
   "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" unknown-part=$(perf_cockpit_unjudgeable \
-  'layer:NONE,system:NONE,weather:ALWAYS none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+  "$PERF_COCKPIT_DESIGNED_REDIRECTS,weather:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+# The layer's own id for a plate holds a colon, and a name that only begins like a plate's is no plate.
+perf_cockpit_verdict_summary+=" plate-by-its-layer-id=$(perf_cockpit_unjudgeable \
+  "layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,plate:0:ALWAYS,plate-1:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+perf_cockpit_verdict_summary+=" not-a-plate=$(perf_cockpit_unjudgeable \
+  "$PERF_COCKPIT_DESIGNED_REDIRECTS,plate-x:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" not-a-pair=$(perf_cockpit_unjudgeable 'layer:NONE,system none' \
   "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 # A grid record that reads no grid, or no redirect for one part, judges nothing of it: never a pass.
 PERF_COCKPIT_NO_GRID_RECORD_NEEDLE='perf: could not judge the cockpit: covered-idle drew no grid'
 PERF_COCKPIT_NO_SESSIONS_NEEDLE='perf: could not judge the cockpit: covered-idle'"'"'s record reads no redirect for sessions'
 PERF_COCKPIT_NO_LAYER_NEEDLE='perf: could not judge the cockpit: covered-idle'"'"'s record reads no redirect for layer'
+PERF_COCKPIT_NO_PLATE_NEEDLE='perf: could not judge the cockpit: covered-idle'"'"'s record reads no redirect for plate-1'
 # perf_cockpit_unjudgeable_naming <needle> <records...> prints exit/whether that reason was given.
 perf_cockpit_unjudgeable_naming() {
   local unjudgeable_needle="$1" unjudgeable_output
@@ -916,12 +934,15 @@ perf_cockpit_verdict_summary+=" no-grid=$(perf_cockpit_unjudgeable_naming "$PERF
 perf_cockpit_verdict_summary+=" armed-with-no-grid=$(perf_cockpit_unjudgeable_naming \
   "$PERF_COCKPIT_NO_GRID_RECORD_NEEDLE" 'no-grid cover-fallback' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" no-sessions=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NO_SESSIONS_NEEDLE" \
-  'layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+  "layer:NONE,system:ALWAYS,apps:ALWAYS,connections:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none" \
+  "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
 perf_cockpit_verdict_summary+=" no-layer=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NO_LAYER_NEEDLE" \
-  'system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS none' "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
-check "nested: perf's cockpit verdict passes (exit 0, one line) the grid's redirects as wanted and no armed fallback, and fails (exit 1) a data card not drawn through its texture, a wrapper or layer drawn through one, or an armed fallback, naming it; a record it cannot read, one with no grid or with no redirect for a part, is exit 2" \
+  "$PERF_COCKPIT_TILE_REDIRECTS,$PERF_COCKPIT_PLATE_REDIRECTS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+perf_cockpit_verdict_summary+=" no-plate=$(perf_cockpit_unjudgeable_naming "$PERF_COCKPIT_NO_PLATE_NEEDLE" \
+  "layer:NONE,$PERF_COCKPIT_TILE_REDIRECTS,plate-0:ALWAYS none" "${PERF_COCKPIT_OTHER_RECORDS[@]}")"
+check "nested: perf's cockpit verdict passes (exit 0, one line) the grid's redirects as wanted and no armed fallback, and fails (exit 1) a tile (the monitor's among them) or a caption plate not drawn through its texture, the layer drawn through one, or an armed fallback, naming it; a record it cannot read, one with no grid, with a part it does not know (a plate by the layer's own id among them) or with no redirect for a part (a plate of the fixture's among them), is exit 2" \
   "$perf_cockpit_verdict_summary" \
-  "designed=0/1/1 data-card=1/1/1 system-wrapper=1/1/1 layer=1/1/1 armed=1/1/1 state-missing=2/1 one-word=2/1 unknown-part=2/1 not-a-pair=2/1 no-grid=2/1 armed-with-no-grid=2/1 no-sessions=2/1 no-layer=2/1"
+  "designed=0/1/1 tile=1/1/1 monitor-tile=1/1/1 plate=1/1/1 plate-more=1/1/1 layer=1/1/1 armed=1/1/1 state-missing=2/1 one-word=2/1 unknown-part=2/1 plate-by-its-layer-id=2/1 not-a-plate=2/1 not-a-pair=2/1 no-grid=2/1 armed-with-no-grid=2/1 no-sessions=2/1 no-layer=2/1 no-plate=2/1"
 
 # perf ends with both verdicts, each its own line, and the worse status: a
 # broken budget (1) before a count or a record it could not judge (2), and
@@ -941,7 +962,7 @@ perf_run_judgement() {
         "5 34 30 60 ALWAYS 0 0 0") ;;
       unjudgeable) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS 0 0 0") ;;
     esac
-    designed="layer:NONE,system:NONE,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS"
+    designed="layer:NONE,system:ALWAYS,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS,plate-0:ALWAYS,plate-1:ALWAYS"
     case "$3" in
       designed) PERF_COCKPIT_STATE_RECORDS=("$designed none" "$designed none" "$designed none" "$designed none") ;;
       armed) PERF_COCKPIT_STATE_RECORDS=("$designed none" "$designed none" "$designed none" "$designed cover-fallback") ;;

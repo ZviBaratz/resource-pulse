@@ -168,11 +168,12 @@
 #       a --monitor-size that does not, the grid is held back and perf stops
 #       with exit 2), so after each enabled state's
 #       counts it reads the grid (a line per state), and a second verdict line
-#       names each broken cockpit budget (exit 1): a data card not drawn
-#       through its own texture, the layer or the system cell's wrapper drawn
-#       through one, and a fallback timeout armed while Samples
-#       flow; a state whose record reads no redirect of one of those parts
-#       cannot be judged (exit 2). An enabled state the probe does not find set
+#       names each broken cockpit budget (exit 1): a tile (the monitor's
+#       among them) or a group's caption plate not drawn through its own
+#       texture, the layer drawn through one, and a fallback timeout armed
+#       while Samples flow; a state whose record reads no redirect of one of
+#       those parts cannot be judged (exit 2). An enabled state the probe does
+#       not find set
 #       up as it is named (the card covered in the covered states and visible in
 #       visible-busy; the grid of the run's fixture drawn, every card of it, in
 #       every enabled state; none of it visible in the covered states and all of
@@ -206,8 +207,9 @@
 #       serves the run's fixture and whose session has no window yet (refused
 #       otherwise, before it acts), one line per step (ok, bad, or could not judge:
 #       never ok), each in-shell step a request of tests/nested/cockpit-check.js:
-#       the extension ACTIVE, and the log so far free of its errors; the layer and
-#       the grid; the apps card's rows against the replay's rankings; hover; two
+#       the extension ACTIVE, and the log so far free of its errors; the layer, and
+#       every tile and caption plate at its rectangle of the composition the
+#       extension keeps; Heaviest's rows against the replay's rankings; hover; two
 #       windows of its own (a decoy holding the focus, then herdr-probe, the
 #       fixture's one candidate); the clicks (from the decoy's focus, from every
 #       window minimized, a reply naming no window, one not focused, two quick
@@ -425,22 +427,26 @@ readonly PERF_COCKPIT_WORDS_JQ='
             else (.cockpitRedirects | to_entries | map("\(.key):\(.value)") | join(",")) end),
         (.armedCockpitTimers | word)] | join(" ")
     else empty end'
-# The system cell's card id: the cell that adopts the v2 card.
-readonly PERF_V2_CARD_ID='system'
 # The cards the run's fixture lays out that this release draws (its layout's ids among COCKPIT_KNOWN_CARD_IDS_JSON),
 # as read-cockpit's sorted words. Every nested run serves that fixture, so in every enabled state of a run whose
 # monitor holds the grid the layer draws exactly these: no layer (a monitor too small, too), or another set, is a state
 # not set up as it is named, never a grid budget passed on a shell that drew no grid.
 readonly PERF_FIXTURE_GRID_CARD_IDS_WORD='apps,connections,sessions,system'
-# The layer and the system cell's wrapper draw through no texture of their own (the v2 card the wrapper
-# adopts keeps its own, which the cardRedirect budget checks); each data card draws through its own.
+# The layer draws through no texture of its own; each tile draws through its own (the monitor's, the system card's
+# tile, among them: the v2 card is drawn nowhere while a layer is shown, and the cardRedirect budget checks its own),
+# and so does each group's caption plate.
 readonly PERF_LAYER_REDIRECT_PART='layer'
 readonly PERF_WANTED_LAYER_REDIRECT='NONE'
-readonly PERF_WANTED_SYSTEM_WRAPPER_REDIRECT='NONE'
-readonly PERF_WANTED_DATA_CARD_REDIRECT='ALWAYS'
-readonly -a PERF_DATA_CARD_IDS=(apps connections sessions)
+readonly PERF_WANTED_TILE_REDIRECT='ALWAYS'
+readonly PERF_WANTED_PLATE_REDIRECT='ALWAYS'
+readonly -a PERF_TILE_CARD_IDS=(system apps connections sessions)
+# A caption plate as read-cockpit names it, "plate-<its group's index>", and the plates of the run's fixture: one for
+# each of its groups that draws a card.
+readonly PERF_PLATE_PART_PATTERN='^plate-(0|[1-9][0-9]*)$'
+readonly -a PERF_FIXTURE_PLATE_PART_NAMES=(plate-0 plate-1)
 # Every part the redirect rule covers: a grid record must read the redirect of each, or it cannot be judged.
-readonly -a PERF_REDIRECT_PART_NAMES=("$PERF_LAYER_REDIRECT_PART" "$PERF_V2_CARD_ID" "${PERF_DATA_CARD_IDS[@]}")
+readonly -a PERF_REDIRECT_PART_NAMES=("$PERF_LAYER_REDIRECT_PART" "${PERF_TILE_CARD_IDS[@]}"
+    "${PERF_FIXTURE_PLATE_PART_NAMES[@]}")
 readonly PERF_REDIRECT_PAIR_PATTERN='^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$'
 # SpiderMonkey's collection lines in the shell's log (`start --gc-log`): the line's first column, then its pid.
 readonly MAJOR_COLLECTION_LINE_PREFIX='MajorGC:'
@@ -701,8 +707,10 @@ readonly LAYER_SURFACE='layer'
 readonly DROPDOWN_SURFACE='dropdown'
 # lib/constants.js COCKPIT_DRAWN_CARD_IDS: the card ids this release draws; the fixture names others too.
 readonly COCKPIT_KNOWN_CARD_IDS_JSON='["system","apps","connections","sessions"]'
+# composition-geometry's options, from the run's fixture: its groups' captions, and its cards this release draws and
+# does not. What the composition is computed from, the check reads in the shell itself.
 # shellcheck disable=SC2016  # jq programs: jq binds the $ names.
-readonly GRID_OPTIONS_JQ='{expectedCaptions: [.state.layout.groups[].caption],
+readonly COMPOSITION_OPTIONS_JQ='{expectedCaptions: [.state.layout.groups[].caption],
     expectedCardIds: ([.state.layout.groups[].cards[] | select(IN($known[]))] | unique),
     unknownCardIds: ([.state.layout.groups[].cards[] | select(IN($known[]) | not)] | unique)}'
 # The fixture's sessions as the dropdown's Sessions tile groups them: each group in lib/sessionOrder.js's order, with
@@ -3509,19 +3517,24 @@ record_perf_cockpit_state() {
 
 #######################################
 # Print the offscreen redirect wanted for one part of the grid: none
-# on the layer and the system cell's wrapper, ALWAYS on each data card; fail
+# on the layer, ALWAYS on each tile and on each caption plate; fail
 # for a part it does not know.
 # Arguments:
-#   $1 - part (PERF_LAYER_REDIRECT_PART, or a card id)
+#   $1 - part (PERF_LAYER_REDIRECT_PART, a card id, or a plate as
+#        PERF_PLATE_PART_PATTERN names one)
 #######################################
 wanted_cockpit_redirect() {
-    local part_name="$1" data_card_id
-    case "$part_name" in
-        "$PERF_LAYER_REDIRECT_PART") printf '%s' "$PERF_WANTED_LAYER_REDIRECT"; return 0 ;;
-        "$PERF_V2_CARD_ID") printf '%s' "$PERF_WANTED_SYSTEM_WRAPPER_REDIRECT"; return 0 ;;
-    esac
-    for data_card_id in "${PERF_DATA_CARD_IDS[@]}"; do
-        [[ "$part_name" == "$data_card_id" ]] && { printf '%s' "$PERF_WANTED_DATA_CARD_REDIRECT"; return 0; }
+    local part_name="$1" tile_card_id
+    if [[ "$part_name" == "$PERF_LAYER_REDIRECT_PART" ]]; then
+        printf '%s' "$PERF_WANTED_LAYER_REDIRECT"
+        return 0
+    fi
+    if [[ "$part_name" =~ $PERF_PLATE_PART_PATTERN ]]; then
+        printf '%s' "$PERF_WANTED_PLATE_REDIRECT"
+        return 0
+    fi
+    for tile_card_id in "${PERF_TILE_CARD_IDS[@]}"; do
+        [[ "$part_name" == "$tile_card_id" ]] && { printf '%s' "$PERF_WANTED_TILE_REDIRECT"; return 0; }
     done
     return 1
 }
@@ -3577,8 +3590,8 @@ is_judgeable_cockpit_record() {
 #######################################
 # Judge a perf run's grid records and print one line: the pass, each broken
 # budget by name, or why the records cannot be judged. Pure. In every enabled
-# state the layer and the system cell's wrapper draw through no texture of
-# their own and each data card through its own (a texture per cell,
+# state the layer draws through no texture of its own, and each tile and each
+# caption plate through its own (a texture per part,
 # none nested), and no fallback timeout is armed: each is one-shot, armed only
 # while a Changed waits with the sampler silent, or every card is covered with
 # the service silent, and perf's Samples flow in every state.
@@ -4459,7 +4472,7 @@ drive_nested_pointer() {
 
 #######################################
 # Point at, and click a number of times on, the first session row of a surface
-# (the layer's sessions card, or the dropdown's Sessions tile). Keeps the last
+# (the layer's Sessions tile, or the dropdown's). Keeps the last
 # answer, and the row's tooltip text in CHECK_ROW_TOOLTIP_TEXT.
 # Arguments:
 #   $1 - LAYER_SURFACE or DROPDOWN_SURFACE
@@ -4612,27 +4625,28 @@ record_limited_line_time() {
 
 #######################################
 # Steps 1 to 3: the extension ACTIVE and the shell log so far clean of its
-# errors and of Clutter's reparenting warnings; the layer placed; the grid laid
-# out as the fixture's layout names it. The layer and grid steps ask again while
+# errors and of Clutter's reparenting warnings; the layer placed; every tile
+# and caption plate of the fixture's layout at its rectangle of the composition
+# the extension keeps. The layer and composition steps ask again while
 # the answer is bad, as layer-readd's do: start waits for the shell's startup,
-# but DisplayConfig's answer, which places the grid again, may come just after.
+# but DisplayConfig's answer, which places the layer again, may come just after.
 #######################################
 check_cockpit_layout_steps() {
-    local grid_options
+    local composition_options
     check_step_of_request extension 1 extension-active
     begin_check_step
     note_pass_log_faults "$EXTENSION_LOG_FAULT_KIND,$CLUTTER_LOG_FAULT_KIND"
     end_check_step early-log "the shell log since the last pass's log step read it (the first pass: since the run began) holds no error of the extension and no reparenting warning"
     check_step_of_request layer "$STATE_SETTLE_ATTEMPTS" layer-placement
     begin_check_step
-    if grid_options="$(jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$GRID_OPTIONS_JQ" \
+    if composition_options="$(jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$COMPOSITION_OPTIONS_JQ" \
         "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"; then
-        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check grid-geometry "$grid_options"
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check composition-geometry "$composition_options"
         note_answer
     else
         note_unjudged "cannot read the layout of the run's fixture"
     fi
-    end_check_step grid "$CHECK_DETAIL"
+    end_check_step composition "$CHECK_DETAIL"
     check_cockpit_apps_rows_step
 }
 
@@ -4653,8 +4667,8 @@ replay_apps_options() {
 }
 
 #######################################
-# Step 3b: the apps card shows the replay's rankings (apps-rows): of each, as
-# many rows as the card shows, each named, the first the replay's first entry.
+# Step 3b: Heaviest shows the replay's rankings (apps-rows): of each, as
+# many rows as its layout gives a ranking, each named, the first the replay's first entry.
 # What the replay sent is read from its own snapshot (replay_apps_options),
 # never through the extension; a snapshot that cannot be read, or holds no
 # ranking, could not be judged.
@@ -4673,7 +4687,7 @@ check_cockpit_apps_rows_step() {
 
 #######################################
 # Step 4: the layer takes the pointer, and a pointer over the first session row
-# shows its tooltip after the hover delay, above the card.
+# shows its tooltip after the hover delay, above the tile.
 #######################################
 check_cockpit_hover_steps() {
     check_step_of_request interactive 1 layer-interactive
@@ -4685,12 +4699,12 @@ check_cockpit_hover_steps() {
             "$(jq -cn --arg text "$CHECK_ROW_TOOLTIP_TEXT" '{surface: "layer", tooltipText: $text}')"
         note_answer
     fi
-    end_check_step hover "the tooltip shows the row's text after the hover delay, above the card"
+    end_check_step hover "the tooltip shows the row's text after the hover delay, above the tile"
 }
 
 #######################################
 # Open the check's two windows (the decoy, then the probe the fixture's
-# focusReply names), move both clear of the sessions card, wait until each has
+# focusReply names), move both clear of the Sessions tile, wait until each has
 # taken the focus as Mutter maps it, and give the decoy the focus. The wait is
 # for the map: window-shown sees a window as soon as Mutter has one, which can
 # be before its first map, and that map takes the focus back from a decoy
@@ -4872,7 +4886,7 @@ check_cockpit_cover_steps() {
     note_answer
     poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "covered"}'
     note_answer
-    end_check_step cover "a maximized window froze every card and dropped the watch, the subscription held"
+    end_check_step cover "a maximized window froze every tile and plate and dropped the watch, the subscription held"
     begin_check_step
     if rewrite_check_fixture "$SESSION_RENAME_JQ" --arg name "$covered_name"; then
         sleep "$COVERED_SAMPLES_WAIT_SECONDS"
@@ -4888,7 +4902,7 @@ check_cockpit_cover_steps() {
     poll_nested "$REVEAL_DRAW_ATTEMPTS" ask_check row-name \
         "$(jq -cn --arg name "$covered_name" '{surface: "layer", name: $name}')"
     note_answer
-    end_check_step reveal "minimizing it drew every card again at once, the change included"
+    end_check_step reveal "minimizing it drew every tile and plate again at once, the change included"
     begin_check_step
     ask_check draw-watch-arm "$(jq -cn --arg name "$visible_name" '{surface: "layer", name: $name}')"
     note_answer
@@ -4931,7 +4945,7 @@ check_cockpit_cover_by_two_steps() {
         note_answer
     fi
     end_check_step cover-by-two "two windows tiled side by side, their seam across the $CHECK_SEAM_CARD_ID card,\
- froze every card and dropped the watch, both windows followed"
+ froze every tile and plate and dropped the watch, both windows followed"
     begin_check_step
     tile_check_windows_at_card 1
     if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
@@ -4953,7 +4967,7 @@ check_cockpit_cover_by_two_steps() {
     note_setup_answer
     poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "visible"}'
     note_setup_answer
-    end_check_step cover-by-two-closed "the seam closed again froze every card; both windows minimized"
+    end_check_step cover-by-two-closed "the seam closed again froze every tile and plate; both windows minimized"
 }
 
 #######################################
@@ -5041,7 +5055,7 @@ check_cockpit_covered_follows_step() {
         fi
     fi
     (( is_fixture_left_changed )) || rm -f -- "$kept_fixture_path"
-    end_check_step covered-follows "covered, one session more blocked in the fixture lit the disc's count and led the dropdown's line, every card still frozen and no watch held"
+    end_check_step covered-follows "covered, one session more blocked in the fixture lit the disc's count and led the dropdown's line, every tile and plate still frozen and no watch held"
     if (( is_fixture_left_changed )); then
         CHECK_FIXTURE_NOT_RESTORED_NOTE="covered-follows could not put the run's fixture back as it found it, so this"
         CHECK_FIXTURE_NOT_RESTORED_NOTE+=" step ran on one with a session more blocked"
@@ -5050,7 +5064,7 @@ check_cockpit_covered_follows_step() {
 
 #######################################
 # Step 7: a source's stamp made old in the run's fixture draws "no data since"
-# on its card; put back, the card's rows return.
+# on its tile, in place of its data; put back, the tile's data returns.
 #######################################
 check_cockpit_stale_steps() {
     local stale_options fresh_options
@@ -5061,12 +5075,12 @@ check_cockpit_stale_steps() {
         poll_nested "$STALE_ATTEMPTS" ask_check stale-card "$stale_options"
         note_answer
     fi
-    end_check_step stale "an old stamp drew \"no data since\" on the $STALE_CARD_ID card"
+    end_check_step stale "an old stamp drew \"no data since\" on the $STALE_CARD_ID tile, in place of its data"
     begin_check_step
     restore_check_fixture
     poll_nested "$STALE_ATTEMPTS" ask_check stale-card "$fresh_options"
     note_answer
-    end_check_step stale-recovers "the stamp put back, the $STALE_CARD_ID card's rows returned"
+    end_check_step stale-recovers "the stamp put back, the $STALE_CARD_ID tile's data returned"
 }
 
 #######################################
@@ -5077,8 +5091,8 @@ check_cockpit_stale_steps() {
 # path. Taken away (layer-removed): no layer, the v2 card top right, the
 # dropdown with its sessions item shown. Given back, it is heard with nothing of
 # the cockpit seen (the extension holds the Changed subscription whatever is
-# seen), so with no dropdown opened: one layer, the v2 card in the system cell,
-# every card of the layout at its cell (judge_layout_given_back). A fixture that
+# seen), so with no dropdown opened: one layer, the v2 card drawn nowhere,
+# every tile and plate at its rectangle (judge_layout_given_back). A fixture that
 # could not be rewritten could not be judged; one that could not be put back
 # could not be judged either, and nor can the later steps that need the grid
 # (CHECK_GRID_NOT_BACK_NOTE). The extension's journal line for the unreadable
@@ -5087,9 +5101,9 @@ check_cockpit_stale_steps() {
 # any critical between the two halves still reads as it would anywhere else.
 #######################################
 check_cockpit_layer_readd_step() {
-    local grid_options is_layout_taken_away=0
+    local composition_options is_layout_taken_away=0
     begin_check_step
-    if ! grid_options="$(jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$GRID_OPTIONS_JQ" \
+    if ! composition_options="$(jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$COMPOSITION_OPTIONS_JQ" \
         "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"; then
         note_unjudged "cannot read the layout of the run's fixture"
         end_check_step layer-readd ''
@@ -5104,9 +5118,9 @@ check_cockpit_layer_readd_step() {
     if [[ -n "$CHECK_FIXTURE_NOT_RESTORED_NOTE" ]]; then
         CHECK_GRID_NOT_BACK_NOTE="layer-readd could not put the layout back, so the grid this step needs may not be drawn"
     elif (( is_layout_taken_away )); then
-        judge_layout_given_back "$grid_options"
+        judge_layout_given_back "$composition_options"
     fi
-    end_check_step layer-readd "taken away: no layer, the v2 card top right, the dropdown's sessions item shown; given back with nothing of the cockpit seen (no dropdown opened): one layer, the v2 card in the system cell, every card at its cell"
+    end_check_step layer-readd "taken away: no layer, the v2 card top right, the dropdown's sessions item shown; given back with nothing of the cockpit seen (no dropdown opened): one layer, the v2 card drawn nowhere, every tile and plate at its rectangle of the kept composition"
 }
 
 #######################################
@@ -5114,17 +5128,18 @@ check_cockpit_layer_readd_step() {
 # is seen, but the extension's cockpit client holds its Changed subscription
 # whatever is seen (extension.js enable), so it hears the layout given back:
 # the layer waited for, the requests polled as ever (layer-placement: one
-# layer, the v2 card in the system cell; grid-geometry: every card of the
-# layout at its cell), whose last answers are the step's judgement. Nothing
+# layer, the v2 card drawn nowhere and frozen; composition-geometry: every
+# tile and plate of the layout at its rectangle of the kept composition),
+# whose last answers are the step's judgement. Nothing
 # opens the dropdown, which would be seeing the cockpit again.
 # Arguments:
-#   $1 - grid-geometry's options for the run's fixture
+#   $1 - composition-geometry's options for the run's fixture
 #######################################
 judge_layout_given_back() {
-    local grid_options="$1"
+    local composition_options="$1"
     poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check layer-placement
     note_answer
-    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check grid-geometry "$grid_options"
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check composition-geometry "$composition_options"
     note_answer
 }
 

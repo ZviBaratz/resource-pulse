@@ -787,38 +787,53 @@ test('perf probe: a read before any attach, and an unknown request, are refused'
         {readFirst: 'string', unknownRequest: 'string'});
 });
 
-/** The grid's card ids as the nested fixture's layout draws them, in the layer's order. */
-const GRID_CARD_IDS = ['system', 'apps', 'connections', 'sessions'];
-/** Clutter's offscreen redirect of none, which the layer and the system cell's wrapper keep. */
+/** The cockpit's card ids as the nested fixture's layout draws them, in the layer's order. */
+const COCKPIT_CARD_IDS = ['system', 'apps', 'connections', 'sessions'];
+/** The fixture's groups that draw a card, by their indexes: the layer draws a caption plate for each. */
+const PLATE_GROUP_INDEXES = [0, 1];
+/** Clutter's offscreen redirect of none, which the layer keeps. */
 const NO_REDIRECT = 0;
 
 /**
- * A fake cockpit layer drawing the given cards, each with the redirect the cockpit wants unless told otherwise, its
- * pacing's fallback timeout not armed.
+ * A fake part of the layer, a tile or a plate, drawing through its own texture as the cockpit wants unless told
+ * otherwise.
  *
- * @param {string[]} cardIds - The drawn card ids, in the layer's order.
- * @returns {{layer: object, cardsById: Map<string, object>}} The layer, and its cards by id.
+ * @returns {{redirect: number, get_offscreen_redirect: function(): number}} The part.
  */
-function makeFakeLayer(cardIds) {
-    const redirectFor = cardId => (cardId === 'system' ? NO_REDIRECT : OFFSCREEN_REDIRECT.ALWAYS);
-    const cardsById = new Map(cardIds.map(cardId => [cardId, {
-        redirect: redirectFor(cardId),
+function makeFakeLayerPart() {
+    return {
+        redirect: OFFSCREEN_REDIRECT.ALWAYS,
         get_offscreen_redirect() {
             return this.redirect;
         },
-    }]));
+    };
+}
+
+/**
+ * A fake cockpit layer drawing the given cards and a caption plate for each of PLATE_GROUP_INDEXES, as cockpitLayer.js
+ * holds them: every tile under its card id and every plate under "plate:<group index>" in one map, the plates listed
+ * too. Its pacing's fallback timeout is not armed.
+ *
+ * @param {string[]} cardIds - The drawn card ids, in the layer's order.
+ * @returns {{layer: object, partsById: Map<string, object>}} The layer, and its parts by id.
+ */
+function makeFakeLayer(cardIds) {
+    const plates = PLATE_GROUP_INDEXES.map(groupIndex => ({plateId: `plate:${groupIndex}`, groupIndex}));
+    const partIds = [...cardIds, ...plates.map(plate => plate.plateId)];
+    const partsById = new Map(partIds.map(partId => [partId, makeFakeLayerPart()]));
     const layer = {
         redirect: NO_REDIRECT,
         get_offscreen_redirect() {
             return this.redirect;
         },
         get drawnCardIds() {
-            return [...cardsById.keys()];
+            return cardIds.filter(cardId => partsById.has(cardId));
         },
-        _cardsById: cardsById,
+        _partsById: partsById,
+        _plates: plates,
         _pacing: {_fallbackSourceId: null},
     };
-    return {layer, cardsById};
+    return {layer, partsById};
 }
 
 /**
@@ -838,34 +853,46 @@ function addFakeCockpit(shell, parts, layer, visibleCardIds) {
     parts.indicator._dropdownSessions = {_sessionsPacing: {_fallbackSourceId: null}};
 }
 
-test('perf probe: read-cockpit answers the grid\'s visible and drawn card ids sorted, each part\'s redirect and no ' +
-    'armed fallback, as they are at the end of the window', () => {
+test('perf probe: read-cockpit answers the cockpit\'s visible and drawn card ids sorted, each part\'s redirect (the ' +
+    'layer\'s own, every tile\'s, the monitor\'s among them, and every caption plate\'s under one plain word) and ' +
+    'no armed fallback, as they are at the end of the window', () => {
     const parts = makeExtensionParts();
     const shell = makeFakeShell(parts);
-    const {layer} = makeFakeLayer(GRID_CARD_IDS);
+    const {layer} = makeFakeLayer(COCKPIT_CARD_IDS);
     addFakeCockpit(shell, parts, layer, ['sessions', 'apps', 'system', 'connections']);
     runProbe(shell.scope, 'attach-enabled');
     const visibleAnswer = runProbe(shell.scope, 'read-cockpit');
     // Covered after the attach, as the covered states are: the answer reads the ids as they are now.
     shell.extension._visibleCardIds = [];
     const coveredAnswer = runProbe(shell.scope, 'read-cockpit');
-    const expectedRedirects = {layer: 'NONE', system: 'NONE', apps: 'ALWAYS', connections: 'ALWAYS', sessions: 'ALWAYS'};
+    const expectedRedirects = {
+        layer: 'NONE', system: 'ALWAYS', apps: 'ALWAYS', connections: 'ALWAYS', sessions: 'ALWAYS',
+        'plate-0': 'ALWAYS', 'plate-1': 'ALWAYS',
+    };
+    const plainWordPattern = /^[A-Za-z0-9_-]+$/;
     const expectedAnswer = visibleCardIds => ({
         mode: 'enabled', visibleCardIds, layerCardIds: ['apps', 'connections', 'sessions', 'system'],
         cockpitRedirects: expectedRedirects, armedCockpitTimers: [],
     });
-    assertEqual({visibleAnswer, coveredAnswer}, {
+    assertEqual({
+        visibleAnswer, coveredAnswer,
+        partsInOrder: Object.keys(visibleAnswer.cockpitRedirects),
+        isEveryPartAPlainWord: Object.keys(visibleAnswer.cockpitRedirects).every(part => plainWordPattern.test(part)),
+    }, {
         visibleAnswer: expectedAnswer(['apps', 'connections', 'sessions', 'system']),
         coveredAnswer: expectedAnswer([]),
+        partsInOrder: ['layer', 'system', 'apps', 'connections', 'sessions', 'plate-0', 'plate-1'],
+        isEveryPartAPlainWord: true,
     });
 });
 
 test('perf probe: read-cockpit names each armed fallback timeout (the cover check\'s, the layer\'s pacing\'s, the ' +
-    'dropdown\'s) and a redirect that is neither ALWAYS nor none by its number', () => {
+    'dropdown\'s), a redirect that is neither ALWAYS nor none by its number, and a tile\'s or a plate\'s of none as ' +
+    'NONE', () => {
     const parts = makeExtensionParts();
     const shell = makeFakeShell(parts);
-    const {layer, cardsById} = makeFakeLayer(GRID_CARD_IDS);
-    addFakeCockpit(shell, parts, layer, GRID_CARD_IDS);
+    const {layer, partsById} = makeFakeLayer(COCKPIT_CARD_IDS);
+    addFakeCockpit(shell, parts, layer, COCKPIT_CARD_IDS);
     runProbe(shell.scope, 'attach-enabled');
     const armedOneAtATime = {};
     const armers = {
@@ -887,7 +914,9 @@ test('perf probe: read-cockpit names each armed fallback timeout (the cover chec
         armedOneAtATime[timerName] = runProbe(shell.scope, 'read-cockpit').armedCockpitTimers;
     }
     Object.values(armers).forEach(arm => arm());
-    cardsById.get('apps').redirect = OFFSCREEN_REDIRECT.AUTOMATIC_FOR_OPACITY;
+    partsById.get('apps').redirect = OFFSCREEN_REDIRECT.AUTOMATIC_FOR_OPACITY;
+    partsById.get('system').redirect = NO_REDIRECT;
+    partsById.get('plate:1').redirect = NO_REDIRECT;
     layer.redirect = OFFSCREEN_REDIRECT.ALWAYS;
     const allArmedAnswer = runProbe(shell.scope, 'read-cockpit');
     assertEqual({
@@ -901,7 +930,10 @@ test('perf probe: read-cockpit names each armed fallback timeout (the cover chec
             'dropdown-pacing-fallback': ['dropdown-pacing-fallback'],
         },
         allArmed: ['cover-fallback', 'layer-pacing-fallback', 'dropdown-pacing-fallback'],
-        redirects: {layer: 'ALWAYS', system: 'NONE', apps: '1', connections: 'ALWAYS', sessions: 'ALWAYS'},
+        redirects: {
+            layer: 'ALWAYS', system: 'NONE', apps: '1', connections: 'ALWAYS', sessions: 'ALWAYS',
+            'plate-0': 'ALWAYS', 'plate-1': 'NONE',
+        },
     });
 });
 
@@ -931,8 +963,11 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
         extensionCoverFallback: shell => {
             delete shell.extension._coverFallbackSourceId;
         },
-        layerCards: (_shell, _parts, layer) => {
-            delete layer._cardsById;
+        layerParts: (_shell, _parts, layer) => {
+            delete layer._partsById;
+        },
+        layerPlates: (_shell, _parts, layer) => {
+            delete layer._plates;
         },
         layerRedirect: (_shell, _parts, layer) => {
             delete layer.get_offscreen_redirect;
@@ -954,15 +989,15 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
     for (const [caseName, removeField] of Object.entries(removals)) {
         const parts = makeExtensionParts();
         const shell = makeFakeShell(parts);
-        const {layer} = makeFakeLayer(GRID_CARD_IDS);
-        addFakeCockpit(shell, parts, layer, GRID_CARD_IDS);
+        const {layer} = makeFakeLayer(COCKPIT_CARD_IDS);
+        addFakeCockpit(shell, parts, layer, COCKPIT_CARD_IDS);
         runProbe(shell.scope, 'attach-enabled');
         removeField(shell, parts, layer);
         outcomes[caseName] = refusalOf(runProbe(shell.scope, 'read-cockpit'));
     }
     const freshParts = makeExtensionParts();
     const freshShell = makeFakeShell(freshParts);
-    addFakeCockpit(freshShell, freshParts, makeFakeLayer(GRID_CARD_IDS).layer, GRID_CARD_IDS);
+    addFakeCockpit(freshShell, freshParts, makeFakeLayer(COCKPIT_CARD_IDS).layer, COCKPIT_CARD_IDS);
     outcomes.nothingAttached = modeRefusalOf(runProbe(freshShell.scope, 'read-cockpit'));
     const disabledShell = makeFakeShell(null);
     runProbe(disabledShell.scope, 'attach-disabled');
@@ -975,7 +1010,8 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
         extensionLayer: missingField('extensionLayer'),
         extensionVisibleCardIds: missingField('extensionVisibleCardIds'),
         extensionCoverFallback: missingField('extensionCoverFallback'),
-        layerCards: missingField('layerCards'),
+        layerParts: missingField('layerParts'),
+        layerPlates: missingField('layerParts'),
         layerRedirect: missingField('layerRedirect'),
         layerPacing: missingField('layerPacing'),
         dropdownPacing: missingField('dropdownPacing'),

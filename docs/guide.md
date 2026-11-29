@@ -1205,11 +1205,12 @@ refuses the run before either service starts.
   1920 × 1080, drawn at twice the resolution. Every point and area the harness takes or gives (`pointer`,
   `screenshot`'s area, `check cockpit`'s points) is on the stage.
 - Before its screenshot `check cockpit` rests the pointer 4 px in from the stage's left edge at half its height,
-  inside the margin the grid keeps at any size. `perf`'s header names the run's size and scale: the figures under
+  inside the margin the cockpit keeps at any size. `perf`'s header names the run's size and scale: the figures under
   [What it costs](#what-it-costs) are for the default size at scale 1.
-- `perf` and `check cockpit` judge the grid, so they need a stage whose work area holds the fixture's grid (the
-  template's: at least 1274 × 644, [Drawing the cockpit](#drawing-the-cockpit)); on a smaller one the grid is
-  held back, `perf` stops with exit 2 and `check cockpit` finds no grid.
+- `perf` and `check cockpit` judge the cockpit, so they need a stage whose work area holds the fixture's layout (the
+  template's: at the default text size, at least 1229 × 664 with its groups side by side or 619 × 984 stacked,
+  [Drawing the cockpit](#drawing-the-cockpit)); on a smaller one the cockpit is held back, `perf` stops with exit 2
+  and `check cockpit` finds no layer.
 
 **Driving the cockpit.** Three requests act on the drawn cockpit, each only in a live run:
 
@@ -1226,16 +1227,23 @@ refuses the run before either service starts.
   each to that.
 - `check cockpit` judges the cockpit, in a run started with `--gc-log --replay` whose session has no window
   yet, one line a step: `ok`, `bad` or `could not judge`, never `ok` for a step it could not judge. The
-  steps: the extension active and its log free of errors; the layer and the grid (each asked again for up
-  to 5 s while bad, since DisplayConfig's answer, which places the grid again, may come just after `start`
-  returns); the apps card's rows against the rankings the replay sends; hover; the clicks, with two windows
+  steps: the extension active and its log free of errors; the layer (one, on the monitor DisplayConfig names, the
+  desktop card drawn nowhere and frozen) and the composition (the one the extension keeps is the one its own module
+  gives for the work area, the layout, the measured lengths and the held count of the Sessions tile's columns, each
+  as the check reads it for itself; every tile and caption plate stands at its rectangle of it, inside the work
+  area and over no other, one plate for each group that draws a card; each of the two steps is asked again for up
+  to 5 s while bad, since DisplayConfig's answer, which places the layer again, may come just after `start`
+  returns); Heaviest's rows against the rankings the replay sends; hover; the clicks, with two windows
   of its own (from another
   window's focus, from every window minimized, a reply naming no window, one not focused, two quick
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
-  must count with every card still frozen and no watch held; its two windows tiled side by side with their seam
-  across a card, which together freeze every card, then that seam opened by one pixel, which shows the cards
-  that column crosses and no other, and closed again; a source made stale and put back; the layout taken away (an
-  unreadable `cockpit.json`, so the card goes back top right) and given back (the grid at its cells again, heard with
+  must count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is frozen
+  exactly while every tile of its group is); its two windows tiled side by side with their seam
+  across a tile, which together freeze every tile, then that seam opened by one pixel, which shows the tiles
+  that column crosses and no other, and closed again; a source made stale and put back (the tile's line standing in
+  place of its data, then the data again); the layout taken away (an
+  unreadable `cockpit.json`, so the card goes back top right) and given back (every tile and plate at its rectangle
+  again, heard with
   nothing of the cockpit seen and no dropdown opened); the dropdown (its Sessions tile judged in the request that
   opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
   count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
@@ -1256,8 +1264,9 @@ refuses the run before either service starts.
   before (a line that kept its rows, or a tile left the same room, cannot be judged), and again once the fixture
   is put back and Offline has gone out; closed, the tile frozen,
   handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
-  no tile's and no hidden parent of the lengths measurer's among them, no measurer held, and the one it held
-  destroyed; then enable, and the
+  no tile's, no plate's and no hidden parent of the lengths measurer's among them, no measurer held, the one it held
+  destroyed and its anchor gone from the shell's uiGroup; then enable, with a new anchor, the cockpit back at once
+  from the kept layout, and the
   new dropdown's Sessions tile judged again as at the first open, and the top bar's disc lit at once with the
   fixture's count, neither it nor the ring faded in); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
@@ -1304,8 +1313,8 @@ not. In a 60 s window:
 | fades of the top bar's mark | at most its changes of face that fade (nothing to the ring; nothing or the ring to the disc), each in at most 13 frames |
 | fades of the mark while the top bar is hidden | none |
 | the card's offscreen redirect | always |
-| the offscreen redirect of each of the cockpit's apps, connections and sessions cards | always |
-| an offscreen redirect of the cockpit's layer, or of the system cell's wrapper around the card | none |
+| the offscreen redirect of each of the cockpit's tiles, the monitor's among them, and of each caption plate | always |
+| an offscreen redirect of the cockpit's layer | none |
 | a one-shot fallback timeout (the cover check's, the layer's or the dropdown's) found armed at `perf`'s reading, with Samples flowing | none |
 
 The mark's fades are judged against the extension's own rule: `perf` checks that each fade St starts matches a
@@ -1612,7 +1621,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1655 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1657 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (68 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -1628,7 +1637,7 @@ CI's steps, to every table.
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (43 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (44 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

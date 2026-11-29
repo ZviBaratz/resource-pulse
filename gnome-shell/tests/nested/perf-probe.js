@@ -43,14 +43,14 @@
 // handler is connected once and stays for the life of the nested shell, which is test-only. Its per-frame handler is
 // itself a cost, which `perf`'s percentages include and say so.
 //
-// The cockpit's grid (cockpitLayer.js) is drawn in every nested run whose monitor holds it (the default size does), so
+// The cockpit (cockpitLayer.js) is drawn in every nested run whose monitor holds it (the default size does), so
 // a read-cockpit after an enabled read answers, as they are at the end of the window, what `perf` needs to tell the
-// grid's states apart and to hold its budgets: the card ids that can be seen (the extension's _visibleCardIds), the
-// card ids the layer draws (null with no layer), each part's offscreen redirect (the layer's own, and each drawn
-// card's; the cockpit wants ALWAYS on the data cards and none on the layer or the system cell's wrapper, whose adopted
-// v2 card keeps its own), and the one-shot fallback timeouts armed now (the cover check's, the layer's pacing's, the
-// dropdown's pacing's), which no state with Samples flowing may hold. Counting nothing, it attaches nothing; it refuses
-// like a read, and also when a field it reads is not there.
+// cockpit's states apart and to hold its budgets: the card ids that can be seen (the extension's _visibleCardIds), the
+// card ids the layer draws (null with no layer), each part's offscreen redirect (the layer's own, each drawn card's
+// tile's, and each group's caption plate's; the cockpit wants ALWAYS on every tile, the monitor's among them, and on
+// every plate, and none on the layer), and the one-shot fallback timeouts armed now (the cover check's, the layer's
+// pacing's, the dropdown's pacing's), which no state with Samples flowing may hold. Counting nothing, it attaches
+// nothing; it refuses like a read, and also when a field it reads is not there.
 //
 // Requests: 'attach-disabled', 'attach-enabled' (each zeroes the counts), 'read', 'read-cockpit'.
 // Answers: {refused: string, missing?: string[]} on a refusal; otherwise
@@ -60,8 +60,9 @@
 //                    {mode: 'enabled', frames, samples, topbarPaints, cardRedirect, markFace, markFades,
 //                    markFadingChanges, markMostFadeFrames, isCardVisible, isIndicatorMapped}
 //   read-cockpit     {mode: 'enabled', visibleCardIds, layerCardIds, cockpitRedirects, armedCockpitTimers}: the ids
-//                    sorted; layerCardIds and cockpitRedirects ({layer, <card id>...}: 'ALWAYS', 'NONE' or the
-//                    number) null with no layer; armedCockpitTimers the names of the armed ones, in a fixed order
+//                    sorted; layerCardIds and cockpitRedirects ({layer, <card id>..., plate-<group index>...}:
+//                    'ALWAYS', 'NONE' or the number) null with no layer; armedCockpitTimers the names of the armed
+//                    ones, in a fixed order
 
 /**
  * Attaches the counters, zeroes them, or reads them, as one request asks.
@@ -95,10 +96,16 @@ function resourcePulsePerfProbe(request) {
     ];
     /** The parts a read takes its facts from: the card's visibility, the mapping, and the mark's face. */
     const FACT_PART_NAMES = ['extension', 'indicator', 'mark'];
-    /** What read-cockpit names a redirect of none (Clutter's 0), which the layer and the system cell's wrapper want. */
+    /** What read-cockpit names a redirect of none (Clutter's 0), which the layer wants. */
     const NO_REDIRECT_NAME = 'NONE';
     /** The key read-cockpit answers the layer's own redirect under, beside each drawn card's id. */
     const LAYER_REDIRECT_KEY = 'layer';
+    /**
+     * What a plate's key starts with, before its group's index: one plain word, where the layer's own id for a plate
+     * (lib/cockpitWiring.js cockpitPlateId, "plate:<group index>") holds the colon `perf` splits a part from its
+     * redirect at.
+     */
+    const PLATE_REDIRECT_KEY_PREFIX = 'plate-';
     /**
      * The fields read-cockpit reads, by the object that holds them, and how a refusal names each. A field that is not
      * there at all (undefined) is a refusal: the extension changed shape, and reading on would answer nothing.
@@ -107,7 +114,7 @@ function resourcePulsePerfProbe(request) {
         extensionLayer: "the extension's cockpit layer field (_layer: the layer, or null with none)",
         extensionVisibleCardIds: "the extension's visible card ids (_visibleCardIds, an array)",
         extensionCoverFallback: "the extension's cover fallback timeout (_coverFallbackSourceId)",
-        layerCards: "the layer's drawn card ids and cards (drawnCardIds, _cardsById)",
+        layerParts: "the layer's drawn card ids, its plates and its parts (drawnCardIds, _plates, _partsById)",
         layerRedirect: "the layer's offscreen redirect (get_offscreen_redirect)",
         layerPacing: "the layer's pacing and its fallback timeout (_pacing._fallbackSourceId)",
         dropdownPacing: "the dropdown's pacing (_indicator._dropdownSessions._sessionsPacing: the pacing, or null " +
@@ -522,8 +529,9 @@ function resourcePulsePerfProbe(request) {
         if (extension._coverFallbackSourceId === undefined)
             missing.push('extensionCoverFallback');
         if (layer !== undefined && layer !== null) {
-            if (!Array.isArray(layer.drawnCardIds) || typeof layer._cardsById?.get !== 'function')
-                missing.push('layerCards');
+            const isEveryPartNamed = Array.isArray(layer.drawnCardIds) && Array.isArray(layer._plates);
+            if (!isEveryPartNamed || typeof layer._partsById?.get !== 'function')
+                missing.push('layerParts');
             if (typeof layer.get_offscreen_redirect !== 'function')
                 missing.push('layerRedirect');
             if (layer._pacing?._fallbackSourceId === undefined)
@@ -536,16 +544,20 @@ function resourcePulsePerfProbe(request) {
     }
 
     /**
-     * Each part of the grid's offscreen redirect: the layer's own under LAYER_REDIRECT_KEY, then each drawn card's under
-     * its id, in the layer's order.
+     * Each part of the cockpit's offscreen redirect: the layer's own under LAYER_REDIRECT_KEY, then each drawn card's
+     * tile's under its id, then each caption plate's under PLATE_REDIRECT_KEY_PREFIX and its group's index, each in the
+     * layer's order.
      *
      * @param {object} layer - The cockpit layer, every field it needs readable.
      * @returns {Object<string, string>} The redirects' names, by part.
      */
     function cockpitRedirects(layer) {
+        const redirectOfPart = partId => redirectName(layer._partsById.get(partId).get_offscreen_redirect());
         const redirectsByPart = {[LAYER_REDIRECT_KEY]: redirectName(layer.get_offscreen_redirect())};
         for (const cardId of layer.drawnCardIds)
-            redirectsByPart[cardId] = redirectName(layer._cardsById.get(cardId).get_offscreen_redirect());
+            redirectsByPart[cardId] = redirectOfPart(cardId);
+        for (const {plateId, groupIndex} of layer._plates)
+            redirectsByPart[`${PLATE_REDIRECT_KEY_PREFIX}${groupIndex}`] = redirectOfPart(plateId);
         return redirectsByPart;
     }
 
@@ -569,8 +581,8 @@ function resourcePulsePerfProbe(request) {
     }
 
     /**
-     * read-cockpit: the grid's facts as they are now, refused like a read (nothing attached in the enabled mode, or the
-     * parts changed since the attach) and when a field it reads is not there.
+     * read-cockpit: the cockpit's facts as they are now, refused like a read (nothing attached in the enabled mode, or
+     * the parts changed since the attach) and when a field it reads is not there.
      *
      * @returns {object} The answer.
      */
