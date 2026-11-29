@@ -1284,11 +1284,15 @@ refuses the run before either service starts.
   yet, one line a step: `ok`, `bad` or `could not judge`, never `ok` for a step it could not judge. The
   steps: the extension active and its log free of errors; the layer (one, on the monitor DisplayConfig names, the
   desktop card drawn nowhere and frozen) and the composition (the one the extension keeps is the one its own module
-  gives for the work area, the layout, the measured lengths and the held count of the Sessions tile's columns, each
-  as the check reads it for itself; every tile and caption plate stands at its rectangle of it, inside the work
-  area and over no other, one plate for each group that draws a card; each of the two steps is asked again for up
+  gives for the work area, which the check reads from the shell, and for what the extension holds beside it: the
+  layout, which must be the cockpit client's, the lengths its measurer last read and the held count of the Sessions
+  tile's columns; every tile and caption plate stands at its rectangle of it, inside the work
+  area and over no other, each tile in the form the composition gives it, one plate for each group that draws a
+  card, its caption shown; each of the two steps is asked again for up
   to 5 s while bad, since DisplayConfig's answer, which places the layer again, may come just after `start`
-  returns); Heaviest's rows against the rankings the replay sends; hover; the clicks, with two windows
+  returns); Heaviest's rows against the rankings the replay sends, as many of each as the composition gives; that
+  composition kept, the same object, and no count of the Sessions tile's columns decided, over three Samples with
+  nothing changed; hover; the clicks, with two windows
   of its own (from another
   window's focus, from every window minimized, a reply naming no window, one not focused, two quick
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
@@ -1297,7 +1301,8 @@ refuses the run before either service starts.
   across a tile, which together freeze every tile, then that seam opened by one pixel, which shows the tiles
   that column crosses and no other, and closed again; a source made stale and put back (the tile's line standing in
   place of its data, then the data again); the layout taken away (an
-  unreadable `cockpit.json`, so the card goes back top right) and given back (every tile and plate at its rectangle
+  unreadable `cockpit.json`, so the card goes back top right, drawn again and not frozen) and given back (every tile
+  and plate at its rectangle
   again, heard with
   nothing of the cockpit seen and no dropdown opened); the dropdown (its Sessions tile judged in the request that
   opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
@@ -1312,7 +1317,9 @@ refuses the run before either service starts.
   session of each of three groups) giving a tile as tall as the list, under the room; a text size changed while the
   menu is closed reaching
   nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
-  room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor); in
+  room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor), while
+  the cockpit's composition, judged again at the new size, is the one for it (drawn, or held back with no layer where
+  the work area no longer holds it) and is drawn again once the size is put back; in
   that room, with the menu open, the captions' line narrowed to the one row the fixture's own captions take (a
   padding of the check's own), so that Offline, lit beside them (the fixture's network made offline), takes a
   second row: the tile judged after the next Sample, the line's rows and the tile's height both changed from
@@ -1321,7 +1328,8 @@ refuses the run before either service starts.
   handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
   no tile's, no plate's and no hidden parent of the lengths measurer's among them, no measurer held, the one it held
   destroyed and its anchor gone from the shell's uiGroup; then enable, with a new anchor, the cockpit back at once
-  from the kept layout, and the
+  from the kept layout, every tile and plate where it stood and the same count of the Sessions tile's columns held,
+  the layer and the composition then judged again as at the start, and the
   new dropdown's Sessions tile judged again as at the first open, and the top bar's disc lit at once with the
   fixture's count, neither it nor the ring faded in); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
@@ -1679,7 +1687,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1619 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1622 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -1695,7 +1703,7 @@ CI's steps, to every table.
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (44 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (45 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

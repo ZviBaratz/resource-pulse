@@ -480,6 +480,8 @@ class FakeListeners {
 class FakeCockpitClient {
     constructor() {
         this.state = 'live';
+        // The layout it last parsed (cockpitClient.js): the one the layer draws.
+        this.layout = LAYOUT;
         this._isWatchWanted = true;
         this._isSubscriptionWanted = true;
         this.listeners = new FakeListeners();
@@ -764,7 +766,35 @@ function makeLayerTile(cardId) {
     tile._noDataLabel = tile.add_child(new FakeActor({text: ''}));
     tile._noDataLabel.visible = false;
     tile._dataBox = tile.add_child(new FakeActor());
+    holdComposedForm(tile, COMPOSITION.tiles.find(composedTile => composedTile.cardId === cardId));
     return tile;
+}
+
+/**
+ * Gives a fake tile the form a composition's tile carries, in the field its own class holds it in: the monitor's
+ * last layout (monitorTile.js), Heaviest's rows a ranking (heaviestTile.js), the Connections form
+ * (connectionsTile.js), the Sessions tile's placement (sessionsTile.js).
+ *
+ * @param {FakeActor} tile - The fake tile.
+ * @param {object} composedTile - Its tile of a composition.
+ * @returns {void}
+ */
+function holdComposedForm(tile, composedTile) {
+    const formHolders = {
+        system: () => {
+            tile._layout = {form: composedTile.monitorForm};
+        },
+        apps: () => {
+            tile._rankingRowCount = composedTile.rankingRowCount;
+        },
+        connections: () => {
+            tile._form = composedTile.connectionsForm;
+        },
+        sessions: () => {
+            tile._placement = {flowTile: {columnCount: composedTile.columnCount}};
+        },
+    };
+    formHolders[composedTile.cardId]();
 }
 
 /**
@@ -801,7 +831,10 @@ function makeLayerPlate(plateId, groupCaption) {
     });
     plate.redirect = OFFSCREEN_REDIRECT.ALWAYS;
     plate._renderGate = {isFrozen: false};
-    plate._groupCaptionLabel = plate.add_child(new FakeActor({text: groupCaption}));
+    const {x, y, height} = PLATE_RECTS_BY_PLATE_ID[plateId];
+    plate._groupCaptionLabel = plate.add_child(new FakeActor({
+        text: groupCaption, rect: {x: x + 8, y, width: 64, height},
+    }));
     return plate;
 }
 
@@ -817,6 +850,69 @@ function makeKeptComposition() {
         groupsJson: JSON.stringify(LAYOUT.groups), sizes: DEFAULT_COCKPIT_LENGTHS.sheet, sizesJson: undefined,
         legendsJson: JSON.stringify(DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx),
         sessionsColumnCount: HELD_SESSIONS_COLUMN_COUNT,
+    };
+}
+
+/**
+ * Composes the fake's cockpit again, as the extension does when an input changed: for another work area or another
+ * count of the Sessions tile's columns held it keeps the extension's own composition of the layout and holds the
+ * count. Where that composition draws, each tile and plate stands at its new rectangle holding its new form; where it
+ * draws nothing the layer goes, the cockpit held back.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {{workArea?: object, sessionsColumnCount?: number|null}} changed - The inputs that changed.
+ * @returns {object} The composition now kept.
+ */
+function composeFakeAgain(shell, {workArea = WORK_AREA, sessionsColumnCount = HELD_SESSIONS_COLUMN_COUNT}) {
+    const {stateObj} = shell;
+    const composition = cockpitComposition({...COMPOSITION_INPUTS, workArea, sessionsColumnCount});
+    const rectOf = ({x, y, width, height}) => ({x, y, width, height});
+    shell.scope.Main.layoutManager.getWorkAreaForMonitor = () => ({...workArea});
+    stateObj._heldSessionsColumnCount = sessionsColumnCount;
+    stateObj._keptCockpitComposition._kept = {
+        ...makeKeptComposition(), composition, workArea: {...workArea}, sessionsColumnCount,
+    };
+    if (!composition.isDrawn) {
+        shell.backgroundGroup.remove_child(stateObj._layer);
+        stateObj._layer = null;
+        return composition;
+    }
+    const layer = stateObj._layer;
+    for (const composedTile of composition.tiles) {
+        const tile = layer._partsById.get(composedTile.cardId);
+        tile.rect = rectOf(composedTile);
+        holdComposedForm(tile, composedTile);
+    }
+    for (const plate of composition.plates) {
+        const plateActor = layer._partsById.get(`plate:${plate.groupIndex}`);
+        plateActor.rect = rectOf(plate);
+        plateActor._groupCaptionLabel.rect = {x: plate.x + 8, y: plate.y, width: 64, height: plate.height};
+    }
+    layer.tileRects = () => composition.tiles.map(tile => ({cardId: tile.cardId, rect: rectOf(tile)}));
+    layer.plateRects = () => composition.plates
+        .map(plate => ({plateId: `plate:${plate.groupIndex}`, rect: rectOf(plate)}));
+    return composition;
+}
+
+/**
+ * A lengths measurer that has read: its last read holds a sheet and the default legends, and its getters, which
+ * read St again where that read is stale (cockpitLengthsMeasurer.js), throw, so a check that asks one fails its row.
+ *
+ * @param {object} sheet - The sheet of its last read.
+ * @returns {object} The measurer.
+ */
+function measurerThatRead(sheet) {
+    const failGetter = () => {
+        throw new Error("the check asked the measurer's getter, which may read St");
+    };
+    return {
+        _lengths: {sheet, plateLegendWidthsPx: DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx},
+        get sheet() {
+            return failGetter();
+        },
+        get plateLegendWidthsPx() {
+            return failGetter();
+        },
     };
 }
 
@@ -889,7 +985,6 @@ function buildExtensionParts(shell) {
         if (cardId === 'apps') {
             tile._cpuColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.cpuNames);
             tile._memoryColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.memoryNames);
-            tile._rankingRowCount = HEAVIEST_RANKING_ROW_COUNT;
         }
         partsById.set(cardId, layer.add_child(tile));
     }
@@ -1005,6 +1100,8 @@ function buildExtensionParts(shell) {
         _lengthsAnchor: shell.uiGroup.add_child(new FakeActor()),
         _keptCockpitComposition: {_kept: makeKeptComposition()},
         _heldSessionsColumnCount: HELD_SESSIONS_COLUMN_COUNT,
+        // How often that count was decided, and at which moment last (extension.js): once, as the layer was laid out.
+        _sessionsColumnCountDecisions: {count: 1, lastMomentName: 'laid-out'},
         _isCockpitSeen: true,
         _displayConfigState: [1, [[['Virtual-1', 'MetaVendor', 'MetaVirtualMonitor', '0x1'], [], {}]],
             [[0, 0, 1, 0, true, [['Virtual-1', 'MetaVendor', 'MetaVirtualMonitor', '0x1']], {}]], {}],
@@ -1146,6 +1243,7 @@ function makeHealthyShell() {
         keepLengthsMeasurer: false, leaveMeasurerListening: false, leaveLengthsAnchorBehind: false,
         keepLengthsAnchor: false, buildLayerAfterActivation: false,
         reuseOldCard: false, reuseOldLengthsMeasurer: false, reuseOldLengthsAnchor: false, neverDeactivates: false,
+        moveATileAtEnable: false, leavePartsUnplacedAtEnable: false, dropHeldColumnCount: false,
         enableThrows: false};
     const extensionManager = {
         lookup: uuid => (uuid === EXTENSION_UUID ? extension : undefined),
@@ -1156,6 +1254,7 @@ function makeHealthyShell() {
                 return true;
             shell.oldLengthsMeasurer = stateObj._lengthsMeasurer;
             shell.oldLengthsAnchor = stateObj._lengthsAnchor;
+            shell.heldColumnCountAtDisable = stateObj._heldSessionsColumnCount;
             const keptLayer = stateObj._layer;
             const keptCard = stateObj._card;
             const keptDropdownTile = stateObj._indicator._dropdownSessions._sessionsTile;
@@ -1194,6 +1293,17 @@ function makeHealthyShell() {
                 uiGroup.remove_child(newParts._lengthsAnchor);
                 newParts._lengthsAnchor = uiGroup.add_child(shell.oldLengthsAnchor);
             }
+            if (lifecycle.moveATileAtEnable) {
+                const builtTileRects = newParts._layer.tileRects();
+                builtTileRects[0].rect.x += 4;
+                newParts._layer.tileRects = () => builtTileRects;
+            }
+            if (lifecycle.leavePartsUnplacedAtEnable) {
+                newParts._layer.tileRects = () => [];
+                newParts._layer.plateRects = () => [];
+            }
+            // The count is kept beside the layout across a disable: an enable that drops it holds none.
+            newParts._heldSessionsColumnCount = lifecycle.dropHeldColumnCount ? null : shell.heldColumnCountAtDisable;
             const builtLayer = newParts._layer;
             if (lifecycle.buildLayerAfterActivation)
                 newParts._layer = null;
@@ -1587,18 +1697,20 @@ async () => {
         }, options: COMPOSITION_OPTIONS,
         needle: 'the composition has a plate for the groups [0], not for each that draws a card, [0, 1]'},
         'with-a-measurer': {breakShell: shell => {
-            shell.stateObj._lengthsMeasurer = {
-                sheet: DEFAULT_COCKPIT_LENGTHS.sheet, plateLegendWidthsPx: DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx,
-            };
+            shell.stateObj._lengthsMeasurer = measurerThatRead(DEFAULT_COCKPIT_LENGTHS.sheet);
         }, options: COMPOSITION_OPTIONS},
         'a-measurer-with-other-sizes': {breakShell: shell => {
-            shell.stateObj._lengthsMeasurer = {
-                sheet: tallerSheet, plateLegendWidthsPx: DEFAULT_COCKPIT_LENGTHS.plateLegendWidthsPx,
-            };
+            shell.stateObj._lengthsMeasurer = measurerThatRead(tallerSheet);
         }, options: COMPOSITION_OPTIONS, needle: 'the kept composition is for other sizes than the measured ones'},
         'a-measurer-without-its-sheet': {breakShell: shell => {
-            shell.stateObj._lengthsMeasurer = {plateLegendWidthsPx: []};
+            shell.stateObj._lengthsMeasurer = {_lengths: {plateLegendWidthsPx: []}};
         }, options: COMPOSITION_OPTIONS, needle: '(sheet)'},
+        'a-measurer-that-read-nothing': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {_lengths: null};
+        }, options: COMPOSITION_OPTIONS, needle: 'the lengths measurer has read nothing yet'},
+        'a-measurer-with-no-last-read': {breakShell: shell => {
+            shell.stateObj._lengthsMeasurer = {sheet: DEFAULT_COCKPIT_LENGTHS.sheet, plateLegendWidthsPx: []};
+        }, options: COMPOSITION_OPTIONS, needle: '(_lengths)'},
     }), {
         'another-work-area': `${BAD}+needle`, 'another-layout-kept': `${BAD}+needle`, 'other-sizes': `${BAD}+needle`,
         'other-legends': `${BAD}+needle`, 'another-count': `${BAD}+needle`,
@@ -1607,6 +1719,199 @@ async () => {
         'composition-lacks-a-tile': `${BAD}+needle`, 'composition-lacks-a-plate': `${BAD}+needle`,
         'with-a-measurer': OK, 'a-measurer-with-other-sizes': `${BAD}+needle`,
         'a-measurer-without-its-sheet': `${COULD_NOT_JUDGE}+needle`,
+        'a-measurer-that-read-nothing': `${COULD_NOT_JUDGE}+needle`,
+        'a-measurer-with-no-last-read': `${COULD_NOT_JUDGE}+needle`,
+    });
+});
+
+test('cockpit check: composition-geometry is bad for a tile that does not hold the form the composition gives it ' +
+    '(the monitor\'s form, Heaviest\'s rows a ranking, the Connections form, the Sessions tile\'s columns, or a ' +
+    'tile never laid out), for a plate\'s caption that is not shown or has no size, and for a layer whose layout is ' +
+    'not the cockpit client\'s; ok while the client holds no layout yet; could-not-judge for a form or a client\'s ' +
+    'layout it cannot read', async () => {
+    const tilesByCardId = Object.fromEntries(COMPOSITION.tiles.map(tile => [tile.cardId, tile]));
+    assertEqual({
+        composedForms: [tilesByCardId.system.monitorForm, tilesByCardId.apps.rankingRowCount,
+            tilesByCardId.connections.connectionsForm, tilesByCardId.sessions.columnCount],
+        verdicts: await verdictsOfCases('composition-geometry', {
+            'another-monitor-form': {breakShell: shell => {
+                layerTileOf(shell, 'system')._layout.form = 'small';
+            }, options: COMPOSITION_OPTIONS,
+            needle: "the system tile holds monitorForm small, not the composition's wide"},
+            'monitor-never-laid-out': {breakShell: shell => {
+                layerTileOf(shell, 'system')._layout = null;
+            }, options: COMPOSITION_OPTIONS, needle: 'the system tile holds monitorForm undefined'},
+            'fewer-rows-a-ranking': {breakShell: shell => {
+                layerTileOf(shell, 'apps')._rankingRowCount = 6;
+            }, options: COMPOSITION_OPTIONS, needle: "the apps tile holds rankingRowCount 6, not the composition's 10"},
+            'another-connections-form': {breakShell: shell => {
+                layerTileOf(shell, 'connections')._form = 'list';
+            }, options: COMPOSITION_OPTIONS,
+            needle: "the connections tile holds connectionsForm list, not the composition's line"},
+            'one-column-of-sessions': {breakShell: shell => {
+                layerTileOf(shell, 'sessions')._placement.flowTile.columnCount = 1;
+            }, options: COMPOSITION_OPTIONS, needle: "the sessions tile holds columnCount 1, not the composition's 2"},
+            'form-unreadable': {breakShell: shell => {
+                delete layerTileOf(shell, 'connections')._form;
+            }, options: COMPOSITION_OPTIONS, needle: '(_form)'},
+            'caption-not-shown': {breakShell: shell => {
+                shell.stateObj._layer._partsById.get('plate:1')._groupCaptionLabel.mapped = false;
+            }, options: COMPOSITION_OPTIONS, needle: "the plate of group 1's caption AGENTS is not drawn"},
+            'caption-with-no-size': {breakShell: shell => {
+                shell.stateObj._layer._partsById.get('plate:0')._groupCaptionLabel.rect.width = 0;
+            }, options: COMPOSITION_OPTIONS, needle: "the plate of group 0's caption MACHINE is not drawn"},
+            'layout-behind-the-clients': {breakShell: shell => {
+                // The same captions and cards, so nothing else of the step tells them apart.
+                shell.stateObj._cockpitClient.layout = {...LAYOUT, monitor: 'primary'};
+            }, options: COMPOSITION_OPTIONS, needle: "the layer's layout is not the one the cockpit client holds"},
+            'client-with-no-layout-yet': {breakShell: shell => {
+                shell.stateObj._cockpitClient.layout = null;
+            }, options: COMPOSITION_OPTIONS},
+            'client-layout-unreadable': {breakShell: shell => {
+                delete shell.stateObj._cockpitClient.layout;
+            }, options: COMPOSITION_OPTIONS, needle: '(layout)'},
+        }),
+    }, {
+        composedForms: ['wide', 10, 'line', 2],
+        verdicts: {
+            'another-monitor-form': `${BAD}+needle`, 'monitor-never-laid-out': `${BAD}+needle`,
+            'fewer-rows-a-ranking': `${BAD}+needle`, 'another-connections-form': `${BAD}+needle`,
+            'one-column-of-sessions': `${BAD}+needle`, 'form-unreadable': `${COULD_NOT_JUDGE}+needle`,
+            'caption-not-shown': `${BAD}+needle`, 'caption-with-no-size': `${BAD}+needle`,
+            'layout-behind-the-clients': `${BAD}+needle`, 'client-with-no-layout-yet': OK,
+            'client-layout-unreadable': `${COULD_NOT_JUDGE}+needle`,
+        },
+    });
+});
+
+test('cockpit check: composition-geometry takes the count of Sessions\' columns as it is held, none included (the ' +
+    'composition is then the module\'s own for no count), and with mayBeHeldBack is ok with no layer where the ' +
+    'composition kept for what it reads draws nothing; bad for no layer without that option, a kept composition ' +
+    'that is for another work area, one that draws while no layer is held, or none kept; could-not-judge when the ' +
+    'client holds no layout to compose', async () => {
+    const smallWorkArea = {x: 0, y: 32, width: 800, height: 568};
+    const heldBackOptions = {...COMPOSITION_OPTIONS, mayBeHeldBack: true};
+    const holdBack = shell => composeFakeAgain(shell, {workArea: smallWorkArea});
+    const noCountShell = makeHealthyShell();
+    const noCountComposition = composeFakeAgain(noCountShell, {sessionsColumnCount: null});
+    const noCountAnswer = await check(noCountShell, 'composition-geometry', COMPOSITION_OPTIONS);
+    assertEqual({
+        noCount: [noCountAnswer.verdict, noCountComposition.sessions.columnCount],
+        heldBackComposition: (({isDrawn, reason}) => [isDrawn, reason])(holdBack(makeHealthyShell())),
+        verdicts: await verdictsOfCases('composition-geometry', {
+            'a-count-kept-and-none-held': {breakShell: shell => {
+                shell.stateObj._heldSessionsColumnCount = null;
+            }, options: COMPOSITION_OPTIONS,
+            needle: 'the kept composition holds 2 columns of Sessions, not the null the extension holds'},
+            'drawn-with-the-option': {options: heldBackOptions},
+            'held-back': {breakShell: holdBack, options: heldBackOptions,
+                needle: 'held back: the kept composition draws nothing (too-small) on the work area 800x568+0+32'},
+            'held-back-without-the-option': {breakShell: holdBack, options: COMPOSITION_OPTIONS,
+                needle: 'no cockpit layer'},
+            'held-back-on-a-stale-composition': {breakShell: shell => {
+                holdBack(shell);
+                shell.stateObj._keptCockpitComposition._kept = makeKeptComposition();
+            }, options: heldBackOptions, needle: 'the kept composition is for 3072x1888+0+32, not the work area'},
+            'no-layer-and-a-drawn-composition': {breakShell: shell => {
+                shell.backgroundGroup.remove_child(shell.stateObj._layer);
+                shell.stateObj._layer = null;
+            }, options: heldBackOptions,
+            needle: 'the kept composition draws the cockpit, and the extension holds no layer'},
+            'held-back-and-none-kept': {breakShell: shell => {
+                holdBack(shell);
+                shell.stateObj._keptCockpitComposition._kept = null;
+            }, options: heldBackOptions, needle: 'the extension keeps no composition'},
+            'held-back-with-no-client-layout': {breakShell: shell => {
+                holdBack(shell);
+                shell.stateObj._cockpitClient.layout = null;
+            }, options: heldBackOptions, needle: 'the cockpit client holds no layout to compose'},
+        }),
+    }, {
+        noCount: [OK, 1],
+        heldBackComposition: [false, 'too-small'],
+        verdicts: {
+            'a-count-kept-and-none-held': `${BAD}+needle`, 'drawn-with-the-option': OK, 'held-back': `${OK}+needle`,
+            'held-back-without-the-option': `${BAD}+needle`, 'held-back-on-a-stale-composition': `${BAD}+needle`,
+            'no-layer-and-a-drawn-composition': `${BAD}+needle`, 'held-back-and-none-kept': `${BAD}+needle`,
+            'held-back-with-no-client-layout': `${COULD_NOT_JUDGE}+needle`,
+        },
+    });
+});
+
+test('cockpit check: composition-kept is pending until its Samples came, then ok while the extension keeps the same ' +
+    'record and composition and decided no count of Sessions\' columns; bad for a composition composed again (a ' +
+    'new record, or a new composition in the same record) or a count decided, with nothing changed; its final ' +
+    'answer is given again and its Sample listener removed; could-not-judge with nothing armed', async () => {
+    const waitOptions = {samples: 3};
+    /**
+     * Arms the watch on a fresh shell, lets the extension do something, plays three Samples and reads.
+     *
+     * @param {function(object): void} [act] - What the extension does while watched.
+     * @returns {string} The read's verdict and detail.
+     */
+    const watchThrough = (act = () => {}) => {
+        const shell = makeHealthyShell();
+        check(shell, 'composition-kept-arm');
+        act(shell);
+        const events = clientEvents(shell);
+        [1, 2, 3].forEach(() => events.sample());
+        const answer = check(shell, 'composition-kept-read', waitOptions);
+        return `${answer.verdict}: ${answer.detail}`;
+    };
+    const shell = makeHealthyShell();
+    const listenerCountBefore = shell.stateObj._client.historyListeners.count;
+    const unarmed = check(shell, 'composition-kept-read', waitOptions);
+    const armed = check(shell, 'composition-kept-arm');
+    const events = clientEvents(shell);
+    events.sample();
+    events.sample();
+    const afterTwo = check(shell, 'composition-kept-read', waitOptions);
+    const listenerCountArmed = shell.stateObj._client.historyListeners.count;
+    events.sample();
+    const afterThree = check(shell, 'composition-kept-read', waitOptions);
+    // Composed again after the final answer: the answer kept is the one given again.
+    shell.stateObj._keptCockpitComposition._kept = makeKeptComposition();
+    const readAgain = check(shell, 'composition-kept-read', waitOptions);
+    const noneKeptShell = makeHealthyShell();
+    noneKeptShell.stateObj._keptCockpitComposition._kept = null;
+    const noSamplesShell = makeHealthyShell();
+    check(noSamplesShell, 'composition-kept-arm');
+    assertEqual({
+        unarmed: unarmed.verdict, armed: armed.verdict,
+        afterTwo: [afterTwo.verdict, afterTwo.detail],
+        afterThree: [afterThree.verdict, afterThree.detail],
+        readAgain: [readAgain.verdict, readAgain.detail === afterThree.detail],
+        listeners: [listenerCountArmed - listenerCountBefore,
+            shell.stateObj._client.historyListeners.count - listenerCountBefore],
+        composedAgain: watchThrough(watched => {
+            watched.stateObj._keptCockpitComposition._kept = makeKeptComposition();
+        }),
+        newCompositionInTheRecord: watchThrough(watched => {
+            const kept = watched.stateObj._keptCockpitComposition._kept;
+            kept.composition = JSON.parse(JSON.stringify(kept.composition));
+        }),
+        newRecordOfTheComposition: watchThrough(watched => {
+            const keptComposition = watched.stateObj._keptCockpitComposition;
+            keptComposition._kept = {...keptComposition._kept};
+        }),
+        decided: watchThrough(watched => {
+            watched.stateObj._sessionsColumnCountDecisions = {count: 3, lastMomentName: 'unlock'};
+        }),
+        noneKept: check(noneKeptShell, 'composition-kept-arm').verdict,
+        samplesNotANumber: check(noSamplesShell, 'composition-kept-read', {}).verdict,
+    }, {
+        unarmed: COULD_NOT_JUDGE, armed: OK,
+        afterTwo: [PENDING, '2 of 3 Samples since the composition was noted'],
+        afterThree: [OK, 'over 3 Samples with nothing changed the extension kept its composition, the same object, ' +
+            "and decided no count of Sessions' columns (1 so far, the last at laid-out)"],
+        readAgain: [OK, true],
+        listeners: [1, 0],
+        composedAgain: `${BAD}: the cockpit was composed again within 3 Samples with nothing changed`,
+        newCompositionInTheRecord: `${BAD}: the cockpit was composed again within 3 Samples with nothing changed`,
+        newRecordOfTheComposition: `${BAD}: the cockpit was composed again within 3 Samples with nothing changed`,
+        decided: `${BAD}: the count of Sessions' columns was decided 2 time(s) within 3 Samples with nothing ` +
+            'changed, last at unlock',
+        noneKept: BAD, samplesNotANumber: COULD_NOT_JUDGE,
     });
 });
 
@@ -2496,25 +2801,49 @@ test('cockpit check: stale-card is ok stale while the tile shows "no data since"
 });
 
 test('cockpit check: apps-rows is ok for the replay\'s rankings shown in Heaviest\'s row slots (as many rows of ' +
-    'each as the tile\'s own layout gives a ranking, each named, the first the replay\'s first entry), bad for a ' +
-    'tile that shows no data, a wrong first row, a short ranking or a row with no name, could-not-judge for rankings ' +
-    'it is not given or rows it cannot read', async () => {
+    'each as the kept composition gives a ranking, whatever count the tile holds itself, each named, the first the ' +
+    'replay\'s first entry), bad for a tile that shows no data, a ranking with no row (whatever the composition ' +
+    'gives), a wrong first row, a short ranking, a row with no name or no composition kept, could-not-judge for ' +
+    'rankings it is not given or rows it cannot read', async () => {
     const heaviestOf = shell => layerTileOf(shell, 'apps');
+    const composedHeaviestOf = shell => shell.stateObj._keptCockpitComposition._kept.composition.tiles
+        .find(tile => tile.cardId === 'apps');
+    const showRowsOfEachRanking = (shell, rowCount) => {
+        for (const ranking of [heaviestOf(shell)._cpuColumn, heaviestOf(shell)._memoryColumn]) {
+            ranking.rowSlots.slice(rowCount).forEach(rowSlot => {
+                rowSlot.hoverRow.actor.visible = false;
+            });
+        }
+    };
     const longerCpuNames = [...REPLAY_APPS_OPTIONS.cpuNames, 'Extra one', 'Extra two', 'Extra three', 'Extra four'];
     const okNeedle = `${HEAVIEST_RANKING_ROW_COUNT} CPU and ${HEAVIEST_RANKING_ROW_COUNT} memory rows`;
     const fewerRowsCount = 6;
     assertEqual(await verdictsOfCases('apps-rows', {
         shown: {options: REPLAY_APPS_OPTIONS, needle: okNeedle},
         'more-sent-than-shown': {options: {...REPLAY_APPS_OPTIONS, cpuNames: longerCpuNames}, needle: okNeedle},
-        'a-layout-of-fewer-rows': {breakShell: shell => {
-            const tile = heaviestOf(shell);
-            tile._rankingRowCount = fewerRowsCount;
-            for (const ranking of [tile._cpuColumn, tile._memoryColumn]) {
-                ranking.rowSlots.slice(fewerRowsCount).forEach(rowSlot => {
-                    rowSlot.hoverRow.actor.visible = false;
-                });
-            }
+        'a-composition-of-fewer-rows': {breakShell: shell => {
+            composedHeaviestOf(shell).rankingRowCount = fewerRowsCount;
+            showRowsOfEachRanking(shell, fewerRowsCount);
         }, options: REPLAY_APPS_OPTIONS, needle: `${fewerRowsCount} CPU and ${fewerRowsCount} memory rows`},
+        // The tile's own count is what it shows by construction: six of the composition's ten is a fault.
+        'the-tile-shows-its-own-fewer-rows': {breakShell: shell => {
+            heaviestOf(shell)._rankingRowCount = fewerRowsCount;
+            showRowsOfEachRanking(shell, fewerRowsCount);
+        }, options: REPLAY_APPS_OPTIONS, needle: `not ${HEAVIEST_RANKING_ROW_COUNT} of the`},
+        'the-tiles-own-count-is-not-read': {breakShell: shell => {
+            delete heaviestOf(shell)._rankingRowCount;
+        }, options: REPLAY_APPS_OPTIONS, needle: okNeedle},
+        'no-row-of-either-ranking': {breakShell: shell => {
+            heaviestOf(shell)._rankingRowCount = 0;
+            showRowsOfEachRanking(shell, 0);
+        }, options: REPLAY_APPS_OPTIONS, needle: 'the CPU ranking shows no row, with 10 entries sent'},
+        'no-row-by-the-composition-either': {breakShell: shell => {
+            composedHeaviestOf(shell).rankingRowCount = 0;
+            showRowsOfEachRanking(shell, 0);
+        }, options: REPLAY_APPS_OPTIONS, needle: 'the memory ranking shows no row, with 10 entries sent'},
+        'no-composition-kept': {breakShell: shell => {
+            shell.stateObj._keptCockpitComposition._kept = null;
+        }, options: REPLAY_APPS_OPTIONS, needle: 'the composition the extension keeps places no apps tile'},
         'fewer-rows-than-the-layout-gives': {breakShell: shell => {
             heaviestOf(shell)._cpuColumn.rowSlots.slice(fewerRowsCount).forEach(rowSlot => {
                 rowSlot.hoverRow.actor.visible = false;
@@ -2553,27 +2882,37 @@ test('cockpit check: apps-rows is ok for the replay\'s rankings shown in Heavies
         'row-slots-unreadable': {breakShell: shell => {
             delete heaviestOf(shell)._cpuColumn.rowSlots;
         }, options: REPLAY_APPS_OPTIONS, needle: '(rowSlots)'},
-        'row-count-unreadable': {breakShell: shell => {
-            delete heaviestOf(shell)._rankingRowCount;
-        }, options: REPLAY_APPS_OPTIONS, needle: '(_rankingRowCount)'},
         'no-apps-tile': {breakShell: shell => shell.stateObj._layer._partsById.delete('apps'),
             options: REPLAY_APPS_OPTIONS, needle: 'the layer draws no apps tile'},
     }), {
-        shown: `${OK}+needle`, 'more-sent-than-shown': `${OK}+needle`, 'a-layout-of-fewer-rows': `${OK}+needle`,
+        shown: `${OK}+needle`, 'more-sent-than-shown': `${OK}+needle`, 'a-composition-of-fewer-rows': `${OK}+needle`,
+        'the-tile-shows-its-own-fewer-rows': `${BAD}+needle`, 'the-tiles-own-count-is-not-read': `${OK}+needle`,
+        'no-row-of-either-ranking': `${BAD}+needle`, 'no-row-by-the-composition-either': `${BAD}+needle`,
+        'no-composition-kept': `${BAD}+needle`,
         'fewer-rows-than-the-layout-gives': `${BAD}+needle`, 'no-rows': `${BAD}+needle`,
         'wrong-first-cpu-row': `${BAD}+needle`, 'wrong-first-memory-row': `${BAD}+needle`,
         'short-ranking': `${BAD}+needle`, 'unnamed-row': `${BAD}+needle`,
         'no-rankings-given': `${COULD_NOT_JUDGE}+needle`, 'empty-ranking-sent': `${COULD_NOT_JUDGE}+needle`,
         'rows-unreadable': `${COULD_NOT_JUDGE}+needle`, 'row-slots-unreadable': `${COULD_NOT_JUDGE}+needle`,
-        'row-count-unreadable': `${COULD_NOT_JUDGE}+needle`, 'no-apps-tile': `${BAD}+needle`,
+        'no-apps-tile': `${BAD}+needle`,
     });
 });
 
-test('cockpit check: layer-removed is ok with no layer, the v2 card top right in the background group and the ' +
-    'dropdown\'s sessions item shown while the cockpit is live; bad for each fault; could-not-judge while ' +
-    'the cockpit is not live, or for a part it cannot read', async () => {
+test('cockpit check: layer-removed is ok with no layer, the v2 card top right in the background group and not ' +
+    'frozen, and the dropdown\'s sessions item shown while the cockpit is live; bad for each fault, the card left ' +
+    'frozen as it was under the layer among them; could-not-judge while the cockpit is not live, or for a part it ' +
+    'cannot read', async () => {
     assertEqual(await verdictsOfCases('layer-removed', {
-        removed: {breakShell: takeLayerAway, needle: 'no layer; the v2 card top right in the background group'},
+        removed: {breakShell: takeLayerAway,
+            needle: 'no layer; the v2 card top right in the background group, not frozen'},
+        'card-left-frozen': {breakShell: shell => {
+            takeLayerAway(shell);
+            shell.stateObj._card._repaintPlanner.isFrozen = true;
+        }, needle: 'the v2 card is frozen, though it is drawn again'},
+        'no-frozen-mark': {breakShell: shell => {
+            takeLayerAway(shell);
+            delete shell.stateObj._card._repaintPlanner.isFrozen;
+        }, needle: "the v2 card's frozen mark"},
         'layer-still-shown': {needle: 'the extension still holds a cockpit layer'},
         'layer-left-in-the-group': {breakShell: shell => {
             takeLayerAway(shell);
@@ -2601,7 +2940,8 @@ test('cockpit check: layer-removed is ok with no layer, the v2 card top right in
             delete shell.stateObj._layer;
         }, needle: '(_layer)'},
     }), {
-        removed: `${OK}+needle`, 'layer-still-shown': `${BAD}+needle`, 'layer-left-in-the-group': `${BAD}+needle`,
+        removed: `${OK}+needle`, 'card-left-frozen': `${BAD}+needle`, 'no-frozen-mark': `${COULD_NOT_JUDGE}+needle`,
+        'layer-still-shown': `${BAD}+needle`, 'layer-left-in-the-group': `${BAD}+needle`,
         'card-nowhere': `${BAD}+needle`, 'card-bottom-left': `${BAD}+needle`, 'sessions-item-hidden': `${BAD}+needle`,
         'cockpit-not-live': `${COULD_NOT_JUDGE}+needle`, 'layer-unreadable': `${COULD_NOT_JUDGE}+needle`,
     });
@@ -3124,7 +3464,9 @@ test('cockpit check: captions-room narrows the open dropdown\'s captions\' line 
 });
 
 test('cockpit check: lock-path is ok when disable leaves nothing and enable brings new parts with the cockpit back ' +
-    'at once; bad for an actor left behind (the layer, the top bar\'s hover label, a caption plate, the desktop ' +
+    'at once, every tile and plate where it stood and the same count of Sessions\' columns held (none before and ' +
+    'none after is the same); bad for a tile elsewhere or no part placed at the activation, a count dropped, ' +
+    'an actor left behind (the layer, the top bar\'s hover label, a caption plate, the desktop ' +
     'card, the dropdown\'s Sessions tile, the lengths measurer\'s hidden parent), the lengths measurer still held ' +
     'or let go without being destroyed (still listening; one destroyed is ok), the lengths anchor still held or ' +
     'left in the uiGroup, no layer at ' +
@@ -3188,6 +3530,24 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         'no-anchor-field': {breakShell: shell => {
             delete shell.stateObj._lengthsAnchor;
         }, options: timeoutOptions},
+        'a-tile-elsewhere-after-enable': {breakShell: shell => {
+            shell.lifecycle.moveATileAtEnable = true;
+        }, options: timeoutOptions,
+        needle: 'back at once with its tiles and plates at [[{"cardId":"system","rect":{"x":484,'},
+        'no-part-placed-at-the-activation': {breakShell: shell => {
+            shell.lifecycle.leavePartsUnplacedAtEnable = true;
+        }, options: timeoutOptions,
+        needle: 'back at once with its tiles and plates at [[],[]], not [[{"cardId":"system"'},
+        'held-count-dropped': {breakShell: shell => {
+            shell.lifecycle.dropHeldColumnCount = true;
+        }, options: timeoutOptions,
+        needle: 'after enable null columns of Sessions are held, not the 2 held before the disable'},
+        'no-count-held-before-or-after': {breakShell: shell => {
+            shell.stateObj._heldSessionsColumnCount = null;
+        }, options: timeoutOptions},
+        'no-held-count-field': {breakShell: shell => {
+            delete shell.stateObj._heldSessionsColumnCount;
+        }, options: timeoutOptions},
         'never-inactive': {breakShell: shell => {
             shell.lifecycle.neverDeactivates = true;
         }, options: timeoutOptions},
@@ -3202,6 +3562,9 @@ test('cockpit check: lock-path is ok when disable leaves nothing and enable brin
         'measurer-not-destroyed': `${BAD}+needle`, 'layer-later': `${BAD}+needle`,
         'old-card-kept': `${BAD}+needle`, 'old-measurer-kept': `${BAD}+needle`, 'no-measurer-either-time': OK,
         'old-anchor-kept': `${BAD}+needle`, 'no-anchor-field': COULD_NOT_JUDGE,
+        'a-tile-elsewhere-after-enable': `${BAD}+needle`, 'no-part-placed-at-the-activation': `${BAD}+needle`,
+        'held-count-dropped': `${BAD}+needle`, 'no-count-held-before-or-after': OK,
+        'no-held-count-field': COULD_NOT_JUDGE,
         'never-inactive': COULD_NOT_JUDGE, 'enable-throws': `${BAD}+needle`,
     });
 });

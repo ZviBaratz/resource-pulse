@@ -211,7 +211,9 @@
 #       never ok), each in-shell step a request of tests/nested/cockpit-check.js:
 #       the extension ACTIVE, and the log so far free of its errors; the layer, and
 #       every tile and caption plate at its rectangle of the composition the
-#       extension keeps; Heaviest's rows against the replay's rankings; hover; two
+#       extension keeps, each tile in the form it gives; Heaviest's rows against
+#       the replay's rankings; that composition kept, and no count of the Sessions
+#       tile's columns decided, over three Samples with nothing changed; hover; two
 #       windows of its own (a decoy holding the focus, then herdr-probe, the
 #       fixture's one candidate); the clicks (from the decoy's focus, from every
 #       window minimized, a reply naming no window, one not focused, two quick
@@ -219,8 +221,9 @@
 #       seam across a tile, then a one-pixel column opened at the seam and
 #       closed again; a source made stale and put back; the layout
 #       taken away and given back (read once the dropdown opens: with no layer
-#       nothing of the cockpit is seen); the dropdown; the lock path (disable,
-#       enable);
+#       nothing of the cockpit is seen); the dropdown, and with its text size the
+#       composition, composed again for it; the lock path (disable, enable, and
+#       the cockpit where it stood);
 #       shots/cockpit-<pass>.png, once window effects are over and the pointer rests
 #       4 px in from the stage's left edge at half its height, off the cockpit at any size; the log;
 #       and the count budgets through perf (about nine minutes more). It may run
@@ -626,6 +629,9 @@ readonly STATE_SETTLE_ATTEMPTS=20     # 5 s for a cover, a reveal, the menu or t
 readonly REVEAL_DRAW_ATTEMPTS=8       # 2 s, one Sample's interval: a reveal's read draws at once
 readonly DRAW_WATCH_ATTEMPTS=60       # 15 s for a change to reach the shell, and the next Sample
 readonly STALE_ATTEMPTS=120           # 30 s: going stale takes a change, a pull and its answer, each on a Sample
+readonly KEPT_WATCH_ATTEMPTS=48       # 12 s: the kept composition's watch waits three Samples, 2 s apart, and one more
+# How many Samples the composition-kept step lets pass with nothing changed before it judges.
+readonly KEPT_WATCH_SAMPLES=3
 # Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
 # activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
 readonly FIXTURE_RELOAD_WAIT_SECONDS=2
@@ -933,8 +939,8 @@ CHECK_PASS_STATE_NOTE=""
 CHECK_PASS_NUMBER_NOTE=""
 # Set when the run's fixture could not be put back: the next step (or the one under way) could not be judged.
 CHECK_FIXTURE_NOT_RESTORED_NOTE=""
-# Set when layer-readd could not put the layout back: the later steps that need the layer (lock-path, count-budgets)
-# could not be judged, since the layer may not be drawn.
+# Set when layer-readd could not put the layout back: the later steps that need the layer (dropdown-text-size for its
+# composition, lock-path, count-budgets) could not be judged, since the layer may not be drawn.
 CHECK_LAYER_NOT_BACK_NOTE=""
 # check cockpit's perf pass while it runs in the background (end_check_perf ends it on a signal).
 CHECK_PERF_PID=""
@@ -4630,30 +4636,84 @@ record_limited_line_time() {
 }
 
 #######################################
+# Print composition-geometry's options for the run's fixture
+# (COMPOSITION_OPTIONS_JQ over the fixture as start wrote it), with more
+# options added when given. Fails when the fixture's layout cannot be read.
+# Arguments:
+#   $1 - options to add, as one JSON object (default {})
+#######################################
+composition_options_of_run() {
+    local added_options="${1:-}"
+    [[ -n "$added_options" ]] || added_options='{}'
+    # shellcheck disable=SC2016  # A jq program: jq binds $added.
+    jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" --argjson added "$added_options" \
+        "$COMPOSITION_OPTIONS_JQ"' + $added' "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH"
+}
+
+#######################################
+# Within a step: ask composition-geometry for the run's fixture, again while
+# its answer is bad (a placement the step's change queued lands a frame
+# later), and count the answer toward the step. A fixture whose layout cannot
+# be read could not be judged, and nor could a layout layer-readd did not put
+# back (CHECK_LAYER_NOT_BACK_NOTE): nothing is asked of a layer that may not be
+# drawn.
+# Arguments:
+#   $1 - options to add to the fixture's, as one JSON object (default {})
+#######################################
+judge_composition_in_step() {
+    local composition_options
+    if [[ -n "$CHECK_LAYER_NOT_BACK_NOTE" ]]; then
+        note_unjudged "$CHECK_LAYER_NOT_BACK_NOTE"
+        return 0
+    fi
+    if composition_options="$(composition_options_of_run "${1:-}")"; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check composition-geometry "$composition_options"
+        note_answer
+    else
+        note_unjudged "cannot read the layout of the run's fixture"
+    fi
+}
+
+#######################################
 # Steps 1 to 3: the extension ACTIVE and the shell log so far clean of its
 # errors and of Clutter's reparenting warnings; the layer placed; every tile
 # and caption plate of the fixture's layout at its rectangle of the composition
-# the extension keeps. The layer and composition steps ask again while
+# the extension keeps, in the form it gives the tile. The layer and composition
+# steps ask again while
 # the answer is bad, as layer-readd's do: start waits for the shell's startup,
 # but DisplayConfig's answer, which places the layer again, may come just after.
+# Then Heaviest's rows, and the composition kept while nothing changes.
 #######################################
 check_cockpit_layout_steps() {
-    local composition_options
     check_step_of_request extension 1 extension-active
     begin_check_step
     note_pass_log_faults "$EXTENSION_LOG_FAULT_KIND,$CLUTTER_LOG_FAULT_KIND"
     end_check_step early-log "the shell log since the last pass's log step read it (the first pass: since the run began) holds no error of the extension and no reparenting warning"
     check_step_of_request layer "$STATE_SETTLE_ATTEMPTS" layer-placement
     begin_check_step
-    if composition_options="$(jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$COMPOSITION_OPTIONS_JQ" \
-        "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"; then
-        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check composition-geometry "$composition_options"
-        note_answer
-    else
-        note_unjudged "cannot read the layout of the run's fixture"
-    fi
+    judge_composition_in_step
     end_check_step composition "$CHECK_DETAIL"
     check_cockpit_apps_rows_step
+    check_cockpit_composition_kept_step
+}
+
+#######################################
+# Step 3c: the composition is kept (composition-kept-arm, then
+# composition-kept-read asked again while it waits): over KEPT_WATCH_SAMPLES
+# Samples with nothing changed the extension keeps the composition it had,
+# composing none again, and decides no count of the Sessions tile's columns,
+# which it may only at a moment. A watch that cannot be armed is the step's
+# answer, and nothing is read.
+#######################################
+check_cockpit_composition_kept_step() {
+    begin_check_step
+    ask_check composition-kept-arm
+    note_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        poll_nested "$KEPT_WATCH_ATTEMPTS" ask_check composition-kept-read "{\"samples\": $KEPT_WATCH_SAMPLES}"
+        note_answer
+    fi
+    end_check_step composition-kept "$CHECK_DETAIL"
 }
 
 #######################################
@@ -5110,8 +5170,7 @@ check_cockpit_stale_steps() {
 check_cockpit_layer_readd_step() {
     local composition_options is_layout_taken_away=0
     begin_check_step
-    if ! composition_options="$(jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$COMPOSITION_OPTIONS_JQ" \
-        "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH")"; then
+    if ! composition_options="$(composition_options_of_run)"; then
         note_unjudged "cannot read the layout of the run's fixture"
         end_check_step layer-readd ''
         return 0
@@ -5291,6 +5350,10 @@ check_dropdown_short_list_step() {
 # would change: the check's own spacer in the menu (dropdown-spacer) leaves it
 # a short screen's room first, and an open and close at the first size places
 # it there, so the judged open differs from the last by the text size alone.
+# The cockpit's sizes change with the text too: at the new size the composition
+# kept must be the one for it, drawn or, on a work area that no longer holds
+# the cockpit, held back with no layer (composition-geometry, mayBeHeldBack);
+# and drawn again once the size is put back.
 # The dropdown is closed, the text size put back and the spacer taken out on
 # every path.
 #######################################
@@ -5307,6 +5370,9 @@ check_dropdown_text_size_step() {
     fi
     if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
         previous_factor="$(check_answer_field previousFactor)"
+        # The cockpit's sizes and legends changed with the text: the composition kept must be the one for them. A
+        # work area that held the cockpit at the first size may not at this one, and then no layer is drawn.
+        judge_composition_in_step '{"mayBeHeldBack": true}'
         poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-closed
         note_answer
         ask_check dropdown-open '{"isJudgedAtFirstFrame": true}'
@@ -5318,6 +5384,10 @@ check_dropdown_text_size_step() {
         '{factor: $factor}')"
     ask_check text-scaling "$text_scaling_options"
     note_setup_answer
+    # The size put back, the cockpit is composed for it again and drawn as it was: the steps after need its layer.
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        judge_composition_in_step
+    fi
     ask_check dropdown-spacer '{"isAdded": false}'
     note_setup_answer
     end_check_step dropdown-text-size "a text size changed while the menu was closed reached nothing until the \
@@ -5424,7 +5494,9 @@ check_dropdown_placed_in_room() {
 }
 
 #######################################
-# Steps 9 and 10: the lock path (disable, then enable again; then the second
+# Steps 9 and 10: the lock path (disable, then enable again, the cockpit back
+# where it stood with the count of the Sessions tile's columns it held; the
+# layer and the composition then judged as at the start; then the second
 # enable's mark, the disc with the run's fixture's count of blocked sessions,
 # lit at once as it is first drawn after an enable, asked again while bad as
 # the halves first report; then the dropdown opened, its Sessions tile built
@@ -5443,6 +5515,11 @@ check_cockpit_lock_and_screenshot_steps() {
         note_answer
         lock_path_detail="$CHECK_DETAIL"
         if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            # Where the cockpit stands after the second enable, judged as at the start: the layer's place, the
+            # desktop card drawn nowhere, and every tile and plate at its rectangle of the composition kept anew.
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check layer-placement
+            note_answer
+            judge_composition_in_step
             blocked_count="$(jq -r "$BLOCKED_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" \
                 2>/dev/null)"
             if [[ "$blocked_count" =~ $WHOLE_NUMBER_PATTERN ]]; then
@@ -5460,6 +5537,7 @@ check_cockpit_lock_and_screenshot_steps() {
             fi
             close_dropdown_in_step
         fi
+        lock_path_detail+="; the layer and the composition judged again as at the start"
         lock_path_detail+="; the second enable's mark lit at once, and its dropdown drew its tile as the first did"
         end_check_step lock-path "$lock_path_detail"
     fi
