@@ -227,9 +227,11 @@ class PulseIndicator extends PanelMenu.Button {
 
     /**
      * A cockpit client event, for the captions: a state or sources event judges the cockpit's half again and shows
-     * the captions, open or closed, seen or not, so they follow the cockpit at once, and then notes that the cockpit's
-     * half has given its first state, so its later changes of the mark may fade. Its own listener, so they follow it
-     * whether or not the dropdown's sessions item was built. Never thrown into the client's listener loop.
+     * the captions, open or closed, seen or not, so they follow the cockpit at once, and once they are shown notes
+     * that the cockpit's half has given its first state, so its later changes of the mark may fade. The note is in
+     * the guarded step, after the show: a judge or a show that throws leaves it unnoted, so a half never shown is
+     * never taken as given and its first show after an enable is at once. Its own listener, so they follow it whether
+     * or not the dropdown's sessions item was built. Never thrown into the client's listener loop.
      *
      * @param {object} event - The client's event.
      * @returns {void}
@@ -240,8 +242,8 @@ class PulseIndicator extends PanelMenu.Button {
         this._followCockpitCaptions(() => {
             this._cockpitCaptionsFollower.judge();
             this._showCaptions();
+            this._hasCockpitHalfReported = true;
         });
-        this._hasCockpitHalfReported = true;
     }
 
     /**

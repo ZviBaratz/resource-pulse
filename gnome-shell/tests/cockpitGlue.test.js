@@ -2858,8 +2858,8 @@ test('indicator.js: the cockpit\'s half of the captions has a follower and a cli
             'this._followCockpitCaptions(() => {',
             'this._cockpitCaptionsFollower.judge();',
             'this._showCaptions();',
-            '});',
             'this._hasCockpitHalfReported = true;',
+            '});',
         ],
         firstOfTheTick: [
             'if (this._cockpitCaptionsFollower.isClockFollowed)',
@@ -3201,8 +3201,9 @@ test('indicator.js: the machine\'s mark stands first in the graphs\' box, left o
 
 test('indicator.js: the mark is never faded as it is first drawn after an enable: each enable\'s indicator starts ' +
     'with neither half of the captions reported; the machine\'s half is noted at a Sample or a state (not no data) ' +
-    'right after that tick\'s show, the cockpit\'s after an event\'s show, each in that one place; the pure parts ' +
-    'come from lib/markFace.js and lib/pulseSnapshots.js', () => {
+    'right after that tick\'s show, the cockpit\'s last in an event\'s guarded step, after its show (so a judge or ' +
+    'a show that throws leaves it unnoted), each in that one place; the pure parts come from lib/markFace.js and ' +
+    'lib/pulseSnapshots.js', () => {
     const indicatorSource = readExtensionFile(INDICATOR_SOURCE_FILE);
     const indicatorCode = codeOf(INDICATOR_SOURCE_FILE);
     assertEqual({
@@ -3212,7 +3213,7 @@ test('indicator.js: the mark is never faded as it is first drawn after an enable
             'this._hasCockpitHalfReported = false;',
         ].join('\n')),
         machineNotedAfterTheShow: indicatorMethodStatements('_onHistoriesChanged() {').slice(2, 6),
-        cockpitNotedLast: indicatorMethodStatements('_onCockpitCaptionsEvent(event) {').at(-1),
+        cockpitNotedInTheGuardedShow: indicatorMethodStatements('_onCockpitCaptionsEvent(event) {').slice(2),
         notedOnce: [
             occurrenceCount(indicatorCode, 'this._hasMachineHalfReported = true;'),
             occurrenceCount(indicatorCode, 'this._hasCockpitHalfReported = true;'),
@@ -3229,7 +3230,13 @@ test('indicator.js: the mark is never faded as it is first drawn after an enable
             'this._hasMachineHalfReported = true;',
             'this._queueRepaintsOfChangedGraphs();',
         ],
-        cockpitNotedLast: 'this._hasCockpitHalfReported = true;',
+        cockpitNotedInTheGuardedShow: [
+            'this._followCockpitCaptions(() => {',
+            'this._cockpitCaptionsFollower.judge();',
+            'this._showCaptions();',
+            'this._hasCockpitHalfReported = true;',
+            '});',
+        ],
         notedOnce: [1, 1],
         imports: [['mayMarkFade'], ['isDataHistoryChange']],
     });
