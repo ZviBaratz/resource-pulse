@@ -219,8 +219,8 @@ sends whatever is seen, and at a Sample only where the clock alone moved a sourc
 back). So each lights at its source's next sample, seen or not, and while nothing of the cockpit is seen the
 sources keep their unwatched pace: **Offline** within seconds, since the network source samples at once on
 NetworkManager's change of connectivity; **Mount** at the mounts' next sample, at once when a mount comes or goes,
-else up to 120 s later; the waiting count at the sessions' next sample, up to 60 s later (10 s while a tile is
-seen). On battery the unwatched paces are three times as long. A source that never answered lights nothing. A
+else up to 120 s later; the waiting count at the sessions' next sample, up to 60 s later (10 s while a tile or a
+plate is seen). On battery the unwatched paces are three times as long. A source that never answered lights nothing. A
 source's own caption goes out while it is stale, and with the service gone only the two Stale captions are lit,
 since what the sources last said is no longer known.
 
@@ -760,7 +760,8 @@ as the group beside it.
   That is the room, not the count held: the nested run's 42 sessions hold two on a work area 3072 px wide, where there
   is room for five. The count is held, and changes only at three moments, never as a session comes or goes under the
   eye: as the cockpit is laid out (its layout, its work area or its text's lengths changed), as it comes back from
-  being wholly unseen (a covering window gone, or the overview closed), and at the sessions' first answer after it was
+  being wholly unseen (every tile and plate covered until a window went, or the overview closed; a plate left showing
+  between windows keeps it from ever being wholly unseen), and at the sessions' first answer after it was
   decided without them (an unlock, which draws the cockpit before the service answers; a login whose first state came
   before herdr was read). Only the second is always out of view: a text size, a dock or a layout changed with the
   cockpit in view lays it out in view, and the sessions' first answer comes just after an unlock has drawn it. It
@@ -770,8 +771,9 @@ as the group beside it.
   yet, a stale source, the service gone) it keeps the count it holds; where it holds none, the tile stands at one
   column and nothing is held, so that their first answer decides afresh. Nor is a count first held while no Sessions
   tile is drawn (a layout with no sessions card, a cockpit its work area holds back), so the first laying out that
-  draws the tile decides afresh too. While the tile is seen, sessions that no longer fit are counted on a "+N more"
-  line.
+  draws the tile decides afresh too. Sessions that no longer fit are counted on a "+N more" line, so a Sessions tile
+  that comes back from under a window while a plate stayed in view gains no column for the sessions that came
+  meanwhile: they go on that line until the next moment.
 - **The sizes follow the text size.** Every length that holds text is measured in its own style
   (`cockpitLengthsMeasurer.js`), under an actor the extension keeps on the cockpit monitor, and measured again when
   the text size, the font or that monitor's scale changes, which places the cockpit again with no new login. So the
@@ -1338,9 +1340,10 @@ refuses the run before either service starts.
   and plates that column crosses and no other, and closed again; the two windows over every tile with the band of
   plates above them open, which leaves every plate seen and live and the watch held, then one window raised over
   its plate, which freezes that plate alone, then both, where five `changed` signals of the theme read nothing,
-  then the first lowered again, which reads the text sizes once and decides the count of the Sessions tile's
-  columns as the return; a source made stale and put back (the tile's line standing in
-  place of its data, then the data again); the layout taken away (an
+  and a smaller text size, set while every part is covered, reads nothing either; then the first lowered again,
+  which reads the text sizes once, finds the cockpit composed at the new size and decides the count of the Sessions
+  tile's columns once, as laid out anew, before the size is put back; a source made stale and put back (the tile's
+  line standing in place of its data, then the data again); the layout taken away (an
   unreadable `cockpit.json`, so the card goes back top right, drawn again and not frozen) and given back (every tile
   and plate at its rectangle
   again, heard with
@@ -1446,10 +1449,13 @@ text, styles it and asks its size.
   one read: the first marks the lengths stale and queues one call before the next frame, and none is queued while
   one is. With the dropdown's menu open, a signal is read at once.
 - **With every part of the cockpit covered, or under the overview,** a signal reads nothing and queues nothing: it
-  only marks the lengths stale. The cockpit's return from wholly unseen reads them again first, in the frame before
-  it is revealed: once however many signals came, and only where they left the read stale, or where a read since
-  (the dropdown's tile at its build) moved the lengths while nothing of the cockpit was seen. A change it finds
-  places the cockpit again, and the count of the Sessions tile's columns is then decided as it is laid out anew.
+  only marks the lengths stale. Nor does the cockpit service's next word read them (a Changed, a state, the sessions'
+  first answer after an unlock): the layer's decision then takes the last read as it stands. The cockpit's return
+  from wholly unseen reads them again first: once however many signals came, and only where they left the read
+  stale; where a read since (the dropdown's tile at its build) moved the lengths while nothing of the cockpit was
+  seen, it reads nothing and only tells the change. A change it finds places the cockpit again in the same check
+  that reveals it, so it is revealed where it now stands, and the count of the Sessions tile's columns is then
+  decided as it is laid out anew.
 - **With no layout to draw** nothing is read at `enable()`: the dropdown's tile reads once at its build, as the
   cockpit service first answers, usually with the menu closed, and a change after that only marks the lengths stale
   until the menu next opens. An install with no cockpit service never builds the tile, so its measurer never reads.
