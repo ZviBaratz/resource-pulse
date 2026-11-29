@@ -173,12 +173,14 @@ while any caption is lit, and an amber disc with the count in place of the ring 
 A mark that lights between two frames while you look elsewhere is easy to miss, so when something starts needing
 you the mark fades in over 200 ms: the ring where nothing was, the disc where nothing or the ring was. Everything
 else shows at once: the mark going dark, the disc giving way to the ring, a new count on the disc, a mark that lit
-while the top bar was hidden as the top bar is shown again, and whatever the mark shows as the machine's captions or
-the cockpit's first arrive after an enable (and so after an unlock), or while either has not arrived since. So what
-was lit before a lock shows again at once, never as something new. The fade is St's own cross-fade, a
-`transition-duration` on the mark's class, with no timer of the extension's. Nothing fades where GNOME turns its
-animations off: with the desktop's animations off (`org.gnome.desktop.interface enable-animations`), in a remote
-session, or without hardware rendering; the mark then shows at once.
+while the top bar was hidden as the top bar is shown again, and a change that comes with the first state since an
+enable (and so since an unlock) of a half of the captions, the machine's or the cockpit's. So what was lit before a
+lock shows again at once, never as something new. Only that first state is held back: once a half has given it, its
+changes may fade, even while the other half has given nothing yet (a cockpit service that keeps failing to start,
+say). The fade is St's own cross-fade, a `transition-duration` on the mark's class, with no timer of the
+extension's. Nothing fades where GNOME turns its animations off: with the desktop's animations off
+(`org.gnome.desktop.interface enable-animations`), in a remote session, or without hardware rendering; the mark then
+shows at once.
 The machine's captions are lit for every user, with a cockpit or without one:
 
 - **CPU wait**, **Mem wait** and **IO wait**: the resource is waited on, from 25 % of its `avg10`;
@@ -1301,6 +1303,12 @@ not. In a 60 s window:
 | an offscreen redirect of the cockpit's layer, or of the system cell's wrapper around the card | none |
 | a one-shot fallback timeout (the cover check's, the layer's or the dropdown's) found armed at `perf`'s reading, with Samples flowing | none |
 
+The mark's fades are judged against the extension's own rule: `perf` checks that each fade St starts matches a
+change of the mark's face that the extension says fades, not that the extension says so of the right changes. Fewer
+fades than such changes pass, since a change shown with the top bar hidden or the animations off draws none. Which
+changes fade, and that the first face after an enable shows at once, are held by the unit tests and by
+`check cockpit`'s lock path.
+
 The dropdown's Sessions tile adds no state: every state runs with the menu closed, and a closed menu's tile is
 frozen and is handed no update, so it draws nothing until the menu opens. Its measurer reads nothing at `enable()`:
 the tile's build reads once, as the cockpit service first answers, usually with the menu closed. After that nothing is
@@ -1515,7 +1523,7 @@ card, `main` judged the system and connections cards visible and kept drawing th
 busy over the same windows disabled, with 2.90 and 3.51 ms per tick.
 
 **Measured in the nested shell, for the mark's fade (0.2.6),** with `perf` on 2026-11-29, at the default size and
-resource scale 1, with the card alone (`start --gc-log --replay --no-cockpit`). The change at `b73eb1e` was alternated
+resource scale 1, with the card alone (`start --gc-log --replay --no-cockpit`). The change at `ce16a9e` was alternated
 with the `main` it stood on, `208b007`, three runs a side. On the change's side a helper lit the ring once through
 the mark's own `setMark`, 20 s into the visible state's window and nowhere else; on both sides the same helper polled
 once a second. The figures are % of one core over the disabled state, lowest to highest and then the median. One run
@@ -1530,10 +1538,11 @@ held in each run, and the visible state counted its one fade, of 13 frames, agai
 | card visible, busy input (one fade on the change's side) | 0.231 to 0.422 (0.252) | 0.196 to 0.239 (0.237) | 0.25 |
 
 The states with no fade read at or below `main`'s medians. The visible state's median is 0.015 above `main`'s, about
-one fade's cost (11 ms in a 60 s window is 0.018). That puts it 0.002 over the 0.25 that the card alone already stood
-over in 0.2.3. A second run, of counts only, lit the ring twice in the covered and busy state, 10 s apart with the
-ring dark between, and passed there within two allowances (58 frames against 59). In the visible state it faded the
-ring once more by its classes alone, with no change of the face, and failed there with `unmatched-fades`, as it must.
+one fade's cost (11 ms in a 60 s window is 0.018). `main` read 0.237 there, under the 0.25, and the change 0.252,
+0.002 over it; in 0.2.3 the card alone read 0.253 on both sides. A second run, of counts only, lit the ring twice in
+the covered and busy state, 10 s apart with the ring dark between, and passed there within two allowances (58 frames
+against 59). In the visible state it faded the ring once more by its classes alone, with no change of the face, and
+failed there with `unmatched-fades`, as it must.
 
 **The services and memory,** at idle:
 
