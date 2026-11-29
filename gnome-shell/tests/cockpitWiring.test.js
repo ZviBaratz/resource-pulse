@@ -208,6 +208,191 @@ test('cockpitWiring: the grid may be drawn on its monitor\'s work area when the 
     });
 });
 
+/** Compositions as lib/cockpitComposition.js gives them: one that draws the cockpit, and each that draws nothing. */
+const DRAWN_COMPOSITION = Object.freeze({isDrawn: true, arrangement: 'side-by-side', plates: [], tiles: []});
+const TOO_SMALL_COMPOSITION = Object.freeze({isDrawn: false, reason: 'too-small'});
+const NO_TILE_COMPOSITION = Object.freeze({isDrawn: false, reason: 'no-tile'});
+const BAD_INPUT_COMPOSITION = Object.freeze({isDrawn: false, reason: 'bad-input'});
+/** With no monitor at all there is no work area to compose on, and so no composition. */
+const NO_COMPOSITION = null;
+
+/**
+ * The layer's change from a composition, for a layout wanted and not failed unless a change says otherwise.
+ *
+ * @param {object} situation - What differs from a live client holding LAYOUT, with no layer, once the shell has
+ *     started up.
+ * @returns {string} A CockpitLayerChange value.
+ */
+function changeForComposition(situation) {
+    return wiring.cockpitLayerChangeForComposition({
+        isLayerShown: false, clientState: LIVE, layout: LAYOUT, isLayoutEvent: false, failedLayout: null,
+        composition: DRAWN_COMPOSITION, isShellStartingUp: false, ...situation,
+    });
+}
+
+test('cockpitWiring: a composition that draws the cockpit adds the layer once its layout is wanted, rebuilds a ' +
+    'shown layer on a layout event and otherwise changes nothing; a layout no longer wanted, or the one that ' +
+    'failed in this enable, removes it whatever the composition', () => {
+    assertEqual({
+        cachedAtEnable: changeForComposition({clientState: STARTING}),
+        firstLayoutArrives: changeForComposition({isLayoutEvent: true}),
+        layoutEdited: changeForComposition({isLayerShown: true, isLayoutEvent: true}),
+        sourcesWhileShown: changeForComposition({isLayerShown: true}),
+        skipped: changeForComposition({isLayerShown: true, clientState: SKIPPED}),
+        layoutGone: changeForComposition({isLayerShown: true, layout: null, composition: NO_COMPOSITION}),
+        nothingKnown: changeForComposition({clientState: STARTING, layout: null, composition: NO_COMPOSITION}),
+        theLayoutThatFailed: changeForComposition({layout: layoutFromALaterAnswer(), failedLayout: LAYOUT}),
+        theLayoutThatFailedWhileShown:
+            changeForComposition({isLayerShown: true, layout: layoutFromALaterAnswer(), failedLayout: LAYOUT}),
+    }, {
+        cachedAtEnable: 'add', firstLayoutArrives: 'add', layoutEdited: 'rebuild', sourcesWhileShown: 'none',
+        skipped: 'remove', layoutGone: 'remove', nothingKnown: 'none', theLayoutThatFailed: 'none',
+        theLayoutThatFailedWhileShown: 'remove',
+    });
+});
+
+test('cockpitWiring: a composition that draws nothing keeps the layer away, whatever its reason (a work area too ' +
+    'small, a layout that names no card this release draws, inputs it cannot use): never added, removed while ' +
+    'shown on any event, and added again once a composition draws', () => {
+    const changesFor = composition => [
+        changeForComposition({composition, clientState: STARTING}),
+        changeForComposition({composition, isLayoutEvent: true}),
+        changeForComposition({composition, isLayerShown: true}),
+        changeForComposition({composition, isLayerShown: true, isLayoutEvent: true}),
+    ];
+    const keptAway = ['none', 'none', 'remove', 'remove'];
+    assertEqual({
+        tooSmall: changesFor(TOO_SMALL_COMPOSITION), noTile: changesFor(NO_TILE_COMPOSITION),
+        badInput: changesFor(BAD_INPUT_COMPOSITION), drawsAgain: changeForComposition({composition: DRAWN_COMPOSITION}),
+    }, {tooSmall: keptAway, noTile: keptAway, badInput: keptAway, drawsAgain: 'add'});
+});
+
+test('cockpitWiring: the layer is decided from the composition for the monitor chosen now, with no word of whether ' +
+    'DisplayConfig\'s answer could still move it: a fallback monitor too small for the cockpit has no layer while ' +
+    'the answer is awaited, where the grid\'s decision drew one there; and one that holds it has the layer', () => {
+    const whileTheAnswerIsAwaited = {isMonitorChoiceSettled: false};
+    assertEqual({
+        composed: [
+            changeForComposition({...whileTheAnswerIsAwaited, composition: TOO_SMALL_COMPOSITION}),
+            changeForComposition({...whileTheAnswerIsAwaited, composition: TOO_SMALL_COMPOSITION, isLayerShown: true}),
+            changeForComposition({...whileTheAnswerIsAwaited, composition: DRAWN_COMPOSITION}),
+        ],
+        theGridsDecision: wiring.isCockpitGridDrawableNow({
+            workArea: {x: 0, y: 32, width: 800, height: 600}, groups: LAYOUT.groups, ...whileTheAnswerIsAwaited,
+        }),
+    }, {composed: ['none', 'remove', 'add'], theGridsDecision: true});
+});
+
+test('cockpitWiring: with no monitor at all there is no composition, and the layer stays as it is: a shown one is ' +
+    'neither removed nor placed, and one not shown is added and waits for a monitor', () => {
+    assertEqual({
+        shown: changeForComposition({composition: NO_COMPOSITION, isLayerShown: true}),
+        shownOnALayoutEvent:
+            changeForComposition({composition: NO_COMPOSITION, isLayerShown: true, isLayoutEvent: true}),
+        notShown: changeForComposition({composition: NO_COMPOSITION}),
+        notWanted: changeForComposition({composition: NO_COMPOSITION, isLayerShown: true, clientState: SKIPPED}),
+    }, {shown: 'none', shownOnALayoutEvent: 'rebuild', notShown: 'add', notWanted: 'remove'});
+});
+
+test('cockpitWiring: while the shell is starting up, before its panels are in the work area, no layer is added, ' +
+    'so none is drawn on a work area that is not the final one and taken away again; the first decision once it ' +
+    'has started up adds it. A layer already shown is decided as at any other time', () => {
+    const whileStartingUp = situation => changeForComposition({isShellStartingUp: true, ...situation});
+    assertEqual({
+        drawn: whileStartingUp({}),
+        drawnOnALayoutEvent: whileStartingUp({isLayoutEvent: true}),
+        cachedAtEnable: whileStartingUp({clientState: STARTING}),
+        tooSmall: whileStartingUp({composition: TOO_SMALL_COMPOSITION}),
+        onceStartedUp: changeForComposition({isShellStartingUp: false}),
+        shownOnALayoutEvent: whileStartingUp({isLayerShown: true, isLayoutEvent: true}),
+        shownAndTooSmall: whileStartingUp({composition: TOO_SMALL_COMPOSITION, isLayerShown: true}),
+        shownAndNoLongerWanted: whileStartingUp({isLayerShown: true, layout: null, composition: NO_COMPOSITION}),
+    }, {
+        drawn: 'none', drawnOnALayoutEvent: 'none', cachedAtEnable: 'none', tooSmall: 'none', onceStartedUp: 'add',
+        shownOnALayoutEvent: 'rebuild', shownAndTooSmall: 'remove', shownAndNoLongerWanted: 'remove',
+    });
+});
+
+test('cockpitWiring: the cockpit is held back by its work area only while a layout would be drawn (wanted, not the ' +
+    'one that failed), its composition draws nothing, and the shell has started up: not with no monitor, and not ' +
+    'before the work area is the final one', () => {
+    const isHeldBack = situation => wiring.isCockpitHeldBack({
+        clientState: LIVE, layout: LAYOUT, failedLayout: null, composition: TOO_SMALL_COMPOSITION,
+        isShellStartingUp: false, ...situation,
+    });
+    assertEqual({
+        tooSmall: isHeldBack({}),
+        cachedAndTooSmall: isHeldBack({clientState: STARTING}),
+        noCardThisReleaseDraws: isHeldBack({composition: NO_TILE_COMPOSITION}),
+        drawn: isHeldBack({composition: DRAWN_COMPOSITION}),
+        noMonitor: isHeldBack({composition: NO_COMPOSITION}),
+        noLayout: isHeldBack({layout: null, composition: NO_COMPOSITION}),
+        skipped: isHeldBack({clientState: SKIPPED}),
+        theLayoutThatFailed: isHeldBack({layout: layoutFromALaterAnswer(), failedLayout: LAYOUT}),
+        whileStartingUp: isHeldBack({isShellStartingUp: true}),
+    }, {
+        tooSmall: true, cachedAndTooSmall: true, noCardThisReleaseDraws: true, drawn: false, noMonitor: false,
+        noLayout: false, skipped: false, theLayoutThatFailed: false, whileStartingUp: false,
+    });
+});
+
+/**
+ * The held-back line's step, for a cockpit held back on a monitor whose choice is settled, its line not yet written,
+ * unless a change says otherwise.
+ *
+ * @param {object} situation - What differs.
+ * @returns {{isLineToWrite: boolean, isLineWritten: boolean}} The step.
+ */
+function heldBackLineStep(situation) {
+    return wiring.cockpitHeldBackLineStep({
+        isHeldBack: true, isMonitorChoiceSettled: true, hasDisplayConfigReadFailed: false, isLineWritten: false,
+        ...situation,
+    });
+}
+
+test('cockpitWiring: the held-back line is written once as the cockpit becomes held back on a monitor whose choice ' +
+    'is settled, and not again while that lasts; a cockpit no longer held back forgets it, so the next time ' +
+    'writes it again', () => {
+    assertEqual({
+        becomesHeldBack: heldBackLineStep({}),
+        stillHeldBack: heldBackLineStep({isLineWritten: true}),
+        noLongerHeldBack: heldBackLineStep({isHeldBack: false, isLineWritten: true}),
+        neverHeldBack: heldBackLineStep({isHeldBack: false}),
+    }, {
+        becomesHeldBack: {isLineToWrite: true, isLineWritten: true},
+        stillHeldBack: {isLineToWrite: false, isLineWritten: true},
+        noLongerHeldBack: {isLineToWrite: false, isLineWritten: false},
+        neverHeldBack: {isLineToWrite: false, isLineWritten: false},
+    });
+});
+
+test('cockpitWiring: the held-back line waits for the monitor\'s choice to be settled: while DisplayConfig\'s ' +
+    'answer could still move the cockpit to the monitor its layout names, a fallback monitor too small for it ' +
+    'writes no line, and none counts as written, so the line is written once the answer settles the choice on a ' +
+    'monitor that is too small as well', () => {
+    const whileAwaited = heldBackLineStep({isMonitorChoiceSettled: false});
+    const onceSettled = heldBackLineStep({isMonitorChoiceSettled: true, isLineWritten: whileAwaited.isLineWritten});
+    assertEqual({whileAwaited, onceSettled}, {
+        whileAwaited: {isLineToWrite: false, isLineWritten: false},
+        onceSettled: {isLineToWrite: true, isLineWritten: true},
+    });
+});
+
+test('cockpitWiring: a DisplayConfig read that failed counts as a settled choice, on the fallback monitor: no ' +
+    'answer is then coming, so the line is written; and a line already written stays written while the choice is ' +
+    'unsettled again, as after a monitors change', () => {
+    assertEqual({
+        readFailed: heldBackLineStep({isMonitorChoiceSettled: false, hasDisplayConfigReadFailed: true}),
+        readFailedAndWritten:
+            heldBackLineStep({isMonitorChoiceSettled: false, hasDisplayConfigReadFailed: true, isLineWritten: true}),
+        writtenThenUnsettled: heldBackLineStep({isMonitorChoiceSettled: false, isLineWritten: true}),
+    }, {
+        readFailed: {isLineToWrite: true, isLineWritten: true},
+        readFailedAndWritten: {isLineToWrite: false, isLineWritten: true},
+        writtenThenUnsettled: {isLineToWrite: false, isLineWritten: true},
+    });
+});
+
 test('cockpitWiring: a layout event that carries a config error and no layout (cockpit.json missing or not valid, ' +
     'a half-typed save too) gives one journal line naming the error, so the card is drawn top right; any other ' +
     'event gives none', () => {

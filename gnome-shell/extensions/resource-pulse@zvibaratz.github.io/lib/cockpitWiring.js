@@ -18,6 +18,11 @@
 // content (lib/cockpitGrid.js isCockpitGridDrawable). The v2 card then stays top right, as with no layout, until the
 // grid fits again, which the extension asks on every placement (a dock brings the grid back) and on every layout
 // event it hears. A layout the service could not read is one journal line (cockpitConfigErrorLine).
+//
+// The same decisions from the cockpit's composition stand beside the grid's (cockpitLayerChangeForComposition,
+// isCockpitHeldBack, cockpitHeldBackLineStep): one composition says both whether the cockpit is drawn on its work
+// area and where each part goes (lib/cockpitComposition.js), so the layer is decided from it for the monitor chosen
+// now, and only the journal line waits for DisplayConfig's answer.
 import {
     COCKPIT_SNAPSHOT_CARD_IDS, COCKPIT_SOURCE_NAMES_BY_CARD_ID, COCKPIT_SYSTEM_CARD_ID, CockpitClientEventType,
     CockpitClientState, CockpitSourcesCause,
@@ -161,6 +166,109 @@ export function isCockpitGridHeldBack({clientState, layout, failedLayout, isGrid
  */
 export function isCockpitGridDrawableNow({workArea, groups, isMonitorChoiceSettled}) {
     return workArea === null || !isMonitorChoiceSettled || isCockpitGridDrawable(workArea, groups);
+}
+
+/**
+ * Says whether a composition leaves the cockpit drawable where the extension is to draw it now: it draws the
+ * cockpit, or there is none, which is how the extension says that there is no monitor at all, and so no work area to
+ * compose on. The layer is then not placed and stays as it is.
+ *
+ * @param {{isDrawn: boolean}|null} composition - The composition for the cockpit monitor's work area
+ *     (lib/cockpitComposition.js), or null with no monitor.
+ * @returns {boolean} True when the composition does not keep the layer away.
+ */
+function isDrawableByComposition(composition) {
+    return composition === null || composition.isDrawn === true;
+}
+
+/**
+ * What a cockpit client event, or a placement, does to the layer, decided from the one composition that also places
+ * it (lib/cockpitComposition.js, for the work area of the monitor chosen now):
+ * - a layout that is not to be drawn (not wanted, or the one that failed to draw in this enable) removes a shown
+ *   layer, whatever the composition;
+ * - a composition that draws nothing, whatever its reason, keeps the layer away: removed while shown, never added,
+ *   so the v2 card is drawn top right, as with no layout;
+ * - otherwise the layer is added if it is not shown, rebuilt on a layout event, and else left as it is.
+ *
+ * The composition is for the monitor the rule picks now. While DisplayConfig's answer could still move the cockpit to
+ * the monitor its layout names, that is the fallback monitor: the layer is drawn there if the cockpit fits, and the
+ * answer then moves it. Nothing waits for the answer but the journal line (cockpitHeldBackLineStep).
+ *
+ * While the shell is starting up its panels are not yet in the work area, so no layer is added then: one added on
+ * the larger work area could be taken away again a moment later. The first decision once the shell has started up
+ * adds it. A layer already shown is decided as at any other time.
+ *
+ * @param {object} situation - The layer, the client, the extension and the composition.
+ * @param {boolean} situation.isLayerShown - The layer exists now.
+ * @param {string} situation.clientState - The client's CockpitClientState.
+ * @param {object|null} situation.layout - The client's layout, or null.
+ * @param {boolean} situation.isLayoutEvent - The event is a layout event.
+ * @param {object|null} situation.failedLayout - The layout the layer could not be built, rebuilt or placed with in
+ *     this enable, or null.
+ * @param {{isDrawn: boolean}|null} situation.composition - The composition for the cockpit monitor's work area; null
+ *     with no monitor at all, or no layout to compose.
+ * @param {boolean} situation.isShellStartingUp - The shell has not finished starting up.
+ * @returns {string} One of CockpitLayerChange's values.
+ */
+export function cockpitLayerChangeForComposition({
+    isLayerShown, clientState, layout, isLayoutEvent, failedLayout, composition, isShellStartingUp,
+}) {
+    const isLayerWanted = isLayoutToDraw({clientState, layout, failedLayout}) && isDrawableByComposition(composition);
+    if (!isLayerWanted)
+        return isLayerShown ? CockpitLayerChange.REMOVE : CockpitLayerChange.NONE;
+    if (!isLayerShown)
+        return isShellStartingUp ? CockpitLayerChange.NONE : CockpitLayerChange.ADD;
+    return isLayoutEvent ? CockpitLayerChange.REBUILD : CockpitLayerChange.NONE;
+}
+
+/**
+ * Says whether the cockpit is held back by its work area: a layout would be drawn (wanted, and not the one that
+ * failed in this enable) but its composition draws nothing there, so the v2 card is drawn top right instead. Not
+ * with no monitor, when there is no composition; and not while the shell is starting up, when the work area is not
+ * yet the one the cockpit will be judged on.
+ *
+ * @param {object} situation - The client, the extension and the composition.
+ * @param {string} situation.clientState - The client's CockpitClientState.
+ * @param {object|null} situation.layout - The client's layout, or null.
+ * @param {object|null} situation.failedLayout - The layout that failed in this enable, or null.
+ * @param {{isDrawn: boolean}|null} situation.composition - The composition for the cockpit monitor's work area, or
+ *     null.
+ * @param {boolean} situation.isShellStartingUp - The shell has not finished starting up.
+ * @returns {boolean} True while the cockpit is held back by its work area alone.
+ */
+export function isCockpitHeldBack({clientState, layout, failedLayout, composition, isShellStartingUp}) {
+    return isLayoutToDraw({clientState, layout, failedLayout}) && !isDrawableByComposition(composition) &&
+        !isShellStartingUp;
+}
+
+/**
+ * Whether the journal line for a held-back cockpit (lib/cockpitHeldBackLine.js) is to be written now, and whether it
+ * then counts as written: once as the cockpit becomes held back, and not again while that lasts.
+ *
+ * The line waits for the monitor's choice to be settled (lib/cockpitMonitor.js isCockpitMonitorChoiceSettled): while
+ * DisplayConfig's answer could still move the cockpit to the monitor its layout names, the monitor it is held back
+ * on is only the fallback, and a line would name a monitor the layout does not mean. A read that failed counts as
+ * settled, on the fallback: no answer is then coming. A cockpit no longer held back forgets the line, so the next
+ * time writes it again.
+ *
+ * @param {object} situation - The cockpit, the monitor's choice and the line.
+ * @param {boolean} situation.isHeldBack - The cockpit is held back by its work area now (isCockpitHeldBack).
+ * @param {boolean} situation.isMonitorChoiceSettled - No DisplayConfig answer could move the cockpit to another
+ *     monitor.
+ * @param {boolean} situation.hasDisplayConfigReadFailed - The last DisplayConfig read failed, and none was asked
+ *     since.
+ * @param {boolean} situation.isLineWritten - The line was written since the cockpit became held back.
+ * @returns {{isLineToWrite: boolean, isLineWritten: boolean}} Whether to write the line now, and whether it counts
+ *     as written from now on.
+ */
+export function cockpitHeldBackLineStep({
+    isHeldBack, isMonitorChoiceSettled, hasDisplayConfigReadFailed, isLineWritten,
+}) {
+    if (!isHeldBack)
+        return {isLineToWrite: false, isLineWritten: false};
+    const isChoiceFinal = isMonitorChoiceSettled || hasDisplayConfigReadFailed;
+    const isLineToWrite = isChoiceFinal && !isLineWritten;
+    return {isLineToWrite, isLineWritten: isLineWritten || isLineToWrite};
 }
 
 /**
