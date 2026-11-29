@@ -29,6 +29,7 @@ import {
 import {
     KeptCockpitComposition, SessionsColumnCountMoment, sessionCountByStateOf, sessionsColumnCountAtMoment,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/keptCockpitComposition.js';
+import {runLoggingFailure} from '../extensions/resource-pulse@zvibaratz.github.io/lib/errorLog.js';
 import {isSameAsJson} from '../extensions/resource-pulse@zvibaratz.github.io/lib/jsonFields.js';
 import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
 import {runEveryStep} from '../extensions/resource-pulse@zvibaratz.github.io/lib/teardown.js';
@@ -956,16 +957,19 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
             'this._monitorIndex = monitorIndex;',
             'this._placedComposition = composition;',
             'const hasSessionsTile = composition.sessions !== null;',
-            'for (const tile of composition.tiles) {',
-            'const tileActor = this._partsById.get(tile.cardId);',
-            'tileActor.set_position(tile.x, tile.y);',
-            'tileActor.setLayout(cockpitTileLayout({tile, lengths, hasSessionsTile}));',
+            'const tilePlacements = composition.tiles.map(tile =>',
+            '({partId: tile.cardId, place: tile, layout: cockpitTileLayout({tile, lengths, hasSessionsTile})}));',
+            'const platePlacements = composition.plates.map(plate => ({',
+            'partId: cockpitPlateId(plate.groupIndex), place: plate, layout: cockpitPlateLayout({plate, lengths}),',
+            '}));',
+            'let isEveryPartLaidOut = true;',
+            'for (const {partId, place, layout} of [...tilePlacements, ...platePlacements]) {',
+            'const part = this._partsById.get(partId);',
+            'part.set_position(place.x, place.y);',
+            'const isLaidOut = this._guardPartDraw(() => part.setLayout(layout));',
+            'isEveryPartLaidOut = isEveryPartLaidOut && isLaidOut;',
             '}',
-            'for (const plate of composition.plates) {',
-            'const plateActor = this._partsById.get(cockpitPlateId(plate.groupIndex));',
-            'plateActor.set_position(plate.x, plate.y);',
-            'plateActor.setLayout(cockpitPlateLayout({plate, lengths}));',
-            '}',
+            'if (isEveryPartLaidOut)',
             'this._madePlacement = askedPlacement;',
         ],
         tileRects: [
@@ -1244,7 +1248,8 @@ test('cockpitLayer.js: destroy removes both client listeners and destroys the pa
 
 test('cockpitLayer.js: each part\'s draw runs under its own guard (runLoggingFailure, the layer\'s error log, one ' +
     'context for every part), so a tile or a plate that throws holds up neither the other parts nor the cover ' +
-    'check that called the layer', () => {
+    'check that called the layer; the guard says whether the draw ran to its end, and a part\'s layout at a ' +
+    'placement, which draws its latest render at once, runs under it too', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
         guard: layerMethodStatements('_guardPartDraw('),
@@ -1252,12 +1257,14 @@ test('cockpitLayer.js: each part\'s draw runs under its own guard (runLoggingFai
         imported: importedNames(readExtensionFile(LAYER_SOURCE_FILE), './lib/errorLog.js'),
         guardedSteps: occurrenceCount(source, 'this._guardPartDraw(() =>'),
     }, {
-        guard: ['runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: PART_DRAW_FAILURE_CONTEXT});'],
+        guard: [
+            'return runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: PART_DRAW_FAILURE_CONTEXT});',
+        ],
         context: 1,
         imported: ['describeErrorWithStack', 'runLoggingFailure'],
         // The two draws of _drawTile, a part's freeze or reveal, its frozen repaint, a snapshot to a tile, the
-        // lights to a plate and the sessions working to the monitor.
-        guardedSteps: 7,
+        // lights to a plate, the sessions working to the monitor, and a part's layout at a placement.
+        guardedSteps: 8,
     });
 });
 
@@ -1330,6 +1337,8 @@ test('cockpitLayer.js: what is lit is kept and handed to every plate, and the se
 
 /** A full HD monitor's work area under a 32 px top bar. */
 const FULL_HD_WORK_AREA = Object.freeze({x: 0, y: 32, width: 1920, height: 1048});
+/** The context the layer logs a part's failed draw under, as cockpitLayer.js defines it (a row pins its text). */
+const LAYER_PART_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a part';
 /** A layout whose first group draws no card, and whose last names a card the second already draws. */
 const LAYOUT_WITH_NO_CARD_FIRST = layoutOf(['weather'], ['system', 'apps'], ['sessions', 'system']);
 
@@ -1368,10 +1377,12 @@ function recordingLayerPart(partName, calls) {
  * freeze and repaint them, compiled from cockpitLayer.js.
  *
  * @param {object[]} groups - The layout's groups.
- * @returns {{standIn: object, calls: string[]}} The layer's stand-in, and what its parts and its draws were told.
+ * @returns {{standIn: object, calls: string[], loggedFailures: Array<{line: string, key: string}>}} The layer's
+ *     stand-in, what its parts and its draws were told, and each failure its guard logged.
  */
 function layerStandInFor(groups) {
     const calls = [];
+    const loggedFailures = [];
     const {plates, tileCardIds} = cockpitLayerPartsOf(groups);
     const partIds = [...tileCardIds, ...plates.map(plate => plate.plateId)];
     const rectOf = compiledLayerMethod('function rectOf({x, y, width, height}) {', ['{x, y, width, height}']);
@@ -1380,10 +1391,12 @@ function layerStandInFor(groups) {
         _tileCardIds: tileCardIds, _plates: plates, _frozenPartIds: new Set(), _placedComposition: null,
         _madePlacement: null, _monitorIndex: null, _lights: null,
         _drawTile: cardId => calls.push(`${cardId} drawn from the clients`),
-        _guardPartDraw: drawStep => drawStep(),
+        _errorLog: {log: (line, key) => loggedFailures.push({line, key})},
         _logFailure() {},
         add_child: actor => calls.push(`${actor.partName} added`),
     };
+    standIn._guardPartDraw = compiledLayerMethod('_guardPartDraw(drawStep) {', ['drawStep'],
+        {runLoggingFailure, PART_DRAW_FAILURE_CONTEXT: LAYER_PART_DRAW_FAILURE_CONTEXT});
     standIn.setPartFrozen = compiledLayerMethod('setPartFrozen(partId, isFrozen) {', ['partId', 'isFrozen']);
     standIn.repaintFrozenPart = compiledLayerMethod('repaintFrozenPart(partId) {', ['partId']);
     standIn._freezePlateOfTile = compiledLayerMethod('_freezePlateOfTile(cardId) {', ['cardId']);
@@ -1395,7 +1408,7 @@ function layerStandInFor(groups) {
     standIn.tileRects = compiledLayerMethod('tileRects() {', [], {rectOf});
     standIn.plateRects = compiledLayerMethod('plateRects() {', [], {cockpitPlateId, rectOf});
     standIn._destroyPlates = compiledLayerMethod('_destroyPlates() {', [], {runEveryStep});
-    return {standIn, calls};
+    return {standIn, calls, loggedFailures};
 }
 
 /**
@@ -1496,8 +1509,8 @@ test('cockpitLayer.js, its own methods on a stand-in: a placement puts every til
 test('cockpitLayer.js, its own methods on a stand-in: a placement already made is not made again. Asked once ' +
     'more for the same monitor, the very composition and lengths of the same values in new objects (a read again ' +
     'that measured the same), the layer touches no part; a length that changed, a composition computed again, ' +
-    'another monitor and a new layout each place every part once more; and after a placement that threw midway, ' +
-    'with some parts moved, the one made before it is made again when asked', () => {
+    'another monitor and a new layout each place every part once more; and after a placement in which one part ' +
+    'could not be laid out, the one made before it is made again when asked', () => {
     const {standIn, calls} = layerStandInFor(TEMPLATE_GROUPS);
     const compositionNow = () => cockpitComposition({
         workArea: FULL_HD_WORK_AREA, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
@@ -1529,22 +1542,84 @@ test('cockpitLayer.js, its own methods on a stand-in: a placement already made i
     lastTile.setLayout = () => {
         throw new Error('a tile that cannot be laid out');
     };
-    let hasThrown = false;
-    try {
-        standIn.placeComposition(1, placedBeforeTheNewLayout, DEFAULT_COCKPIT_LENGTHS);
-    } catch (_error) {
-        hasThrown = true;
-    }
+    standIn.placeComposition(1, placedBeforeTheNewLayout, DEFAULT_COCKPIT_LENGTHS);
     lastTile.setLayout = setLayoutOfTheLastTile;
-    const theOneMadeBeforeAPlacementThatThrew = callCountOf(1, placedBeforeTheNewLayout, lengthsWithAWiderCountSlot);
+    const theOneMadeBeforeAPartCouldNotBeLaidOut =
+        callCountOf(1, placedBeforeTheNewLayout, lengthsWithAWiderCountSlot);
     assertEqual({
         first, theSameAgain, lengthsReadAgain, aLengthChanged, composedAgain, anotherMonitor, afterTheMonitor,
-        afterANewLayout, hasThrown, theOneMadeBeforeAPlacementThatThrew,
+        afterANewLayout, theOneMadeBeforeAPartCouldNotBeLaidOut,
     }, {
         first: callsOfEveryPartPlaced, theSameAgain: 0, lengthsReadAgain: 0, aLengthChanged: callsOfEveryPartPlaced,
         composedAgain: callsOfEveryPartPlaced, anotherMonitor: callsOfEveryPartPlaced, afterTheMonitor: 0,
-        afterANewLayout: callsOfEveryPartPlaced, hasThrown: true,
-        theOneMadeBeforeAPlacementThatThrew: callsOfEveryPartPlaced,
+        afterANewLayout: callsOfEveryPartPlaced, theOneMadeBeforeAPartCouldNotBeLaidOut: callsOfEveryPartPlaced,
+    });
+});
+
+test('cockpitLayer.js, its own methods on a stand-in: a tile whose layout throws at a placement (its latest ' +
+    'render, drawn at once, on data it cannot draw) takes nothing else down. Nothing is thrown to the extension, ' +
+    'so the layer stands; every other tile and every plate is laid out; the failure is one line under the ' +
+    'layer\'s one context; the rectangles the cover check reads are the composition\'s; and the placement is not ' +
+    'taken as made, so asking for it again lays every part out, the failed one too once it can be', () => {
+    const {standIn, calls, loggedFailures} = layerStandInFor(TEMPLATE_GROUPS);
+    const composition = cockpitComposition({
+        workArea: FULL_HD_WORK_AREA, groups: TEMPLATE_GROUPS, sizes: DEFAULT_COCKPIT_LENGTHS.sheet,
+        sessionsColumnCount: 2,
+    });
+    const failingCardId = 'connections';
+    const failingTile = standIn._partsById.get(failingCardId);
+    const setLayoutOfTheFailingTile = failingTile.setLayout;
+    failingTile.setLayout = () => {
+        throw new Error('a render that cannot draw its data');
+    };
+    let hasThrown = false;
+    let callsWhileFailing = [];
+    try {
+        callsWhileFailing =
+            layerCallsOf(calls, () => standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS));
+    } catch (_error) {
+        hasThrown = true;
+    }
+    const partIds = [
+        ...composition.tiles.map(tile => tile.cardId), ...composition.plates.map(plate => `plate:${plate.groupIndex}`),
+    ];
+    // A recording part writes its layout as "<part> <width>x<height>" and its move as "<part> at <x>,<y>".
+    const isSizeHandedTo = (partCalls, partId) =>
+        partCalls.some(call => new RegExp(`^${partId} \\d+x\\d+$`).test(call));
+    const whileFailing = {
+        hasThrown,
+        partsLaidOut: partIds.filter(partId => isSizeHandedTo(callsWhileFailing, partId)),
+        partsMoved: partIds.filter(partId => callsWhileFailing.some(call => call.startsWith(`${partId} at `))),
+        failuresLogged: loggedFailures.map(({key}) => key),
+        isTheErrorInTheLine: loggedFailures.every(({line}) => line.includes('a render that cannot draw its data')),
+        tileRectIds: standIn.tileRects().map(({cardId}) => cardId),
+        isPlacementTakenAsMade: standIn._madePlacement !== null,
+    };
+    failingTile.setLayout = setLayoutOfTheFailingTile;
+    const callsOnceItCanBeLaidOut =
+        layerCallsOf(calls, () => standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS));
+    const callsAskedOnceMore =
+        layerCallsOf(calls, () => standIn.placeComposition(0, composition, DEFAULT_COCKPIT_LENGTHS));
+    assertEqual({
+        whileFailing,
+        laidOutOnceItCan: partIds.filter(partId => isSizeHandedTo(callsOnceItCanBeLaidOut, partId)),
+        isPlacementMadeThen: standIn._madePlacement !== null,
+        callsAskedOnceMore,
+        failuresLoggedInAll: loggedFailures.length,
+    }, {
+        whileFailing: {
+            hasThrown: false,
+            partsLaidOut: partIds.filter(partId => partId !== failingCardId),
+            partsMoved: partIds,
+            failuresLogged: [LAYER_PART_DRAW_FAILURE_CONTEXT],
+            isTheErrorInTheLine: true,
+            tileRectIds: composition.tiles.map(tile => tile.cardId),
+            isPlacementTakenAsMade: false,
+        },
+        laidOutOnceItCan: partIds,
+        isPlacementMadeThen: true,
+        callsAskedOnceMore: [],
+        failuresLoggedInAll: 1,
     });
 });
 

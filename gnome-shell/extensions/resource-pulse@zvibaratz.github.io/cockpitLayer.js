@@ -30,8 +30,9 @@
 // - A click on the monitor opens the system monitor (resourcesApp.js), while the tiles take the pointer
 //   (setInteractive, which follows ding's DESKTOP window, as the extension reads it).
 // - It draws through no texture of its own (each tile and plate draws through its own) and paints nothing itself.
-// - Each part's draw runs under its own guard (_guardPartDraw): a part that throws is logged, rate-limited, and
-//   holds up neither the other parts nor the extension's cover check that called the layer.
+// - Each part's draw runs under its own guard (_guardPartDraw), its layout at a placement among them, since a
+//   part's setLayout draws its latest render at once: a part that throws is logged, rate-limited, and holds up
+//   neither the other parts nor the extension's cover check or placement that called the layer.
 //
 // destroy() removes everything the layer added outside itself, each step guarded: both client listeners and the
 // pacing (its fallback timeout) first, so nothing runs against a half-destroyed tile; then the tiles, the plates,
@@ -208,7 +209,9 @@ class CockpitLayer extends St.Widget {
      * coordinates, which are the stage's: the layer sits at the background group's origin), each handed its form and
      * its lengths (lib/cockpitLayerParts.js) from the read the composition was computed with. A placement already
      * made (isSameCockpitPlacement: the same monitor, composition and lengths' values) places nothing again, so the
-     * placements an enable asks for one after another lay the tiles out once.
+     * placements an enable asks for one after another lay the tiles out once. Each part is laid out under its own
+     * guard (_guardPartDraw): one that throws is logged and left as it was, the others are laid out, and the
+     * placement is not taken as made, so the next one asked lays every part out again.
      *
      * @param {number} monitorIndex - The cockpit monitor, whose work area the composition is for.
      * @param {object} composition - A composition that draws the cockpit (lib/cockpitComposition.js), of the layer's
@@ -220,22 +223,29 @@ class CockpitLayer extends St.Widget {
         const askedPlacement = cockpitPlacementOf(monitorIndex, composition, lengths);
         if (isSameCockpitPlacement(this._madePlacement, askedPlacement))
             return;
-        // Forgotten until every part is placed, so that a placement that throws midway is made again when asked.
+        // Forgotten until every part is laid out, so that a part that could not be is laid out again when asked.
         this._madePlacement = null;
         this._monitorIndex = monitorIndex;
         this._placedComposition = composition;
         const hasSessionsTile = composition.sessions !== null;
-        for (const tile of composition.tiles) {
-            const tileActor = this._partsById.get(tile.cardId);
-            tileActor.set_position(tile.x, tile.y);
-            tileActor.setLayout(cockpitTileLayout({tile, lengths, hasSessionsTile}));
+        // Every part's layout is worked out before any part moves: a layout that cannot be worked out is a
+        // placement that failed whole, which the extension answers by falling back to the desktop card.
+        const tilePlacements = composition.tiles.map(tile =>
+            ({partId: tile.cardId, place: tile, layout: cockpitTileLayout({tile, lengths, hasSessionsTile})}));
+        const platePlacements = composition.plates.map(plate => ({
+            partId: cockpitPlateId(plate.groupIndex), place: plate, layout: cockpitPlateLayout({plate, lengths}),
+        }));
+        let isEveryPartLaidOut = true;
+        for (const {partId, place, layout} of [...tilePlacements, ...platePlacements]) {
+            const part = this._partsById.get(partId);
+            part.set_position(place.x, place.y);
+            // A part's setLayout draws its latest render at once, so it runs under the part's guard as every
+            // draw does: a render that throws on the data at hand leaves that part as it was and no other.
+            const isLaidOut = this._guardPartDraw(() => part.setLayout(layout));
+            isEveryPartLaidOut = isEveryPartLaidOut && isLaidOut;
         }
-        for (const plate of composition.plates) {
-            const plateActor = this._partsById.get(cockpitPlateId(plate.groupIndex));
-            plateActor.set_position(plate.x, plate.y);
-            plateActor.setLayout(cockpitPlateLayout({plate, lengths}));
-        }
-        this._madePlacement = askedPlacement;
+        if (isEveryPartLaidOut)
+            this._madePlacement = askedPlacement;
     }
 
     /**
@@ -498,17 +508,18 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Runs one part's draw under its own guard (lib/errorLog.js runLoggingFailure): a part whose draw, unfreeze or
-     * frozen repaint throws holds up neither the other parts nor what called the layer, such as the extension's cover
+     * Runs one part's draw under its own guard (lib/errorLog.js runLoggingFailure): a part whose draw, unfreeze,
+     * frozen repaint or layout at a placement throws holds up neither the other parts nor what called the layer,
+     * such as the extension's cover
      * check, which records what is visible, updates the watches and follows the covering windows after it. The
      * failure is the layer's own, logged on its error log under one context for every part, so once per interval
      * however often it repeats.
      *
      * @param {function(): void} drawStep - The draw.
-     * @returns {void}
+     * @returns {boolean} True when the draw ran to its end, false when it threw and was logged.
      */
     _guardPartDraw(drawStep) {
-        runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: PART_DRAW_FAILURE_CONTEXT});
+        return runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: PART_DRAW_FAILURE_CONTEXT});
     }
 
     /**
