@@ -1664,7 +1664,8 @@ test('extension.js: _placeCard() places the v2 card top right only while no cock
     ]));
 
 test('extension.js: _syncCardCover() reads the cover once (again only where a return from wholly unseen changed ' +
-    'the layer\'s place), freezes each covered card and unfreezes each visible one, records whether any ' +
+    'the layer\'s place; the return reads the lengths again before it decides), freezes each covered card and ' +
+    'unfreezes each visible one, records whether any ' +
     'can be seen and which, restarts the backstop\'s count, sets the layer\'s interactivity, follows the covering ' +
     'windows, and updates the fallback timeout, the detail watch and the cockpit\'s watch; each loop freezes the ' +
     'cards it names as its pair says (the covered frozen, the visible unfrozen); the cockpit\'s watch is updated ' +
@@ -1675,6 +1676,8 @@ test('extension.js: _syncCardCover() reads the cover once (again only where a re
     const lineAfter = (lines, line) => (lines.includes(line) ? lines[lines.indexOf(line) + 1] : null);
     const statements = [
         'let cardCover = this._readCardCover();',
+        'if (isReturnFromWhollyUnseen)',
+        'this._readLengthsAgainAtReturn();',
         'const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;',
         'this._ticksSinceCoverCheck = 0;',
         'this._followCoveringWindows(coveringWindows);',
@@ -1689,8 +1692,9 @@ test('extension.js: _syncCardCover() reads the cover once (again only where a re
         'this._syncDetailWatch();',
         'this._syncCockpitWatch();',
     ];
-    // The lines the reveal's order rests on, in the order they must come.
+    // The lines the reveal's order rests on, in the order they must come: the return reads again before it decides.
     const revealOrderLines = [
+        'this._readLengthsAgainAtReturn();', 'if (isReturnFromWhollyUnseen &&',
         'this._setPartFrozen(partId, true);', 'this._visiblePartIds = visibleCardIds;', 'this._syncCockpitWatch();',
         'for (const partId of visibleCardIds)',
     ];

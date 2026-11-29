@@ -584,6 +584,26 @@ test('cockpitWiring: a frozen part is due its dimmed repaint 30 s after its last
     });
 });
 
+test('cockpitWiring: the cockpit layer reads a change of text size at once while a layout is to be drawn and ' +
+    'either no layer is shown (held back by its work area, where a smaller text size may let it fit) or a part of ' +
+    'it is seen outside the overview; never with every part covered, a part seen under the overview, or no layout ' +
+    'to draw; the dropdown is a reader of its own, so it is no part of this rule', () => {
+    const isShowing = (isLayoutToDraw, isLayerShown, isAnyCockpitPartSeen, isOverviewVisible) =>
+        wiring.isCockpitLayerReaderShowing?.({isLayoutToDraw, isLayerShown, isAnyCockpitPartSeen, isOverviewVisible});
+    assertEqual({
+        aPartSeen: isShowing(true, true, true, false),
+        everyPartCovered: isShowing(true, true, false, false),
+        aPartSeenUnderTheOverview: isShowing(true, true, true, true),
+        heldBack: isShowing(true, false, false, false),
+        heldBackUnderTheOverview: isShowing(true, false, false, true),
+        noLayoutToDraw: isShowing(false, false, false, false),
+        noLayoutToDrawWithALayerSeen: isShowing(false, true, true, false),
+    }, {
+        aPartSeen: true, everyPartCovered: false, aPartSeenUnderTheOverview: false, heldBack: true,
+        heldBackUnderTheOverview: true, noLayoutToDraw: false, noLayoutToDrawWithALayerSeen: false,
+    });
+});
+
 test('cockpitWiring: the dropdown\'s sessions item is shown only once the cockpit has answered: LIVE ' +
     'and VANISHED, never STARTING (no answer yet) or SKIPPED (no cockpit: the dropdown stays v2\'s)', () => {
     const clientStates = [STARTING, SKIPPED, LIVE, VANISHED];

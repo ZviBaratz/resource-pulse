@@ -40,8 +40,13 @@
 //   getters give (setReaderShowing); with none showing, it only marks the read stale, and the next getter asked reads
 //   again. A change read at once tells the caller, once, when anything the getters give has changed:
 //   onLengthsChanged. A read on a getter's asking tells nobody: its asker reads what it gives.
+// - readAgainIfStale reads where a change left the read stale, or a getter's read since moved the lengths and told
+//   nobody, and tells the caller as a change read at once does:
+//   the extension asks it as the cockpit comes back from being wholly unseen, so a change of text size made while
+//   nothing of it was seen is read then, in the frame before the reveal.
 // - Readers by name, so more than one can show: the dropdown's Sessions tile while its menu is open, and the
-//   cockpit layer's decision while a layout is to be drawn.
+//   cockpit layer's decision while a layout is to be drawn and a part of the cockpit is seen, or it is held back
+//   (lib/cockpitWiring.js isCockpitLayerReaderShowing).
 // - **A theme's `changed` may wait for the next frame** (`frameReads`): while every reader showing is one the caller
 //   named as content with that (the cockpit layer, which is placed before the next frame anyway), the signal only
 //   marks the read stale and queues one call before the next frame, and none while one is queued. So a burst of
@@ -212,6 +217,8 @@ export class CockpitLengthsMeasurer {
         // The last read, null until the first; stale once a change came with no reader showing.
         this._lengths = null;
         this._isStale = false;
+        // A getter's read of a stale read moved the lengths, and the caller is still to be told (readAgainIfStale).
+        this._isMoveUntold = false;
         // The readers showing what the getters give now, by name.
         this._showingReaderNames = new Set();
         this._isListening = true;
@@ -305,6 +312,22 @@ export class CockpitLengthsMeasurer {
     }
 
     /**
+     * Reads again where a change came with no reader showing and is still to tell: the read left stale, or read again
+     * since by a getter whose asker alone was given the moved lengths. Tells the caller, once, when anything the
+     * getters give has changed since it last knew (onLengthsChanged), as a change read at once does. It takes the
+     * place of a read queued before the next frame. A read with nothing to tell, no read yet, or a stopped measurer
+     * reads nothing and tells nothing. Building the labels can throw, as any read's can: the last read then stays,
+     * and so does what is to tell.
+     *
+     * @returns {boolean} True where it told the caller.
+     */
+    readAgainIfStale() {
+        if (!this._isListening || !(this._isStale || this._isMoveUntold))
+            return false;
+        return this._readAndTell();
+    }
+
+    /**
      * Stops listening. A second call does nothing.
      *
      * @returns {void}
@@ -374,8 +397,7 @@ export class CockpitLengthsMeasurer {
         this._queuedRead = null;
         if (queuedRead === null || !this._isListening || this._showingReaderNames.size === 0)
             return;
-        if (JSON.stringify(this._freshLengths()) !== queuedRead.lengthsJsonBefore)
-            this._onLengthsChanged();
+        this._tellWhereChanged(JSON.stringify(this._freshLengths()) !== queuedRead.lengthsJsonBefore);
     }
 
     /**
@@ -410,14 +432,18 @@ export class CockpitLengthsMeasurer {
 
     /**
      * The read the getters answer from: the last one, read again first where there is none or, while listening, where
-     * it is stale. Tells nobody: the asker reads what it gives.
+     * it is stale. Tells nobody: the asker reads what it gives. A read again that moves the lengths is recorded as a
+     * move still to tell, which the next tell carries (readAgainIfStale, or a change read with a reader showing).
      *
      * @returns {CockpitLengths} The read.
      */
     _freshLengths() {
-        if (this._lengths === null || (this._isStale && this._isListening)) {
+        const isStaleReadAgain = this._isStale && this._isListening;
+        if (this._lengths === null || isStaleReadAgain) {
+            const lengthsJsonBefore = JSON.stringify(this._lengths);
             this._lengths = this._read();
             this._isStale = false;
+            this._isMoveUntold ||= isStaleReadAgain && JSON.stringify(this._lengths) !== lengthsJsonBefore;
         }
         return this._lengths;
     }
@@ -427,7 +453,7 @@ export class CockpitLengthsMeasurer {
      * before the next frame: that one is removed, and the change is told against what the caller knew when it was
      * queued, so a getter's read in between does not hide it.
      *
-     * @returns {void}
+     * @returns {boolean} True where it told the caller.
      */
     _readAndTell() {
         const lengthsJsonBefore = this._takeQueuedRead() ?? JSON.stringify(this._lengths);
@@ -435,8 +461,22 @@ export class CockpitLengthsMeasurer {
         const isChanged = JSON.stringify(lengths) !== lengthsJsonBefore;
         this._lengths = lengths;
         this._isStale = false;
-        if (isChanged)
+        return this._tellWhereChanged(isChanged);
+    }
+
+    /**
+     * Tells the caller (onLengthsChanged) where a read just made changed what it gives since the caller last knew,
+     * or where a getter's read before it moved the lengths and told nobody; either way, nothing is then left to tell.
+     *
+     * @param {boolean} isChanged - The read just made changed the lengths since the caller last knew them.
+     * @returns {boolean} True where the caller was told.
+     */
+    _tellWhereChanged(isChanged) {
+        const isToTell = isChanged || this._isMoveUntold;
+        this._isMoveUntold = false;
+        if (isToTell)
             this._onLengthsChanged();
+        return isToTell;
     }
 
     /**

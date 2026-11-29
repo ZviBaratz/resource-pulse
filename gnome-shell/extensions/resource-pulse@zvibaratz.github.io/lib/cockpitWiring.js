@@ -422,6 +422,27 @@ export function cockpitSourceNamesToPull({drawnCardIds}) {
 }
 
 /**
+ * Whether the cockpit layer's decision is a reader of the text measurer (cockpitLengthsMeasurer.js
+ * setReaderShowing), which reads a change of text size at once and has the cockpit placed again: while a layout is to
+ * be drawn, and either no layer is shown, since the cockpit is held back by its work area and a smaller text size may
+ * let it fit, or a part of the layer, a tile or a caption plate, is seen outside the overview. While every part is
+ * covered, or the overview hides them, a change only marks the read stale, and the cockpit's return from wholly
+ * unseen reads it again. The dropdown's Sessions tile is a reader of its own, so the dropdown is no part of this.
+ *
+ * @param {object} situation - The layout and what is seen of the cockpit.
+ * @param {boolean} situation.isLayoutToDraw - A layout is to be drawn: placed since the layout last became one that
+ *     is not.
+ * @param {boolean} situation.isLayerShown - The layer exists now.
+ * @param {boolean} situation.isAnyCockpitPartSeen - A part of the layer is seen (cockpitSurfacesSeen).
+ * @param {boolean} situation.isOverviewVisible - The overview is showing.
+ * @returns {boolean} True while the layer's decision reads at once.
+ */
+export function isCockpitLayerReaderShowing({isLayoutToDraw, isLayerShown, isAnyCockpitPartSeen, isOverviewVisible}) {
+    const isLayerSeen = isAnyCockpitPartSeen && !isOverviewVisible;
+    return isLayoutToDraw && (!isLayerShown || isLayerSeen);
+}
+
+/**
  * The frozen parts whose dimmed repaint is due: FROZEN_REPAINT_INTERVAL_SECONDS after each one's last
  * paint (lib/visibility.js isFrozenRepaintDue). A card that draws the sampler's snapshot is repainted from the pulse
  * client's latest; a card that draws cockpit sources only while something of the cockpit is seen, since while nothing

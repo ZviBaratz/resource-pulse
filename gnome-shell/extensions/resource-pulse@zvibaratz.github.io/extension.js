@@ -47,9 +47,13 @@
 // the indicator, which draws the dropdown's Sessions tile at its lengths; the cockpit is composed and its tiles laid
 // out with the same lengths, one read to a placement. Making it reads nothing: its first read is its first reader's
 // asking, the layer's decision once a layout is to be drawn, or the dropdown's tile at its build. Then a theme's
-// `changed` or a monitors change is read at once while a reader shows (a layout to draw, or the menu open), and the
-// cockpit is placed again and the indicator told when what it gives has changed; with none it only marks the read
-// stale. Its hidden labels are built under an anchor of the extension's, a 1 px actor that is never painted and is
+// `changed` or a monitors change is read at once while a reader shows, and the cockpit is placed again and the
+// indicator told when what it gives has changed; with none it only marks the read stale. The layer's decision reads
+// while a layout is to be drawn and a part of the cockpit is seen outside the overview, or while the cockpit is held
+// back by its work area, which a smaller text size may let it fit (lib/cockpitWiring.js isCockpitLayerReaderShowing);
+// the dropdown's tile while the menu is open. While the cockpit is covered, a change of text size is read when it is
+// next seen: its return from wholly unseen reads again first, where the read is stale (readAgainIfStale).
+// Its hidden labels are built under an anchor of the extension's, a 1 px actor that is never painted and is
 // kept on the cockpit monitor, so the text is measured at that monitor's scale; a change of the anchor's scale
 // measures again. A measurer that cannot be made is one journal line, and everything draws at the defaults.
 //
@@ -118,7 +122,8 @@ import {cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled} from './lib/cockp
 import {
     CockpitLayerChange, cockpitConfigErrorLine, cockpitHeldBackLineStep, cockpitLayerChangeForComposition,
     cockpitLayoutToKeep, cockpitReturnsFromWhollyUnseen, cockpitSurfacesSeen, frozenCardsDueRepaint,
-    isCockpitHeldBack, isCockpitLayoutToDraw, isPulseCardHeldHidden, sessionsFirstAnswerStep,
+    isCockpitHeldBack, isCockpitLayerReaderShowing, isCockpitLayoutToDraw, isPulseCardHeldHidden,
+    sessionsFirstAnswerStep,
 } from './lib/cockpitWiring.js';
 import {RateLimitedLogger, describeErrorWithStack} from './lib/errorLog.js';
 import {isSameAsJson} from './lib/jsonFields.js';
@@ -193,6 +198,8 @@ const LENGTHS_MEASURER_FAILURE_CONSEQUENCE = 'so the cockpit and the dropdown dr
 const LENGTHS_REMEASURE_FAILURE_CONSEQUENCE = 'so the cockpit and the dropdown keep the lengths they last read';
 /** What a read that throws as the cockpit is placed leaves: the journal line's consequence. */
 const LENGTHS_READ_FAILURE_CONSEQUENCE = 'so the cockpit is placed at the default lengths';
+/** What a read again at the cockpit's return leaves when it throws, in the journal line's words. */
+const LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE = 'so the cockpit comes back at the last lengths read';
 
 /**
  * The index in its panel box of the system menu (quick settings), so an indicator inserted there sits just left
@@ -270,6 +277,10 @@ export default class ResourcePulseExtension extends Extension {
         this._lengthsAnchor = null;
         // The layout's groups the measurer was last told (its legends are measured for them), or null.
         this._measuredGroups = null;
+        // A layout is to be drawn: placed since the layout last became one not to be drawn (_cockpitLengthsFor,
+        // _forgetCockpitPlacement); and whether the measurer was last told the layer's decision reads it.
+        this._isCockpitLayoutToDraw = false;
+        this._isLayerReaderShowing = false;
         this._card = null;
         this._layer = null;
         this._displayConfigReader = null;
@@ -550,15 +561,16 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * One read of the cockpit's lengths, for one placement of a layout: the sizes the composition is computed with
-     * and every length a tile or a plate is then handed, all from the measurer's one stored read. First tells the
-     * measurer the layout's groups where they changed (it measures their plates' legends) and that the layer's
-     * decision now reads it, so a change of text size is read at once and the cockpit placed again. With no measurer,
-     * or where a read throws (one journal line), the lengths are the defaults.
+     * and every length a tile or a plate is then handed, all from the measurer's one stored read. Records that a
+     * layout is to be drawn; first tells the measurer the layout's groups where they changed (it measures their
+     * plates' legends), and whether the layer's decision reads it now (_syncLayerReader). With no measurer, or where a
+     * read throws (one journal line), the lengths are the defaults.
      *
      * @param {Array<object>} groups - The layout's groups.
      * @returns {import('./lib/cockpitLayerParts.js').CockpitLengths} The read.
      */
     _cockpitLengthsFor(groups) {
+        this._isCockpitLayoutToDraw = true;
         const lengthsMeasurer = this._lengthsMeasurer;
         if (lengthsMeasurer === null)
             return DEFAULT_COCKPIT_LENGTHS;
@@ -568,7 +580,7 @@ export default class ResourcePulseExtension extends Extension {
             if (!areGroupsMeasured)
                 lengthsMeasurer.setGroups(groups);
             this._measuredGroups = groups;
-            lengthsMeasurer.setReaderShowing(COCKPIT_LAYER_READER_NAME, true);
+            this._syncLayerReader();
             return {
                 sheet: lengthsMeasurer.sheet, plateLegendWidthsPx: lengthsMeasurer.plateLegendWidthsPx,
                 sessionsLengths: lengthsMeasurer.sessionsLengths, textWidthsPx: lengthsMeasurer.textWidthsPx,
@@ -697,6 +709,7 @@ export default class ResourcePulseExtension extends Extension {
         this._isCockpitSeen = isSeen;
         this._cockpitClient?.setWatchWanted(isSeen);
         this._layer?.setSeen(isSeen);
+        this._syncLayerReader();
     }
 
     /**
@@ -934,9 +947,10 @@ export default class ResourcePulseExtension extends Extension {
      * cards still frozen, which only record it, and each revealed card renders once, from the latest. Does nothing
      * without a card.
      *
-     * Before any of that, a check that finds the cockpit back from being wholly unseen (_noteCockpitSeen) is a moment
-     * the count of the Sessions tile's columns may change at: it is decided once, and where it changed the layer is
-     * placed by the new composition and the cover read again for the new rectangles
+     * Before any of that, a check that finds the cockpit back from being wholly unseen (_noteCockpitSeen) first has
+     * the measurer read a change of text size made while nothing was seen (_readLengthsAgainAtReturn); the return is
+     * then a moment the count of the Sessions tile's columns may change at: it is decided once, and where it
+     * changed the layer is placed by the new composition and the cover read again for the new rectangles
      * (_placeForNewColumnCountAndReadCover), so the tiles are revealed where they now stand. That second read
      * decides nothing.
      *
@@ -947,6 +961,8 @@ export default class ResourcePulseExtension extends Extension {
             return;
         let cardCover = this._readCardCover();
         const isReturnFromWhollyUnseen = this._noteCockpitSeen(cardCover.visibleCardIds);
+        if (isReturnFromWhollyUnseen)
+            this._readLengthsAgainAtReturn();
         if (isReturnFromWhollyUnseen &&
             this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN))
             cardCover = this._placeForNewColumnCountAndReadCover();
@@ -1547,15 +1563,68 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * Forgets what was kept for a layout that is no longer to be drawn: the composition, so the next layout is
      * composed afresh; the count of the Sessions tile's columns held beside that layout, so the next layout's is
-     * decided afresh too, as after a teardown that keeps no layout; and the layer's decision as the measurer's
-     * reader, so a change of text size reads nothing for a cockpit nobody draws.
+     * decided afresh too, as after a teardown that keeps no layout; and that a layout is to be drawn, so the layer's
+     * decision is no reader of the measurer and a change of text size reads nothing for a cockpit nobody draws.
      *
      * @returns {void}
      */
     _forgetCockpitPlacement() {
         this._keptCockpitComposition.drop();
         this._heldSessionsColumnCount = null;
-        this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, false);
+        this._isCockpitLayoutToDraw = false;
+        this._syncLayerReader();
+    }
+
+    /**
+     * Tells the measurer whether the layer's decision reads it now (lib/cockpitWiring.js isCockpitLayerReaderShowing):
+     * while a layout is to be drawn, and either no layer is shown (held back) or a part of it is seen outside the
+     * overview, by the last cover check's record. Only a change is told.
+     *
+     * @returns {void}
+     */
+    _syncLayerReader() {
+        const {isAnyCockpitPartSeen} = this._surfacesSeen();
+        this._setLayerReaderShowing(isCockpitLayerReaderShowing({
+            isLayoutToDraw: this._isCockpitLayoutToDraw, isLayerShown: this._layer !== null, isAnyCockpitPartSeen,
+            isOverviewVisible: this._isOverviewVisible,
+        }));
+    }
+
+    /**
+     * Records whether the layer's decision reads the measurer, and tells the measurer, if there is one, where that
+     * changed.
+     *
+     * @param {boolean} isShowing - The layer's decision reads it now.
+     * @returns {void}
+     */
+    _setLayerReaderShowing(isShowing) {
+        if (isShowing === this._isLayerReaderShowing)
+            return;
+        this._isLayerReaderShowing = isShowing;
+        this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, isShowing);
+    }
+
+    /**
+     * At the cockpit's return from wholly unseen: the layer's decision reads the measurer again (the return is a part
+     * seen outside the overview), and the measurer reads again where a change while nothing was seen left its read
+     * stale, or moved since with nobody told (readAgainIfStale). A change it tells goes the way of any change of text
+     * size (_onCockpitLengthsChanged: the indicator told, the cockpit placed again before the next frame); the
+     * return's decision of the count, right after, then reads the moved lengths and is the laid-out moment. A read
+     * that throws is one journal line, and the return goes on with the last read.
+     *
+     * @returns {void}
+     */
+    _readLengthsAgainAtReturn() {
+        this._setLayerReaderShowing(true);
+        const lengthsMeasurer = this._lengthsMeasurer;
+        if (lengthsMeasurer === null)
+            return;
+        // Building the labels throws to its caller (cockpitLengthsMeasurer.js).
+        try {
+            lengthsMeasurer.readAgainIfStale();
+        } catch (error) {
+            this._logLengthsFailure(error, LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE);
+        }
     }
 
     /**
@@ -1975,6 +2044,8 @@ export default class ResourcePulseExtension extends Extension {
         this._lengthsMeasurer = null;
         this._lengthsAnchor = null;
         this._measuredGroups = null;
+        this._isCockpitLayoutToDraw = false;
+        this._isLayerReaderShowing = false;
         this._keptCockpitComposition.drop();
         this._isSessionsFirstAnswerAwaited = false;
         this._placementsOwedAfterStartup = 0;

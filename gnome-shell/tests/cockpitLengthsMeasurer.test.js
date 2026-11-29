@@ -25,6 +25,8 @@ const LARGER_TEXT_SCALING = 1.25;
 const DROPDOWN_READER_NAME = 'the dropdown';
 /** A second reader, as the cockpit layer would name itself. */
 const LAYER_READER_NAME = 'the cockpit layer';
+/** The theme's `changed` signals of one burst, as every extension's stylesheet loaded at an unlock gives. */
+const THEME_CHANGES_IN_A_BURST = 40;
 /**
  * The line boxes St gives the monitor's lines at text scaling 1.5, by class: the figures are then taller than their
  * tracks, so each form needs more height than the sum of its lines.
@@ -431,6 +433,82 @@ test('cockpitLengthsMeasurer.js: a layer that no longer shows by the frame is re
         frameWithNoReader: {read: false, told: 0}, nextGetter: {read: true, told: 0},
         measureAgain: {read: true, told: 0}, setGroups: {read: true, told: 0}, queuedByThose: 0,
         changedWithNoQueue: {read: true, told: 0},
+    });
+});
+
+/**
+ * What one readAgainIfStale does: whether it read the labels, how often the caller was told, and its answer.
+ *
+ * @param {{measurer: CockpitLengthsMeasurer, St: object, parameters: object}} made - From newMeasurer.
+ * @returns {{read: boolean, told: number, answer: boolean}} The readings and the answer.
+ */
+function readAgainOf(made) {
+    let answer = null;
+    const readings = readingsOfStep(made, () => {
+        answer = made.measurer.readAgainIfStale();
+    });
+    return {...readings, answer};
+}
+
+/**
+ * A measurer of a shown layer whose reader no longer shows, as while every part of the cockpit is covered, after a
+ * burst of the theme's `changed`, at the larger text size or at the same one.
+ *
+ * @param {boolean} isTextLarger - The text size moved before the burst.
+ * @returns {{made: object, burst: {read: boolean, told: number}}} The measurer and what the burst read.
+ */
+function coveredLayerAfterABurst(isTextLarger) {
+    const made = newMeasurerOfAShownLayer();
+    made.measurer.setReaderShowing(LAYER_READER_NAME, false);
+    if (isTextLarger)
+        made.St.textScaling = LARGER_TEXT_SCALING;
+    const burst = readingsOfStep(made, () => {
+        for (let changeIndex = 0; changeIndex < THEME_CHANGES_IN_A_BURST; changeIndex++)
+            made.parameters.themeContext.emit('changed');
+    });
+    return {made, burst};
+}
+
+test('cockpitLengthsMeasurer.js: with the layer\'s reader hidden, a burst of the theme\'s changed reads nothing and ' +
+    'queues nothing; readAgainIfStale then reads once and tells the caller once where the lengths moved (true), ' +
+    'reads once and tells nothing where they did not (false), and once fresh reads nothing; a read queued while the ' +
+    'layer showed is taken off the queue by it; a measurer that never read, or stopped, reads nothing; lengths a ' +
+    'getter\'s read moved in between, telling nobody, are told by it once', () => {
+    const moved = coveredLayerAfterABurst(true);
+    const unmoved = coveredLayerAfterABurst(false);
+    const queuedThenHidden = newMeasurerOfAShownLayer();
+    queuedThenHidden.St.textScaling = LARGER_TEXT_SCALING;
+    queuedThenHidden.parameters.themeContext.emit('changed');
+    queuedThenHidden.measurer.setReaderShowing(LAYER_READER_NAME, false);
+    const neverRead = newMeasurer();
+    neverRead.parameters.themeContext.emit('changed');
+    const stopped = coveredLayerAfterABurst(true);
+    stopped.made.measurer.destroy();
+    // The dropdown's tile built while the cockpit is covered: its getter's read moves the lengths and tells nobody.
+    const movedByAGetter = coveredLayerAfterABurst(true);
+    const getterBetween = readingsOfStep(movedByAGetter.made,
+        () => askForSessionsLengths(movedByAGetter.made.measurer));
+    assertEqual({
+        burst: moved.burst, queuedByTheBurst: moved.made.frameQueue.queuedInAll,
+        movedReadAgain: readAgainOf(moved.made), movedReadAgainOnceFresh: readAgainOf(moved.made),
+        unmovedReadAgain: readAgainOf(unmoved.made),
+        queuedThenHiddenReadAgain: readAgainOf(queuedThenHidden),
+        queuedCallsLeft: queuedThenHidden.frameQueue.queuedCount,
+        neverReadReadAgain: readAgainOf(neverRead), stoppedReadAgain: readAgainOf(stopped.made),
+        getterBetween, movedByAGetterReadAgain: readAgainOf(movedByAGetter.made),
+        movedByAGetterReadAgainOnceTold: readAgainOf(movedByAGetter.made),
+    }, {
+        burst: {read: false, told: 0}, queuedByTheBurst: 0,
+        movedReadAgain: {read: true, told: 1, answer: true},
+        movedReadAgainOnceFresh: {read: false, told: 0, answer: false},
+        unmovedReadAgain: {read: true, told: 0, answer: false},
+        queuedThenHiddenReadAgain: {read: true, told: 1, answer: true},
+        queuedCallsLeft: 0,
+        neverReadReadAgain: {read: false, told: 0, answer: false},
+        stoppedReadAgain: {read: false, told: 0, answer: false},
+        getterBetween: {read: true, told: 0},
+        movedByAGetterReadAgain: {read: true, told: 1, answer: true},
+        movedByAGetterReadAgainOnceTold: {read: false, told: 0, answer: false},
     });
 });
 
