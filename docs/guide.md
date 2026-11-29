@@ -768,8 +768,10 @@ as the group beside it.
   more go unlisted, and gives one up only when the sessions and three more would all be listed without it, so a desk
   whose count wavers keeps its columns (`lib/sessionsColumnCount.js`). While the sessions are not known (no answer
   yet, a stale source, the service gone) it keeps the count it holds; where it holds none, the tile stands at one
-  column and nothing is held, so that their first answer decides afresh. While the tile is seen, sessions that no
-  longer fit are counted on a "+N more" line.
+  column and nothing is held, so that their first answer decides afresh. Nor is a count first held while no Sessions
+  tile is drawn (a layout with no sessions card, a cockpit its work area holds back), so the first laying out that
+  draws the tile decides afresh too. While the tile is seen, sessions that no longer fit are counted on a "+N more"
+  line.
 - **The sizes follow the text size.** Every length that holds text is measured in its own style
   (`cockpitLengthsMeasurer.js`), under an actor the extension keeps on the cockpit monitor, and measured again when
   the text size, the font or that monitor's scale changes, which places the cockpit again with no new login. So the
@@ -1790,7 +1792,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1624 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1625 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

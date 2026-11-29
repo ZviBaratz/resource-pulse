@@ -16,11 +16,17 @@
 //
 // The count of Sessions' columns is the one input that follows the sessions, so it is held, and decided only at a
 // moment (SessionsColumnCountMoment): while a tile is seen, sessions that no longer fit are counted on a "+N more"
-// line and the columns stay where they are.
+// line and the columns stay where they are. None is held until the sessions are known and a Sessions tile is drawn.
 import {cockpitComposition} from './cockpitComposition.js';
 import {sessionsColumnCountToHold} from './sessionsColumnCount.js';
 import {SESSION_GROUP_ORDER} from './sessionOrder.js';
 import {sessionsInGroups} from './sessionsTileContent.js';
+
+/**
+ * The count the Sessions tile's rule starts from where none is held (lib/sessionsColumnCount.js): the count a
+ * composition is asked with to learn whether the cockpit draws a Sessions tile at all.
+ */
+const FIRST_SESSIONS_COLUMN_COUNT = 1;
 
 /**
  * The moments the count of Sessions' columns may change at:
@@ -231,11 +237,12 @@ export function sessionCountByStateOf(sessionsSource) {
  * @param {object} [situation.sessionsLengths] - The Sessions tile's lengths, from the same read as the sizes; its
  *     default lengths where left out.
  * @param {function(object): object} [situation.compose] - Computes a composition: cockpitComposition unless given.
- * @returns {number|null} The count to hold, a whole number from 1, or null for none. Decided with the sessions not
- *     known, it is the count held, and nothing where none is held: the first decision with the sessions known is
- *     then the fresh one, the fewest columns that list every session, where a single column held would gain one
- *     only by the rule for a count that wavers. With the sessions known it is the count held, or 1 where none is
- *     held, where the composition draws no Sessions tile or draws nothing, and with no placement inputs.
+ * @returns {number|null} The count to hold, a whole number from 1, or null for none. A count is first held only
+ *     with the sessions known and a Sessions tile drawn, so the first decision that holds one is the fresh one, the
+ *     fewest columns that list every session, where a single column held before would gain one only by the rule for
+ *     a count that wavers. So with no count held it is nothing where the sessions are not known, where the
+ *     composition draws no Sessions tile or draws nothing (a layout with no sessions card, a cockpit its work area
+ *     holds back), and with no placement inputs. A count that is held stays through each of those.
  */
 export function sessionsColumnCountAtMoment(situation) {
     const {heldColumnCount, sessionCountByState, placementInputs, sessionsLengths, compose = cockpitComposition} =
@@ -243,8 +250,28 @@ export function sessionsColumnCountAtMoment(situation) {
     const isCountHeld = heldColumnCount !== null && heldColumnCount !== undefined;
     if (!isObject(sessionCountByState) && !isCountHeld)
         return null;
+    // Each count's composition is asked for once: the first count's is read here and by the rule.
+    const sessionsBoxByCount = new Map();
     const sessionsBoxFor = isObject(placementInputs)
-        ? sessionsColumnCount => compose({...placementInputs, sessionsColumnCount}).sessions ?? null
+        ? sessionsColumnCount => {
+            if (!sessionsBoxByCount.has(sessionsColumnCount)) {
+                const composition = compose({...placementInputs, sessionsColumnCount});
+                sessionsBoxByCount.set(sessionsColumnCount, composition.sessions ?? null);
+            }
+            return sessionsBoxByCount.get(sessionsColumnCount);
+        }
         : null;
+    if (!isCountHeld && !isSessionsTileDrawnFor(sessionsBoxFor))
+        return null;
     return sessionsColumnCountToHold({heldColumnCount, sessionCountByState, sessionsBoxFor, lengths: sessionsLengths});
+}
+
+/**
+ * @param {(function(number): (object|null))|null} sessionsBoxFor - The composition's Sessions tile held to a column
+ *     count; null with nothing to compose from.
+ * @returns {boolean} Whether the cockpit as it is placed draws a Sessions tile, asked at the first count the tile's
+ *     rule starts from with none held (lib/sessionsColumnCount.js sessionsColumnCountToHold).
+ */
+function isSessionsTileDrawnFor(sessionsBoxFor) {
+    return sessionsBoxFor !== null && isObject(sessionsBoxFor(FIRST_SESSIONS_COLUMN_COUNT));
 }

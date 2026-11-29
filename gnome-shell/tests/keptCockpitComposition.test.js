@@ -99,7 +99,7 @@ function sessionsSourceOf(sessionCountByState) {
  * @param {number|null} heldColumnCount - The count held.
  * @param {Object<string, number>|null} sessionCountByState - The sessions, or null where they are not known.
  * @param {object} [change] - Placement inputs to replace.
- * @returns {number} The count to hold.
+ * @returns {number|null} The count to hold, or null for none.
  */
 function countAfterMoment(heldColumnCount, sessionCountByState, change = {}) {
     const {sessionsColumnCount: _unused, ...placementInputs} = {...templateInputs(), ...change};
@@ -347,16 +347,48 @@ test('sessionsColumnCountAtMoment: with herdr not running the sessions are known
     });
 });
 
-test('sessionsColumnCountAtMoment: with the sessions known, a composition with no Sessions tile, and one that ' +
-    'draws nothing, keep the count held, which is 1 where none is held; with no situation at all nothing is ' +
-    'held', () => {
+test('sessionsColumnCountAtMoment: with the sessions known, a composition with no Sessions tile, one that draws ' +
+    'nothing, and no placement inputs at all keep the count held, and hold nothing where none is held: a count ' +
+    'is first held for a Sessions tile that is drawn; with no situation at all nothing is held', () => {
     const everydayDesk = {blocked: 2, working: 7, done: 1, idle: 32, unknown: 0};
+    const withNoPlacementInputs = heldColumnCount =>
+        sessionsColumnCountAtMoment({heldColumnCount, sessionCountByState: everydayDesk});
     assertEqual({
         noSessionsTile: [2, null].map(held => countAfterMoment(held, everydayDesk, {groups: LAYOUTS.noSessionsCard})),
         notDrawn: [2, null].map(held => countAfterMoment(held, everydayDesk, {workArea: SMALL_WORK_AREA})),
-        noPlacementInputs: sessionsColumnCountAtMoment({heldColumnCount: 2, sessionCountByState: everydayDesk}),
+        noPlacementInputs: [2, null].map(withNoPlacementInputs),
         noSituation: sessionsColumnCountAtMoment(null),
-    }, {noSessionsTile: [2, 1], notDrawn: [2, 1], noPlacementInputs: 2, noSituation: null});
+    }, {noSessionsTile: [2, null], notDrawn: [2, null], noPlacementInputs: [2, null], noSituation: null});
+});
+
+test('sessionsColumnCountAtMoment: a cockpit held back by its work area holds no count though the sessions are ' +
+    'known, with herdr running or not, so the first laying out that draws the Sessions tile decides afresh: on ' +
+    'the full HD work area 34 idle sessions then take two columns, where a single column held from the small ' +
+    'work area would have stayed; and each count is asked of one composition, the first one too', () => {
+    const thirtyFourIdle = {...NO_SESSION, idle: 34};
+    const herdrNotRunning = sessionCountByStateOf({herdrRunning: false, rows: null});
+    const heldWhileHeldBack = countAfterMoment(null, thirtyFourIdle, {workArea: SMALL_WORK_AREA});
+    const composedCounts = [];
+    const {sessionsColumnCount: _unused, ...placementInputs} = templateInputs();
+    const firstDrawnCount = sessionsColumnCountAtMoment({
+        heldColumnCount: heldWhileHeldBack, sessionCountByState: thirtyFourIdle, placementInputs,
+        sessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
+        compose: inputs => {
+            composedCounts.push(inputs.sessionsColumnCount);
+            return cockpitComposition(inputs);
+        },
+    });
+    assertEqual({
+        heldWhileHeldBack,
+        heldWhileHeldBackWithHerdrNotRunning: countAfterMoment(null, herdrNotRunning, {workArea: SMALL_WORK_AREA}),
+        firstDrawnCount,
+        fromASingleColumnHeld: countAfterMoment(1, thirtyFourIdle),
+        isEachCountComposedOnce: new Set(composedCounts).size === composedCounts.length,
+        firstCountComposed: composedCounts[0],
+    }, {
+        heldWhileHeldBack: null, heldWhileHeldBackWithHerdrNotRunning: null, firstDrawnCount: 2,
+        fromASingleColumnHeld: 1, isEachCountComposedOnce: true, firstCountComposed: 1,
+    });
 });
 
 test('sessionsColumnCountAtMoment: decided with the sessions not known, the count held stays, and where none is ' +
