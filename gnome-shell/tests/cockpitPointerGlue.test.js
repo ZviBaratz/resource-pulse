@@ -903,6 +903,33 @@ test('extension.js: a caption\'s tooltip is built at the call from what the indi
     });
 });
 
+test('extension.js: a caption\'s tooltip that cannot be built shows none and leaves one journal line, kept by its ' +
+    'template key, so a hovered caption never throws into an enter-event, a plate\'s refresh or the dropdown\'s Sample',
+() => {
+    const failureKeyDeclaration = readExtensionFile(EXTENSION_SOURCE_FILE).match(CAPTION_TOOLTIP_FAILURE_KEY_PATTERN);
+    const failureLogKey = failureKeyDeclaration?.[1] ?? null;
+    const captionTooltipLinesNow = compiledMethodOf(EXTENSION_SOURCE_FILE,
+        '_captionTooltipLinesNow(caption, standsForSourceIds = []) {', ['caption', 'standsForSourceIds = []'], {
+            captionTooltipReadingsOf: () => {
+                throw new Error('no readings');
+            },
+            plateCaptionTooltipLines, formatClockLabel: () => '14:00', describeErrorWithStack: error => error.message,
+            CAPTION_TOOLTIP_FAILURE_LOG_KEY: failureLogKey,
+        });
+    const loggedLines = [];
+    const extensionStandIn = {
+        _indicator: null, _client: null, _cockpitClient: null,
+        _errorLog: {log: (message, templateKey) => loggedLines.push([message, templateKey])},
+    };
+    assertEqual({
+        lines: captionTooltipLinesNow.call(extensionStandIn, PlateCaption.CPU_WAIT),
+        logged: loggedLines,
+    }, {
+        lines: [],
+        logged: [[`${failureLogKey}, so it shows none: no readings`, failureLogKey]],
+    });
+});
+
 test('pulseClient.js: swap on disk\'s growth, which Swapping\'s tooltip reads, is the caption tracker\'s', () =>
     assertEqual(methodStatements(PULSE_CLIENT_SOURCE_FILE, 'get swapGrowthBytes() {').slice(1, -1),
         ['return this._machineCaptionTracker.swapGrowthBytes;']));
@@ -916,6 +943,8 @@ const STYLESHEET_FILE = 'stylesheet.css';
 const CAPTION_CELL_CLASS_PATTERN = /\.(?:rp-plate-cell|rp-annunciator|rp-lit-captions)[\w-]*/;
 /** The indicator's prefix for a failed step of the waiting click, as its file declares it. */
 const WAITING_CLICK_PREFIX_PATTERN = /^const WAITING_CLICK_FAILURE_PREFIX = '((?:[^'\\]|\\.)*)';$/m;
+/** The extension's template key for a caption's tooltip that could not be built, as it declares it. */
+const CAPTION_TOOLTIP_FAILURE_KEY_PATTERN = /^const CAPTION_TOOLTIP_FAILURE_LOG_KEY = '((?:[^'\\]|\\.)*)';$/m;
 /** A CSS rule's selector list, the text before its block. */
 const CSS_RULE_SELECTOR_PATTERN = /([^{}]+)\{[^{}]*\}/g;
 
@@ -1105,8 +1134,8 @@ test('indicator.js: the dropdown\'s lit "N waiting on you" closes the menu first
 
 test('indicator.js: the indicator keeps the two callbacks the extension hands it with the first fields, builds the ' +
     'caption line with them, makes the line\'s tooltip once its hover label is in the chrome (after everything that ' +
-    'could throw) and hands it over; the menu\'s close forgets the hovered caption, each Sample refreshes it before ' +
-    'the Sessions tile\'s Sample, and the teardown destroys the tooltip before the menu goes', () => {
+    'could throw) and hands it over; the menu\'s close forgets the hovered caption, each Sample refreshes it after ' +
+    'the Sessions tile\'s Sample, last, and the teardown destroys the tooltip before the menu goes', () => {
     const initStatements = methodStatements(INDICATOR_SOURCE_FILE, '_init(client, {');
     const destroyStatements = methodStatements(INDICATOR_SOURCE_FILE, '_onDestroy() {');
     const chromeIndex = initStatements.indexOf('Main.layoutManager.addTopChrome(this._hoverLabel);');
@@ -1116,7 +1145,7 @@ test('indicator.js: the indicator keeps the two callbacks the extension hands it
         tooltipAfterTheChrome: initStatements.slice(chromeIndex + 1, chromeIndex + 3),
         built: methodStatements(INDICATOR_SOURCE_FILE, '_buildDropdown() {').slice(4, 7),
         openState: methodStatements(INDICATOR_SOURCE_FILE, '_onMenuOpenStateChanged(isOpen) {').slice(1, -1),
-        sample: methodStatements(INDICATOR_SOURCE_FILE, '_onHistoriesChanged() {').slice(-3, -1),
+        sample: methodStatements(INDICATOR_SOURCE_FILE, '_onHistoriesChanged() {').slice(-3),
         destroyedBeforeTheMenu: ['this._captionsTooltip?.destroy();', 'this._captionsTooltip = null;']
             .map(statement => {
                 const statementIndex = destroyStatements.indexOf(statement);
@@ -1139,7 +1168,7 @@ test('indicator.js: the indicator keeps the two callbacks the extension hands it
             'this._dropdownSessions?.followMenu(isOpen);', 'if (!isOpen)', 'this._captionsRow.forgetHoveredCaption();',
             'this._syncHoverLabel();',
         ],
-        sample: ['this._captionsRow.refreshHoveredCaption();', 'this._dropdownSessions?.onSample();'],
+        sample: ['this._dropdownSessions?.onSample();', 'this._captionsRow.refreshHoveredCaption();', '}'],
         destroyedBeforeTheMenu: [true, true],
     });
 });

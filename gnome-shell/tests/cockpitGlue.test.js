@@ -5468,17 +5468,18 @@ test('indicator.js and dropdownSessions.js: the tile is laid out again at once w
 });
 
 test('indicator.js and dropdownSessions.js: each Sample (the indicator\'s history listener) ends, after the ' +
-    'captions, the graphs and the hover label, with the dropdown\'s share: while the menu is open, the tile follows ' +
+    'captions, the graphs and the hover label, with the dropdown\'s share, then a hovered caption\'s tooltip (the ' +
+    'last, so it can never cost the tile its Sample): while the menu is open, the tile follows ' +
     'the rest of the menu (a caption or a line of the system card that came or went changes its room), then its ' +
     'pacing\'s onSample (what waits drawn, the sessions source pulled on suspicion); nothing while it is closed; each ' +
     'guarded; the pacing is never told it is unseen, since it is told anything only while the menu is open', () =>
     assertEqual({
-        lastOfTheTick: indicatorMethodStatements('_onHistoriesChanged() {').at(-1),
+        lastOfTheTick: indicatorMethodStatements('_onHistoriesChanged() {').slice(-2),
         sample: dropdownSessionsMethodStatements('onSample() {'),
         toldUnseen: occurrenceCount(codeOf(INDICATOR_SOURCE_FILE), 'setSeen(') +
             occurrenceCount(codeOf(DROPDOWN_SESSIONS_SOURCE_FILE), 'setSeen('),
     }, {
-        lastOfTheTick: 'this._dropdownSessions?.onSample();',
+        lastOfTheTick: ['this._dropdownSessions?.onSample();', 'this._captionsRow.refreshHoveredCaption();'],
         sample: [
             'if (this._sessionsPacing === null || !this._menu.isOpen)',
             'return;',

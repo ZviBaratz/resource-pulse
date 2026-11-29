@@ -199,6 +199,8 @@ const PLACEMENTS_OWED_AFTER_STARTUP = 2;
 const ACTIVATABLE_WINDOW_TYPES = new Set([Meta.WindowType.NORMAL, Meta.WindowType.DIALOG]);
 /** The template key of the journal line for an activation that failed (lib/errorLog.js). */
 const SESSION_ACTIVATION_FAILURE_LOG_KEY = 'could not activate a session';
+/** The template key of the journal line for a caption's tooltip that could not be built (lib/errorLog.js). */
+const CAPTION_TOOLTIP_FAILURE_LOG_KEY = 'could not build the tooltip of a caption';
 /** The template key of the journal line for a cockpit text measurer that could not be made (lib/errorLog.js). */
 const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\'s text';
 /** What a measurer that could not be made leaves: the journal line's consequence. */
@@ -1984,18 +1986,27 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * A caption's tooltip lines now, for a caption hovered: read from what the indicator lights and both clients hold
      * at the call (lib/captionTooltipReadings.js), in the words of lib/cockpitTooltipLines.js. It is called only while
-     * a caption is hovered, never per Sample.
+     * a caption is hovered, never per Sample. Its callers are an enter-event, a plate's refresh and the dropdown's
+     * Sample, so it never throws: lines that cannot be built are none, and one journal line on the error log,
+     * rate-limited by its template key.
      *
      * @param {string} caption - The caption: a PlateCaption value, or a caption's id.
      * @param {string[]} [standsForSourceIds] - The sources a plate's Stale stands for, by CaptionSource id.
-     * @returns {string[]} The lines; none for a caption with no words of its own.
+     * @returns {string[]} The lines; none for a caption with no words of its own, or none that could be built.
      */
     _captionTooltipLinesNow(caption, standsForSourceIds = []) {
-        const readings = captionTooltipReadingsOf({
-            litCaptions: this._indicator?.litCaptions ?? null, pulseClient: this._client,
-            cockpitClient: this._cockpitClient, formatClockLabel,
-        });
-        return plateCaptionTooltipLines(caption, readings, standsForSourceIds) ?? [];
+        try {
+            const readings = captionTooltipReadingsOf({
+                litCaptions: this._indicator?.litCaptions ?? null, pulseClient: this._client,
+                cockpitClient: this._cockpitClient, formatClockLabel,
+            });
+            return plateCaptionTooltipLines(caption, readings, standsForSourceIds) ?? [];
+        } catch (error) {
+            const errorText = describeErrorWithStack(error);
+            this._errorLog.log(`${CAPTION_TOOLTIP_FAILURE_LOG_KEY}, so it shows none: ${errorText}`,
+                CAPTION_TOOLTIP_FAILURE_LOG_KEY);
+            return [];
+        }
     }
 
     /**

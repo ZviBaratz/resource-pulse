@@ -473,9 +473,9 @@ class PulseIndicator extends PanelMenu.Button {
      * or a state, notes that the machine's half has given its first state, so its later changes of the mark may fade;
      * redraws the graphs whose columns changed once the client's histories have changed (a Sample, a state, or no
      * data), refreshes the hover label while it is up, from the latest snapshot, so it never shows an older sample
-     * than the graphs do, refreshes the tooltip of a hovered caption of the dropdown (nothing with none hovered), and
-     * last gives the dropdown's Sessions tile its Sample (dropdownSessions.js onSample), after the captions, whose
-     * line the tile's room is made of.
+     * than the graphs do, gives the dropdown's Sessions tile its Sample (dropdownSessions.js onSample), after the
+     * captions, whose line the tile's room is made of, and last refreshes the tooltip of a hovered caption of the
+     * dropdown (nothing with none hovered), so a refresh can never cost the tile its Sample.
      *
      * @returns {void}
      */
@@ -490,8 +490,8 @@ class PulseIndicator extends PanelMenu.Button {
             this._updateHoverLabelText();
             this._placeHoverLabel();
         }
-        this._captionsRow.refreshHoveredCaption();
         this._dropdownSessions?.onSample();
+        this._captionsRow.refreshHoveredCaption();
     }
 
     /**
