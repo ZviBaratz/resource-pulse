@@ -326,11 +326,11 @@ check "nested: check cockpit's file and the longest call of a healthy pass leave
   "code-read=$(( check_file_code_bytes > 0 )) call-read=$(( longest_call_bytes > CALL_PUNCTUATION_BYTES )) room-kept=$(( eval_room_bytes >= EVAL_ROOM_FLOOR_BYTES ))" \
   "code-read=1 call-read=1 room-kept=1"
 
-# Before its screenshot the check moves the pointer off the grid, to its rest point (4 px in from the stage's left
-# edge at half its height: inside the margin the grid keeps at any size), and waits for it there, so that no hover or
-# tooltip an earlier step left is in the picture: the two requests right before the Screenshot call are that move and
-# its arrival. The run records no size, so its monitor is the default, 3072x1920. The same row reads the rest point
-# of scratch runs that record a size, and of one whose recorded size is not one.
+# Before its screenshot the check moves the pointer off the cockpit, to its rest point (4 px in from the stage's left
+# edge at half its height: inside the margin the composition keeps at any size), and waits for it there, so that no
+# hover or tooltip an earlier step left is in the picture: the two requests right before the Screenshot call are that
+# move and its arrival. The run records no size, so its monitor is the default, 3072x1920. The same row reads the rest
+# point of scratch runs that record a size, and of one whose recorded size is not one.
 screenshot_pointer_summary="before-screenshot=[$(grep -B 2 -x -F 'Screenshot cockpit-1.png' "$CHECK_CALLS" | head -n 2 \
   | tr '\n' ' ')]"
 screenshot_pointer_summary+=" last-move=$(grep -F 'resourcePulseNestedPointer move ' "$CHECK_CALL_OPTIONS" | tail -n 1)"
@@ -346,7 +346,7 @@ screenshot_pointer_summary+=" default=[$(rest_point_of)] laptop=[$(rest_point_of
 screenshot_pointer_summary+=" least=[$(rest_point_of monitor-size=640x480)] not-a-size=[$(rest_point_of 'monitor-size=1536x960;id')]"
 screenshot_pointer_summary+=" scale-2=[$(rest_point_of monitor-size=3840x2160 monitor-scale=2)]"
 screenshot_pointer_summary+=" scale-1.5=[$(rest_point_of monitor-scale=1.5)] not-a-scale=[$(rest_point_of 'monitor-scale=2;id')]"
-check "nested: check cockpit moves the pointer off the grid, to its rest point on the run's stage (its monitor size over its scale), and waits for it there before its screenshot, so that no hover an earlier step left is in the picture" \
+check "nested: check cockpit moves the pointer off the cockpit, to its rest point on the run's stage (its monitor size over its scale), and waits for it there before its screenshot, so that no hover an earlier step left is in the picture" \
   "$screenshot_pointer_summary" \
   'before-screenshot=[resourcePulseNestedPointer move resourcePulseNestedPointer at ] last-move=resourcePulseNestedPointer move {"x":4,"y":960,"clickCount":0} default=[4 960] laptop=[4 480] least=[4 240] not-a-size=[exit-1] scale-2=[4 540] scale-1.5=[4 640] not-a-scale=[exit-1]'
 # A new window takes the focus as Mutter maps it, and window-shown sees a window before that map: in a nested
@@ -923,7 +923,7 @@ check "nested: check cockpit's log steps take a shell log they could not read pa
 # cover asked after each: covered with both windows followed, then the cards tile-at-card says the open column crosses
 # visible (the stand-in names the system card and the two stacked below it), then covered; then both minimized
 # and every card visible again. A sliver whose card stays frozen is bad on that step alone; a tiling that names no card
-# the open column crosses could not judge the sliver alone; a grid with no card to tile across could not judge all
+# the open column crosses could not judge the sliver alone; a layer with no tile to tile across could not judge all
 # three, asking no cover-state between them.
 check_cockpit_stubbed "$CHECK_ANSWERS"
 cover_by_two_calls="$(awk '$2 == "tile-at-card" { is_tiling = 1 } is_tiling && count < 12 { print; count++ }' \
@@ -966,7 +966,7 @@ no_open_card_answers="$(answers_with no-open-card resourcePulseCockpitCheck.tile
 check_cockpit_stubbed "$no_open_card_answers"
 cover_by_two_summary+=" no-open=$CHECK_STUB_EXIT/$(check_step_verdicts cover-by-two cover-by-two-sliver \
   cover-by-two-closed | tr ' ' ',')"
-check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the seam card closed, a pixel open and closed, waits for each placement, and asks the cover after each (covered with both followed, the cards the open column crosses visible, covered), then minimizes both and sees every card again; a sliver whose card stays frozen is bad on its step alone, a tiling that names no card the open column crosses could not judge the sliver alone, and a grid with no card to tile across could not judge all three" \
+check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the seam card closed, a pixel open and closed, waits for each placement, and asks the cover after each (covered with both followed, the cards the open column crosses visible, covered), then minimizes both and sees every card again; a sliver whose card stays frozen is bad on its step alone, a tiling that names no card the open column crosses could not judge the sliver alone, and a layer with no tile to tile across could not judge all three" \
   "$cover_by_two_summary" \
   'requests=[tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state tile-at-card windows-placed cover-state minimize-window minimize-window cover-state ] slivers=0 1 0  tiled=3 placed=3 covers=[{"expect":"covered","followedPids":[decoy,probe]} {"expect":"cards","visible":["system","apps","connections"]} {"expect": "covered"} {"expect": "visible"} ] verdicts=cover-by-two:ok,cover-by-two-sliver:ok,cover-by-two-closed:ok sliver-frozen=1/cover-by-two:ok,cover-by-two-sliver:bad,cover-by-two-closed:ok no-card=2/cover-by-two:unjudged,cover-by-two-sliver:unjudged,cover-by-two-closed:unjudged/1/0 no-open=2/cover-by-two:ok,cover-by-two-sliver:unjudged,cover-by-two-closed:ok'
 
@@ -985,10 +985,10 @@ skipped_steps_summary+=" click-lines=$(grep -c -E \
   "^could not judge click[a-z-]*: the check's windows could not be set up \\(see the windows step\\)$" \
   <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" cover-lines=$(grep -c -E \
-  '^could not judge (cover|cover-holds-changes|covered-follows|reveal|visible-change): no probe window to cover the cards with$' \
+  '^could not judge (cover|cover-holds-changes|covered-follows|reveal|visible-change): no probe window to cover the cockpit with$' \
   <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" cover-by-two-lines=$(grep -c -E \
-  '^could not judge cover-by-two(-sliver|-closed)?: no two windows to tile over the cards$' <<<"$CHECK_STUB_OUTPUT")"
+  '^could not judge cover-by-two(-sliver|-closed)?: no two windows to tile over the cockpit$' <<<"$CHECK_STUB_OUTPUT")"
 unfocused_decoy_answers="$(answers_with unfocused-decoy resourcePulseCockpitCheck.focused-window \
   '{"verdict":"bad","detail":"the focus is on pid 7'"'"'s window, not 8'"'"'s"}')"
 check_cockpit_stubbed "$unfocused_decoy_answers"
@@ -1062,7 +1062,7 @@ check "nested: check cockpit's layer-readd is bad when the layout taken away lea
   "removed-bad=layer-readd:bad/1/placement-asked=2/fixture=restored back-bad=layer-readd:bad/1/requests=[layer-removed layer-placement*20 composition-geometry*20 ]/fixture=restored/at-dropdown-steps=[layer=gone dropdown=closed]"
 
 # layer-readd needs no dropdown: with every dropdown-open and dropdown-close answered bad, it is judged ok all the
-# same, asks neither, puts the fixture back as start wrote it, and the steps that need the grid are judged; the
+# same, asks neither, puts the fixture back as start wrote it, and the steps that need the layer are judged; the
 # dropdown's own steps are judged on their own answers, none as could not be judged for layer-readd's sake. lock-path
 # is bad here on its own answer: after the enable it opens the new dropdown, answered bad like every open.
 DROPDOWN_NOT_OPEN_DETAIL='the dropdown is not open'
@@ -1077,12 +1077,12 @@ dropdown_unusable_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/s
   && printf restored || printf changed)"
 dropdown_unusable_summary+=" unjudged-for-layer-readd=$(grep -c -E '^could not judge dropdown-[a-z]+: .*layer-readd' \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the grid are judged, and no dropdown step is left unjudged for its sake; lock-path is bad for its own dropdown's open" \
+check "nested: check cockpit's layer-readd needs no dropdown: with the dropdown unable to open or close, it is ok, asks neither, puts the fixture back, the steps that need the layer are judged, and no dropdown step is left unjudged for its sake; lock-path is bad for its own dropdown's open" \
   "$dropdown_unusable_summary" \
   "layer-readd:ok lock-path:bad count-budgets:ok requests=[layer-removed layer-placement composition-geometry ] fixture=restored unjudged-for-layer-readd=0"
 
 # A fixture layer-readd could not rewrite: the step could not be judged, asks neither half, and leaves the fixture as
-# start wrote it; the later steps that need the grid are judged as ever (the layout never went).
+# start wrote it; the later steps that need the layer are judged as ever (the layout never went).
 # shellcheck disable=SC2016  # Evaluated by the check's own bash.
 CHECK_STUB_OVERRIDES='eval "original_$(declare -f replace_run_cockpit_fixture)"
 replace_run_cockpit_fixture() {
@@ -1098,7 +1098,7 @@ layout_not_rewritten_summary+=" removed-asked=$(check_stub_call_count '^resource
 layout_not_rewritten_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 layout_not_rewritten_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state/cockpit-fixture.start.json" \
   && printf restored || printf changed) $(check_step_verdicts lock-path count-budgets)"
-check "nested: check cockpit's layer-readd could not be judged when it could not rewrite the run's fixture, asks neither half, leaves the fixture as start wrote it, and the steps that need the grid are still judged" \
+check "nested: check cockpit's layer-readd could not be judged when it could not rewrite the run's fixture, asks neither half, leaves the fixture as start wrote it, and the steps that need the layer are still judged" \
   "$layout_not_rewritten_summary" \
   "layer-readd:unjudged/1 removed-asked=0 placement-asked=1 fixture=restored lock-path:ok count-budgets:ok"
 
@@ -1163,25 +1163,26 @@ check "nested: a window whose pid record cannot be written is ended at once, sin
 # judge: the step after the cover's put-back (cover-by-two), the stale step whose own
 # put-back failed (stale-recovers, layer-readd, dropdown-header, dropdown-short-list, dropdown-captions), and the step
 # after the dropdown's (dropdown-click); layer-readd then judges no second half, and the later steps
-# that need the grid (lock-path, count-budgets) could not be judged either,
+# that need the layer (lock-path, count-budgets) could not be judged either,
 # since the layout may not be back. Every put-back fails here.
 CHECK_FIXTURE_NOT_RESTORED_DETAIL="the run's fixture could not be put back as start wrote it, so this step ran on a"
 CHECK_FIXTURE_NOT_RESTORED_DETAIL+=" rewritten one"
-CHECK_GRID_NOT_BACK_DETAIL='layer-readd could not put the layout back, so the grid this step needs may not be drawn'
+CHECK_LAYER_NOT_BACK_DETAIL='layer-readd could not put the layout back, so the layer this step needs may not be drawn'
 CHECK_STUB_RESTORE_FAILS=1 check_cockpit_stubbed "$CHECK_ANSWERS"
 restore_failed_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts cover-by-two stale stale-recovers layer-readd \
   dropdown-header dropdown-short-list dropdown-text-size dropdown-captions dropdown-click lock-path count-budgets)"
 restore_failed_summary+=" named=$(grep -c -E \
   "^could not judge (cover-by-two|stale-recovers|layer-readd|dropdown-header|dropdown-short-list|dropdown-captions|dropdown-click): $CHECK_FIXTURE_NOT_RESTORED_DETAIL$" \
   <<<"$CHECK_STUB_OUTPUT")"
-restore_failed_summary+=" grid-named=$(grep -c -E "^could not judge (lock-path|count-budgets): $CHECK_GRID_NOT_BACK_DETAIL$" \
+restore_failed_summary+=" layer-named=$(grep -c -E \
+  "^could not judge (lock-path|count-budgets): $CHECK_LAYER_NOT_BACK_DETAIL$" \
   <<<"$CHECK_STUB_OUTPUT")"
 restore_failed_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 restore_failed_summary+=" lock-path-asked=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
 restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 31 ok, 0 bad, 9 could not judge' <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the grid (lock-path, count-budgets) could not be judged" \
+check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the layer (lock-path, count-budgets) could not be judged" \
   "$restore_failed_summary" \
-  "exit=2 cover-by-two:unjudged stale:ok stale-recovers:unjudged layer-readd:unjudged dropdown-header:unjudged dropdown-short-list:unjudged dropdown-text-size:ok dropdown-captions:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=7 grid-named=2 placement-asked=1 lock-path-asked=0 summary=1"
+  "exit=2 cover-by-two:unjudged stale:ok stale-recovers:unjudged layer-readd:unjudged dropdown-header:unjudged dropdown-short-list:unjudged dropdown-text-size:ok dropdown-captions:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=7 layer-named=2 placement-asked=1 lock-path-asked=0 summary=1"
 
 # The first pass's layer and composition steps ask again while the answer is bad, as layer-readd's do: a shell just
 # started may not have placed its layer for good (DisplayConfig's answer places it again). A first answer that is bad and a

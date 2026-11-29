@@ -49,7 +49,7 @@
 #   cockpit      the run's copy of the cockpit service (service/cockpit.js under gjs), started
 #                the same way after the sampler, in fixture mode: start writes the run's
 #                state/cockpit-fixture.json from tests/fixtures/cockpit/nested-state.json (its
-#                lists full: 42 sessions in every state, nine mounts, so each card's list
+#                lists full: 42 sessions in every state, nine mounts, so each tile's list
 #                overflows into its "+N more" line), every source stamped now with an interval
 #                of the run's lifetime (so none goes stale within it) and no window candidates,
 #                and RESOURCE_PULSE_COCKPIT_FIXTURE names it to that service alone. It then runs
@@ -118,8 +118,9 @@
 #                   the nested monitor's size in device pixels, from 640x480 to
 #                   7680x4320 (default 3072x1920); anything else is a usage error,
 #                   and a recorded size that is not one refuses the run before
-#                   either service starts. perf and check cockpit judge the grid,
-#                   so they need a size whose work area holds it
+#                   either service starts. perf and check cockpit judge the
+#                   cockpit as it is drawn, so they need a size whose work
+#                   area holds it
 #         --monitor-scale <scale>
 #                   the nested monitor's scale, a decimal from 1 to 4 (default 1),
 #                   written as a monitor config in the run's own config home before
@@ -160,14 +161,14 @@
 #       not drawn through its offscreen texture; and the disabled state's own
 #       major collections more than four (a defect that outlives disable()).
 #       In a run started with --no-cockpit, perf measures the card alone: its
-#       header says so, each enabled state must draw no grid (a grid stops it
-#       with exit 2), the cockpit line says the grid's budgets were not
+#       header says so, each enabled state must draw no layer (a layer stops it
+#       with exit 2), the cockpit line says the layer's budgets were not
 #       judged, and a fallback verdict judges the fallback timers, so the exit
 #       is the worse of the counts and the fallbacks. A nested run with a cockpit
-#       whose monitor holds the grid draws it (at the default size it does; at
-#       a --monitor-size that does not, the grid is held back and perf stops
+#       whose monitor holds it draws its layer (at the default size it does; at
+#       a --monitor-size that does not, the cockpit is held back and perf stops
 #       with exit 2), so after each enabled state's
-#       counts it reads the grid (a line per state), and a second verdict line
+#       counts it reads the cockpit (a line per state), and a second verdict line
 #       names each broken cockpit budget (exit 1): a tile (the monitor's
 #       among them) or a group's caption plate not drawn through its own
 #       texture, the layer drawn through one, and a fallback timeout armed
@@ -175,9 +176,10 @@
 #       those parts cannot be judged (exit 2). An enabled state the probe does
 #       not find set
 #       up as it is named (the card covered in the covered states and visible in
-#       visible-busy; the grid of the run's fixture drawn, every card of it, in
-#       every enabled state; none of it visible in the covered states and all of
-#       it in visible-busy; the top bar hidden only in topbar-hidden-covered)
+#       visible-busy; a tile drawn for every card of the run's fixture that this
+#       release draws, in every enabled state; none of them visible in the
+#       covered states and all of them in visible-busy; the top bar hidden only
+#       in topbar-hidden-covered)
 #       stops it there, with exit 2.
 #       Every exit once it acts on the run (a breach, a failure or a signal too)
 #       puts the run back: its window and its background measurement ended, the
@@ -214,13 +216,13 @@
 #       fixture's one candidate); the clicks (from the decoy's focus, from every
 #       window minimized, a reply naming no window, one not focused, two quick
 #       clicks); cover and reveal; two windows tiled side by side with their
-#       seam across a card, then a one-pixel column opened at the seam and
+#       seam across a tile, then a one-pixel column opened at the seam and
 #       closed again; a source made stale and put back; the layout
 #       taken away and given back (read once the dropdown opens: with no layer
 #       nothing of the cockpit is seen); the dropdown; the lock path (disable,
 #       enable);
 #       shots/cockpit-<pass>.png, once window effects are over and the pointer rests
-#       4 px in from the stage's left edge at half its height, off the grid at any size; the log;
+#       4 px in from the stage's left edge at half its height, off the cockpit at any size; the log;
 #       and the count budgets through perf (about nine minutes more). It may run
 #       again in the same run: each pass is numbered in state/run.values, judges the
 #       log from where the last pass's log step read to (the first pass from the
@@ -338,7 +340,7 @@ readonly PERF_PROBE_FUNCTION_NAME='resourcePulsePerfProbe'
 readonly PERF_PROBE_ATTACH_DISABLED_REQUEST='attach-disabled'
 readonly PERF_PROBE_ATTACH_ENABLED_REQUEST='attach-enabled'
 readonly PERF_PROBE_READ_REQUEST='read'
-# The probe's fourth request: the cockpit grid's facts at the end of an enabled state's window, after its read.
+# The probe's fourth request: the drawn cockpit's facts at the end of an enabled state's window, after its read.
 readonly PERF_PROBE_READ_COCKPIT_REQUEST='read-cockpit'
 # The probe's two modes, and where an answer shows which one it ran in: .attached after an attach, .mode after a read.
 readonly PERF_PROBE_DISABLED_MODE='disabled'
@@ -402,16 +404,15 @@ readonly PERF_INDICATOR_MAPPED_FIELD='isIndicatorMapped'
 readonly PERF_FACT_PATTERN='^(true|false)$'
 # A count as perf's readings write it: no leading zero, which bash arithmetic would read as octal.
 readonly PERF_COUNT_PATTERN='^(0|[1-9][0-9]*)$'
-# The cockpit's grid, drawn in every nested run whose monitor holds it (read-cockpit): each enabled state's facts as
-# words, and its record
-# for perf_cockpit_verdict, "<redirects> <armed fallbacks>". A list of ids or names is one word, joined with commas,
-# or PERF_NONE_WORD when empty; the drawn ids and the redirects are PERF_NO_GRID_WORD with no layer; a redirect is
-# "<part>:<name>". The jq program prints the four words (visible ids, drawn ids, redirects, armed fallbacks), or
-# nothing when a fact is not of its type or a name is not one plain word.
+# The cockpit's layer, drawn in every nested run whose monitor holds the cockpit (read-cockpit): each enabled state's
+# facts as words, and its record for perf_cockpit_verdict, "<redirects> <armed fallbacks>". A list of ids or names is
+# one word, joined with commas, or PERF_NONE_WORD when empty; the drawn ids and the redirects are PERF_NO_LAYER_WORD
+# with no layer; a redirect is "<part>:<name>". The jq program prints the four words (visible ids, drawn ids,
+# redirects, armed fallbacks), or nothing when a fact is not of its type or a name is not one plain word.
 readonly PERF_NONE_WORD='none'
 # One armed-fallbacks word as the cockpit words carry it: PERF_NONE_WORD, or plain names joined with commas.
 readonly PERF_FALLBACKS_WORD_PATTERN='^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$'
-readonly PERF_NO_GRID_WORD='no-grid'
+readonly PERF_NO_LAYER_WORD='no-layer'
 readonly PERF_COCKPIT_RECORD_WORD_COUNT=2
 readonly PERF_COCKPIT_WORDS_JQ='
     def is_word_list: type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9_-]+$"));
@@ -422,16 +423,16 @@ readonly PERF_COCKPIT_WORDS_JQ='
                 and (.cockpitRedirects | keys_unsorted | is_word_list)
                 and ([.cockpitRedirects[]] | is_word_list)))
     then [(.visibleCardIds | word),
-        (if .layerCardIds == null then "no-grid" else (.layerCardIds | word) end),
-        (if .cockpitRedirects == null then "no-grid"
+        (if .layerCardIds == null then "no-layer" else (.layerCardIds | word) end),
+        (if .cockpitRedirects == null then "no-layer"
             else (.cockpitRedirects | to_entries | map("\(.key):\(.value)") | join(",")) end),
         (.armedCockpitTimers | word)] | join(" ")
     else empty end'
 # The cards the run's fixture lays out that this release draws (its layout's ids among COCKPIT_KNOWN_CARD_IDS_JSON),
 # as read-cockpit's sorted words. Every nested run serves that fixture, so in every enabled state of a run whose
-# monitor holds the grid the layer draws exactly these: no layer (a monitor too small, too), or another set, is a state
-# not set up as it is named, never a grid budget passed on a shell that drew no grid.
-readonly PERF_FIXTURE_GRID_CARD_IDS_WORD='apps,connections,sessions,system'
+# monitor holds the cockpit the layer draws exactly these: no layer (a monitor too small, too), or another set, is a
+# state not set up as it is named, never a cockpit budget passed on a shell that drew no layer.
+readonly PERF_FIXTURE_DRAWN_CARD_IDS_WORD='apps,connections,sessions,system'
 # The layer draws through no texture of its own; each tile draws through its own (the monitor's, the system card's
 # tile, among them: the v2 card is drawn nowhere while a layer is shown, and the cardRedirect budget checks its own),
 # and so does each group's caption plate.
@@ -444,7 +445,7 @@ readonly -a PERF_TILE_CARD_IDS=(system apps connections sessions)
 # each of its groups that draws a card.
 readonly PERF_PLATE_PART_PATTERN='^plate-(0|[1-9][0-9]*)$'
 readonly -a PERF_FIXTURE_PLATE_PART_NAMES=(plate-0 plate-1)
-# Every part the redirect rule covers: a grid record must read the redirect of each, or it cannot be judged.
+# Every part the redirect rule covers: a cockpit record must read the redirect of each, or it cannot be judged.
 readonly -a PERF_REDIRECT_PART_NAMES=("$PERF_LAYER_REDIRECT_PART" "${PERF_TILE_CARD_IDS[@]}"
     "${PERF_FIXTURE_PLATE_PART_NAMES[@]}")
 readonly PERF_REDIRECT_PAIR_PATTERN='^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$'
@@ -600,7 +601,9 @@ readonly POINTER_CLICK_WORD='click'
 # Where check cockpit rests the pointer before its screenshot, so that no hover or tooltip an earlier step left is in
 # the picture: this many stage pixels in from the left edge, at half the stage's height, the monitor's height over its
 # scale (pointer_rest_point).
-# The grid is never drawn within 12 px of the work area's edge, so the point is off it at any monitor size.
+# The composition keeps a margin between the work area's edges and every plate and tile
+# (lib/cockpitCompositionSizes.js marginPx, 24 px, which no text size changes), and the work area lies inside the
+# stage, so no part of the cockpit starts left of 24 px: the point is off it at any monitor size.
 readonly POINTER_REST_INSET_X_PX=4
 # The check's windows close right before its screenshot, and GNOME Shell's effect on a closing window (windowManager.js
 # DESTROY_WINDOW_ANIMATION_TIME, 150 ms; a minimize's MINIMIZE_WINDOW_ANIMATION_TIME, 400 ms) can outlast the window
@@ -619,12 +622,12 @@ readonly WINDOW_APPEAR_ATTEMPTS=120   # 30 s for a window to appear
 readonly POINTER_SETTLE_ATTEMPTS=20   # 5 s for the shell to move the pointer
 readonly TOOLTIP_APPEAR_ATTEMPTS=12   # 3 s: the hover delay is 300 ms, the fade-in 150 ms
 readonly FOCUS_ANSWER_ATTEMPTS=20     # 5 s: a FocusSession call times out at 2 s
-readonly STATE_SETTLE_ATTEMPTS=20     # 5 s for a cover, a reveal, the menu or the first grid to be read
+readonly STATE_SETTLE_ATTEMPTS=20     # 5 s for a cover, a reveal, the menu or the layer's first placement to be read
 readonly REVEAL_DRAW_ATTEMPTS=8       # 2 s, one Sample's interval: a reveal's read draws at once
 readonly DRAW_WATCH_ATTEMPTS=60       # 15 s for a change to reach the shell, and the next Sample
 readonly STALE_ATTEMPTS=120           # 30 s: going stale takes a change, a pull and its answer, each on a Sample
 # Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
-# activate nothing has had its chance once its answer is in; three Samples pass while the cards are covered.
+# activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
 readonly FIXTURE_RELOAD_WAIT_SECONDS=2
 readonly NO_ACTIVATION_WAIT_SECONDS=3
 readonly COVERED_SAMPLES_WAIT_SECONDS=6
@@ -638,10 +641,10 @@ readonly NO_WINDOW_PID=4194305
 readonly HERDR_UNREACHABLE_CODE='herdr-unreachable'
 # lib/sessionOrder.js SESSION_GROUP_ORDER, as JSON: the sessions' groups from the most urgent.
 readonly SESSION_GROUP_ORDER_JSON='["blocked", "working", "done", "idle", "unknown"]'
-# The fixture's sessions in the order the cards draw them, as lib/sessionOrder.js orders them: by group (a state no
-# group lists after the last), then within it by idle age (the longest first while waiting, the shortest in done, idle
-# and unknown) or by memory (the largest first, working), a session missing that value last, then by name, then as
-# published. session_entries_by_urgency keeps each row's place in the list as its key.
+# The fixture's sessions in the order a Sessions tile draws them, as lib/sessionOrder.js orders them: by group (a
+# state no group lists after the last), then within it by idle age (the longest first while waiting, the shortest in
+# done, idle and unknown) or by memory (the largest first, working), a session missing that value last, then by name,
+# then as published. session_entries_by_urgency keeps each row's place in the list as its key.
 # shellcheck disable=SC2016  # A jq program: jq binds the $ names.
 readonly SESSIONS_BY_URGENCY_JQ_DEFS='def known_number: if type == "number" and isinfinite == false and isnan == false
         then . else null end;
@@ -657,12 +660,13 @@ readonly SESSIONS_BY_URGENCY_JQ_DEFS='def known_number: if type == "number" and 
 # shellcheck disable=SC2016  # jq programs: jq binds the $ names.
 readonly NOT_FOCUSED_REPLY_JQ='.focusReply = {focused: false, windowPid: null, error: $code, windowPidCandidates: []}'
 # shellcheck disable=SC2016  # jq programs: jq binds the $ names.
-# Renames the session the card draws first, found by its place in the list; with no sessions, the fixture as it was.
+# Renames the session a Sessions tile draws first, found by its place in the list; with no sessions, the fixture as it
+# was.
 readonly SESSION_RENAME_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' (first(session_entries_by_urgency[]).key // null) as $index
     | if $index == null then . else .state.sources.sessions.rows[$index].name = $name end'
 # covered-follows' rewrite: one session more waits on you. The fixture's first idle row, by its place in the list,
 # turns blocked with no idle time, so it sorts last of the blocked (the longest idle first): with a session blocked
-# before, the card's first row stays the one cover-holds-changes renamed. The sessions' counts move with it. With no
+# before, the tile's first row stays the one cover-holds-changes renamed. The sessions' counts move with it. With no
 # idle row, the fixture as it was, which covered-follows cannot judge.
 # shellcheck disable=SC2016  # A jq program: jq binds the $ names.
 readonly BLOCK_ONE_MORE_SESSION_JQ='(.state.sources.sessions.rows | to_entries
@@ -860,8 +864,8 @@ readonly DBUS_GUID_SUFFIX_PATTERN=',guid=[0-9a-f]+'
 readonly PNG_SUFFIX='.png'
 # What start's probe asks the nested shell: whether its startup is complete. Eval evaluates it only with unsafe
 # mode on, so any answer at all says the helper loaded. Until startup completes, the shell's startup animation
-# scales the stage and the extension has not placed its grid for good (DisplayConfig's answer places it again), so
-# a request made then would read a grid in passing.
+# scales the stage and the extension has not placed its layer for good (DisplayConfig's answer places it again), so
+# a request made then would read a placement in passing.
 readonly STARTUP_COMPLETE_PROBE_SCRIPT='!Main.layoutManager._startingUp'
 # busctl --json=short replies to that Eval: startup complete, still starting up (unsafe mode on both times), and
 # Eval refused because unsafe mode is off (GNOME 50's Eval answers (false, '') then).
@@ -929,9 +933,9 @@ CHECK_PASS_STATE_NOTE=""
 CHECK_PASS_NUMBER_NOTE=""
 # Set when the run's fixture could not be put back: the next step (or the one under way) could not be judged.
 CHECK_FIXTURE_NOT_RESTORED_NOTE=""
-# Set when layer-readd could not put the layout back: the later steps that need the grid (lock-path, count-budgets)
-# could not be judged, since the grid may not be drawn.
-CHECK_GRID_NOT_BACK_NOTE=""
+# Set when layer-readd could not put the layout back: the later steps that need the layer (lock-path, count-budgets)
+# could not be judged, since the layer may not be drawn.
+CHECK_LAYER_NOT_BACK_NOTE=""
 # check cockpit's perf pass while it runs in the background (end_check_perf ends it on a signal).
 CHECK_PERF_PID=""
 # The window perf opened over the card, by pid and start time (end_perf_window ends only that process, and only
@@ -952,14 +956,14 @@ PERF_DISABLED_FRAMES=""
 PERF_DISABLED_CPU_PERCENT=""
 # Each enabled state's record for perf_count_verdict, in PERF_ENABLED_STATE_NAMES's order.
 PERF_ENABLED_STATE_RECORDS=()
-# Each enabled state's grid record for perf_cockpit_verdict, "<redirects> <armed fallbacks>", in the same order.
+# Each enabled state's cockpit record for perf_cockpit_verdict, "<redirects> <armed fallbacks>", in the same order.
 PERF_COCKPIT_STATE_RECORDS=()
-# Whether perf measures the card alone: true in a run started with --no-cockpit, where no state draws a grid and the
-# grid's budgets are not judged.
+# Whether perf measures the card alone: true in a run started with --no-cockpit, where no state draws a layer and the
+# layer's budgets are not judged.
 PERF_IS_CARD_ALONE=false
 # In a card-alone run, each enabled state's armed fallbacks, one word each (PERF_NONE_WORD or the names joined with
 # commas), in PERF_ENABLED_STATE_NAMES' order, for perf_card_alone_fallback_verdict: the cover check's fallback is the
-# card's own, so it is judged with no grid too.
+# card's own, so it is judged with no layer too.
 PERF_CARD_ALONE_FALLBACK_RECORDS=()
 
 #######################################
@@ -3399,21 +3403,22 @@ record_perf_state() {
 }
 
 #######################################
-# Succeed when an enabled state's grid was set up as it is named, from the
+# Succeed when an enabled state's cockpit was set up as it is named, from the
 # probe's read-cockpit words: in every enabled state the layer draws the cards
-# the run's fixture lays out (PERF_FIXTURE_GRID_CARD_IDS_WORD: no layer is no
-# grid, never a grid that passes); in the covered states no card of it can be
-# seen; in visible-busy every one can. Otherwise print why, naming the state
-# and what was expected, and return 2, as check_perf_state_setup does. Pure.
+# the run's fixture lays out (PERF_FIXTURE_DRAWN_CARD_IDS_WORD: no layer is no
+# cockpit drawn, never one that passes); in the covered states no tile of it
+# can be seen; in visible-busy every one can. Otherwise print why, naming the
+# state and what was expected, and return 2, as check_perf_state_setup does.
+# Pure.
 # Arguments:
 #   $1 - state name (one of PERF_ENABLED_STATE_NAMES)
 #   $2 - the ids that can be seen, as one word (PERF_NONE_WORD for none)
-#   $3 - the ids the layer draws, as one word, or PERF_NO_GRID_WORD
+#   $3 - the ids the layer draws, as one word, or PERF_NO_LAYER_WORD
 # Returns:
 #   0 set up as named; 2 not, or a name that is not an enabled state's
 #######################################
 check_perf_cockpit_setup() {
-    local state_name="$1" visible_word="$2" grid_word="$3" mismatch
+    local state_name="$1" visible_word="$2" drawn_word="$3" mismatch
     local not_set_up_lead="perf: could not measure $state_name: it was not set up as named:"
     case "$state_name" in
         "$PERF_COVERED_IDLE_STATE" | "$PERF_COVERED_BUSY_STATE" | "$PERF_TOPBAR_HIDDEN_STATE" | \
@@ -3422,20 +3427,20 @@ check_perf_cockpit_setup() {
             printf "perf: could not measure '%s': not an enabled state\n" "$state_name"
             return "$EXIT_REFUSED" ;;
     esac
-    if [[ "$grid_word" != "$PERF_FIXTURE_GRID_CARD_IDS_WORD" ]]; then
-        mismatch="expected the layer to draw the fixture's cards ($PERF_FIXTURE_GRID_CARD_IDS_WORD), and"
-        if [[ "$grid_word" == "$PERF_NO_GRID_WORD" ]]; then
-            mismatch+=" there is no layer: no grid is drawn"
+    if [[ "$drawn_word" != "$PERF_FIXTURE_DRAWN_CARD_IDS_WORD" ]]; then
+        mismatch="expected the layer to draw the fixture's cards ($PERF_FIXTURE_DRAWN_CARD_IDS_WORD), and"
+        if [[ "$drawn_word" == "$PERF_NO_LAYER_WORD" ]]; then
+            mismatch+=" there is no layer: the cockpit is not drawn"
         else
-            mismatch+=" it draws $grid_word"
+            mismatch+=" it draws $drawn_word"
         fi
     elif [[ "$state_name" != "$PERF_VISIBLE_BUSY_STATE" ]]; then
-        # The covered states: perf's window, maximized over the work area the grid fills, covers every card.
+        # The covered states: perf's window, maximized over the work area the cockpit is drawn in, covers every tile.
         [[ "$visible_word" == "$PERF_NONE_WORD" ]] && return 0
-        mismatch="expected no card of the grid visible, and $visible_word can be seen"
+        mismatch="expected no tile of the cockpit visible, and $visible_word can be seen"
     else
-        [[ "$visible_word" == "$grid_word" ]] && return 0
-        mismatch="expected every card it draws visible ($grid_word), and"
+        [[ "$visible_word" == "$drawn_word" ]] && return 0
+        mismatch="expected every tile of the cockpit visible ($drawn_word), and"
         if [[ "$visible_word" == "$PERF_NONE_WORD" ]]; then
             mismatch+=" none can be seen"
         else
@@ -3448,75 +3453,75 @@ check_perf_cockpit_setup() {
 
 #######################################
 # Succeed when an enabled state of a card-alone run (--no-cockpit) was set up
-# as it is named: the layer draws no grid (PERF_NO_GRID_WORD). Otherwise print
+# as it is named: no layer is drawn (PERF_NO_LAYER_WORD). Otherwise print
 # why, naming the state and what it draws, and return 2, as
-# check_perf_state_setup does: a grid there is a cockpit run's, never the card
+# check_perf_state_setup does: a layer there is a cockpit run's, never the card
 # alone's. Pure.
 # Arguments:
 #   $1 - state name
-#   $2 - the ids the layer draws, as one word, or PERF_NO_GRID_WORD
+#   $2 - the ids the layer draws, as one word, or PERF_NO_LAYER_WORD
 # Returns:
-#   0 no grid; 2 a grid, or no word at all
+#   0 no layer; 2 a layer, or no word at all
 #######################################
 check_perf_card_alone_setup() {
-    local state_name="$1" grid_word="$2"
+    local state_name="$1" drawn_word="$2"
     local not_set_up_lead="perf: could not measure $state_name: it was not set up as named:"
-    [[ "$grid_word" == "$PERF_NO_GRID_WORD" ]] && return 0
+    [[ "$drawn_word" == "$PERF_NO_LAYER_WORD" ]] && return 0
     printf "%s expected no layer, since the run started no cockpit service (%s), and it draws '%s'\n" \
-        "$not_set_up_lead" "$NO_COCKPIT_OPTION" "$grid_word"
+        "$not_set_up_lead" "$NO_COCKPIT_OPTION" "$drawn_word"
     return "$EXIT_REFUSED"
 }
 
 #######################################
-# In a card-alone run, check one enabled state's grid facts from the probe's
+# In a card-alone run, check one enabled state's cockpit facts from the probe's
 # read-cockpit answer (check_perf_card_alone_setup), and keep its armed
 # fallbacks in PERF_CARD_ALONE_FALLBACK_RECORDS: exit 2 when the facts are not
-# of their types or show a grid. Nothing is printed for a state with none.
+# of their types or show a layer. Nothing is printed for a state with none.
 # Arguments:
 #   $1 - state name (one of PERF_ENABLED_STATE_NAMES)
 #   $2 - the probe's read-cockpit answer
 #######################################
 record_perf_card_alone_state() {
-    local state_name="$1" probe_answer="$2" cockpit_words visible_word grid_word redirects_word timers_word
+    local state_name="$1" probe_answer="$2" cockpit_words visible_word drawn_word redirects_word timers_word
     cockpit_words="$(jq -r "$PERF_COCKPIT_WORDS_JQ" <<<"$probe_answer" 2>/dev/null)" || cockpit_words=""
-    read -r visible_word grid_word redirects_word timers_word <<<"$cockpit_words"
+    read -r visible_word drawn_word redirects_word timers_word <<<"$cockpit_words"
     if [[ -z "$timers_word" ]]; then
         printf "perf: could not measure %s: the probe's cockpit facts are not of their types: '%s'\n" \
             "$state_name" "$probe_answer"
         exit "$EXIT_REFUSED"
     fi
-    check_perf_card_alone_setup "$state_name" "$grid_word" || exit "$EXIT_REFUSED"
+    check_perf_card_alone_setup "$state_name" "$drawn_word" || exit "$EXIT_REFUSED"
     PERF_CARD_ALONE_FALLBACK_RECORDS+=("$timers_word")
 }
 
 #######################################
-# Keep and print one enabled state's grid facts, from the probe's read-cockpit
-# answer, once they show the grid set up as the state is named
+# Keep and print one enabled state's cockpit facts, from the probe's
+# read-cockpit answer, once they show the cockpit set up as the state is named
 # (check_perf_cockpit_setup): its record is appended to
 # PERF_COCKPIT_STATE_RECORDS. Exit 2 when the facts are not of their types (or
-# a name is not one plain word), or the grid was not set up as named, with
+# a name is not one plain word), or the cockpit was not set up as named, with
 # nothing kept or printed under the state's name.
 # Arguments:
 #   $1 - state name (one of PERF_ENABLED_STATE_NAMES)
 #   $2 - the probe's read-cockpit answer
 #######################################
 record_perf_cockpit_state() {
-    local state_name="$1" probe_answer="$2" cockpit_words visible_word grid_word redirects_word timers_word
+    local state_name="$1" probe_answer="$2" cockpit_words visible_word drawn_word redirects_word timers_word
     cockpit_words="$(jq -r "$PERF_COCKPIT_WORDS_JQ" <<<"$probe_answer" 2>/dev/null)" || cockpit_words=""
-    read -r visible_word grid_word redirects_word timers_word <<<"$cockpit_words"
+    read -r visible_word drawn_word redirects_word timers_word <<<"$cockpit_words"
     if [[ -z "$timers_word" ]]; then
         printf "perf: could not measure %s: the probe's cockpit facts are not of their types: '%s'\n" \
             "$state_name" "$probe_answer"
         exit "$EXIT_REFUSED"
     fi
-    check_perf_cockpit_setup "$state_name" "$visible_word" "$grid_word" || exit "$EXIT_REFUSED"
+    check_perf_cockpit_setup "$state_name" "$visible_word" "$drawn_word" || exit "$EXIT_REFUSED"
     PERF_COCKPIT_STATE_RECORDS+=("$redirects_word $timers_word")
-    printf '%s: grid visible-cards=%s drawn-cards=%s redirects=%s armed-fallbacks=%s\n' "$state_name" \
-        "$visible_word" "$grid_word" "$redirects_word" "$timers_word"
+    printf '%s: cockpit visible-cards=%s drawn-cards=%s redirects=%s armed-fallbacks=%s\n' "$state_name" \
+        "$visible_word" "$drawn_word" "$redirects_word" "$timers_word"
 }
 
 #######################################
-# Print the offscreen redirect wanted for one part of the grid: none
+# Print the offscreen redirect wanted for one part of the cockpit: none
 # on the layer, ALWAYS on each tile and on each caption plate; fail
 # for a part it does not know.
 # Arguments:
@@ -3549,9 +3554,9 @@ print_unjudgeable_cockpit() {
 }
 
 #######################################
-# Succeed when an enabled state's grid record can be judged: two words, the
+# Succeed when an enabled state's cockpit record can be judged: two words, the
 # redirects "<part>:<name>" pairs of known parts that read every part of
-# PERF_REDIRECT_PART_NAMES (no grid, PERF_NO_GRID_WORD, reads none). Otherwise
+# PERF_REDIRECT_PART_NAMES (no layer, PERF_NO_LAYER_WORD, reads none). Otherwise
 # print why (print_unjudgeable_cockpit) and fail.
 # Arguments:
 #   $1 - state name
@@ -3566,8 +3571,8 @@ is_judgeable_cockpit_record() {
         print_unjudgeable_cockpit "$state_name's record is not the redirects and the armed fallbacks: '$cockpit_record'"
         return 1
     fi
-    if [[ "${record_words[0]}" == "$PERF_NO_GRID_WORD" ]]; then
-        print_unjudgeable_cockpit "$state_name drew no grid: there is no redirect to judge"
+    if [[ "${record_words[0]}" == "$PERF_NO_LAYER_WORD" ]]; then
+        print_unjudgeable_cockpit "$state_name drew no layer: there is no redirect to judge"
         return 1
     fi
     IFS=, read -r -a redirect_pairs <<<"${record_words[0]}"
@@ -3588,12 +3593,12 @@ is_judgeable_cockpit_record() {
 }
 
 #######################################
-# Judge a perf run's grid records and print one line: the pass, each broken
+# Judge a perf run's cockpit records and print one line: the pass, each broken
 # budget by name, or why the records cannot be judged. Pure. In every enabled
 # state the layer draws through no texture of its own, and each tile and each
 # caption plate through its own (a texture per part,
 # none nested), and no fallback timeout is armed: each is one-shot, armed only
-# while a Changed waits with the sampler silent, or every card is covered with
+# while a Changed waits with the sampler silent, or every tile is covered with
 # the service silent, and perf's Samples flow in every state.
 # Arguments:
 #   $@ - each enabled state's record, in PERF_ENABLED_STATE_NAMES's order:
@@ -3607,7 +3612,7 @@ perf_cockpit_verdict() {
     local redirect_pair part_name redirect_name wanted_redirect breach joined_breaches listed_breach budget_noun
     local -a cockpit_records=("$@") redirect_pairs breaches=()
     if (( $# != expected_record_count )); then
-        print_unjudgeable_cockpit "wanted a grid record per enabled state ($expected_record_count), got $#"
+        print_unjudgeable_cockpit "wanted a cockpit record per enabled state ($expected_record_count), got $#"
         return "$EXIT_REFUSED"
     fi
     # Every record is checked before any is judged, as perf_count_verdict does.
@@ -3634,7 +3639,7 @@ perf_cockpit_verdict() {
         fi
     done
     if (( ${#breaches[@]} == 0 )); then
-        printf "perf: cockpit: PASS: the grid's offscreen redirects are as wanted, and no fallback armed\n"
+        printf "perf: cockpit: PASS: the cockpit's offscreen redirects are as wanted, and no fallback armed\n"
         return 0
     fi
     joined_breaches="${breaches[0]}"
@@ -3723,18 +3728,19 @@ worse_verdict_status() {
 #######################################
 # perf's end: the count verdict, then the cockpit verdict, each its own line,
 # from the readings perf kept; returns the worse status (worse_verdict_status).
-# In a card-alone run (PERF_IS_CARD_ALONE) the cockpit line says the grid was
-# not judged, and the fallback verdict judges the one cockpit budget the card
-# has without a grid, the fallback timers (perf_card_alone_fallback_verdict).
+# In a card-alone run (PERF_IS_CARD_ALONE) the cockpit line says the layer's
+# budgets were not judged, and the fallback verdict judges the one cockpit
+# budget the card has without a layer, the fallback timers
+# (perf_card_alone_fallback_verdict).
 #######################################
 judge_perf_run() {
     local count_status cockpit_status
     perf_count_verdict "$PERF_DISABLED_MAJOR_COLLECTIONS" "$PERF_DISABLED_FRAMES" "${PERF_ENABLED_STATE_RECORDS[@]}"
     count_status=$?
     if [[ "$PERF_IS_CARD_ALONE" == true ]]; then
-        printf "perf: cockpit: the grid's budgets not judged: the run started no cockpit service (%s), so no state" \
+        printf "perf: cockpit: the layer's budgets not judged: the run started no cockpit service (%s), so no state" \
             "$NO_COCKPIT_OPTION"
-        printf ' drew a grid\n'
+        printf ' drew a layer\n'
         perf_card_alone_fallback_verdict "${PERF_CARD_ALONE_FALLBACK_RECORDS[@]}"
         cockpit_status=$?
         return "$(worse_verdict_status "$count_status" "$cockpit_status")"
@@ -3748,9 +3754,9 @@ judge_perf_run() {
 # Measure one state: request its scenario (so every run sees the same input),
 # run its setup steps, wait PERF_WARM_UP_SECONDS, attach or reset the probe for
 # it, measure one window with no eval running, read the probe, then keep and
-# print the readings; for an enabled state, then read and keep the grid's
+# print the readings; for an enabled state, then read and keep the cockpit's
 # facts too (read-cockpit), still after the window, or in a card-alone run
-# check that there is no grid.
+# check that there is no layer.
 # Arguments:
 #   $1 - run directory
 #   $2 - verified private bus address
@@ -3832,8 +3838,8 @@ perf_animations_clause() {
 # shell unless the run is a verified, live run of this script started with
 # both options, its replay service runs, gnome-calculator is on PATH and the
 # shell's log holds a collection line of the recorded gnome-shell. Exits 2 at
-# an enabled state the probe does not find set up as it is named, the grid's
-# included (in a run started with --no-cockpit: no grid at all). Returns
+# an enabled state the probe does not find set up as it is named, the cockpit's
+# included (in a run started with --no-cockpit: no layer at all). Returns
 # judge_perf_run's status, the worse of the count verdict's and the cockpit
 # verdict's (with --no-cockpit, the fallback verdict's in the cockpit's
 # place): 0 within every
@@ -4865,15 +4871,15 @@ check_cockpit_click_steps() {
 }
 
 #######################################
-# Step 6: the probe maximized freezes every card and drops the watch; a
-# fixture change while covered is not drawn; minimizing it draws every card
+# Step 6: the probe maximized freezes every tile and plate and drops the watch;
+# a fixture change while covered is not drawn; minimizing it draws every tile
 # again at once, with the change; a change while visible is drawn on the next
 # Sample, not before.
 #######################################
 check_cockpit_cover_steps() {
     local first_name covered_name visible_name
     if [[ -z "$CHECK_PROBE_PID" ]]; then
-        print_unjudged_steps 'no probe window to cover the cards with' cover cover-holds-changes covered-follows \
+        print_unjudged_steps 'no probe window to cover the cockpit with' cover cover-holds-changes covered-follows \
             reveal visible-change
         return 0
     fi
@@ -4917,19 +4923,20 @@ check_cockpit_cover_steps() {
 
 #######################################
 # Step 6b, cover-by-two: the check's two windows tiled side by side over the
-# work area (tile-at-card), their seam at the middle of the layer's first card
-# wide enough, so that neither window alone hides that card: every card frozen,
-# the watch dropped and both windows followed. Then the right window one pixel
-# right (cover-by-two-sliver): the cards that column crosses (that card, and any
-# stacked above or below it, as tile-at-card names them) alone visible and
-# drawn, the cockpit seen. Then the seam closed again (cover-by-two-closed):
-# every card frozen again; both windows minimized, so the steps after see every
-# card. A grid with no card to tile across could not be judged, and nor could
-# windows that never landed where they were placed: the harness's own setup.
+# work area (tile-at-card), their seam at the middle of the layer's first tile
+# wide enough, so that neither window alone hides that tile: every tile and
+# plate frozen, the watch dropped and both windows followed. Then the right
+# window one pixel right (cover-by-two-sliver): the tiles that column crosses
+# (that one, and any stacked above or below it, as tile-at-card names them by
+# their cards) alone visible and drawn, the cockpit seen. Then the seam closed
+# again (cover-by-two-closed): every tile and plate frozen again; both windows
+# minimized, so the steps after see every tile. A layer with no tile to tile
+# across could not be judged, and nor could windows that never landed where
+# they were placed: the harness's own setup.
 #######################################
 check_cockpit_cover_by_two_steps() {
     if [[ -z "$CHECK_PROBE_PID" || -z "$CHECK_DECOY_PID" ]]; then
-        print_unjudged_steps 'no two windows to tile over the cards' cover-by-two cover-by-two-sliver \
+        print_unjudged_steps 'no two windows to tile over the cockpit' cover-by-two cover-by-two-sliver \
             cover-by-two-closed
         return 0
     fi
@@ -5015,11 +5022,11 @@ tile_check_windows_at_card() {
 # whatever is seen) and followed by the top bar's mark, with nothing else seen:
 # the disc's count one more than the fixture's, the dropdown's caption line led
 # by it (top-bar-mark, asked again while bad, as the service reads the file),
-# and still every card frozen and no watch held (cover-state). A fixture with
+# and still every tile and plate frozen and no watch held (cover-state). A fixture with
 # no count of blocked sessions or no idle session to block, or one that could
 # not be kept or rewritten, could not be judged. The fixture is then put back
 # as the step found it, cover-holds-changes' rename kept, so the reveal judges
-# the card it would have: with no session blocked before, the one blocked here
+# the tile it would have: with no session blocked before, the one blocked here
 # would lead it. A put-back that fails is said in its own words (could not
 # judge), the kept copy stays in the run, and the reveal is told it runs on a
 # fixture with a session more blocked (CHECK_FIXTURE_NOT_RESTORED_NOTE, set
@@ -5094,8 +5101,8 @@ check_cockpit_stale_steps() {
 # seen), so with no dropdown opened: one layer, the v2 card drawn nowhere,
 # every tile and plate at its rectangle (judge_layout_given_back). A fixture that
 # could not be rewritten could not be judged; one that could not be put back
-# could not be judged either, and nor can the later steps that need the grid
-# (CHECK_GRID_NOT_BACK_NOTE). The extension's journal line for the unreadable
+# could not be judged either, and nor can the later steps that need the layer
+# (CHECK_LAYER_NOT_BACK_NOTE). The extension's journal line for the unreadable
 # layout is a warning (console.warn on its client log, "could not read the
 # cockpit layout (missing), ..."), which the log steps never read as a fault;
 # any critical between the two halves still reads as it would anywhere else.
@@ -5116,7 +5123,8 @@ check_cockpit_layer_readd_step() {
     fi
     restore_check_fixture
     if [[ -n "$CHECK_FIXTURE_NOT_RESTORED_NOTE" ]]; then
-        CHECK_GRID_NOT_BACK_NOTE="layer-readd could not put the layout back, so the grid this step needs may not be drawn"
+        CHECK_LAYER_NOT_BACK_NOTE="layer-readd could not put the layout back,"
+        CHECK_LAYER_NOT_BACK_NOTE+=" so the layer this step needs may not be drawn"
     elif (( is_layout_taken_away )); then
         judge_layout_given_back "$composition_options"
     fi
@@ -5422,13 +5430,13 @@ check_dropdown_placed_in_room() {
 # the halves first report; then the dropdown opened, its Sessions tile built
 # again at the cockpit's first answer and drawn at its own lengths measurer's
 # first read, and closed), then, with the check's windows closed and the
-# pointer off the grid, a screenshot of the stage. A fixture with no count of
+# pointer off the cockpit, a screenshot of the stage. A fixture with no count of
 # blocked sessions leaves the mark not judged.
 #######################################
 check_cockpit_lock_and_screenshot_steps() {
     local shot_path shot_status lock_path_detail blocked_count mark_options
-    if [[ -n "$CHECK_GRID_NOT_BACK_NOTE" ]]; then
-        print_unjudged_steps "$CHECK_GRID_NOT_BACK_NOTE" lock-path
+    if [[ -n "$CHECK_LAYER_NOT_BACK_NOTE" ]]; then
+        print_unjudged_steps "$CHECK_LAYER_NOT_BACK_NOTE" lock-path
     else
         begin_check_step
         ask_check lock-path "{\"timeoutMs\": $LOCK_PATH_TIMEOUT_MS}"
@@ -5463,7 +5471,7 @@ check_cockpit_lock_and_screenshot_steps() {
         end_check_step screenshot ''
         return 0
     fi
-    rest_pointer_off_the_grid
+    rest_pointer_off_the_cockpit
     sleep "$SCREENSHOT_WINDOW_EFFECT_WAIT_SECONDS"
     shot_path="$(screenshot_subcommand "$CHECK_SCREENSHOT_NAME_PREFIX$CHECK_PASS_NUMBER$PNG_SUFFIX")"
     shot_status=$?
@@ -5476,13 +5484,13 @@ check_cockpit_lock_and_screenshot_steps() {
 }
 
 #######################################
-# Move the nested pointer off the grid, to the run's rest point
+# Move the nested pointer off the cockpit, to the run's rest point
 # (pointer_rest_point), and wait for it there, so that no hover or tooltip an
 # earlier step left is in the screenshot. A rest point it cannot work out, or a
 # pointer that does not get there, is said on stderr; it judges nothing (with
 # no virtual pointer at all, no hover was ever shown).
 #######################################
-rest_pointer_off_the_grid() {
+rest_pointer_off_the_cockpit() {
     local rest_point rest_x rest_y
     if ! rest_point="$(pointer_rest_point "$CHECK_RUN_DIR")"; then
         note "the run's monitor size is not one, so the pointer was not rested and a tooltip may be in the screenshot"
@@ -5584,9 +5592,10 @@ end_check_perf() {
 #######################################
 check_cockpit_count_budgets_step() {
     local perf_output_path="$CHECK_RUN_DIR/$CHECK_PERF_OUTPUT_RELATIVE_PATH" perf_output perf_status verdict_lines
-    # perf reads the grid in every enabled state: with the layout not put back it would judge a grid that is not drawn.
-    if [[ -n "$CHECK_GRID_NOT_BACK_NOTE" ]]; then
-        print_unjudged_steps "$CHECK_GRID_NOT_BACK_NOTE" count-budgets
+    # perf reads the cockpit in every enabled state: with the layout not put back it would judge a layer that is not
+    # drawn.
+    if [[ -n "$CHECK_LAYER_NOT_BACK_NOTE" ]]; then
+        print_unjudged_steps "$CHECK_LAYER_NOT_BACK_NOTE" count-budgets
         return 0
     fi
     # Made first: a redirect that failed would end the job with status 1, perf's own word for a broken budget.

@@ -1400,18 +1400,21 @@ scripts/resource-pulse-nested.sh stop
   face at the window's end, its fades, its changes of face that fade, and the most frames one fade drew) and
   then a verdict. Its header says whether St's animations are on in the nested shell: with them off, no fade is
   drawn or counted. It needs `gnome-calculator` and `jq`; a count it could not take is exit 2, never a pass.
-  A nested run whose monitor holds the grid draws it from its fixture, so in the covered states every card of the
-  grid is covered and in the visible state every card is visible; after each enabled state's counts `perf`
-  reads the grid (a line a state), and a second verdict line names each broken cockpit budget, the last
+  A nested run whose monitor holds the cockpit draws it from its fixture, so in the covered states every tile is
+  covered and in the visible state every tile is visible; after each enabled state's counts `perf`
+  reads the cockpit (a line a state, beginning `<state>: cockpit`), and a second verdict line names each broken
+  cockpit budget, the last
   three rows above. A state not set up as it is named stops it with exit 2.
 - **The card alone.** A run started with `--no-cockpit` starts no cockpit service, so the extension draws only
   the desktop card, top right, and a stand-in for systemd answers its `StartUnit` as a default install with no
   cockpit does: the cockpit's start skipped on its condition, never retried. `perf` then measures the same five
-  states against the same count budgets, and its header says `the card alone`. No state may draw a grid (one that
-  does stops it with exit 2), and no grid line is printed. The cockpit line says the grid's budgets were not
-  judged, and a fallback line judges the one of them the card has with no grid: no fallback timeout armed while
+  states against the same count budgets, and its header says `the card alone`. No state may draw a layer (one that
+  does stops it with exit 2), and no state's cockpit line is printed. The verdict's cockpit line says the layer's
+  budgets were not judged, and a fallback line judges the one cockpit budget the card has with no layer: no fallback
+  timeout armed while
   Samples flow, since the cover check's fallback is the card's own. `check cockpit` refuses such a run. A monitor
-  too small for the grid is not the card alone: its cockpit service still runs, and `perf` stops there with exit 2.
+  too small for the cockpit is not the card alone: its cockpit service still runs, and `perf` stops there with exit
+  2.
 - **How to read it.** Run it three times. The counts must pass each time. The percentages are reported, not
   gated: take the median, and on a busy machine read them against the shipped extension measured at the same
   moment, not against the table. A collections budget broken by one, in one state of one run, can be

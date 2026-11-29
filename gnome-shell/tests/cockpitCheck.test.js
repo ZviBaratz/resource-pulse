@@ -1117,7 +1117,7 @@ function makeFakeGLib(clock) {
 }
 
 /**
- * A fake nested shell drawing the cockpit healthily: the extension ACTIVE, the grid on the only monitor, two windows
+ * A fake nested shell drawing the cockpit healthily: the extension ACTIVE, the layer on the only monitor, two windows
  * (the probe focused on top, the decoy under it), the virtual pointer's seat.
  *
  * @returns {object} The shell: its parts by name, and `scope`, the free names the checks are evaluated with.
@@ -3213,8 +3213,8 @@ test('cockpit check: monotonic-time answers the shell\'s own monotonic clock, th
     assertEqual([answer.verdict, answer.monotonicUsec], [OK, shell.scope.GLib.get_monotonic_time()]);
 });
 
-test('cockpit check: an unknown request could not be judged (the old grid-geometry among them), and a failure that ' +
-    'is neither a fault nor a missing part is thrown out to Eval', () => {
+test('cockpit check: an unknown request could not be judged, and a failure that is neither a fault nor a missing ' +
+    'part is thrown out to Eval', () => {
     const shell = makeHealthyShell();
     const unknown = check(shell, 'everything');
     shell.scope.Main.layoutManager.getWorkAreaForMonitor = () => {
@@ -3226,9 +3226,7 @@ test('cockpit check: an unknown request could not be judged (the old grid-geomet
     } catch (error) {
         thrownMessage = error.message;
     }
-    const oldRequest = check(makeHealthyShell(), 'grid-geometry', COMPOSITION_OPTIONS);
-    assertEqual([unknown.verdict, oldRequest.verdict, thrownMessage],
-        [COULD_NOT_JUDGE, COULD_NOT_JUDGE, 'no work area']);
+    assertEqual([unknown.verdict, thrownMessage], [COULD_NOT_JUDGE, 'no work area']);
 });
 
 /**
