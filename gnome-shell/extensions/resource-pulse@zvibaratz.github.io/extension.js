@@ -52,7 +52,9 @@
 // while a layout is to be drawn and a part of the cockpit is seen outside the overview, or while the cockpit is held
 // back by its work area, which a smaller text size may let it fit (lib/cockpitWiring.js isCockpitLayerReaderShowing);
 // the dropdown's tile while the menu is open. While the cockpit is covered, a change of text size is read when it is
-// next seen: its return from wholly unseen reads again first, where the read is stale (readAgainIfStale).
+// next seen: a decision of the layer's meanwhile, at a cockpit client event, takes the last read without reading
+// (lastReadLengths), and the return from wholly unseen reads again first, where the read is stale (readAgainIfStale),
+// and places the cockpit again in the same check where that changed the lengths.
 // Its hidden labels are built under an anchor of the extension's, a 1 px actor that is never painted and is
 // kept on the cockpit monitor, so the text is measured at that monitor's scale; a change of the anchor's scale
 // measures again. A measurer that cannot be made is one journal line, and everything draws at the defaults.
@@ -199,7 +201,8 @@ const LENGTHS_REMEASURE_FAILURE_CONSEQUENCE = 'so the cockpit and the dropdown k
 /** What a read that throws as the cockpit is placed leaves: the journal line's consequence. */
 const LENGTHS_READ_FAILURE_CONSEQUENCE = 'so the cockpit is placed at the default lengths';
 /** What a read again at the cockpit's return leaves when it throws, in the journal line's words. */
-const LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE = 'so the cockpit comes back at the last lengths read';
+const LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE =
+    'so the cockpit is placed with one more read, and at the default lengths if that fails too';
 
 /**
  * The index in its panel box of the system menu (quick settings), so an indicator inserted there sits just left
@@ -563,8 +566,10 @@ export default class ResourcePulseExtension extends Extension {
      * One read of the cockpit's lengths, for one placement of a layout: the sizes the composition is computed with
      * and every length a tile or a plate is then handed, all from the measurer's one stored read. Records that a
      * layout is to be drawn; first tells the measurer the layout's groups where they changed (it measures their
-     * plates' legends), and whether the layer's decision reads it now (_syncLayerReader). With no measurer, or where a
-     * read throws (one journal line), the lengths are the defaults.
+     * plates' legends), and whether the layer's decision reads it now (_syncLayerReader). While it does not and a
+     * layer is shown (every part covered, or under the overview), the same groups take the last read as it stands,
+     * read or not (lastReadLengths), so a stale read stays stale for the return from wholly unseen. With no measurer,
+     * or where a read throws (one journal line), the lengths are the defaults.
      *
      * @param {Array<object>} groups - The layout's groups.
      * @returns {import('./lib/cockpitLayerParts.js').CockpitLengths} The read.
@@ -581,6 +586,10 @@ export default class ResourcePulseExtension extends Extension {
                 lengthsMeasurer.setGroups(groups);
             this._measuredGroups = groups;
             this._syncLayerReader();
+            const isLastReadTaken = areGroupsMeasured && this._layer !== null && !this._isLayerReaderShowing;
+            const lastReadLengths = isLastReadTaken ? lengthsMeasurer.lastReadLengths() : null;
+            if (lastReadLengths !== null)
+                return lastReadLengths;
             return {
                 sheet: lengthsMeasurer.sheet, plateLegendWidthsPx: lengthsMeasurer.plateLegendWidthsPx,
                 sessionsLengths: lengthsMeasurer.sessionsLengths, textWidthsPx: lengthsMeasurer.textWidthsPx,
@@ -949,10 +958,10 @@ export default class ResourcePulseExtension extends Extension {
      *
      * Before any of that, a check that finds the cockpit back from being wholly unseen (_noteCockpitSeen) first has
      * the measurer read a change of text size made while nothing was seen (_readLengthsAgainAtReturn); the return is
-     * then a moment the count of the Sessions tile's columns may change at: it is decided once, and where it
-     * changed the layer is placed by the new composition and the cover read again for the new rectangles
-     * (_placeForNewColumnCountAndReadCover), so the tiles are revealed where they now stand. That second read
-     * decides nothing.
+     * then a moment the count of the Sessions tile's columns may change at: it is decided once. Where the lengths
+     * moved or the count changed, the layer is placed by the new composition and the cover read again for the new
+     * rectangles (_placeAgainAtReturnAndReadCover), in this same check, so the parts are revealed where they now
+     * stand and at the sizes they are drawn at. That second read decides nothing.
      *
      * @returns {void}
      */
@@ -961,11 +970,13 @@ export default class ResourcePulseExtension extends Extension {
             return;
         let cardCover = this._readCardCover();
         const isReturnFromWhollyUnseen = this._noteCockpitSeen(cardCover.visibleCardIds);
-        if (isReturnFromWhollyUnseen)
-            this._readLengthsAgainAtReturn();
-        if (isReturnFromWhollyUnseen &&
-            this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN))
-            cardCover = this._placeForNewColumnCountAndReadCover();
+        if (isReturnFromWhollyUnseen) {
+            const isLengthsChangeTold = this._readLengthsAgainAtReturn(cardCover.visibleCardIds);
+            const isColumnCountChanged =
+                this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN);
+            if (isLengthsChangeTold || isColumnCountChanged)
+                cardCover = this._placeAgainAtReturnAndReadCover();
+        }
         const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;
         this._ticksSinceCoverCheck = 0;
         this._frozenPaintedAtUsecByPartId = frozenPaintStamps({
@@ -1004,14 +1015,15 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * After the count of the Sessions tile's columns changed at a return from wholly unseen: places the layer by the
-     * new composition, inside the placement's own guard (a placement that throws falls back to the v2 card top
-     * right, as at any other time), then reads the cover again, for the rectangles as they now are, and records it.
+     * After the lengths moved or the count of the Sessions tile's columns changed at a return from wholly unseen:
+     * places the layer by the new composition, inside the placement's own guard (a placement that throws falls back
+     * to the v2 card top right, as at any other time), then reads the cover again, for the rectangles as they now
+     * are, and records it.
      * This second read never decides the count.
      *
      * @returns {object} The cover (_readCardCover) of what is drawn now.
      */
-    _placeForNewColumnCountAndReadCover() {
+    _placeAgainAtReturnAndReadCover() {
         try {
             this._placeCockpitLayer();
         } catch (error) {
@@ -1605,25 +1617,29 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * At the cockpit's return from wholly unseen: the layer's decision reads the measurer again (the return is a part
-     * seen outside the overview), and the measurer reads again where a change while nothing was seen left its read
-     * stale, or moved since with nobody told (readAgainIfStale). A change it tells goes the way of any change of text
-     * size (_onCockpitLengthsChanged: the indicator told, the cockpit placed again before the next frame); the
-     * return's decision of the count, right after, then reads the moved lengths and is the laid-out moment. A read
-     * that throws is one journal line, and the return goes on with the last read.
+     * At the cockpit's return from wholly unseen: the parts the check found visible are recorded, so the layer's
+     * decision reads the measurer again by its rule (_syncLayerReader: a part seen outside the overview) and every
+     * decision of the return finds it so; then the measurer reads again where a change while nothing was seen left
+     * its read stale, or tells a move a read since gave its asker alone (readAgainIfStale). A change it tells goes the
+     * way of any change of text size (_onCockpitLengthsChanged: the indicator told, a placement queued), and the
+     * return's decision of the count, right after, reads the moved lengths and is the laid-out moment. A read that
+     * throws is one journal line, and nothing is told.
      *
-     * @returns {void}
+     * @param {string[]} visiblePartIds - The layer's parts the check found visible.
+     * @returns {boolean} True where a change of the lengths was told.
      */
-    _readLengthsAgainAtReturn() {
-        this._setLayerReaderShowing(true);
+    _readLengthsAgainAtReturn(visiblePartIds) {
+        this._visiblePartIds = visiblePartIds;
+        this._syncLayerReader();
         const lengthsMeasurer = this._lengthsMeasurer;
         if (lengthsMeasurer === null)
-            return;
+            return false;
         // Building the labels throws to its caller (cockpitLengthsMeasurer.js).
         try {
-            lengthsMeasurer.readAgainIfStale();
+            return lengthsMeasurer.readAgainIfStale();
         } catch (error) {
             this._logLengthsFailure(error, LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE);
+            return false;
         }
     }
 

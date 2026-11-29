@@ -473,7 +473,7 @@ test('cockpitLengthsMeasurer.js: with the layer\'s reader hidden, a burst of the
     'queues nothing; readAgainIfStale then reads once and tells the caller once where the lengths moved (true), ' +
     'reads once and tells nothing where they did not (false), and once fresh reads nothing; a read queued while the ' +
     'layer showed is taken off the queue by it; a measurer that never read, or stopped, reads nothing; lengths a ' +
-    'getter\'s read moved in between, telling nobody, are told by it once', () => {
+    'getter\'s read moved in between, telling nobody, are told by it once, without reading again', () => {
     const moved = coveredLayerAfterABurst(true);
     const unmoved = coveredLayerAfterABurst(false);
     const queuedThenHidden = newMeasurerOfAShownLayer();
@@ -507,8 +507,45 @@ test('cockpitLengthsMeasurer.js: with the layer\'s reader hidden, a burst of the
         neverReadReadAgain: {read: false, told: 0, answer: false},
         stoppedReadAgain: {read: false, told: 0, answer: false},
         getterBetween: {read: true, told: 0},
-        movedByAGetterReadAgain: {read: true, told: 1, answer: true},
+        movedByAGetterReadAgain: {read: false, told: 1, answer: true},
         movedByAGetterReadAgainOnceTold: {read: false, told: 0, answer: false},
+    });
+});
+
+test('cockpitLengthsMeasurer.js: lastReadLengths never reads and tells nothing: null before the first read; after ' +
+    'a burst with no reader showing, the read as the getters gave it before, still stale, in copies of its own; the ' +
+    'next getter then reads', () => {
+    const neverRead = newMeasurer();
+    let neverReadLengths;
+    const neverReadStep = readingsOfStep(neverRead, () => {
+        neverReadLengths = neverRead.measurer.lastReadLengths();
+    });
+    const made = newMeasurerOfAShownLayer();
+    const {measurer} = made;
+    const asTheGettersGave = {
+        sheet: measurer.sheet, sessionsLengths: measurer.sessionsLengths, textWidthsPx: measurer.textWidthsPx,
+        plateLegendWidthsPx: measurer.plateLegendWidthsPx, countSlotWidthPx: measurer.countSlotWidthPx,
+        lineBoxesPx: measurer.lineBoxesPx,
+    };
+    measurer.setReaderShowing(LAYER_READER_NAME, false);
+    made.St.textScaling = LARGER_TEXT_SCALING;
+    made.parameters.themeContext.emit('changed');
+    let staleLengths;
+    const staleStep = readingsOfStep(made, () => {
+        staleLengths = measurer.lastReadLengths();
+    });
+    const isStaleAfter = measurer._isStale;
+    const secondLengths = measurer.lastReadLengths();
+    const areCopies = staleLengths.plateLegendWidthsPx !== secondLengths.plateLegendWidthsPx &&
+        staleLengths.lineBoxesPx !== secondLengths.lineBoxesPx &&
+        staleLengths.textWidthsPx.sessions !== secondLengths.textWidthsPx.sessions;
+    assertEqual({
+        neverReadStep, neverReadLengths, staleStep, isAsTheGettersGave: JSON.stringify(staleLengths) ===
+            JSON.stringify(asTheGettersGave), isStaleAfter, areCopies,
+        nextGetter: readingsOfStep(made, () => askForSessionsLengths(measurer)),
+    }, {
+        neverReadStep: {read: false, told: 0}, neverReadLengths: null, staleStep: {read: false, told: 0},
+        isAsTheGettersGave: true, isStaleAfter: true, areCopies: true, nextGetter: {read: true, told: 0},
     });
 });
 

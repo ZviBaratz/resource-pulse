@@ -1663,9 +1663,9 @@ test('extension.js: _placeCard() places the v2 card top right only while no cock
         'this._syncCardCover();',
     ]));
 
-test('extension.js: _syncCardCover() reads the cover once (again only where a return from wholly unseen changed ' +
-    'the layer\'s place; the return reads the lengths again before it decides), freezes each covered card and ' +
-    'unfreezes each visible one, records whether any ' +
+test('extension.js: _syncCardCover() reads the cover once (again only where a return from wholly unseen moved ' +
+    'the lengths or changed the count, and placed the layer; the return reads the lengths again before it ' +
+    'decides), freezes each covered card and unfreezes each visible one, records whether any ' +
     'can be seen and which, restarts the backstop\'s count, sets the layer\'s interactivity, follows the covering ' +
     'windows, and updates the fallback timeout, the detail watch and the cockpit\'s watch; each loop freezes the ' +
     'cards it names as its pair says (the covered frozen, the visible unfrozen); the cockpit\'s watch is updated ' +
@@ -1676,8 +1676,10 @@ test('extension.js: _syncCardCover() reads the cover once (again only where a re
     const lineAfter = (lines, line) => (lines.includes(line) ? lines[lines.indexOf(line) + 1] : null);
     const statements = [
         'let cardCover = this._readCardCover();',
-        'if (isReturnFromWhollyUnseen)',
-        'this._readLengthsAgainAtReturn();',
+        'if (isReturnFromWhollyUnseen) {',
+        'const isLengthsChangeTold = this._readLengthsAgainAtReturn(cardCover.visibleCardIds);',
+        'if (isLengthsChangeTold || isColumnCountChanged)',
+        'cardCover = this._placeAgainAtReturnAndReadCover();',
         'const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;',
         'this._ticksSinceCoverCheck = 0;',
         'this._followCoveringWindows(coveringWindows);',
@@ -1694,7 +1696,9 @@ test('extension.js: _syncCardCover() reads the cover once (again only where a re
     ];
     // The lines the reveal's order rests on, in the order they must come: the return reads again before it decides.
     const revealOrderLines = [
-        'this._readLengthsAgainAtReturn();', 'if (isReturnFromWhollyUnseen &&',
+        'const isLengthsChangeTold = this._readLengthsAgainAtReturn(cardCover.visibleCardIds);',
+        'this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN);',
+        'if (isLengthsChangeTold || isColumnCountChanged)',
         'this._setPartFrozen(partId, true);', 'this._visiblePartIds = visibleCardIds;', 'this._syncCockpitWatch();',
         'for (const partId of visibleCardIds)',
     ];

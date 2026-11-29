@@ -3236,15 +3236,14 @@ function extensionCoverStandIn(options) {
         _setPartFrozen: (cardId, isFrozen) => cover.freezes.push(`${cardId} ${isFrozen ? 'frozen' : 'shown'}`),
         _syncCockpitWatch() {}, _syncCoverFallbackTimer() {}, _syncDetailWatch() {},
         _followCoveringWindows() {}, _fallBackToTopRightCard() {},
-        // A return whose read is fresh: the measurer has nothing to read again.
-        _readLengthsAgainAtReturn() {},
+        // A return whose read is fresh: the measurer has nothing to read again, and tells nothing.
+        _readLengthsAgainAtReturn: () => false,
     });
     standIn._syncCardCover = compiledExtensionMethod('_syncCardCover() {', [],
         {SessionsColumnCountMoment, GLib, frozenPaintStamps: ({stampsByCardId}) => stampsByCardId});
     standIn._noteCockpitSeen = compiledExtensionMethod('_noteCockpitSeen(visiblePartIds) {', ['visiblePartIds'],
         {cockpitReturnsFromWhollyUnseen});
-    standIn._placeForNewColumnCountAndReadCover =
-        compiledExtensionMethod('_placeForNewColumnCountAndReadCover() {', []);
+    standIn._placeAgainAtReturnAndReadCover = compiledExtensionMethod('_placeAgainAtReturnAndReadCover() {', []);
     standIn._placeCockpitLayer = compiledExtensionMethod('_placeCockpitLayer() {', []);
     standIn._onOverviewVisibilityChanged =
         compiledExtensionMethod('_onOverviewVisibilityChanged(isOverviewVisible) {', ['isOverviewVisible']);
@@ -3371,42 +3370,98 @@ test('extension.js, its own methods on a stand-in: the layer\'s reader is told t
     });
 });
 
-test('extension.js, its own methods on a stand-in: at a return from wholly unseen the layer\'s reader is shown and ' +
-    'the measurer reads again if a change while nothing was seen is still to tell; the return then decides the ' +
-    'count, once: as the laid-out moment where the lengths moved, as the return where they did not, where there ' +
-    'is no measurer, and where the read throws (one journal line)', () => {
+/** extension.js _cockpitLengthsFor: the six getters a placement asks the measurer, in the order it asks them. */
+const LENGTHS_GETTER_NAMES = [
+    'sheet', 'plateLegendWidthsPx', 'sessionsLengths', 'textWidthsPx', 'lineBoxesPx', 'countSlotWidthPx',
+];
+
+/**
+ * A text measurer for the extension's own methods that records what they ask of it, in order: the layer's reader
+ * shown or hidden, the groups set, the last read taken, a read again, and the getters (one 'getters' for the six a
+ * placement asks, at the first of them, which is where a stale read is read again).
+ *
+ * @param {object} [options] - How it answers.
+ * @param {function(object): boolean} [options.readAgain] - readAgainIfStale's answer, given the measurer.
+ * @returns {object} The measurer, its asks under `asks` and the lengths it answers under `lengths`.
+ */
+function recordingLengthsMeasurer({readAgain = () => false} = {}) {
+    const asks = [];
+    const measurer = {
+        asks, lengths: DEFAULT_COCKPIT_LENGTHS,
+        setGroups: () => asks.push('set groups'),
+        setReaderShowing: (_readerName, isShowing) => asks.push(`reader ${isShowing}`),
+        lastReadLengths: () => {
+            asks.push('last read');
+            return measurer.lengths;
+        },
+        readAgainIfStale: () => {
+            asks.push('read again if stale');
+            return readAgain(measurer);
+        },
+    };
+    for (const getterName of LENGTHS_GETTER_NAMES) {
+        Object.defineProperty(measurer, getterName, {get: () => {
+            if (getterName === LENGTHS_GETTER_NAMES[0])
+                asks.push('getters');
+            return measurer.lengths[getterName];
+        }});
+    }
+    return measurer;
+}
+
+/**
+ * Gives a cover stand-in (extensionCoverStandIn) the extension's own lengths methods, compiled from extension.js,
+ * over a measurer: the read for a placement, the return's read again, and the layer's reader; the layout to draw
+ * and its groups already measured, as after the layer's add.
+ *
+ * @param {object} standIn - The cover stand-in.
+ * @param {object|null} lengthsMeasurer - The measurer, or null for none.
+ * @param {string[]} loggedFailures - Where each journal line of a failure to measure goes.
+ * @returns {void}
+ */
+function addTheLengthsMethods(standIn, lengthsMeasurer, loggedFailures) {
+    addTheLayerReader(standIn);
+    Object.assign(standIn, {
+        _isCockpitLayoutToDraw: true, _measuredGroups: TEMPLATE_LAYOUT.groups, _lengthsMeasurer: lengthsMeasurer,
+        _logLengthsFailure: (error, consequence) => loggedFailures.push(`${error.message}, ${consequence}`),
+    });
+    standIn._cockpitLengthsFor = compiledExtensionMethod('_cockpitLengthsFor(groups) {', ['groups'],
+        {DEFAULT_COCKPIT_LENGTHS, isSameAsJson, LENGTHS_READ_FAILURE_CONSEQUENCE: 'the default lengths'});
+    standIn._readLengthsAgainAtReturn = compiledExtensionMethod('_readLengthsAgainAtReturn(visiblePartIds) {',
+        ['visiblePartIds'], {LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE: 'the last read kept'});
+}
+
+test('extension.js, its own methods on a stand-in: at a return from wholly unseen the parts seen are recorded first, ' +
+    'so the layer\'s reader is shown once and never hidden in the return, and the measurer reads again if a change ' +
+    'while nothing was seen is still to tell; the return then decides the count, once: as the laid-out moment where ' +
+    'the lengths moved, as the return where they did not, where there is no measurer, and where the read throws ' +
+    '(one journal line); where a change was told, the layer is placed in the same check and the cover read ' +
+    'again', () => {
     const movedLengths = {...DEFAULT_COCKPIT_LENGTHS, plateLegendWidthsPx: TEMPLATE_GROUPS.map(() => 1)};
     const returnWith = ({readAgain, hasMeasurer = true}) => {
         const {standIn, cover} = extensionCoverStandIn({sessionsSource: idleSessionsSource(20)});
-        const calls = [];
         const loggedFailures = [];
-        addTheLayerReader(standIn);
-        Object.assign(standIn, {
-            _isCockpitLayoutToDraw: true,
-            _lengthsMeasurer: hasMeasurer ? {
-                setReaderShowing: (readerName, isShowing) => calls.push(`reader ${isShowing}`),
-                readAgainIfStale: () => {
-                    calls.push('read again if stale');
-                    return readAgain(standIn);
-                },
-            } : null,
-            _logLengthsFailure: (error, consequence) => loggedFailures.push(`${error.message}, ${consequence}`),
-        });
-        standIn._readLengthsAgainAtReturn = compiledExtensionMethod('_readLengthsAgainAtReturn() {', [],
-            {LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE: 'the last read kept'});
+        const measurer = hasMeasurer ? recordingLengthsMeasurer({readAgain}) : null;
+        addTheLengthsMethods(standIn, measurer, loggedFailures);
         cover.visibleCardIds = [];
         standIn._syncCardCover();
         const decisionsBefore = standIn._sessionsColumnCountDecisions.count;
+        const placementsBefore = cover.placedCompositions.length;
+        const readsBefore = cover.readCount;
         cover.visibleCardIds = ['plate:0'];
         standIn._syncCardCover();
         return {
-            calls, loggedFailures, decided: standIn._sessionsColumnCountDecisions.count - decisionsBefore,
+            asks: measurer?.asks ?? [], loggedFailures,
+            decided: standIn._sessionsColumnCountDecisions.count - decisionsBefore,
             lastMomentName: standIn._sessionsColumnCountDecisions.lastMomentName,
+            placementsInTheCheck: cover.placedCompositions.length - placementsBefore,
+            coverReads: cover.readCount - readsBefore,
         };
     };
+    const readAndToldAtReturn = ['reader true', 'read again if stale', 'getters'];
     assertEqual({
-        aChangeTold: returnWith({readAgain: standIn => {
-            standIn._cockpitLengthsFor = () => movedLengths;
+        aChangeTold: returnWith({readAgain: measurer => {
+            measurer.lengths = movedLengths;
             return true;
         }}),
         noChangeTold: returnWith({readAgain: () => false}),
@@ -3416,17 +3471,52 @@ test('extension.js, its own methods on a stand-in: at a return from wholly unsee
         }}),
     }, {
         aChangeTold: {
-            calls: ['reader true', 'read again if stale'], loggedFailures: [], decided: 1, lastMomentName: 'laid-out',
+            asks: [...readAndToldAtReturn, 'getters'], loggedFailures: [], decided: 1, lastMomentName: 'laid-out',
+            placementsInTheCheck: 1, coverReads: 2,
         },
         noChangeTold: {
-            calls: ['reader true', 'read again if stale'], loggedFailures: [], decided: 1,
-            lastMomentName: 'return-from-wholly-unseen',
+            asks: readAndToldAtReturn, loggedFailures: [], decided: 1, lastMomentName: 'return-from-wholly-unseen',
+            placementsInTheCheck: 0, coverReads: 1,
         },
-        noMeasurer: {calls: [], loggedFailures: [], decided: 1, lastMomentName: 'return-from-wholly-unseen'},
+        noMeasurer: {
+            asks: [], loggedFailures: [], decided: 1, lastMomentName: 'return-from-wholly-unseen',
+            placementsInTheCheck: 0, coverReads: 1,
+        },
         theReadThrows: {
-            calls: ['reader true', 'read again if stale'], loggedFailures: ['no label, the last read kept'], decided: 1,
-            lastMomentName: 'return-from-wholly-unseen',
+            asks: readAndToldAtReturn, loggedFailures: ['no label, the last read kept'], decided: 1,
+            lastMomentName: 'return-from-wholly-unseen', placementsInTheCheck: 0, coverReads: 1,
         },
+    });
+});
+
+test('extension.js, its own methods on a stand-in: a cockpit client event while every part of the cockpit is ' +
+    'covered decides the layer from the measurer\'s last read and asks no getter, so a stale read stays stale for ' +
+    'the return: the layer\'s change and the count at the sessions\' first answer each take the last read; with a ' +
+    'part seen again, the same event asks the getters', () => {
+    const {standIn, cover} = extensionCoverStandIn({sessionsSource: idleSessionsSource(20)});
+    const measurer = recordingLengthsMeasurer();
+    addTheLengthsMethods(standIn, measurer, []);
+    // The cover check's watch update is where the layer's reader is told what the check found.
+    standIn._syncCockpitWatch = () => standIn._syncLayerReader();
+    const asksOf = step => {
+        measurer.asks.length = 0;
+        step();
+        return [...measurer.asks];
+    };
+    const checkWith = visibleCardIds => asksOf(() => {
+        cover.visibleCardIds = visibleCardIds;
+        standIn._syncCardCover();
+    });
+    const aCockpitClientEvent = () => asksOf(() => {
+        standIn._cockpitLayerChangeNow(false);
+        standIn._decideColumnCountOfShownLayer(SessionsColumnCountMoment.UNLOCK);
+    });
+    assertEqual({
+        aTileSeen: checkWith(['system']), everyPartCovered: checkWith([]), anEventCovered: aCockpitClientEvent(),
+        aPlateSeenAgain: checkWith(['plate:0']), anEventSeen: aCockpitClientEvent(),
+    }, {
+        aTileSeen: ['reader true'], everyPartCovered: ['reader false'], anEventCovered: ['last read', 'last read'],
+        aPlateSeenAgain: ['reader true', 'read again if stale', 'getters'], anEventSeen: ['getters', 'getters'],
     });
 });
 
@@ -3640,7 +3730,7 @@ test('extension.js: the count of the Sessions tile\'s columns has one place that
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     const momentNeedles = [
         'this._decideHeldSessionsColumnCount(SessionsColumnCountMoment.LAID_OUT, {placementInputs, lengths});',
-        'this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN))',
+        'this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN);',
         'if (isMoment && this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.UNLOCK))',
     ];
     assertEqual({
@@ -3654,7 +3744,7 @@ test('extension.js: the count of the Sessions tile\'s columns has one place that
         ],
         writersOfTheRecord: occurrenceCount(extensionCode, 'this._sessionsColumnCountDecisions = {'),
         noteSeen: extensionMethodStatements('_noteCockpitSeen(visiblePartIds) {'),
-        placeForNewCount: extensionMethodStatements('_placeForNewColumnCountAndReadCover() {'),
+        placeAgainAtReturn: extensionMethodStatements('_placeAgainAtReturnAndReadCover() {'),
         atFirstAnswer: extensionMethodStatements('_decideColumnCountAtFirstSessionsAnswer() {'),
         overview: extensionMethodStatements('_onOverviewVisibilityChanged(isOverviewVisible) {'),
     }, {
@@ -3693,7 +3783,7 @@ test('extension.js: the count of the Sessions tile\'s columns has one place that
             'this._lastCockpitSeen = cockpitSeen;',
             'return isReturn;',
         ],
-        placeForNewCount: [
+        placeAgainAtReturn: [
             'try {',
             'this._placeCockpitLayer();',
             '} catch (error) {',
@@ -4033,6 +4123,33 @@ test('extension.js, its own methods on a stand-in: a placement reads the cockpit
         noMeasurer: true,
         failingRead: [true, [['no label', 'the default lengths']]],
         failingTelling: [true, [['no stage', 'the default lengths']], null],
+    });
+});
+
+test('extension.js, its own method on a stand-in: while a layer is shown and its reader hidden (every part ' +
+    'covered, or under the overview), a placement of the same groups takes the measurer\'s last read and asks no ' +
+    'getter; new groups, a measurer that never read, its reader shown and no layer shown (held back) ask the ' +
+    'getters', () => {
+    const lengthsFor = compiledExtensionMethod('_cockpitLengthsFor(groups) {', ['groups'],
+        {DEFAULT_COCKPIT_LENGTHS, isSameAsJson, LENGTHS_READ_FAILURE_CONSEQUENCE: 'the default lengths'});
+    const asksOf = ({isLayerShown = true, isReaderShowing = false, areGroupsMeasured = true, hasRead = true}) => {
+        const measurer = recordingLengthsMeasurer();
+        const lastReadLengths = measurer.lastReadLengths;
+        measurer.lastReadLengths = () => (hasRead ? lastReadLengths() : (measurer.asks.push('no read'), null));
+        const standIn = {
+            _lengthsMeasurer: measurer, _measuredGroups: areGroupsMeasured ? TEMPLATE_GROUPS : null,
+            _isCockpitLayoutToDraw: true, _layer: isLayerShown ? {name: 'the layer'} : null,
+            _isLayerReaderShowing: isReaderShowing, _logLengthsFailure() {}, _syncLayerReader() {},
+        };
+        lengthsFor.call(standIn, TEMPLATE_GROUPS);
+        return measurer.asks;
+    };
+    assertEqual({
+        covered: asksOf({}), newGroups: asksOf({areGroupsMeasured: false}), neverRead: asksOf({hasRead: false}),
+        readerShown: asksOf({isReaderShowing: true}), heldBack: asksOf({isLayerShown: false}),
+    }, {
+        covered: ['last read'], newGroups: ['set groups', 'getters'], neverRead: ['no read', 'getters'],
+        readerShown: ['getters'], heldBack: ['getters'],
     });
 });
 
@@ -6120,12 +6237,14 @@ test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, 
         gettersReadTheStoredRead: getterBodies.every(body => body.includes('this._freshLengths().')),
         getterCount: getterBodies.length,
         textWidthsCopied: statementsOf(methodBody(source, 'get textWidthsPx() {')).slice(1, -1),
+        textWidthsCopier: statementsOf(methodBody(source, 'function copiedTextWidths(textWidthsPx) {')).slice(1, -1),
     }, {
         samplesRead: 1, sampleLabels: 1, widthsOnHeights: [1, 1, 1], fallbacksNamed: [1, 1], lengthsStored: 3,
         gettersReadTheStoredRead: true, getterCount: 7,
-        textWidthsCopied: [
-            'return Object.fromEntries(Object.entries(this._freshLengths().textWidthsPx).map(([tileKey, widthsPx]) =>',
-            '[tileKey, {...widthsPx}]));',
+        textWidthsCopied: ['return copiedTextWidths(this._freshLengths().textWidthsPx);'],
+        textWidthsCopier: [
+            'return Object.fromEntries(Object.entries(textWidthsPx).map(([tileKey, widthsPx]) => ' +
+                '[tileKey, {...widthsPx}]));',
         ],
     });
 });
