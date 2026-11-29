@@ -320,7 +320,7 @@ healthy_check_summary+=" lock-path=$(check_stub_call_count '^resourcePulseCockpi
 healthy_check_summary+=" clicks=$(check_stub_call_count '^resourcePulseNestedPointer click$')"
 check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
-  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=46 summary=1 text-sizes=[1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
+  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=46 summary=1 text-sizes=[0.9 1.5 1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
 # The room one Eval keeps: every request of check cockpit sends the shared file and the file that holds it
 # (cockpit-check.js or cockpit-layout-check.js) whole, then its call, in one argument of at most EVAL_CODE_MAX_BYTES.
 # Each pair's code and the longest call of that healthy pass to that file (its options are the checkout's fixture's
@@ -380,13 +380,14 @@ request_routing_summary+=" shared-handlers=$(grep -c 'HANDLERS_BY_REQUEST = {' "
 request_routing_summary+=" sent-without-their-file=[$(sort -u "$CHECK_UNHANDLED_CALLS" | tr '\n' ' ')]"
 check "nested: each request of check cockpit goes to the one file that holds it: the layout file's handler table holds exactly the requests the script routes to it, cockpit-check.js none of those, the shared file no handler table, and in a healthy pass every request is sent with the file that holds it" \
   "$request_routing_summary" \
-  "layout-table-is-routed=1 in-both=0 check-file-requests=31 shared-handlers=0 sent-without-their-file=[]"
+  "layout-table-is-routed=1 in-both=0 check-file-requests=32 shared-handlers=0 sent-without-their-file=[]"
 
 # In that same pass, where the check asks of the composition past its own step (the row is at the table's end, with
 # its faulted passes): the kept composition's watch armed and read, for KEPT_WATCH_SAMPLES Samples and one event of
-# the cockpit client, right after apps-rows; composition-geometry after each text-scaling of dropdown-text-size, the
-# first allowing a cockpit held
-# back at the new size, the second, at the size put back, not; and after lock-path, layer-placement and
+# the cockpit client, right after apps-rows; composition-geometry right after each text-scaling that is followed by
+# one: plate-return's put-back, not allowing a cockpit held back (its size set under cover is followed by reads-read),
+# then dropdown-text-size's two, the first allowing a cockpit held back at the new size, the second, at the size put
+# back, not; and after lock-path, layer-placement and
 # composition-geometry before the second enable's mark is judged and the new dropdown opens.
 KEPT_WATCH_SAMPLES="$(nested_constant KEPT_WATCH_SAMPLES)" || exit 2
 KEPT_WATCH_ATTEMPTS="$(nested_constant KEPT_WATCH_ATTEMPTS)" || exit 2
@@ -547,11 +548,11 @@ check "nested: check cockpit's composition-kept arms its watch on the fixture as
 # layer-rebuild, in the same pass: between layer-readd's last request and the dropdown's first it notes the layer;
 # serves the run's fixture with its layout edited, the first group's caption a letter shorter and nothing else
 # changed; asks composition-geometry for that layout's captions on the layer it noted; puts the fixture back; and asks
-# composition-geometry again for start's captions on that same layer. The third and fourth composition-geometry calls
-# of the pass are its two: the composition step's and layer-readd's come before them, and layer-readd's asks of no
-# noted layer.
-LAYER_REBUILD_EDITED_CALL_NUMBER=3
-LAYER_REBUILD_PUT_BACK_CALL_NUMBER=4
+# composition-geometry again for start's captions on that same layer. The fifth and sixth composition-geometry calls
+# of the pass are its two: the composition step's, plate-return's two and layer-readd's come before them, and
+# layer-readd's asks of no noted layer.
+LAYER_REBUILD_EDITED_CALL_NUMBER=5
+LAYER_REBUILD_PUT_BACK_CALL_NUMBER=6
 # geometry_call_asks <call number> prints what that composition-geometry call of the pass asked of the layer noted
 # and of the captions: [isLayerNoted, expectedCaptions].
 geometry_call_asks() {
@@ -1126,12 +1127,14 @@ check "nested: check cockpit's cover-by-two tiles the decoy and the probe at the
 # plate), each placement waited for by windows-placed with plates-peek's placements and the cover asked after it: the
 # plates it says are open visible with both windows followed, twice, then covered with both followed, then the open
 # plates visible. reads-arm comes before the third placement; theme-changed's burst and reads-read (nothing read, the
-# layer no reader, the read stale, a plate's repaint stamped) after its cover; reads-read after the fourth's (one read,
-# the layer reading, the count decided once as the return, the last read); then both windows minimized and every
-# card visible again. A plates-peek that could not be judged leaves all four could not judge, asking no cover-state
-# before the last; a bad first reads-read makes plate-closed bad alone.
+# layer no reader, the read stale, a plate's freeze stamped) after its cover; then text-scaling at the smaller size
+# and reads-read (nothing read, the layer no reader, the read stale) before the fourth placement; after its cover,
+# composition-geometry asked once and reads-read (one read, the layer reading, the count decided once as laid out
+# anew); then reads-disarm, text-scaling back to the size it replaced and composition-geometry again, both windows
+# minimized and every card visible again. A plates-peek that could not be judged leaves all four could not judge,
+# asking no cover-state before the last; a bad first reads-read makes plate-closed bad alone.
 check_cockpit_stubbed "$CHECK_ANSWERS"
-plate_calls="$(awk '$2 == "plates-peek" { is_peeking = 1 } is_peeking && count < 18 { print; count++ }' \
+plate_calls="$(awk '$2 == "plates-peek" { is_peeking = 1 } is_peeking && count < 24 { print; count++ }' \
   "$CHECK_CALL_OPTIONS")"
 plate_decoy_pid="$(sed -n -E '1s/.*"leftPid":([0-9]+).*/\1/p' <<<"$plate_calls")"
 plate_probe_pid="$(sed -n -E '1s/.*"rightPid":([0-9]+).*/\1/p' <<<"$plate_calls")"
@@ -1142,6 +1145,7 @@ plate_summary+=" placed=$(grep -c -F 'windows-placed {"placements":[{"pid":1,' <
 plate_summary+=" covers=[$(sed -n -E 's/^[^ ]+ cover-state (.*)$/\1/p' <<<"$plate_calls" |
   sed "s/$plate_decoy_pid/decoy/; s/$plate_probe_pid/probe/" | tr '\n' ' ')]"
 plate_summary+=" theme=[$(sed -n -E 's/^[^ ]+ theme-changed (.*)$/\1/p' <<<"$plate_calls")]"
+plate_summary+=" scaling=[$(sed -n -E 's/^[^ ]+ text-scaling (.*)$/\1/p' <<<"$plate_calls" | tr '\n' ' ')]"
 plate_summary+=" reads=[$(sed -n -E 's/^[^ ]+ reads-read (.*)$/\1/p' <<<"$plate_calls" | tr '\n' ' ')]"
 plate_summary+=" verdicts=$(check_step_verdicts plate-peeks plate-peeks-one plate-closed plate-return | tr ' ' ',')"
 unjudged_peek_answers="$(answers_with unjudged-peek resourcePulseCockpitCheck.plates-peek \
@@ -1156,9 +1160,9 @@ bad_reads_answers="$(answers_with bad-reads resourcePulseCockpitCheck.reads-read
 check_cockpit_stubbed "$bad_reads_answers"
 plate_summary+=" bad-reads=$CHECK_STUB_EXIT/$(check_step_verdicts plate-peeks plate-peeks-one plate-closed \
   plate-return | tr ' ' ',')"
-check "nested: check cockpit's plate steps place the decoy and the probe over every tile four times (the band of plates open, the left plate covered, both covered, the right alone covered), wait for each placement and ask the cover after each (the plates plates-peek leaves open visible with both followed, covered, the open plates visible); around the closed one they count the text measurer's reads, emit a burst of the theme's changed and judge that nothing was read, and at the return that one read was made and the count decided as the return; then both windows are minimized; a placement that could not be judged leaves the four steps could not judge, and a bad read makes plate-closed bad alone" \
+check "nested: check cockpit's plate steps place the decoy and the probe over every tile four times (the band of plates open, the left plate covered, both covered, the right alone covered), wait for each placement and ask the cover after each (the plates plates-peek leaves open visible with both followed, covered, the open plates visible); around the closed one they count the text measurer's reads, emit a burst of the theme's changed and judge that nothing was read, change the text size under cover and judge that nothing was read again, and at the return judge the composition once and that one read was made and the count decided as laid out anew; then stop counting, put the text size back and judge the composition again, and minimize both windows; a placement that could not be judged leaves the four steps could not judge, and a bad read makes plate-closed bad alone" \
   "$plate_summary" \
-  "requests=[plates-peek windows-placed cover-state plates-peek windows-placed cover-state reads-arm plates-peek windows-placed cover-state theme-changed reads-read plates-peek windows-placed cover-state reads-read minimize-window minimize-window ] peeks=[false,false true,false true,true false,true ] placed=4 covers=[{\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"],\"followedPids\":[decoy,probe]} {\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"],\"followedPids\":[decoy,probe]} {\"expect\":\"covered\",\"followedPids\":[decoy,probe]} {\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"]} ] theme=[{\"count\":5}] reads=[{\"readCount\": 0, \"isLayerReading\": false, \"isStale\": true, \"isPlateStamped\": true} {\"readCount\":1,\"isLayerReading\":true,\"isStale\":false,\"decisionCount\":1,\"lastMomentName\":\"return-from-wholly-unseen\",\"isLastRead\":true} ] verdicts=plate-peeks:ok,plate-peeks-one:ok,plate-closed:ok,plate-return:ok unjudged-peek=2/plate-peeks:unjudged,plate-peeks-one:unjudged,plate-closed:unjudged,plate-return:unjudged/0 bad-reads=1/plate-peeks:ok,plate-peeks-one:ok,plate-closed:bad,plate-return:ok"
+  "requests=[plates-peek windows-placed cover-state plates-peek windows-placed cover-state reads-arm plates-peek windows-placed cover-state theme-changed reads-read text-scaling reads-read plates-peek windows-placed cover-state composition-geometry reads-read reads-disarm text-scaling composition-geometry minimize-window minimize-window ] peeks=[false,false true,false true,true false,true ] placed=4 covers=[{\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"],\"followedPids\":[decoy,probe]} {\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"],\"followedPids\":[decoy,probe]} {\"expect\":\"covered\",\"followedPids\":[decoy,probe]} {\"expect\":\"cards\",\"visible\":[],\"visiblePlates\":[\"plate:0\",\"plate:1\"]} ] theme=[{\"count\":5}] scaling=[{\"factor\":0.9} {\"factor\":1.5} ] reads=[{\"readCount\": 0, \"isLayerReading\": false, \"isStale\": true, \"isPlateStamped\": true} {\"readCount\": 0, \"isLayerReading\": false, \"isStale\": true} {\"readCount\":1,\"isLayerReading\":true,\"isStale\":false,\"decisionCount\":1,\"lastMomentName\":\"laid-out\"} ] verdicts=plate-peeks:ok,plate-peeks-one:ok,plate-closed:ok,plate-return:ok unjudged-peek=2/plate-peeks:unjudged,plate-peeks-one:unjudged,plate-closed:unjudged,plate-return:unjudged/0 bad-reads=1/plate-peeks:ok,plate-peeks-one:ok,plate-closed:bad,plate-return:ok"
 
 # A step whose precondition is missing prints its own could-not-judge line, so
 # the summary counts every step: with the check's windows never shown, the
@@ -1392,10 +1396,10 @@ LAYER_READD_PLACEMENT_ASKS=1
 LOCK_PATH_PLACEMENT_ASKS=1
 # The first pass's layer step asks twice: the bad answer, then the ok one.
 FIRST_PASS_SETTLE_PLACEMENT_ASKS=2
-# composition-geometry in such a pass: the composition step's two (bad, then ok), layer-readd's, layer-rebuild's two
-# (the layout edited, and put back), the text size's two (at the size set, and at the size put back) and the lock
-# path's.
-FIRST_PASS_SETTLE_GEOMETRY_ASKS=8
+# composition-geometry in such a pass: the composition step's two (bad, then ok), plate-return's two (at the size set
+# under cover, and at the size put back), layer-readd's, layer-rebuild's two (the layout edited, and put back), the
+# text size's two (at the size set, and at the size put back) and the lock path's.
+FIRST_PASS_SETTLE_GEOMETRY_ASKS=10
 first_pass_settles_answers="$(answers_with first-pass-settles \
   resourcePulseCockpitCheck.layer-placement.1 "$FIRST_PASS_NOT_PLACED_ANSWER" \
   resourcePulseCockpitCheck.composition-geometry.1 '{"verdict":"bad","detail":"the system tile is not on screen"}')"
@@ -1426,10 +1430,10 @@ check "nested: check cockpit's first layer and composition steps ask again while
 COMPOSITION_BAD_DETAIL='the kept composition is for other sizes than the measured ones'
 KEPT_NONE_DETAIL='the extension keeps no composition'
 KEPT_PENDING_DETAIL="0 of $KEPT_WATCH_SAMPLES Samples since the composition was noted"
-# In a pass with these answers: the composition step's ask, layer-readd's and layer-rebuild's two are the first four
-# composition-geometry calls, so the text size's first ask is the fifth; the layer step's and layer-readd's are the
+# In a pass with these answers: the composition step's ask, plate-return's two, layer-readd's and layer-rebuild's two
+# are the first six composition-geometry calls, so the text size's first ask is the seventh; the layer step's and layer-readd's are the
 # first two layer-placement calls, so the lock path's is the third. Each is bad at every one of its asks.
-TEXT_SIZE_FIRST_GEOMETRY_CALL_NUMBER=5
+TEXT_SIZE_FIRST_GEOMETRY_CALL_NUMBER=7
 LOCK_PATH_PLACEMENT_CALL_NUMBER=3
 composition_fault_pairs=(resourcePulseCockpitCheck.composition-kept-arm
   "{\"verdict\":\"bad\",\"detail\":\"$KEPT_NONE_DETAIL\"}")
@@ -1455,15 +1459,16 @@ composition_asks_summary+="/$(grep -c -x -F \
   "could not judge composition-kept: still waiting after $KEPT_WATCH_ATTEMPTS tries: $KEPT_PENDING_DETAIL" \
   <<<"$CHECK_STUB_OUTPUT")"
 composition_asks_summary+="/reads=$(check_stub_call_count '^resourcePulseCockpitCheck composition-kept-read$')"
-check "nested: check cockpit asks of the composition past its own step: the kept composition's watch armed and read for its Samples right after apps-rows, composition-geometry after each text-scaling (a cockpit held back allowed at the size set, not at the size put back), and layer-placement and composition-geometry after lock-path; a watch that cannot be armed reads nothing and is its step's fault, the composition bad at the new text size dropdown-text-size's, a layer not placed after the enable lock-path's, and a watch whose Samples never come could not be judged" \
+check "nested: check cockpit asks of the composition past its own step: the kept composition's watch armed and read for its Samples right after apps-rows, composition-geometry right after each text-scaling that is followed by one (plate-return's put-back, drawn; dropdown-text-size's, a cockpit held back allowed at the size set, not at the size put back), and layer-placement and composition-geometry after lock-path; a watch that cannot be armed reads nothing and is its step's fault, the composition bad at the new text size dropdown-text-size's, a layer not placed after the enable lock-path's, and a watch whose Samples never come could not be judged" \
   "$composition_asks_summary" \
-  "after-apps-rows=[composition-kept-arm composition-kept-read ] samples=1 after-each-text-size=[held-back-allowed drawn ] after-lock-path=[layer-placement composition-geometry top-bar-mark ] faults=1/composition-kept:bad,dropdown-text-size:bad,lock-path:bad/1/1/1/reads=0/1 never-sampled=2/composition-kept:unjudged/1/reads=$KEPT_WATCH_ATTEMPTS"
+  "after-apps-rows=[composition-kept-arm composition-kept-read ] samples=1 after-each-text-size=[drawn held-back-allowed drawn ] after-lock-path=[layer-placement composition-geometry top-bar-mark ] faults=1/composition-kept:bad,dropdown-text-size:bad,lock-path:bad/1/1/1/reads=0/1 never-sampled=2/composition-kept:unjudged/1/reads=$KEPT_WATCH_ATTEMPTS"
 
 # The two steps' faults, each in a pass of its own.
 # - layer-rebuild, the edited layout's ask bad at every one of its asks (the layer left with its old layout): the step
 #   is bad, the ask was made STATE_SETTLE_ATTEMPTS times, the fixture is put back, the put-back's ask is made and the
-#   later steps are judged. With these answers the pass asks composition-geometry that many times and five more (the
-#   composition step's, layer-readd's, the put-back's, the text size's two and the lock path's make six, less none).
+#   later steps are judged. With these answers the pass asks composition-geometry that many times and eight more
+#   (the composition step's, plate-return's two, layer-readd's, the put-back's, the text size's two and the lock
+#   path's).
 # - layer-note bad (no layer to note): the step is bad and edits nothing, so no request saw an edited layout.
 # - A fixture the edit could not rewrite: could not be judged, the put-back's ask not made, the later steps judged.
 # - A fixture with no caption to shorten (one letter): could not be judged, and nothing noted or edited.
@@ -1476,9 +1481,9 @@ for (( attempt = 0; attempt < CHECK_STATE_SETTLE_ATTEMPTS; attempt++ )); do
     "resourcePulseCockpitCheck.composition-geometry.$((LAYER_REBUILD_EDITED_CALL_NUMBER + attempt))"
     "{\"verdict\":\"bad\",\"detail\":\"$LAYER_NOT_REBUILT_DETAIL\"}")
 done
-# The other composition-geometry asks of a pass: the composition step's, layer-readd's, layer-rebuild's put-back, the
-# text size's two and the lock path's.
-OTHER_GEOMETRY_ASKS_IN_A_PASS=6
+# The other composition-geometry asks of a pass: the composition step's, plate-return's two, layer-readd's,
+# layer-rebuild's put-back, the text size's two and the lock path's.
+OTHER_GEOMETRY_ASKS_IN_A_PASS=8
 # edited_layouts_seen prints how many composition-geometry calls of the last pass saw a fixture whose first caption
 # is not start's: the copies an earlier pass left under a higher call number are not this pass's.
 edited_layouts_seen() {

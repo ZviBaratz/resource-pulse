@@ -53,7 +53,8 @@
 //     isLayerReading, isStale,          back at isLastRead), and judges what is given: the reads counted, the layer's
 //     decisionCount, lastMomentName,    decision among the measurer's readers, its read stale, the count of the
 //     isPlateStamped, isLastRead}       Sessions tile's columns decided that many times since the arm and last at
-//                                       that moment, a plate's frozen repaint stamped
+//                                       that moment, a plate's freeze stamped
+//   reads-disarm                        stops counting: the measurer's own _read back, where it was wrapped
 //   theme-changed {count}               emits the stage's theme context's changed that many times
 //   row-name {surface, name}            the first session row of that surface shows that name
 //   top-bar-mark {countText,            the top bar's mark is the disc showing that count, the ring hidden, and the
@@ -90,7 +91,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const LAYER_READS_WORDS = Object.freeze({
         readCount: "the text measurer's reads", isLayerReading: "the layer's decision reading the text measurer",
         isStale: "the measurer's read stale", decisionCount: "the column count's decisions",
-        lastMomentName: "the column count's last moment", isPlateStamped: "a plate's frozen repaint stamped",
+        lastMomentName: "the column count's last moment", isPlateStamped: "a plate's freeze stamped",
     });
     const STALE_EXPECTATION = 'stale';
     const FRESH_EXPECTATION = 'fresh';
@@ -706,6 +707,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
         return okAnswer("counting the text measurer's reads");
     }
 
+    /** @returns {object} reads-disarm's answer: the text measurer's own _read back, if it was wrapped. */
+    function stopCountingLayerReads() {
+        disarmLayerReads();
+        return okAnswer("the text measurer's reads no longer counted");
+    }
+
     /** Puts the text measurer's own _read back (its class's), if it was wrapped. */
     function disarmLayerReads() {
         const layerReads = checkState.layerReads ?? null;
@@ -1116,6 +1123,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'plates-peek': platesPeek,
         'reads-arm': armLayerReads,
         'reads-read': readLayerReads,
+        'reads-disarm': stopCountingLayerReads,
         'theme-changed': emitThemeChanged,
         'row-name': judgeRowName,
         'top-bar-mark': judgeTopBarMark,

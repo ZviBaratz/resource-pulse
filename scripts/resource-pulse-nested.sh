@@ -650,8 +650,12 @@ readonly KEPT_WATCH_EVENTS=1
 # The theme's changed the plate-closed step emits with every part of the cockpit covered: a burst, as the stylesheets
 # loaded at an unlock give, that must read nothing.
 readonly PLATE_CLOSED_THEME_CHANGE_COUNT=5
-# extension.js SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN: the moment plate-return decides the count at.
-readonly RETURN_FROM_WHOLLY_UNSEEN_MOMENT_NAME='return-from-wholly-unseen'
+# The text size plate-return sets with every part of the cockpit covered: smaller than the run's first, so a work area
+# that holds the cockpit at the first size holds it at this one, and the lengths move.
+readonly PLATE_COVERED_TEXT_SCALING_FACTOR=0.9
+# extension.js SessionsColumnCountMoment.LAID_OUT: the moment plate-return's return decides the count at, the
+# lengths having moved under cover.
+readonly LAID_OUT_MOMENT_NAME='laid-out'
 # Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
 # activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
 readonly FIXTURE_RELOAD_WAIT_SECONDS=2
@@ -5126,12 +5130,16 @@ check_cockpit_cover_by_two_steps() {
 # followed. The left window raised over its group's plate (plate-peeks-one):
 # that plate frozen, the other still seen, the watch still held. Both raised
 # (plate-closed): every part frozen, the watch dropped, a plate's frozen
-# repaint stamped, and the layer's decision no reader of the text measurer, so
-# a burst of the theme's changed reads nothing and leaves the read stale. The
-# left one lowered again (plate-return): its plate seen, the measurer read
-# once and the layer reading again, and the count of the Sessions tile's
-# columns decided once, as the return (the burst changed no length). Both
-# windows minimized after, so the steps after see every tile. A layer with no
+# freeze stamped, and the layer's decision no reader of the text measurer, so
+# a burst of the theme's changed reads nothing and leaves the read stale. Then
+# (plate-return) the text size made smaller while still covered, which reads
+# nothing either, and the left window lowered again: its plate seen, the
+# measurer read once and the layer reading again, the cockpit composed at the
+# new size by the time the check that revealed it is answered (asked once, not
+# again while it is wrong), and the count of the Sessions tile's columns
+# decided once, as laid out anew. The count is stopped on every path, the text
+# size put back and the cockpit judged at it again, and both windows minimized,
+# so the steps after see every tile at the first size. A layer with no
 # gap between groups, or windows that never landed where they were placed,
 # could not be judged: the harness's own setup.
 #######################################
@@ -5170,25 +5178,63 @@ check_cockpit_plate_steps() {
     end_check_step plate-closed "both windows raised over the plates froze every part and dropped the watch;\
  $PLATE_CLOSED_THEME_CHANGE_COUNT theme changes read nothing and left the read stale"
     begin_check_step
-    peek_check_windows false true
-    if [[ -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]]; then
-        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
-            "$(jq -cn --argjson open_plate_ids "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" \
-                '{expect: "cards", visible: [], visiblePlates: $open_plate_ids}')"
-        note_answer
-        reads_json="$(jq -cn --arg moment "$RETURN_FROM_WHOLLY_UNSEEN_MOMENT_NAME" '{readCount: 1,
-            isLayerReading: true, isStale: false, decisionCount: 1, lastMomentName: $moment, isLastRead: true}')"
-        ask_check reads-read "$reads_json"
-        note_answer
-    fi
+    check_cockpit_plate_return_in_step
     ask_check minimize-window "$(pid_options_json "$CHECK_DECOY_PID")"
     note_setup_answer
     ask_check minimize-window "$(pid_options_json "$CHECK_PROBE_PID")"
     note_setup_answer
     poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "visible"}'
     note_setup_answer
-    end_check_step plate-return "the left window lowered showed its plate again: one read of the text sizes, the\
- layer reading again and the count decided once, as the return; both windows minimized"
+    end_check_step plate-return "the text size changed under cover read nothing; the left window lowered showed its\
+ plate again: one read of the text sizes, the layer reading again, the cockpit composed at the new size and the count\
+ decided once, as laid out anew; the size put back and both windows minimized"
+}
+
+#######################################
+# Within plate-return: the text size made smaller with every part covered,
+# which must read nothing; the left window lowered, then the cover, the
+# composition at the new size, asked once, and the reads and the count's
+# decision. The count of reads stopped on every path, then the text size put
+# back and the cockpit judged at it again (polled: that placement is queued).
+# Nothing of the return is asked where the size did not change or the windows
+# were not placed.
+#######################################
+check_cockpit_plate_return_in_step() {
+    local text_scaling_options previous_factor="" composition_options reads_json
+    text_scaling_options="$(jq -cn --argjson factor "$PLATE_COVERED_TEXT_SCALING_FACTOR" '{factor: $factor}')"
+    ask_check text-scaling "$text_scaling_options"
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        previous_factor="$(check_answer_field previousFactor)"
+        ask_check reads-read '{"readCount": 0, "isLayerReading": false, "isStale": true}'
+        note_answer
+        peek_check_windows false true
+    fi
+    if [[ -n "$previous_factor" && -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+            "$(jq -cn --argjson open_plate_ids "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" \
+                '{expect: "cards", visible: [], visiblePlates: $open_plate_ids}')"
+        note_answer
+        if composition_options="$(composition_options_of_run)"; then
+            ask_check composition-geometry "$composition_options"
+            note_answer
+        else
+            note_unjudged "cannot read the layout of the run's fixture"
+        fi
+        reads_json="$(jq -cn --arg moment "$LAID_OUT_MOMENT_NAME" '{readCount: 1, isLayerReading: true,
+            isStale: false, decisionCount: 1, lastMomentName: $moment}')"
+        ask_check reads-read "$reads_json"
+        note_answer
+    fi
+    ask_check reads-disarm
+    note_setup_answer
+    text_scaling_options="$(jq -cn --argjson factor "${previous_factor:-$NESTED_FIRST_TEXT_SCALING_FACTOR}" \
+        '{factor: $factor}')"
+    ask_check text-scaling "$text_scaling_options"
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        judge_composition_in_step
+    fi
 }
 
 #######################################

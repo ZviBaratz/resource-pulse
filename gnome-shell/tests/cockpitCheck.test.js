@@ -2762,8 +2762,9 @@ test('cockpit check: plates-peek unmaximizes and tiles both windows side by side
 test('cockpit check: reads-arm counts the text measurer\'s reads from its arm; theme-changed emits the stage\'s ' +
     'theme context\'s changed the times asked; reads-read judges, each only where asked, the reads counted, the ' +
     'layer\'s decision among the measurer\'s readers, the read stale, the count\'s decisions since the arm and its ' +
-    'last moment, and a plate\'s frozen repaint stamped, and puts the measurer\'s own read back at the last read; ' +
-    'with no measurer to count, nothing armed, or the measurer changed meanwhile, it could not judge', () => {
+    'last moment, and a plate\'s freeze stamped, and puts the measurer\'s own read back at the last read, as ' +
+    'reads-disarm does on any path, armed or not; with no measurer to count, nothing armed, or the measurer changed ' +
+    'meanwhile, it could not judge', () => {
     const shell = makeHealthyShell();
     const measurer = new FakeReadingMeasurer();
     shell.stateObj._lengthsMeasurer = measurer;
@@ -2791,21 +2792,29 @@ test('cockpit check: reads-arm counts the text measurer\'s reads from its arm; t
     changedShell.stateObj._lengthsMeasurer = new FakeReadingMeasurer();
     check(changedShell, 'reads-arm');
     changedShell.stateObj._lengthsMeasurer = new FakeReadingMeasurer();
+    const disarmedShell = makeHealthyShell();
+    const disarmedMeasurer = new FakeReadingMeasurer();
+    disarmedShell.stateObj._lengthsMeasurer = disarmedMeasurer;
+    check(disarmedShell, 'reads-arm');
+    const disarmed = [
+        check(disarmedShell, 'reads-disarm').verdict, !Object.hasOwn(disarmedMeasurer, '_read'),
+        check(disarmedShell, 'reads-read', {readCount: 0}).verdict, check(disarmedShell, 'reads-disarm').verdict,
+    ];
     assertEqual({
         notArmed, armed, emitted, themeChangeCount, asSeen, readsMade: measurer.readsMade,
         offWhatIsSeen: [offWhatIsSeen.verdict, offWhatIsSeen.detail], lastRead, isOwnReadBack,
         afterTheLastRead: check(shell, 'reads-read', {readCount: 2}).verdict,
         measurerChanged: check(changedShell, 'reads-read', {readCount: 0}).verdict,
-        noMeasurer: check(makeHealthyShell(), 'reads-arm').verdict,
+        noMeasurer: check(makeHealthyShell(), 'reads-arm').verdict, disarmed,
     }, {
         notArmed: COULD_NOT_JUDGE, armed: OK, emitted: OK, themeChangeCount: THEME_CHANGE_COUNT, asSeen: OK,
         readsMade: 2,
         offWhatIsSeen: [BAD, 'the text measurer\'s reads: 2, not 0; the layer\'s decision reading the text measurer: ' +
             'true, not false; the measurer\'s read stale: true, not false; the column count\'s decisions: 1, not 0; ' +
-            `the column count's last moment: ${RETURN_MOMENT_NAME}, not laid-out; a plate's frozen repaint ` +
-            'stamped: true, not false'],
+            `the column count's last moment: ${RETURN_MOMENT_NAME}, not laid-out; a plate's freeze stamped: ` +
+            'true, not false'],
         lastRead: OK, isOwnReadBack: true, afterTheLastRead: COULD_NOT_JUDGE, measurerChanged: COULD_NOT_JUDGE,
-        noMeasurer: COULD_NOT_JUDGE,
+        noMeasurer: COULD_NOT_JUDGE, disarmed: [OK, true, COULD_NOT_JUDGE, OK],
     });
 });
 
