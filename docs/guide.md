@@ -1660,13 +1660,15 @@ against 59). In the visible state it faded the ring once more by its classes alo
 failed there with `unmatched-fades`, as it must.
 
 **Measured in the nested shell, for 0.3.0,** with `perf` on 2026-11-29, with the cockpit (`start --gc-log --replay`):
-0.3.0's code at commit `ae4384a`, alternated with the `main` it stood on, `208b007` (0.2.5), three runs a side at the
-default size and resource scale 1, and three a side at the default size and scale 2. The commits that followed
-`ae4384a` are in no path a Sample or a frame runs (a guard round each part's layout at a placement, the Sessions
-tile's column count before the sessions are known, tables, comments and the nested harness), so the pairs were not
-run again. The figures are % of one core over the disabled state, lowest to highest and then the median. Each run's
-disabled state read between 0.019 and 0.069, and none was set aside. Every count, cockpit and fallback budget held in
-each run.
+0.3.0's code at commit `ae4384a`, alternated with the `main` it then stood on, `208b007` (0.2.5), three runs a side at
+the default size and resource scale 1, and three a side at the default size and scale 2. The commits that followed
+`ae4384a` are in no path a Sample or a frame runs (a guard round each part's layout at a placement, when a count of
+the Sessions tile's columns is first held, the text read once for a burst of theme changes, tables, comments and the
+nested harness). The change was then moved onto 0.2.6, whose own change is the top bar's mark fading in. The pairs
+were run again after neither, so every `main` in this part is 0.2.5, and the commits are named by their hashes as
+they were measured, before that move. The figures are % of one core over the disabled state, lowest to highest and
+then the median. Each run's disabled state read between 0.019 and 0.069, and none was set aside. Every count, cockpit
+and fallback budget held in each run.
 
 At resource scale 1:
 
