@@ -9,6 +9,14 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 import {LineSlotKind, lineSlotOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileSlots.js';
 import {moreLineText} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
+import {isWaitingOnYouLit} from '../extensions/resource-pulse@zvibaratz.github.io/lib/plateCells.js';
+import {PlateCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/plateCaptions.js';
+import {longestWaitingSessionOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
+import {
+    captionTooltipReadingsOf,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/captionTooltipReadings.js';
+import {plateCaptionTooltipLines} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import {CockpitClientState} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 
 const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
@@ -19,6 +27,14 @@ const MONITOR_TILE_SOURCE_FILE = 'monitorTile.js';
 const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
 const SESSIONS_COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
 const SESSIONS_TILE_SOURCE_FILE = 'sessionsTile.js';
+const PLATE_SOURCE_FILE = 'cockpitCaptionPlate.js';
+const LAYER_SOURCE_FILE = 'cockpitLayer.js';
+const EXTENSION_SOURCE_FILE = 'extension.js';
+const PULSE_CLIENT_SOURCE_FILE = 'pulseClient.js';
+/** The sources the template's machine plate stands for: the sampler, the network source, the mounts source. */
+const MACHINE_PLATE_SOURCE_IDS = Object.freeze(['sampler', 'network', 'mounts']);
+/** A button other than the primary one, for a release that takes no click. */
+const SECONDARY_BUTTON = 3;
 /** The monitor's lanes in the order its parts stand: the two traces, the three strips, the agents strip. */
 const LANES_IN_PART_ORDER = ['cpu', 'memory', 'cpu-wait', 'mem-wait', 'io-wait', 'agents'];
 /** What the stand-in Clutter answers for the two event results, so a row reads which one a handler gave. */
@@ -109,7 +125,7 @@ class RecordingTooltip {
  * @returns {object} The stand-in tile, its methods the base's own.
  */
 function tileBaseStandIn({isFrozen = false, isInteractive = true} = {}) {
-    const areSameLines = compiledMethodOf(TILE_BASE_SOURCE_FILE, 'function areSameLines(lines, otherLines) {',
+    const areSameLines = compiledMethodOf(TILE_BASE_SOURCE_FILE, 'export function areSameLines(lines, otherLines) {',
         ['lines', 'otherLines']);
     const setActorVisible = (actor, isVisible) => {
         actor.visible = isVisible;
@@ -516,3 +532,282 @@ test('sessionsTileColumns.js: a line slot left unused is hidden, a "+N more" lin
             ['this._hideLineSlot(slot);'], ['this._hideLineSlot(slot);'],
         ]});
 });
+
+/**
+ * @param {string} caption - The cell's caption, as the tooltip's record names its anchor.
+ * @param {object} [state] - The cell's state.
+ * @param {boolean} [state.isHovered] - Whether St holds it hovered.
+ * @returns {object} A plate cell's actor as a stand-in.
+ */
+function plateCellStandIn(caption, {isHovered = true} = {}) {
+    return {name: `${caption} cell`, hover: isHovered, reactive: false};
+}
+
+/**
+ * The caption plate's pointer methods, compiled from cockpitCaptionPlate.js, on a stand-in plate.
+ *
+ * @param {object} [state] - The stand-in plate's state.
+ * @param {boolean} [state.isFrozen] - Whether it is frozen.
+ * @param {boolean} [state.isInteractive] - Whether it takes the pointer.
+ * @param {object|null} [state.drawnLights] - The lights its last draw drew, and the latest.
+ * @param {string[][]} [state.linesByCall] - The lines each call of the provider gives, the last repeated.
+ * @returns {{plate: object, providerCalls: Array<Array<*>>, activations: string[]}} The plate, each call of its
+ *     lines provider, and each waiting click it passed on.
+ */
+function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = null, linesByCall = [['CPU wait: one']]} =
+{}) {
+    const providerCalls = [];
+    const activations = [];
+    const areSameLines = compiledMethodOf(TILE_BASE_SOURCE_FILE, 'export function areSameLines(lines, otherLines) {',
+        ['lines', 'otherLines']);
+    const scope = {
+        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit, areSameLines,
+        FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
+    };
+    const plate = {
+        _isDestroyed: false, _isInteractive: isInteractive, mapped: true,
+        _renderGate: {
+            isFrozen,
+            frozenChanged(nextIsFrozen) {
+                this.isFrozen = nextIsFrozen;
+                return false;
+            },
+        },
+        _contentBox: {opacity: OPAQUE_OPACITY_STAND_IN},
+        _tooltip: new RecordingTooltip(),
+        _standsForSourceIds: MACHINE_PLATE_SOURCE_IDS,
+        _captionTooltipLinesNow: (plateCaption, standsForSourceIds) => {
+            providerCalls.push([plateCaption, standsForSourceIds]);
+            return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
+        },
+        _onWaitingActivated: () => activations.push('the longest wait'),
+        _hoveredCaption: null, _lights: drawnLights, _drawnLights: drawnLights,
+        _cells: [
+            {cell: plateCellStandIn(PlateCaption.CPU_WAIT)}, {cell: plateCellStandIn(PlateCaption.WAITING_ON_YOU)},
+        ],
+        _drawCells: () => {}, _recordRender: () => {},
+    };
+    for (const [declarationLine, parameterNames] of [
+        ['_onCellEntered(plateCaption, cell) {', ['plateCaption', 'cell']],
+        ['_onCellLeft() {', []],
+        ['_onCellReleased(plateCaption, event) {', ['plateCaption', 'event']],
+        ['refreshHoveredCaption() {', []],
+        ['_showHoveredCaptionLines() {', []],
+        ['_hideTooltipIfCaptionHovered() {', []],
+        ['setFrozen(isFrozen) {', ['isFrozen']],
+        ['setInteractive(isInteractive) {', ['isInteractive']],
+        ['setLights(lights) {', ['lights']],
+    ]) {
+        const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
+        plate[methodName] = compiledMethodOf(PLATE_SOURCE_FILE, declarationLine, parameterNames, scope);
+    }
+    return {plate, providerCalls, activations};
+}
+
+test('cockpitCaptionPlate.js: an enter on a cell asks for its caption\'s lines once, with the sources the plate\'s ' +
+    'Stale stands for, and shows them on that cell; an enter on a frozen plate asks for nothing and shows nothing; ' +
+    'the leave hides the tooltip and forgets the cell', () => {
+    const {plate, providerCalls} = plateStandIn();
+    const enterResult = plate._onCellEntered(PlateCaption.CPU_WAIT, plate._cells[0].cell);
+    const afterEnter = {
+        result: enterResult, providerCalls: [...providerCalls], tooltip: plate._tooltip.calls.splice(0),
+    };
+    const leaveResult = plate._onCellLeft();
+    const frozen = plateStandIn({isFrozen: true});
+    const frozenEnterResult = frozen.plate._onCellEntered(PlateCaption.CPU_WAIT, frozen.plate._cells[0].cell);
+    assertEqual({
+        afterEnter,
+        afterLeave: {result: leaveResult, tooltip: plate._tooltip.calls, hoveredCaption: plate._hoveredCaption},
+        frozenEnter: {
+            result: frozenEnterResult, providerCalls: frozen.providerCalls, tooltip: frozen.plate._tooltip.calls,
+            hoveredCaption: frozen.plate._hoveredCaption?.plateCaption,
+        },
+    }, {
+        afterEnter: {
+            result: 'propagate', providerCalls: [[PlateCaption.CPU_WAIT, MACHINE_PLATE_SOURCE_IDS]],
+            tooltip: ['show CPU wait cell: CPU wait: one'],
+        },
+        afterLeave: {result: 'propagate', tooltip: ['hide'], hoveredCaption: null},
+        frozenEnter: {result: 'propagate', providerCalls: [], tooltip: [], hoveredCaption: PlateCaption.CPU_WAIT},
+    });
+});
+
+test('cockpitCaptionPlate.js: a plate builds a caption\'s lines only while a cell of it is hovered: new lights and ' +
+    'a Sample\'s refresh with none hovered ask for nothing; with one hovered each asks again and shows only lines ' +
+    'that changed; frozen, or with the pointer gone from the cell, a refresh asks for nothing', () => {
+    const {plate, providerCalls} = plateStandIn({linesByCall: [['one'], ['one'], ['two']]});
+    for (let renderIndex = 0; renderIndex < RENDERS_WITH_NOTHING_HOVERED; renderIndex++) {
+        plate.setLights({name: `lights ${renderIndex}`});
+        plate.refreshHoveredCaption();
+    }
+    const callsWithNoneHovered = providerCalls.length;
+    const cell = plate._cells[0].cell;
+    plate._onCellEntered(PlateCaption.CPU_WAIT, cell);
+    plate.refreshHoveredCaption();
+    plate.setLights({name: 'new lights'});
+    const callsWhileHovered = providerCalls.length;
+    plate._renderGate.isFrozen = true;
+    plate.refreshHoveredCaption();
+    plate._renderGate.isFrozen = false;
+    cell.hover = false;
+    plate.refreshHoveredCaption();
+    assertEqual(
+        {callsWithNoneHovered, callsWhileHovered, callsAfter: providerCalls.length, tooltip: plate._tooltip.calls},
+        {
+            callsWithNoneHovered: 0, callsWhileHovered: 3, callsAfter: 3,
+            tooltip: ['show CPU wait cell: one', 'show CPU wait cell: two'],
+        });
+});
+
+test('cockpitCaptionPlate.js: a primary release on "Waiting on you" drawn lit goes to the session that has waited ' +
+    'longest (the plate\'s onWaitingActivated) and stops there; drawn unlit (lit only since, on a frozen plate), on ' +
+    'any other cell, or by another button, it does nothing and goes on', () => {
+    const primaryRelease = {get_button: () => CLUTTER_STAND_IN.BUTTON_PRIMARY};
+    const secondaryRelease = {get_button: () => SECONDARY_BUTTON};
+    const lit = plateStandIn({drawnLights: {waitingCount: 2}});
+    const drawnUnlit = plateStandIn({drawnLights: {waitingCount: 0}, isFrozen: true});
+    drawnUnlit.plate._lights = {waitingCount: 3};
+    assertEqual({
+        litWaiting: lit.plate._onCellReleased(PlateCaption.WAITING_ON_YOU, primaryRelease),
+        bySecondary: lit.plate._onCellReleased(PlateCaption.WAITING_ON_YOU, secondaryRelease),
+        otherCell: lit.plate._onCellReleased(PlateCaption.CPU_WAIT, primaryRelease),
+        drawnUnlit: drawnUnlit.plate._onCellReleased(PlateCaption.WAITING_ON_YOU, primaryRelease),
+        activations: [...lit.activations, ...drawnUnlit.activations],
+    }, {
+        litWaiting: 'stop', bySecondary: 'propagate', otherCell: 'propagate', drawnUnlit: 'propagate',
+        activations: ['the longest wait'],
+    });
+});
+
+test('cockpitCaptionPlate.js: a plate that freezes hides the tooltip while a cell of it is hovered, and only then; ' +
+    'one that stops taking the pointer makes every cell unreactive, hides the tooltip and forgets the cell; taking ' +
+    'it again makes them reactive', () => {
+    const hovered = plateStandIn();
+    hovered.plate._onCellEntered(PlateCaption.CPU_WAIT, hovered.plate._cells[0].cell);
+    hovered.plate._tooltip.calls.length = 0;
+    hovered.plate.setFrozen(true);
+    const notHovered = plateStandIn();
+    notHovered.plate.setFrozen(true);
+    const {plate} = plateStandIn();
+    plate._onCellEntered(PlateCaption.CPU_WAIT, plate._cells[0].cell);
+    plate._tooltip.calls.length = 0;
+    plate.setInteractive(false);
+    const reactiveWhileNot = plate._cells.map(({cell}) => cell.reactive);
+    const tooltipWhileNot = [...plate._tooltip.calls];
+    const hoveredCaptionWhileNot = plate._hoveredCaption;
+    plate.setInteractive(true);
+    assertEqual({
+        frozenHovered: hovered.plate._tooltip.calls, frozenNotHovered: notHovered.plate._tooltip.calls,
+        reactiveWhileNot, tooltipWhileNot, hoveredCaptionWhileNot,
+        reactiveAgain: plate._cells.map(({cell}) => cell.reactive), tooltipAgain: plate._tooltip.calls,
+    }, {
+        frozenHovered: ['hide'], frozenNotHovered: [], reactiveWhileNot: [false, false], tooltipWhileNot: ['hide'],
+        hoveredCaptionWhileNot: null, reactiveAgain: [true, true], tooltipAgain: ['hide'],
+    });
+});
+
+test('cockpitCaptionPlate.js: each cell is hover-tracked and left unreactive, as St builds it (setInteractive makes ' +
+    'it reactive), ' +
+    'with an enter, a leave and a release of its own caption, connected for the plate\'s life; the plate keeps the ' +
+    'sources its Stale stands for, from its group\'s cards, and a getter the layer reads at each Sample', () => {
+    const buildStatements = methodStatements(PLATE_SOURCE_FILE, '_buildCell(plateCaption) {');
+    const initStatements = methodStatements(PLATE_SOURCE_FILE,
+        '_init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated}) {');
+    const releaseIndex = buildStatements.findIndex(statement => statement.startsWith("'button-release-event'"));
+    assertEqual({
+        cell: buildStatements.filter(statement => /track_hover|-event'|connectObject/.test(statement)),
+        connectedFor: buildStatements[releaseIndex + 1],
+        cellsBuilt: initStatements.filter(statement => statement.includes('this._buildCell(')),
+        standsFor: initStatements.filter(statement => statement.includes('plateSourceIdsOf(')),
+        hoveredGetter: methodStatements(PLATE_SOURCE_FILE, 'get isCaptionHovered() {').slice(1, -1),
+    }, {
+        cell: [
+            'track_hover: true,',
+            'cell.connectObject(',
+            "'enter-event', () => this._onCellEntered(plateCaption, cell),",
+            "'leave-event', () => this._onCellLeft(),",
+            "'button-release-event', (_actor, event) => this._onCellReleased(plateCaption, event),",
+        ],
+        connectedFor: 'this);',
+        cellsBuilt: ['this._cells = plateCaptions.captions.map(plateCaption => this._buildCell(plateCaption));'],
+        standsFor: ['this._standsForSourceIds = plateSourceIdsOf(plateCaptions.drawnCardIds);'],
+        hoveredGetter: ['return this._hoveredCaption !== null;'],
+    });
+});
+
+test('cockpitLayer.js: each Sample, after the pacing, refreshes the tooltip of a plate whose caption is hovered, ' +
+    'guarded as a draw; a plate with none hovered costs one read', () => {
+    const calls = [];
+    const plateWith = (plateId, isCaptionHovered) => ({
+        isCaptionHovered, refreshHoveredCaption: () => calls.push(`refresh ${plateId}`),
+    });
+    const layerStandIn = {
+        _pacing: {onSample: () => calls.push('pacing')},
+        _plates: [{plateId: 'plate:0'}, {plateId: 'plate:1'}],
+        _partsById: new Map([['plate:0', plateWith('plate:0', false)], ['plate:1', plateWith('plate:1', true)]]),
+        _guardPartDraw: drawStep => {
+            calls.push('guarded');
+            drawStep();
+        },
+    };
+    layerStandIn._refreshHoveredCaptions = compiledMethodOf(LAYER_SOURCE_FILE, '_refreshHoveredCaptions() {', []);
+    compiledMethodOf(LAYER_SOURCE_FILE, 'onSampleTick() {', []).call(layerStandIn);
+    assertEqual(calls, ['pacing', 'guarded', 'refresh plate:1']);
+});
+
+test('extension.js: a click on a lit "Waiting on you" goes to the session that has waited longest, as the waiting ' +
+    'bay lists it, through a row\'s own path (_activateSession), resolved from the sessions the client holds at the ' +
+    'click; with none waiting by then, no sessions or no client, nothing happens', () => {
+    const activateLongestWait = compiledMethodOf(EXTENSION_SOURCE_FILE, '_activateLongestWait() {', [],
+        {longestWaitingSessionOf});
+    const activatedWith = cockpitClient => {
+        const activatedSessionIds = [];
+        activateLongestWait.call({
+            _cockpitClient: cockpitClient, _activateSession: sessionId => activatedSessionIds.push(sessionId),
+        });
+        return activatedSessionIds;
+    };
+    const sessionRows = [
+        {id: 'home-sync:p1', name: 'home-sync', paneId: 'p1', state: 'blocked', idleSeconds: 30},
+        {id: 'resource-pulse:p2', name: 'resource-pulse', paneId: 'p2', state: 'blocked', idleSeconds: 720},
+        {id: 'notes:p3', name: 'notes', paneId: 'p3', state: 'working', idleSeconds: 9000},
+    ];
+    const clientWith = sessionsSource => ({sourcesByName: {sessions: sessionsSource}});
+    assertEqual({
+        waiting: activatedWith(clientWith({rows: sessionRows})),
+        noneWaiting: activatedWith(clientWith({rows: sessionRows.slice(2)})),
+        noSessions: activatedWith(clientWith(null)), noClient: activatedWith(null),
+    }, {waiting: ['resource-pulse:p2'], noneWaiting: [], noSessions: [], noClient: []});
+});
+
+test('extension.js: a caption\'s tooltip is built at the call from what the indicator lights and the two clients ' +
+    'hold (lib/captionTooltipReadings.js), in the words of lib/cockpitTooltipLines.js; a caption with no words of ' +
+    'its own has none', () => {
+    const captionTooltipLinesNow = compiledMethodOf(EXTENSION_SOURCE_FILE,
+        '_captionTooltipLinesNow(caption, standsForSourceIds = []) {', ['caption', 'standsForSourceIds = []'],
+        {captionTooltipReadingsOf, plateCaptionTooltipLines, formatClockLabel: () => '14:00'});
+    const waitingRow = {
+        id: 'resource-pulse:p2', name: 'resource-pulse', paneId: 'p2', state: 'blocked', idleSeconds: 720,
+    };
+    const extensionStandIn = {
+        _indicator: {litCaptions: {captions: [PlateCaption.WAITING_ON_YOU], waitingCount: 1, staleSourceIds: []}},
+        _client: {isLive: true, latestSnapshot: null, lastGoodClockLabel: '14:02', swapGrowthBytes: null},
+        _cockpitClient: {
+            state: CockpitClientState.LIVE, sourcesByName: {sessions: {sampledAtUsec: 1, rows: [waitingRow]}},
+            sourceFreshness: () => ({isStale: false}),
+        },
+    };
+    assertEqual({
+        waiting: captionTooltipLinesNow.call(extensionStandIn, PlateCaption.WAITING_ON_YOU, ['sessions']),
+        agentsPlateStale: captionTooltipLinesNow.call(extensionStandIn, PlateCaption.STALE, ['sessions']),
+        groupCaption: captionTooltipLinesNow.call(extensionStandIn, 'Machine'),
+    }, {
+        waiting: ['resource-pulse · pane p2, 12m', 'A click goes to the first.'],
+        agentsPlateStale: ['Agents stale: lights when the sessions source stops answering'],
+        groupCaption: [],
+    });
+});
+
+test('pulseClient.js: swap on disk\'s growth, which Swapping\'s tooltip reads, is the caption tracker\'s', () =>
+    assertEqual(methodStatements(PULSE_CLIENT_SOURCE_FILE, 'get swapGrowthBytes() {').slice(1, -1),
+        ['return this._machineCaptionTracker.swapGrowthBytes;']));

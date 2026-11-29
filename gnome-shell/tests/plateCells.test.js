@@ -357,3 +357,16 @@ test('plateCells: a plate\'s cards come with its captions, one value a plate (li
         stale: [OUTLINE, UNLIT, UNLIT, UNLIT, UNLIT],
     });
 });
+
+test('plate cells: "Waiting on you" is lit, and so takes a click, while one session or more waits on you', () =>
+    assertEqual([{waitingCount: 1}, {waitingCount: 140}, {waitingCount: 0}, {waitingCount: 1.5}, {}, null, undefined]
+        .map(lights => plateCells.isWaitingOnYouLit?.(lights) ?? 'missing'),
+    [true, true, false, false, false, false, false]));
+
+test('plate cells: the sources a plate\'s Stale stands for are those its group\'s cards draw from, each once: the ' +
+    'sampler for the system and apps cards, the cockpit service\'s own for the others, none for a card unknown', () =>
+    assertEqual([MACHINE_CARD_IDS, AGENTS_CARD_IDS, ['system', 'apps'], [], ['unknown'], null]
+        .map(drawnCardIds => plateCells.plateSourceIdsOf?.(drawnCardIds) ?? 'missing'), [
+        [CaptionSource.SAMPLER, CaptionSource.NETWORK, CaptionSource.MOUNTS], [CaptionSource.SESSIONS],
+        [CaptionSource.SAMPLER], [], [], [],
+    ]));

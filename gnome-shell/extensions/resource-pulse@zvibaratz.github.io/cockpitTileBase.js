@@ -185,7 +185,7 @@ export function pixelLengthStyle(property, lengthPx) {
  * @param {string[]} otherLines - The other.
  * @returns {boolean} True when they hold the same lines in the same order.
  */
-function areSameLines(lines, otherLines) {
+export function areSameLines(lines, otherLines) {
     return lines.length === otherLines.length && lines.every((line, lineIndex) => line === otherLines[lineIndex]);
 }
 

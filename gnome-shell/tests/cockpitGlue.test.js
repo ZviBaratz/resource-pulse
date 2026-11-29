@@ -971,15 +971,17 @@ test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit
         classDeclared: occurrenceCount(source, '\nclass CockpitLayer extends St.Widget {\n'),
         styleClassDefined: occurrenceCount(source, "const LAYER_STYLE_CLASS = 'rp-cockpit-layer';"),
         superInit: occurrenceCount(source, 'super._init({style_class: LAYER_STYLE_CLASS, reactive: false});'),
-        handed: statementsOf(layerMethodBody('_init('))[0],
+        handed: statementsOf(layerMethodBody('_init(')).slice(0, 4),
         built: tryIndex < 0 || catchIndex < 0 ? [] : initStatements.slice(tryIndex + 1, catchIndex),
         onFailure: catchIndex < 0 ? [] : initStatements.slice(catchIndex + 1, catchIndex + 3),
         backgroundGroupAdds: occurrenceCount(source, '_backgroundGroup.add_child('),
         v2CardNamed: ['pulseCard', 'PulseCard', './card.js', 'get_parent()'].filter(needle => source.includes(needle)),
     }, {
         classDeclared: 1, styleClassDefined: 1, superInit: 1,
-        handed: '_init({cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, ' +
-            'sessionsSidePaddingPx}) {',
+        handed: [
+            '_init({', 'cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, onWaitingActivated,',
+            'captionTooltipLinesNow, sessionsSidePaddingPx,', '}) {',
+        ],
         built: [
             'this._tooltip = new CockpitTooltip();',
             'Main.layoutManager._backgroundGroup.add_child(this);',
@@ -1056,8 +1058,8 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
 
 test('cockpitLayer.js: a layout change keeps the tiles it still names (never remade for a placement), destroys ' +
     'those it no longer names, each forgotten first, and makes only the missing ones, each recorded as it is made ' +
-    'and given the layer\'s interactivity, which setInteractive forwards to every tile on a change and to no ' +
-    'plate; tiles are made for exactly COCKPIT_DRAWN_CARD_IDS: the monitor with the recorder and a click that ' +
+    'and given the layer\'s interactivity, which setInteractive forwards to every tile and every plate on a ' +
+    'change; tiles are made for exactly COCKPIT_DRAWN_CARD_IDS: the monitor with the recorder and a click that ' +
     'opens Resources (resourcesApp.js), Sessions with the session\'s click and the side padding the layer was ' +
     'handed', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
@@ -1108,6 +1110,7 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
         setInteractive: [
             'if (isInteractive === this._isInteractive)', 'return;', 'this._isInteractive = isInteractive;',
             'for (const cardId of this._tileCardIds)', 'this._partsById.get(cardId).setInteractive(isInteractive);',
+            'for (const {plateId} of this._plates)', 'this._partsById.get(plateId).setInteractive(isInteractive);',
         ],
         makerIds: COCKPIT_DRAWN_CARD_IDS,
         monitorMaker: 1, sessionsMaker: 1, otherMakers: [1, 1],
@@ -1162,7 +1165,7 @@ test('cockpitLayer.js: the layer paces its data tiles through one CockpitSourceP
         ],
         madeBeforeTheBuild: true, surfaceName: 1, eventsGoToIt: 1,
         drawnCardIds: ['return [...this._tileCardIds];'],
-        sample: ['this._pacing.onSample();'],
+        sample: ['this._pacing.onSample();', 'this._refreshHoveredCaptions();'],
         seen: ['this._pacing.setSeen(isSeen);'],
         ownPacing: [],
     });
@@ -1321,8 +1324,9 @@ test('cockpitLayer.js: each part\'s draw runs under its own guard (runLoggingFai
         layoutContext: 1,
         imported: ['describeErrorWithStack', 'runLoggingFailure'],
         // The two draws of _drawTile, a part's freeze or reveal, its frozen repaint, a snapshot to a tile, the
-        // lights to a plate, the sessions working to the monitor, and a part's layout at a placement.
-        guardedSteps: 8,
+        // lights to a plate, the sessions working to the monitor, a part's layout at a placement, and a hovered
+        // caption's refresh at a Sample.
+        guardedSteps: 9,
     });
 });
 
@@ -1334,7 +1338,8 @@ test('cockpitLayer.js: the layer\'s own failures are logged rate-limited by thei
     ]));
 
 test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed first, then each new one recorded ' +
-    'under its id and told what is lit before it is added to the layer; no plate is frozen with its group: the ' +
+    'under its id, made with the layer\'s tooltip, its caption lines and its waiting click, told what is lit and ' +
+    'given the layer\'s interactivity before it is added to the layer; no plate is frozen with its group: the ' +
     'extension freezes each by its own cover (setPartFrozen, as any part)', () => {
     const layerCode = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
@@ -1347,10 +1352,16 @@ test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed
         rebuild: [
             'this._destroyPlates();',
             'for (const layerPlate of plates) {',
-            'const plate = new CockpitCaptionPlate({plateCaptions: layerPlate.plateCaptions});',
+            'const plate = new CockpitCaptionPlate({',
+            'plateCaptions: layerPlate.plateCaptions, tooltip: this._tooltip,',
+            'captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>',
+            'this._captionTooltipLinesNow(plateCaption, standsForSourceIds),',
+            'onWaitingActivated: () => this._onWaitingActivated(),',
+            '});',
             'this._partsById.set(layerPlate.plateId, plate);',
             'this._plates.push(layerPlate);',
             'plate.setLights(this._lights);',
+            'plate.setInteractive(this._isInteractive);',
             'this.add_child(plate);',
             '}',
         ],
@@ -1417,6 +1428,7 @@ function recordingLayerPart(partName, calls) {
         set_position: (x, y) => calls.push(`${partName} at ${x},${y}`),
         setLayout: layout => calls.push(`${partName} ${layout.widthPx}x${layout.heightPx}`),
         setLights: lights => calls.push(`${partName} setLights ${lights.name}`),
+        setInteractive: isInteractive => calls.push(`${partName} setInteractive ${isInteractive}`),
         destroy: () => calls.push(`${partName} destroy`),
     };
 }
@@ -1438,7 +1450,7 @@ function layerStandInFor(groups) {
     const standIn = {
         _partsById: new Map(partIds.map(partId => [partId, recordingLayerPart(partId, calls)])),
         _tileCardIds: tileCardIds, _plates: plates, _frozenPartIds: new Set(), _placedComposition: null,
-        _madePlacement: null, _monitorIndex: null, _lights: null,
+        _madePlacement: null, _monitorIndex: null, _lights: null, _isInteractive: false,
         _drawTile: cardId => calls.push(`${cardId} drawn from the clients`),
         _errorLog: {log: (line, key) => loggedFailures.push({line, key})},
         _logFailure() {},
@@ -1743,8 +1755,9 @@ test('cockpitLayer.js, its own methods on a stand-in: the plates keep their ids 
 });
 
 test('cockpitLayer.js, its own methods on a stand-in: building a layout\'s plates destroys and forgets the old ' +
-    'ones first, their frozen marks with them; each new plate is told what is lit before it is added, and frozen by ' +
-    'nothing of its group\'s: the cover check every layout change ends with freezes it by its own cover', () => {
+    'ones first, their frozen marks with them; each new plate is told what is lit and given the layer\'s ' +
+    'interactivity before it is added, and frozen by nothing of its group\'s: the cover check every layout change ' +
+    'ends with freezes it by its own cover', () => {
     const groups = layoutOf(['system', 'apps', 'connections'], ['sessions']);
     const {standIn, calls} = layerStandInFor(groups);
     /** The plate the layer makes: named by its group's caption, recording as any part. */
@@ -1767,8 +1780,8 @@ test('cockpitLayer.js, its own methods on a stand-in: building a layout\'s plate
     }, {
         rebuildCalls: [
             'plate:0 destroy', 'plate:1 destroy',
-            'G0 setLights what is lit', 'G0 added',
-            'G1 setLights what is lit', 'G1 added',
+            'G0 setLights what is lit', 'G0 setInteractive false', 'G0 added',
+            'G1 setLights what is lit', 'G1 setInteractive false', 'G1 added',
         ],
         frozenAfter: ['sessions'],
         heldAfter: [['plate:0', 'plate:1'], ['system', 'apps', 'connections', 'sessions', 'plate:0', 'plate:1']],
@@ -1992,7 +2005,8 @@ async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null} = {})
         },
         agentsRecorder: {name: 'the recorder'},
         errorLog: {log: (_line, context) => loggedFailureContexts.push(context)},
-        onSessionActivated() {}, sessionsSidePaddingPx: 20,
+        onSessionActivated() {}, onWaitingActivated() {}, captionTooltipLinesNow: () => [],
+        sessionsSidePaddingPx: 20,
     };
     return {CockpitLayer, layerOptions, calls, loggedFailureContexts};
 }
@@ -2000,8 +2014,8 @@ async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null} = {})
 test('cockpitLayer.js, built whole on stand-ins: making the layer runs _init on one object: the pacing and the ' +
     'tooltip are made, the layer joins the background group, and the layout\'s parts are built and drawn before ' +
     'either client is listened to: each tile made, added and given the layer\'s interactivity (the monitor the ' +
-    'count too), each plate made, told what is lit and only then added (frozen by nothing of its group\'s), and ' +
-    'each tile drawn ' +
+    'count too), each plate made, told what is lit, given the layer\'s interactivity and only then added (frozen by ' +
+    'nothing of its group\'s), and each tile drawn ' +
     'from the clients; _init leaves the parts in one map by id, the tiles\' ids in the layout\'s order, the plates ' +
     'held, a set of the frozen ids, no pointer, nothing lit and no count, and the object has no field that _init ' +
     'does not set', async () => {
@@ -2035,9 +2049,9 @@ test('cockpitLayer.js, built whole on stand-ins: making the layer runs _init on 
             'Connections made', 'Connections added', 'Connections interactive false',
             'Sessions made', 'Sessions added', 'Sessions interactive false',
             'plate MACHINE made', 'plate MACHINE told what is lit: nothing known',
-            'plate MACHINE added',
+            'plate MACHINE interactive false', 'plate MACHINE added',
             'plate AGENTS made', 'plate AGENTS told what is lit: nothing known',
-            'plate AGENTS added',
+            'plate AGENTS interactive false', 'plate AGENTS added',
             'monitor updated', 'Heaviest updated', 'Connections drawn from the cockpit client',
             'Sessions drawn from the cockpit client',
             'cockpit listener added', 'snapshot listener added',
@@ -2140,9 +2154,9 @@ test('cockpitLayer.js, built whole on stand-ins: a placement puts each tile and 
         theSameLayoutAgain: [
             'plate MACHINE destroyed', 'plate AGENTS destroyed',
             'plate MACHINE made', 'plate MACHINE told what is lit: nothing known',
-            'plate MACHINE added',
+            'plate MACHINE interactive false', 'plate MACHINE added',
             'plate AGENTS made', 'plate AGENTS told what is lit: nothing known',
-            'plate AGENTS added',
+            'plate AGENTS interactive false', 'plate AGENTS added',
             'monitor updated', 'Heaviest updated', 'Connections drawn from the cockpit client',
             'Sessions drawn from the cockpit client',
         ],
@@ -2150,8 +2164,10 @@ test('cockpitLayer.js, built whole on stand-ins: a placement puts each tile and 
         sessionsFrozen: ['Sessions frozen'],
         layoutWithoutConnections: [
             'Connections destroyed', 'plate MACHINE destroyed', 'plate AGENTS destroyed',
-            'plate G0 made', 'plate G0 told what is lit: nothing known', 'plate G0 added',
-            'plate G1 made', 'plate G1 told what is lit: nothing known', 'plate G1 added',
+            'plate G0 made', 'plate G0 told what is lit: nothing known', 'plate G0 interactive false',
+            'plate G0 added',
+            'plate G1 made', 'plate G1 told what is lit: nothing known', 'plate G1 interactive false',
+            'plate G1 added',
             'monitor updated', 'Heaviest updated', 'Sessions drawn from the cockpit client',
         ],
         afterTheNewLayout: {
@@ -2352,6 +2368,9 @@ test('extension.js: a layer that cannot be built or rebuilt never takes the exte
             'this._layer = new CockpitLayer({',
             'cockpitClient: this._cockpitClient, pulseClient: this._client, agentsRecorder: this._agentsRecorder,',
             'errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),',
+            'onWaitingActivated: () => this._activateLongestWait(),',
+            'captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>',
+            'this._captionTooltipLinesNow(plateCaption, standsForSourceIds),',
             'sessionsSidePaddingPx: sheet.sessions.sidePaddingPx,',
             '});',
             'this._layer.setSeen(this._isCockpitSeen);',
@@ -4236,7 +4255,8 @@ test('extension.js, its own methods on a stand-in: as the layer is added, the v2
     assertEqual({addCalls, holdWithALayer, holdWithNoLayer: calls}, {
         addCalls: [
             'card width no longer followed', 'card frozen true', 'card taken out of its parent',
-            'layer made with the recorder, padding 20, cockpitClient errorLog onSessionActivated pulseClient',
+            'layer made with the recorder, padding 20, captionTooltipLinesNow cockpitClient errorLog ' +
+                'onSessionActivated onWaitingActivated pulseClient',
             'layer seen true', 'layer lights what is lit', 'sessions working told',
             'DisplayConfig asked again if its read failed',
         ],
@@ -7561,18 +7581,20 @@ test('cockpitCaptionPlate.js: built once: every actor is made and put in the tre
         labelsUncut: 3, uncut: 1,
     }));
 
-test('cockpitCaptionPlate.js: a draw sets each cell\'s words, shape, room and opacity through the base\'s helpers, ' +
-    'each only when it changed, and never a visibility, an allocation or a pixel literal', () => {
+test('cockpitCaptionPlate.js: a draw keeps the lights it drew, for a click, and sets each cell\'s words, shape, ' +
+    'room and opacity through the base\'s helpers, each only when it changed, and never a visibility (the ' +
+    'tooltip\'s own hide aside), an allocation or a pixel literal', () => {
     const plateCode = codeOf(PLATE_SOURCE_FILE);
     assertEqual({
         drawCells: plateMethodStatements('_drawCells() {'),
-        visibility: /\.visible\b|setActorVisible|\.(?:show|hide)\(/.test(plateCode),
+        visibility: /\.visible\b|setActorVisible|(?<!_tooltip)\.(?:show|hide)\(/.test(plateCode),
         allocationReads: plateCode.match(ALLOCATION_READ_PATTERN) ?? [],
         pixelLiterals: PIXEL_LITERAL_PATTERN.test(plateCode),
         unnamedLengths: pixelLengthArguments(plateCode).filter(lengthText => !NAMED_LENGTH_PATTERN.test(lengthText)),
     }, {
         drawCells: [
             '_drawCells() {',
+            'this._drawnLights = this._lights;',
             'const {groupCaptionText, cells} = plateCellsOf({',
             'plateCaptions: this._plateCaptions, lights: this._lights, layout: this._layout,',
             '});',
@@ -7592,7 +7614,7 @@ test('cockpitCaptionPlate.js: a draw sets each cell\'s words, shape, room and op
 
 test('cockpitCaptionPlate.js: each setter returns at once after destroy and on the value it has: a layout field by ' +
     'field, the lights by identity; a new layout sizes the plate at once, frozen or not; new lights are kept for the ' +
-    'draw', () =>
+    'draw, and then refresh a hovered caption\'s tooltip', () =>
     assertEqual({
         returns: [
             ['setLayout({widthPx, heightPx, isLegendShort, countSlotWidthPx, cellHeightPx}) {', 2],
@@ -7609,7 +7631,7 @@ test('cockpitCaptionPlate.js: each setter returns at once after destroy and on t
         ],
         setLights: [
             'setLights(lights) {', 'if (this._isDestroyed || lights === this._lights)', 'return;',
-            'this._lights = lights;', 'this._recordRender();', '}',
+            'this._lights = lights;', 'this._recordRender();', 'this.refreshHoveredCaption();', '}',
         ],
         sizedAtOnce: ['this._layout = layout;', 'this.set_size(widthPx, heightPx);'],
         sameLayout: [
@@ -7620,7 +7642,7 @@ test('cockpitCaptionPlate.js: each setter returns at once after destroy and on t
 
 test('cockpitCaptionPlate.js: frozen, the plate dims its content box by FROZEN_CONTENT_OPACITY and never its root; ' +
     'every change is recorded, and drawn when lib/tileRenderGate.js says: at once, at the reveal, the frozen repaint ' +
-    'or the mapping', () =>
+    'or the mapping; a freeze first hides the tooltip of a caption hovered', () =>
     assertEqual({
         rootOpacity: /this\.opacity\b/.test(codeOf(PLATE_SOURCE_FILE)),
         mappedConnection: occurrenceCount(codeOf(PLATE_SOURCE_FILE),
@@ -7630,13 +7652,15 @@ test('cockpitCaptionPlate.js: frozen, the plate dims its content box by FROZEN_C
         recordRender: plateMethodStatements('_recordRender() {'),
         onMappedChanged: plateMethodStatements('_onMappedChanged() {'),
         recordedBy: [
-            'setLayout({widthPx, heightPx, isLegendShort, countSlotWidthPx, cellHeightPx}) {', 'setLights(lights) {',
-        ].map(declaration =>
-            plateMethodStatements(declaration).at(-2)),
+            plateMethodStatements('setLayout({widthPx, heightPx, isLegendShort, countSlotWidthPx, cellHeightPx}) {')
+                .at(-2),
+            plateMethodStatements('setLights(lights) {').at(-3),
+        ],
     }, {
         rootOpacity: false, mappedConnection: 1,
         setFrozen: [
             'setFrozen(isFrozen) {', 'if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;',
+            'if (isFrozen)', 'this._hideTooltipIfCaptionHovered();',
             'this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;',
             'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._drawCells();', '}',
         ],
@@ -7655,12 +7679,18 @@ test('cockpitCaptionPlate.js: frozen, the plate dims its content box by FROZEN_C
         recordedBy: ['this._recordRender();', 'this._recordRender();'],
     }));
 
-test('cockpitCaptionPlate.js: nothing in the plate takes the pointer: no reactive actor, no event handler', () => {
+test('cockpitCaptionPlate.js: the plate\'s root takes no pointer; its cells alone take it, through an enter, a ' +
+    'leave and a release each, and are made reactive only by setInteractive', () => {
     const plateCode = codeOf(PLATE_SOURCE_FILE);
     assertEqual({
         reactive: (plateCode.match(/reactive:\s*(\w+)/g) ?? []),
-        events: /'(?:button|touch|enter|leave|motion|scroll)-[\w-]*event'|\.reactive\s*=/.test(plateCode),
-    }, {reactive: ['reactive: false'], events: false});
+        events: [...plateCode.matchAll(/'((?:button|touch|enter|leave|motion|scroll)-[\w-]*event)'/g)]
+            .map(([, eventName]) => eventName),
+        reactiveSetOn: [...plateCode.matchAll(/(\S+)\.reactive\s*=/g)].map(([, target]) => target),
+    }, {
+        reactive: ['reactive: false'],
+        events: ['enter-event', 'leave-event', 'button-release-event'], reactiveSetOn: ['cell'],
+    });
 });
 
 /** The pin of the mark's fade's block, and the words its comment opens with. */

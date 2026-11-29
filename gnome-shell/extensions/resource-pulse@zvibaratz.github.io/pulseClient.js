@@ -306,6 +306,14 @@ export class PulseClient {
     }
 
     /**
+     * @returns {number|null} Swap on disk's growth over the span Swapping is judged over, in bytes: Swapping's tooltip
+     *     reads it (lib/machineCaptions.js swapGrowthBytes); null until that span is told.
+     */
+    get swapGrowthBytes() {
+        return this._machineCaptionTracker.swapGrowthBytes;
+    }
+
+    /**
      * Asks systemd to start the service, and the first time also starts following it: the bus connection and the
      * link. Every call asks systemd again (each enable makes one), restarting the retries; nothing is connected twice.
      * Does nothing once destroyed.

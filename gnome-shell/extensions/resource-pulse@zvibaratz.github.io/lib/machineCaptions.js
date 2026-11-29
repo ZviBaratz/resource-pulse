@@ -146,6 +146,16 @@ export class MachineCaptionTracker {
     }
 
     /**
+     * How much swap on disk grew over the span Swapping is judged over, for Swapping's tooltip.
+     *
+     * @returns {number|null} The growth in bytes (lib/machineConditions.js SwapGrowthWindow growthBytes); null until
+     *     the window holds the span, and again from a silent sampler until it holds it again.
+     */
+    get swapGrowthBytes() {
+        return this._swapGrowthWindow.growthBytes;
+    }
+
+    /**
      * Records one Sample's readings: the swap window and every hold move on, and Machine stale ends. The Sample last
      * recorded, told again, changes nothing; readings that are null (a Sample with no snapshot) end every hold and
      * empty the swap window, so the next Sample starts it again.

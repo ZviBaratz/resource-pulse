@@ -12,12 +12,18 @@
 //   frame and moves nothing beside it. In the short form an unlit cell's words go transparent and the cell takes no
 //   room by its inline style (no width, padding, border or gap): a leaf shown or hidden by visibility would cost a
 //   second frame.
-// - It is drawn as a tile is: non-reactive, clipped to its own edge, through its own offscreen texture. Frozen (a
-//   window covers it), an update is only recorded and its content (never its surface) is dimmed; the reveal undims it
-//   and draws the latest, and repaintFrozen() draws it still dimmed (lib/tileRenderGate.js decides when).
+// - It is drawn as a tile is: its root non-reactive, clipped to its own edge, through its own offscreen texture.
+//   Frozen (a window covers it), an update is only recorded and its content (never its surface) is dimmed; the reveal
+//   undims it and draws the latest, and repaintFrozen() draws it still dimmed (lib/tileRenderGate.js decides when).
 // - No label of it ellipsizes: St cuts a letter-spaced label short of its own natural width, and a plate given its
 //   legend's width must draw every word it was measured with.
-// - Nothing in it takes the pointer, and no rule of its block has a transition.
+// - Its cells alone take the pointer, while the cockpit does (setInteractive): each is hover-tracked, with no :hover
+//   rule, so an enter paints nothing. A hovered cell shows its caption's tooltip in the layer's shared tooltip, its
+//   lines asked of the provider it is handed (captionTooltipLinesNow) at the enter, at new lights and at each Sample
+//   (refreshHoveredCaption, from the layer) while it stays hovered, never for a cell nobody hovers, and shown only
+//   when they changed. A frozen plate shows none, and one that freezes hides it. A primary release on "Waiting on you"
+//   drawn lit calls onWaitingActivated; any other release goes on.
+// - No rule of its block has a transition.
 //
 // After destroy every call does nothing.
 import Clutter from 'gi://Clutter';
@@ -25,10 +31,15 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText, swapStyleClass} from './cockpitTileBase.js';
+import {
+    areSameLines, pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText, swapStyleClass,
+} from './cockpitTileBase.js';
 import {FROZEN_CONTENT_OPACITY} from './lib/drawingConstants.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
-import {CELL_SHAPE_STYLE_CLASSES, CellShape, PLATE_BOX_LENGTHS_PX, plateCellsOf} from './lib/plateCells.js';
+import {
+    CELL_SHAPE_STYLE_CLASSES, CellShape, PLATE_BOX_LENGTHS_PX, isWaitingOnYouLit, plateCellsOf, plateSourceIdsOf,
+} from './lib/plateCells.js';
+import {PlateCaption} from './lib/plateCaptions.js';
 import {TileRenderGate} from './lib/tileRenderGate.js';
 
 /** The plate's surface and the tiles' font, on its root. */
@@ -49,6 +60,14 @@ const GROUP_CAPTION_STYLE = pixelLengthStyle('margin-right', PLATE_BOX_LENGTHS_P
  * @property {St.Bin} cell - The cell: its border, padding and gap.
  * @property {St.Label} label - Its words.
  * @property {string|null} shapeStyleClass - The shape class it carries.
+ */
+
+/**
+ * @typedef {object} HoveredCaption The cell under the pointer.
+ * @property {string} plateCaption - Its PlateCaption value.
+ * @property {St.Bin} cell - Its actor, the tooltip's anchor.
+ * @property {string[]|null} shownLines - The lines its tooltip last showed; null for none since the enter, a freeze
+ *     or a hide.
  */
 
 /**
@@ -105,9 +124,14 @@ class CockpitCaptionPlate extends St.BoxLayout {
      * @param {object} options - The plate's options.
      * @param {import('./lib/plateCaptions.js').PlateCaptions} options.plateCaptions - Its captions and the cards its
      *     group draws, one group's (lib/plateCaptions.js plateCaptionsByGroup).
+     * @param {import('./cockpitTooltip.js').CockpitTooltip} options.tooltip - The layer's tooltip, shared with the
+     *     tiles.
+     * @param {function(string, string[]): string[]} options.captionTooltipLinesNow - A caption's tooltip lines now,
+     *     given its PlateCaption value and the sources the plate's Stale stands for; called only for a cell hovered.
+     * @param {function(): void} options.onWaitingActivated - Called at a click on "Waiting on you" drawn lit.
      * @returns {void}
      */
-    _init({plateCaptions}) {
+    _init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated}) {
         super._init({
             style_class: PLATE_ROOT_STYLE_CLASS,
             style: PLATE_ROOT_STYLE,
@@ -118,7 +142,17 @@ class CockpitCaptionPlate extends St.BoxLayout {
         // Every field the destroy handler reads is set before anything below can throw.
         this._isDestroyed = false;
         this._plateCaptions = plateCaptions;
+        this._tooltip = tooltip;
+        this._captionTooltipLinesNow = captionTooltipLinesNow;
+        this._onWaitingActivated = onWaitingActivated;
+        /** The sources its Stale stands for, by CaptionSource id, which a Stale tooltip names. */
+        this._standsForSourceIds = plateSourceIdsOf(plateCaptions.drawnCardIds);
+        this._isInteractive = false;
+        /** @type {HoveredCaption|null} */
+        this._hoveredCaption = null;
         this._lights = null;
+        // The lights the last draw drew, which a click reads: the cell as the user sees it.
+        this._drawnLights = null;
         /** @type {PlateLayout|null} */
         this._layout = null;
         this._renderGate = new TileRenderGate();
@@ -128,7 +162,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this._groupCaptionLabel = newUncutLabel(GROUP_CAPTION_STYLE_CLASS, {style: GROUP_CAPTION_STYLE});
         this._contentBox.add_child(this._groupCaptionLabel);
         /** @type {PlateCellActors[]} */
-        this._cells = plateCaptions.captions.map(() => this._buildCell());
+        this._cells = plateCaptions.captions.map(plateCaption => this._buildCell(plateCaption));
         this.add_child(this._contentBox);
         this.connect('notify::mapped', () => this._onMappedChanged());
         this.connect('destroy', () => {
@@ -137,19 +171,140 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this._recordRender();
     }
 
+    /** @returns {boolean} Whether a cell of the plate is under the pointer, so a Sample has a tooltip to refresh. */
+    get isCaptionHovered() {
+        return this._hoveredCaption !== null;
+    }
+
     /**
-     * Builds one cell, unlit, and puts it after the others. The first draw gives it its words and its room.
+     * Builds one cell, unlit, and puts it after the others: hover-tracked, and unreactive as St builds any actor until
+     * setInteractive makes it take the pointer. The first draw gives it its words and its room.
      *
+     * @param {string} plateCaption - Its PlateCaption value.
      * @returns {PlateCellActors} Its actors.
      */
-    _buildCell() {
+    _buildCell(plateCaption) {
         const label = newUncutLabel(LineKind.ANNUNCIATOR, {x_align: Clutter.ActorAlign.CENTER});
         const shapeStyleClass = CELL_SHAPE_STYLE_CLASSES[CellShape.UNLIT];
         const cell = new St.Bin({
             style_class: `${CELL_STYLE_CLASS} ${shapeStyleClass}`, y_align: Clutter.ActorAlign.CENTER, child: label,
+            track_hover: true,
         });
+        cell.connectObject(
+            'enter-event', () => this._onCellEntered(plateCaption, cell),
+            'leave-event', () => this._onCellLeft(),
+            'button-release-event', (_actor, event) => this._onCellReleased(plateCaption, event),
+            this);
         this._contentBox.add_child(cell);
         return {cell, label, shapeStyleClass};
+    }
+
+    /**
+     * Lets the cells take the pointer, or not (the layer's: ding's DESKTOP window over the cockpit monitor takes it).
+     * Not taking it hides the tooltip of a cell hovered and forgets the cell, since no leave-event is promised for an
+     * actor made unreactive under the pointer.
+     *
+     * @param {boolean} isInteractive - True while the cockpit takes the pointer.
+     * @returns {void}
+     */
+    setInteractive(isInteractive) {
+        if (this._isDestroyed)
+            return;
+        this._isInteractive = isInteractive;
+        for (const {cell} of this._cells)
+            cell.reactive = isInteractive;
+        if (!isInteractive && this._hoveredCaption !== null) {
+            this._hoveredCaption = null;
+            this._tooltip.hide();
+        }
+    }
+
+    /**
+     * Builds the hovered cell's lines again and shows them if they changed: at new lights, and at each Sample from the
+     * layer. Asks for nothing with no cell hovered, frozen, not interactive, or once St holds the cell unhovered.
+     *
+     * @returns {void}
+     */
+    refreshHoveredCaption() {
+        const hoveredCaption = this._hoveredCaption;
+        const isRefreshed = hoveredCaption !== null && !this._isDestroyed && this._isInteractive &&
+            !this._renderGate.isFrozen && hoveredCaption.cell.hover;
+        if (isRefreshed)
+            this._showHoveredCaptionLines();
+    }
+
+    /**
+     * Asks for the hovered cell's lines and shows them anchored on it, unless they are the ones it shows; no lines
+     * hide the tooltip.
+     *
+     * @returns {void}
+     */
+    _showHoveredCaptionLines() {
+        const hoveredCaption = this._hoveredCaption;
+        const lines = this._captionTooltipLinesNow(hoveredCaption.plateCaption, this._standsForSourceIds);
+        if (hoveredCaption.shownLines !== null && areSameLines(hoveredCaption.shownLines, lines))
+            return;
+        hoveredCaption.shownLines = lines;
+        if (lines.length > 0)
+            this._tooltip.showFor(hoveredCaption.cell, lines);
+        else
+            this._tooltip.hide();
+    }
+
+    /**
+     * The pointer entered a cell: it is the hovered one, and its tooltip shows, except on a frozen plate, whose
+     * recorded lights are not drawn.
+     *
+     * @param {string} plateCaption - The cell's PlateCaption value.
+     * @param {St.Bin} cell - The cell.
+     * @returns {boolean} Clutter.EVENT_PROPAGATE.
+     */
+    _onCellEntered(plateCaption, cell) {
+        this._hoveredCaption = {plateCaption, cell, shownLines: null};
+        if (!this._isDestroyed && !this._renderGate.isFrozen)
+            this._showHoveredCaptionLines();
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    /**
+     * The pointer left a cell: none is hovered, and the tooltip hides.
+     *
+     * @returns {boolean} Clutter.EVENT_PROPAGATE.
+     */
+    _onCellLeft() {
+        this._hoveredCaption = null;
+        this._tooltip.hide();
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    /**
+     * A release on a cell: the primary button on "Waiting on you" as the last draw drew it lit goes to the session
+     * that has waited longest (onWaitingActivated, which resolves it now). Any other release goes on.
+     *
+     * @param {string} plateCaption - The cell's PlateCaption value.
+     * @param {Clutter.Event} event - The release.
+     * @returns {boolean} Clutter.EVENT_STOP for the waiting click; Clutter.EVENT_PROPAGATE otherwise.
+     */
+    _onCellReleased(plateCaption, event) {
+        const isWaitingClick = !this._isDestroyed && plateCaption === PlateCaption.WAITING_ON_YOU &&
+            event.get_button() === Clutter.BUTTON_PRIMARY && isWaitingOnYouLit(this._drawnLights);
+        if (!isWaitingClick)
+            return Clutter.EVENT_PROPAGATE;
+        this._onWaitingActivated();
+        return Clutter.EVENT_STOP;
+    }
+
+    /**
+     * Hides the tooltip if a cell of the plate is hovered, and forgets what it showed, so a refresh after the reveal
+     * shows it again.
+     *
+     * @returns {void}
+     */
+    _hideTooltipIfCaptionHovered() {
+        if (this._hoveredCaption === null)
+            return;
+        this._hoveredCaption.shownLines = null;
+        this._tooltip.hide();
     }
 
     /**
@@ -169,8 +324,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
     }
 
     /**
-     * Shows what is lit. The same lights again, by identity, touch nothing, so a caller that hands out the same object
-     * until something lights or unlights draws only on a change.
+     * Shows what is lit, and refreshes a hovered cell's tooltip. The same lights again, by identity, touch nothing, so
+     * a caller that hands out the same object until something lights or unlights draws only on a change.
      *
      * @param {import('./lib/cockpitCaptions.js').CaptionsLit|null} lights - What is lit, the indicator's one answer
      *     (lib/cockpitCaptions.js litCaptionsOf), which it keeps the same object while nothing changes; null for
@@ -182,11 +337,13 @@ class CockpitCaptionPlate extends St.BoxLayout {
             return;
         this._lights = lights;
         this._recordRender();
+        this.refreshHoveredCaption();
     }
 
     /**
-     * Freezes the plate while a window covers it, or unfreezes it on the reveal. Freezing only dims its content;
-     * unfreezing undims it and draws an update recorded meanwhile. Setting the state it has does nothing.
+     * Freezes the plate while a window covers it, or unfreezes it on the reveal. Freezing hides the tooltip of a cell
+     * hovered and dims its content; unfreezing undims it and draws an update recorded meanwhile. Setting the state it
+     * has does nothing.
      *
      * @param {boolean} isFrozen - True while covered.
      * @returns {void}
@@ -194,6 +351,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
     setFrozen(isFrozen) {
         if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)
             return;
+        if (isFrozen)
+            this._hideTooltipIfCaptionHovered();
         this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;
         if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))
             this._drawCells();
@@ -231,11 +390,13 @@ class CockpitCaptionPlate extends St.BoxLayout {
     }
 
     /**
-     * Draws what the plate shows now: the group caption's words, and each cell's words, shape and room.
+     * Draws what the plate shows now: the group caption's words, and each cell's words, shape and room; and keeps the
+     * lights drawn, which a click reads.
      *
      * @returns {void}
      */
     _drawCells() {
+        this._drawnLights = this._lights;
         const {groupCaptionText, cells} = plateCellsOf({
             plateCaptions: this._plateCaptions, lights: this._lights, layout: this._layout,
         });
