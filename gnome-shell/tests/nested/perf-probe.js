@@ -22,26 +22,44 @@
 //                  fewer fades, never more; and a restyle from the theme context (a scale or theme change) starts no
 //                  fade in St (STYLE_CHANGE_FLAGS_NO_TRANSITIONS), where the probe would count one
 //   fade frames    for each fade, the frames drawn until its duration and one frame at 60 Hz more have passed; a
-//                  read answers the most any one fade drew
+//                  read answers the most any one fade of each kind drew
 //   markFadingChanges
 //                  with the extension enabled, the changes of the mark's face that the extension's own rule says
 //                  fade in (lib/markFace.js markLightingOf, imported from the extension's own file, given each
 //                  setMark call's own mayFade): the probe wraps that mark's setMark, reading its face before and
 //                  after each call. A fade with no such change is a fade the rule does not make.
+//   plateFades, bayFades
+//                  where the extension has a cockpit layer, the fades St starts, by the same rule, on each caption
+//                  plate's cells (one part a plate) and on every row's amber edge and age cell of the layer's
+//                  Sessions tile (one part, the waiting bay), rows its columns build after the attach included (the
+//                  probe wraps their builder, _addRow). A fade St starts on a part's widget while none of that part's
+//                  runs is a new fade of the part; one it starts while one runs joins that fade, whose frames are
+//                  counted until the later end. So a bay of three rows lit at once is one fade, as a plate is
+//   frozenFades    the plates' and the bay's fades that started while their part was frozen (its render gate's
+//                  isFrozen)
+//   plateFadingChanges, bayFadingChanges
+//                  the changes the extension's own rule says fade in (lib/fadeIn.js waitingLightingOf, with
+//                  lib/plateCells.js CellShape.FILLED, both imported from the extension's own files): the probe wraps
+//                  each plate's draw (_drawCells), reading its cells' shapes before and after and taking the draw's
+//                  mayFade and isLiveDraw, one fading change a draw; and the tile's sessions draw (_renderSessions),
+//                  reading its bay before and after (_isBayDrawn), whether it had drawn a state of the source
+//                  (_hasDrawnSourceState), and the draw's isLiveDraw
 // and a read with the extension enabled also answers the card's offscreen redirect ('ALWAYS', or the number), the
 // mark's face at the end of the window ('none', 'ring' or 'disc'), and two facts as they are at the end of the window,
 // so that `perf` can tell each state was set up as it is named: whether a drawn part counts as visible (the
-// extension's _isAnyPartVisible) and whether the top bar indicator is mapped. A read refuses while the mark's rule is
-// not loaded, or when a change of the mark's face came before it was, since its fading changes are then not known.
+// extension's _isAnyPartVisible) and whether the top bar indicator is mapped. A read refuses while the mark's rule or
+// the waiting fades' is not loaded, or when a change either judges came before it was, since its fading changes are
+// then not known; and when the cockpit's parts are not the ones followed at the attach (a new layout built them again).
 //
 // It never attaches to nothing and counts zero, which would read as a clean run: every count of zero means it looked
-// and saw none. attach-enabled refuses, naming each missing part, and connects nothing; attach-disabled refuses while
-// the extension still has parts; a read refuses when nothing is attached, when the extension's parts are not the ones
-// attached to (it was enabled or disabled during the window, so the counts are void), or when either fact cannot be
-// read. After the extension is enabled again its parts are new objects, and attach-enabled attaches to those; a handler
-// on an older part counts nothing. Its state outlives each Eval in globalThis.__resourcePulsePerfProbe; the stage's
-// handler is connected once and stays for the life of the nested shell, which is test-only. Its per-frame handler is
-// itself a cost, which `perf`'s percentages include and say so.
+// and saw none. attach-enabled refuses, naming each missing part (a cockpit part it cannot follow among them, where
+// the extension has a layer), and connects nothing; attach-disabled refuses while the extension still has parts; a
+// read refuses when nothing is attached, when the extension's parts are not the ones attached to (it was enabled or
+// disabled during the window, so the counts are void), or when either fact cannot be read. After the extension is
+// enabled again its parts are new objects, and attach-enabled attaches to those; a handler on an older part counts
+// nothing. Its state outlives each Eval in globalThis.__resourcePulsePerfProbe; the stage's handler is connected once
+// and stays for the life of the nested shell, which is test-only. Its per-frame handler is itself a cost, which
+// `perf`'s percentages include and say so.
 //
 // The cockpit (cockpitLayer.js) is drawn in every nested run whose monitor holds it (the default size does), so
 // a read-cockpit after an enabled read answers, as they are at the end of the window, what `perf` needs to tell the
@@ -59,7 +77,8 @@
 //   attach-enabled   {attached: 'enabled', reattached: boolean}
 //   read             {mode: 'disabled', frames} or
 //                    {mode: 'enabled', frames, samples, topbarPaints, cardRedirect, markFace, markFades,
-//                    markFadingChanges, markMostFadeFrames, isCardVisible, isIndicatorMapped}
+//                    markFadingChanges, markMostFadeFrames, plateFades, plateFadingChanges, plateMostFadeFrames,
+//                    bayFades, bayFadingChanges, bayMostFadeFrames, frozenFades, isCardVisible, isIndicatorMapped}
 //   read-cockpit     {mode: 'enabled', visibleCardIds, layerCardIds, cockpitRedirects, armedCockpitTimers}: the ids
 //                    sorted; layerCardIds and cockpitRedirects ({layer, <card id>..., plate-<group index>...}:
 //                    'ALWAYS', 'NONE' or the number) null with no layer; armedCockpitTimers the names of the armed
@@ -127,6 +146,26 @@ function resourcePulsePerfProbe(request) {
     const DROPDOWN_PACING_TIMER_NAME = 'dropdown-pacing-fallback';
     /** The mark's rule, relative to the extension's directory: the module the extension loaded. */
     const MARK_RULE_RELATIVE_PATH = 'lib/markFace.js';
+    /** The waiting fades' rule, and the plate's cell shapes it is given, relative to the extension's directory. */
+    const WAITING_RULE_RELATIVE_PATH = 'lib/fadeIn.js';
+    const PLATE_CELLS_RELATIVE_PATH = 'lib/plateCells.js';
+    /** The card id the layer draws the Sessions tile under. */
+    const SESSIONS_CARD_ID = 'sessions';
+    /** What fades, and the counter each kind's fades go to. */
+    const MARK_FADE_KIND = 'mark';
+    const PLATE_FADE_KIND = 'plate';
+    const BAY_FADE_KIND = 'bay';
+    const FADES_COUNTER_BY_KIND = {
+        [MARK_FADE_KIND]: 'markFades', [PLATE_FADE_KIND]: 'plateFades', [BAY_FADE_KIND]: 'bayFades',
+    };
+    /** The cockpit's parts attach-enabled follows the fades of, where the extension has a layer. */
+    const COCKPIT_FADE_PART_DESCRIPTIONS = {
+        cockpitPlates: "the layer's caption plates, each with its cells, _drawCells and its render gate " +
+            '(_layer._plates, _partsById: _cells[].cell, _drawCells, _renderGate.isFrozen)',
+        sessionsTile: "the layer's Sessions tile, with _renderSessions, its bay's state, its render gate and its " +
+            "rows (_partsById.get('sessions'): _isBayDrawn, _hasDrawnSourceState, _renderGate.isFrozen, " +
+            "_columns._rows with each row's _waitEdge and _age, _columns._addRow)",
+    };
     /** The nested monitor's refresh rate: a fade's frames are counted until one frame at it after its end. */
     const NESTED_MONITOR_REFRESH_HZ = 60;
     const MICROSECONDS_PER_SECOND = 1000000;
@@ -136,19 +175,27 @@ function resourcePulsePerfProbe(request) {
     globalThis[PROBE_STATE_KEY] ??= {
         counters: {
             frames: 0, samples: 0, topbarPaints: 0, markFades: 0, markFadingChanges: 0, unclassifiedMarkChanges: 0,
+            plateFades: 0, plateFadingChanges: 0, bayFades: 0, bayFadingChanges: 0, frozenFades: 0,
+            unclassifiedCockpitChanges: 0,
         },
-        // Each fade still having its frames counted ({framesCountedUntilUs, frames}), and the most frames any fade
-        // done with drew.
+        // Each fade still having its frames counted ({kind, framesCountedUntilUs, frames}), and the most frames any
+        // fade done with drew, by kind.
         countedFades: [],
-        mostFadeFrames: 0,
+        mostFadeFramesByKind: {[MARK_FADE_KIND]: 0, [PLATE_FADE_KIND]: 0, [BAY_FADE_KIND]: 0},
         // The extension's own markLightingOf and MarkLighting.FADE_IN once imported; the import, once started (it
         // settles once for the life of the shell); why it failed, if it did.
         markRule: null,
         markRuleImport: null,
         markRuleFailure: null,
+        // The extension's own waitingLightingOf, FadeLighting.FADE_IN and CellShape.FILLED, the same way.
+        waitingRule: null,
+        waitingRuleImport: null,
+        waitingRuleFailure: null,
         isStageHooked: false,
         mode: null,
         attachedParts: null,
+        // The layer, its plates and its Sessions tile followed at the attach; the layer null with none.
+        attachedCockpit: null,
     };
     const probe = globalThis[PROBE_STATE_KEY];
 
@@ -240,18 +287,22 @@ function resourcePulsePerfProbe(request) {
             if (nowUs <= fade.framesCountedUntilUs)
                 fade.frames++;
         }
-        for (const fade of probe.countedFades.filter(countedFade => nowUs > countedFade.framesCountedUntilUs))
-            probe.mostFadeFrames = Math.max(probe.mostFadeFrames, fade.frames);
+        for (const fade of probe.countedFades.filter(countedFade => nowUs > countedFade.framesCountedUntilUs)) {
+            const mostFrames = probe.mostFadeFramesByKind[fade.kind];
+            probe.mostFadeFramesByKind[fade.kind] = Math.max(mostFrames, fade.frames);
+        }
         probe.countedFades = probe.countedFades.filter(countedFade => nowUs <= countedFade.framesCountedUntilUs);
     }
 
     /**
-     * The most frames any one fade since the last attach drew, those still being counted included.
+     * The most frames any one fade of a kind since the last attach drew, those still being counted included.
      *
-     * @returns {number} The count; 0 with no fade.
+     * @param {string} kind - MARK_FADE_KIND, PLATE_FADE_KIND or BAY_FADE_KIND.
+     * @returns {number} The count; 0 with no fade of it.
      */
-    function mostFadeFrames() {
-        return Math.max(probe.mostFadeFrames, ...probe.countedFades.map(fade => fade.frames));
+    function mostFadeFramesOf(kind) {
+        const runningFrames = probe.countedFades.filter(fade => fade.kind === kind).map(fade => fade.frames);
+        return Math.max(probe.mostFadeFramesByKind[kind], ...runningFrames);
     }
 
     /**
@@ -277,38 +328,113 @@ function resourcePulsePerfProbe(request) {
     }
 
     /**
-     * Counts the fades St starts on one of the mark's widgets, by St's own rule (see the header). St styles a widget
+     * A part whose widgets' fades count as one (see the header): a fade St starts on one of them while none of the
+     * others' runs is a new fade of the part; one it starts while another runs joins that fade, whose frames are then
+     * counted until the later end.
+     *
+     * @param {string} kind - MARK_FADE_KIND, PLATE_FADE_KIND or BAY_FADE_KIND.
+     * @param {function(): boolean} isFrozen - Whether the part is frozen now (its render gate's state).
+     * @returns {{kind: string, isFrozen: function(): boolean, widgetStates: Array<{fadeRunsUntilUs: number}>,
+     *     countedFade: object|null}} The part, its widgets to be added by followFades.
+     */
+    function newFadePart(kind, isFrozen) {
+        return {kind, isFrozen, widgetStates: [], countedFade: null};
+    }
+
+    /**
+     * Counts the fades St starts on one widget of a part, by St's own rule (see the header). St styles a widget
      * mapped again from no earlier node, and drops a running fade at its unmap, so both are forgotten then; it drops a
      * running fade too at a restyle with no duration or with the animations off.
      *
-     * @param {St.Widget} markWidget - The ring or the disc.
+     * @param {St.Widget} widget - The widget: the mark's ring or disc, a plate's cell, a row's edge or age cell.
+     * @param {object} fadePart - Its part, from newFadePart.
      * @param {function(): boolean} isStillAttached - Whether its parts are still the attached ones.
      * @returns {void}
      */
-    function followMarkFades(markWidget, isStillAttached) {
+    function followFades(widget, fadePart, isStillAttached) {
         let styledNode = null;
-        let fadeRunsUntilUs = 0;
-        markWidget.connect('notify::mapped', () => {
-            if (markWidget.mapped)
+        const widgetState = {fadeRunsUntilUs: 0};
+        fadePart.widgetStates.push(widgetState);
+        widget.connect('notify::mapped', () => {
+            if (widget.mapped)
                 return;
             styledNode = null;
-            fadeRunsUntilUs = 0;
+            widgetState.fadeRunsUntilUs = 0;
         });
-        markWidget.connect('style-changed', () => {
-            const node = markWidget.get_theme_node();
+        widget.connect('style-changed', () => {
+            const node = widget.get_theme_node();
             const nowUs = imports.gi.GLib.get_monotonic_time();
             const durationMs = node.get_transition_duration();
             const isRepainted = styledNode !== null && !node.paint_equal(styledNode);
             const isTransitionStyle = imports.gi.St.Settings.get().enable_animations && durationMs > 0;
-            if (markWidget.mapped && !isTransitionStyle)
-                fadeRunsUntilUs = 0;
-            const isFadeStarted = markWidget.mapped && isTransitionStyle && isRepainted && nowUs > fadeRunsUntilUs;
+            if (widget.mapped && !isTransitionStyle)
+                widgetState.fadeRunsUntilUs = 0;
+            const isFadeStarted = widget.mapped && isTransitionStyle && isRepainted &&
+                nowUs > widgetState.fadeRunsUntilUs;
             styledNode = node;
             if (!isFadeStarted || !isStillAttached())
                 return;
-            fadeRunsUntilUs = nowUs + durationMs * MICROSECONDS_PER_MILLISECOND;
-            probe.counters.markFades++;
-            probe.countedFades.push({framesCountedUntilUs: fadeRunsUntilUs + FADE_FRAME_MARGIN_US, frames: 0});
+            const isPartFading = fadePart.widgetStates.some(otherState =>
+                otherState !== widgetState && nowUs <= otherState.fadeRunsUntilUs);
+            widgetState.fadeRunsUntilUs = nowUs + durationMs * MICROSECONDS_PER_MILLISECOND;
+            const framesCountedUntilUs = widgetState.fadeRunsUntilUs + FADE_FRAME_MARGIN_US;
+            if (isPartFading && fadePart.countedFade !== null) {
+                const joinedFade = fadePart.countedFade;
+                joinedFade.framesCountedUntilUs = Math.max(joinedFade.framesCountedUntilUs, framesCountedUntilUs);
+                return;
+            }
+            countPartFade(fadePart, framesCountedUntilUs);
+        });
+    }
+
+    /**
+     * Counts a new fade of a part: one of its kind, one more frozen fade where the part is frozen as it starts, and
+     * its frames from now.
+     *
+     * @param {object} fadePart - The part, from newFadePart.
+     * @param {number} framesCountedUntilUs - Until when its frames are counted.
+     * @returns {void}
+     */
+    function countPartFade(fadePart, framesCountedUntilUs) {
+        probe.counters[FADES_COUNTER_BY_KIND[fadePart.kind]]++;
+        if (fadePart.isFrozen())
+            probe.counters.frozenFades++;
+        const countedFade = {kind: fadePart.kind, framesCountedUntilUs, frames: 0};
+        probe.countedFades.push(countedFade);
+        fadePart.countedFade = countedFade;
+    }
+
+    /**
+     * Imports the extension's own rule for the waiting fades and the plate's cell shapes it reads, once for the life of
+     * the shell, as loadMarkRule does: until both resolve a read refuses, and a failure is kept.
+     *
+     * @param {object} extension - Main.extensionManager's entry for the extension, with its directory.
+     * @returns {void}
+     */
+    function loadWaitingRule(extension) {
+        if (probe.waitingRuleImport !== null)
+            return;
+        const ruleUri = extension.dir.resolve_relative_path(WAITING_RULE_RELATIVE_PATH).get_uri();
+        const cellsUri = extension.dir.resolve_relative_path(PLATE_CELLS_RELATIVE_PATH).get_uri();
+        const importOrNull = moduleUri => import(moduleUri).catch(error => {
+            probe.waitingRuleFailure = `could not import ${moduleUri}: ${error.message}`;
+            return null;
+        });
+        probe.waitingRuleImport = importOrNull(ruleUri).then(async ruleModule => {
+            const cellsModule = ruleModule === null ? null : await importOrNull(cellsUri);
+            if (ruleModule === null || cellsModule === null)
+                return;
+            const hasRule = typeof ruleModule.waitingLightingOf === 'function' &&
+                typeof ruleModule.FadeLighting?.FADE_IN === 'string';
+            if (!hasRule || typeof cellsModule.CellShape?.FILLED !== 'string') {
+                probe.waitingRuleFailure = `${ruleUri} has no waitingLightingOf or FadeLighting.FADE_IN, or ` +
+                    `${cellsUri} no CellShape.FILLED`;
+                return;
+            }
+            probe.waitingRule = {
+                waitingLightingOf: ruleModule.waitingLightingOf, fadeIn: ruleModule.FadeLighting.FADE_IN,
+                filledShape: cellsModule.CellShape.FILLED,
+            };
         });
     }
 
@@ -352,29 +478,221 @@ function resourcePulsePerfProbe(request) {
     }
 
     /**
+     * The cockpit's parts whose fades the probe follows, as the shell holds them now: the layer (null with none), its
+     * caption plates in its order (null when it lists none), whether it draws the Sessions tile, and that tile.
+     *
+     * @param {object|null} extension - The extension's object.
+     * @returns {{layer: object|null, plates: Array<object|null>|null, isSessionsDrawn: boolean,
+     *     sessionsTile: object|null}} The parts.
+     */
+    function findCockpitParts(extension) {
+        const layer = extension?._layer ?? null;
+        if (layer === null)
+            return {layer: null, plates: [], isSessionsDrawn: false, sessionsTile: null};
+        const partsById = layer._partsById;
+        const partOf = partId => (typeof partsById?.get === 'function' ? partsById.get(partId) ?? null : null);
+        const plates = Array.isArray(layer._plates) ? layer._plates.map(({plateId}) => partOf(plateId)) : null;
+        const isSessionsDrawn = Array.isArray(layer.drawnCardIds) && layer.drawnCardIds.includes(SESSIONS_CARD_ID);
+        return {layer, plates, isSessionsDrawn, sessionsTile: isSessionsDrawn ? partOf(SESSIONS_CARD_ID) : null};
+    }
+
+    /**
+     * Whether St can be followed on a widget: it tells style-changed and its mapping, and has a theme node.
+     *
+     * @param {*} widget - The widget.
+     * @returns {boolean} True when it can.
+     */
+    function isFollowableWidget(widget) {
+        return typeof widget?.connect === 'function' && typeof widget.get_theme_node === 'function';
+    }
+
+    /**
+     * Whether a caption plate can be followed: its cells, its one draw and its render gate.
+     *
+     * @param {*} plate - The plate.
+     * @returns {boolean} True when it can.
+     */
+    function isFollowablePlate(plate) {
+        return Array.isArray(plate?._cells) && plate._cells.every(cellActors => isFollowableWidget(cellActors?.cell)) &&
+            typeof plate._drawCells === 'function' && typeof plate._renderGate?.isFrozen === 'boolean';
+    }
+
+    /**
+     * Whether the Sessions tile can be followed: its sessions draw, its bay's state, its render gate, and its rows,
+     * each row's amber edge and age cell, and the builder of new ones.
+     *
+     * @param {*} tile - The tile.
+     * @returns {boolean} True when it can.
+     */
+    function isFollowableSessionsTile(tile) {
+        const columns = tile?._columns;
+        const hasFollowableRows = Array.isArray(columns?._rows) &&
+            columns._rows.every(row => isFollowableWidget(row?._waitEdge) && isFollowableWidget(row._age));
+        return hasFollowableRows && typeof columns._addRow === 'function' &&
+            typeof tile._renderSessions === 'function' && typeof tile._isBayDrawn === 'boolean' &&
+            typeof tile._hasDrawnSourceState === 'boolean' && typeof tile._renderGate?.isFrozen === 'boolean';
+    }
+
+    /**
+     * The cockpit's parts attach-enabled cannot follow, by their COCKPIT_FADE_PART_DESCRIPTIONS keys: none with no
+     * layer, since nothing of it can fade.
+     *
+     * @param {object} cockpit - From findCockpitParts.
+     * @returns {string[]} The keys; empty when every part can be followed.
+     */
+    function unfollowableCockpitParts(cockpit) {
+        if (cockpit.layer === null)
+            return [];
+        const unfollowable = [];
+        if (cockpit.plates === null || !cockpit.plates.every(isFollowablePlate))
+            unfollowable.push('cockpitPlates');
+        if (cockpit.isSessionsDrawn && !isFollowableSessionsTile(cockpit.sessionsTile))
+            unfollowable.push('sessionsTile');
+        return unfollowable;
+    }
+
+    /**
+     * Whether the cockpit's parts now are the ones followed at the attach.
+     *
+     * @param {object} cockpit - From findCockpitParts.
+     * @returns {boolean} True when the layer, every plate and the Sessions tile are the attached ones.
+     */
+    function isAttachedCockpit(cockpit) {
+        const attachedCockpit = probe.attachedCockpit;
+        const plates = cockpit.plates ?? [];
+        return attachedCockpit !== null && attachedCockpit.layer === cockpit.layer &&
+            attachedCockpit.sessionsTile === cockpit.sessionsTile && attachedCockpit.plates.length === plates.length &&
+            attachedCockpit.plates.every((plate, plateIndex) => plate === plates[plateIndex]);
+    }
+
+    /**
+     * Follows a caption plate: every cell's fades as one part, and its one draw (_drawCells, wrapped as an own
+     * property over its class's method), whose change of the cells' shapes is judged by the extension's rule.
+     *
+     * @param {object} plate - The plate, followable.
+     * @param {function(): boolean} isStillAttached - Whether its parts are still the attached ones.
+     * @returns {void}
+     */
+    function followPlate(plate, isStillAttached) {
+        const fadePart = newFadePart(PLATE_FADE_KIND, () => plate._renderGate.isFrozen);
+        for (const cellActors of plate._cells)
+            followFades(cellActors.cell, fadePart, isStillAttached);
+        const drawCellsOfItsClass = plate._drawCells;
+        plate._drawCells = function (draw) {
+            const shapesBefore = this._cells.map(cellActors => cellActors.shape);
+            const answer = drawCellsOfItsClass.call(this, draw);
+            if (isStillAttached())
+                countPlateDraw(shapesBefore, this._cells.map(cellActors => cellActors.shape), draw);
+            return answer;
+        };
+    }
+
+    /**
+     * Counts one draw of a plate whose cells changed shape as a fading change when the extension's rule fades any of
+     * them in, given the draw's own mayFade and isLiveDraw; before the rule is loaded, as a change not judged.
+     *
+     * @param {string[]} shapesBefore - Each cell's shape before the draw.
+     * @param {string[]} shapesAfter - After it.
+     * @param {{mayFade: boolean, isLiveDraw: boolean}} draw - How the plate drew.
+     * @returns {void}
+     */
+    function countPlateDraw(shapesBefore, shapesAfter, draw) {
+        if (shapesAfter.every((shape, cellIndex) => shape === shapesBefore[cellIndex]))
+            return;
+        const rule = probe.waitingRule;
+        if (rule === null) {
+            probe.counters.unclassifiedCockpitChanges++;
+            return;
+        }
+        const isFading = shapesAfter.some((shape, cellIndex) => rule.waitingLightingOf({
+            wasWaitingShown: shapesBefore[cellIndex] === rule.filledShape, isWaitingShown: shape === rule.filledShape,
+            mayFade: draw?.mayFade, isLiveDraw: draw?.isLiveDraw,
+        }) === rule.fadeIn);
+        if (isFading)
+            probe.counters.plateFadingChanges++;
+    }
+
+    /**
+     * Follows the Sessions tile: every row's amber edge and age cell as one part, the waiting bay, rows its columns
+     * build after the attach included (their builder, _addRow, wrapped as an own property); and its sessions draw
+     * (_renderSessions, wrapped the same way), whose change of the bay is judged by the extension's rule.
+     *
+     * @param {object} tile - The tile, followable.
+     * @param {function(): boolean} isStillAttached - Whether its parts are still the attached ones.
+     * @returns {void}
+     */
+    function followSessionsTile(tile, isStillAttached) {
+        const fadePart = newFadePart(BAY_FADE_KIND, () => tile._renderGate.isFrozen);
+        const columns = tile._columns;
+        const followedRows = new Set();
+        const followNewRows = () => {
+            for (const row of columns._rows.filter(listedRow => !followedRows.has(listedRow))) {
+                followedRows.add(row);
+                followFades(row._waitEdge, fadePart, isStillAttached);
+                followFades(row._age, fadePart, isStillAttached);
+            }
+        };
+        followNewRows();
+        const addRowOfItsClass = columns._addRow;
+        columns._addRow = function (...rowArguments) {
+            const answer = addRowOfItsClass.apply(this, rowArguments);
+            followNewRows();
+            return answer;
+        };
+        const renderSessionsOfItsClass = tile._renderSessions;
+        tile._renderSessions = function (sessions, draw) {
+            const wasBayDrawn = this._isBayDrawn;
+            const mayFade = this._hasDrawnSourceState;
+            const answer = renderSessionsOfItsClass.call(this, sessions, draw);
+            if (isStillAttached() && this._isBayDrawn !== wasBayDrawn)
+                countBayChange({wasBayDrawn, isBayDrawn: this._isBayDrawn, mayFade, isLiveDraw: draw?.isLiveDraw});
+            return answer;
+        };
+    }
+
+    /**
+     * Counts one change of the waiting bay as a fading change when the extension's rule fades it in; before the rule
+     * is loaded, as a change not judged.
+     *
+     * @param {{wasBayDrawn: boolean, isBayDrawn: boolean, mayFade: boolean, isLiveDraw: boolean}} change - The bay
+     *     before and after the draw, whether the tile had drawn a state of the source, and whether the draw is live.
+     * @returns {void}
+     */
+    function countBayChange({wasBayDrawn, isBayDrawn, mayFade, isLiveDraw}) {
+        const rule = probe.waitingRule;
+        if (rule === null) {
+            probe.counters.unclassifiedCockpitChanges++;
+            return;
+        }
+        const lighting = rule.waitingLightingOf({
+            wasWaitingShown: wasBayDrawn, isWaitingShown: isBayDrawn, mayFade, isLiveDraw,
+        });
+        if (lighting === rule.fadeIn)
+            probe.counters.bayFadingChanges++;
+    }
+
+    /**
      * Zeroes every counter, in place (the handlers hold the probe, not the counters).
      *
      * @returns {void}
      */
     function zeroCounters() {
-        probe.counters.frames = 0;
-        probe.counters.samples = 0;
-        probe.counters.topbarPaints = 0;
-        probe.counters.markFades = 0;
-        probe.counters.markFadingChanges = 0;
-        probe.counters.unclassifiedMarkChanges = 0;
+        for (const counterName of Object.keys(probe.counters))
+            probe.counters[counterName] = 0;
         probe.countedFades = [];
-        probe.mostFadeFrames = 0;
+        probe.mostFadeFramesByKind = {[MARK_FADE_KIND]: 0, [PLATE_FADE_KIND]: 0, [BAY_FADE_KIND]: 0};
     }
 
     /**
-     * Connects the Sample and paint counters to a fresh set of parts. Each handler counts only while its part is
-     * still one of the attached ones, so a part from an earlier enable counts nothing.
+     * Connects the Sample, paint and fade counters to a fresh set of parts, the cockpit's among them. Each handler
+     * counts only while its part is still one of the attached ones, so a part from an earlier enable or layout counts
+     * nothing.
      *
      * @param {Object<string, object|null>} parts - From findParts, every one usable.
+     * @param {object} cockpit - From findCockpitParts, every part followable.
      * @returns {void}
      */
-    function attachToParts(parts) {
+    function attachToParts(parts, cockpit) {
         const attachedParts = Object.fromEntries(ATTACHED_PART_NAMES.map(partName => [partName, parts[partName]]));
         probe.attachedParts = attachedParts;
         const isStillAttached = () => probe.attachedParts === attachedParts;
@@ -389,8 +707,14 @@ function resourcePulsePerfProbe(request) {
                 probe.counters.samples++;
         });
         for (const markWidget of [parts.markRing, parts.markDisc])
-            followMarkFades(markWidget, isStillAttached);
+            followFades(markWidget, newFadePart(MARK_FADE_KIND, () => false), isStillAttached);
         followMarkFaceChanges(parts.mark, isStillAttached);
+        const plates = cockpit.plates ?? [];
+        probe.attachedCockpit = {layer: cockpit.layer, plates: [...plates], sessionsTile: cockpit.sessionsTile};
+        for (const plate of plates)
+            followPlate(plate, isStillAttached);
+        if (cockpit.sessionsTile !== null)
+            followSessionsTile(cockpit.sessionsTile, isStillAttached);
     }
 
     /**
@@ -422,16 +746,23 @@ function resourcePulsePerfProbe(request) {
      */
     function attachEnabled() {
         const parts = findParts();
-        const missing = Object.keys(PART_DESCRIPTIONS).filter(partName => !isUsablePart(partName, parts[partName]));
+        const cockpit = findCockpitParts(parts.extension);
+        const missing = [
+            ...Object.keys(PART_DESCRIPTIONS).filter(partName => !isUsablePart(partName, parts[partName])),
+            ...unfollowableCockpitParts(cockpit),
+        ];
         if (missing.length > 0) {
-            const missingDescriptions = missing.map(partName => PART_DESCRIPTIONS[partName]).join('; ');
+            const descriptions = {...PART_DESCRIPTIONS, ...COCKPIT_FADE_PART_DESCRIPTIONS};
+            const missingDescriptions = missing.map(partName => descriptions[partName]).join('; ');
             return {refused: `missing ${missingDescriptions}`, missing};
         }
         hookStage();
-        loadMarkRule(Main.extensionManager.lookup(EXTENSION_UUID));
-        const isReattaching = !areAttachedParts(parts);
+        const extensionEntry = Main.extensionManager.lookup(EXTENSION_UUID);
+        loadMarkRule(extensionEntry);
+        loadWaitingRule(extensionEntry);
+        const isReattaching = !areAttachedParts(parts) || !isAttachedCockpit(cockpit);
         if (isReattaching)
-            attachToParts(parts);
+            attachToParts(parts, cockpit);
         probe.mode = ENABLED_MODE;
         zeroCounters();
         return {attached: ENABLED_MODE, reattached: isReattaching};
@@ -463,9 +794,15 @@ function resourcePulsePerfProbe(request) {
             const unreadableDescriptions = unreadable.map(partName => PART_DESCRIPTIONS[partName]).join('; ');
             return {refused: `cannot read the state's facts from ${unreadableDescriptions}`, missing: unreadable};
         }
-        const markRuleRefusal = markRuleRefusalOf();
-        if (markRuleRefusal !== null)
-            return {refused: markRuleRefusal};
+        if (!isAttachedCockpit(findCockpitParts(parts.extension))) {
+            return {
+                refused: "the cockpit's parts changed during the window (a new layout built them again): " +
+                    'its fades are void',
+            };
+        }
+        const ruleRefusal = markRuleRefusalOf() ?? waitingRuleRefusalOf();
+        if (ruleRefusal !== null)
+            return {refused: ruleRefusal};
         const cardRedirect = parts.card.get_offscreen_redirect();
         const alwaysRedirect = imports.gi.Clutter.OffscreenRedirect.ALWAYS;
         return {
@@ -477,7 +814,14 @@ function resourcePulsePerfProbe(request) {
             markFace: parts.mark._shownFace.kind,
             markFades: probe.counters.markFades,
             markFadingChanges: probe.counters.markFadingChanges,
-            markMostFadeFrames: mostFadeFrames(),
+            markMostFadeFrames: mostFadeFramesOf(MARK_FADE_KIND),
+            plateFades: probe.counters.plateFades,
+            plateFadingChanges: probe.counters.plateFadingChanges,
+            plateMostFadeFrames: mostFadeFramesOf(PLATE_FADE_KIND),
+            bayFades: probe.counters.bayFades,
+            bayFadingChanges: probe.counters.bayFadingChanges,
+            bayMostFadeFrames: mostFadeFramesOf(BAY_FADE_KIND),
+            frozenFades: probe.counters.frozenFades,
             isCardVisible: parts.extension._isAnyPartVisible,
             isIndicatorMapped: parts.indicator.mapped,
         };
@@ -497,6 +841,27 @@ function resourcePulsePerfProbe(request) {
         const unclassifiedCount = probe.counters.unclassifiedMarkChanges;
         if (unclassifiedCount > 0)
             return `${unclassifiedCount} changes of the mark's face came before its rule loaded: not judged`;
+        return null;
+    }
+
+    /**
+     * Why a read cannot answer the plates' and the bay's fading changes, if it cannot, as markRuleRefusalOf says for
+     * the mark's.
+     *
+     * @returns {string|null} The refusal; null when the fading changes are known.
+     */
+    function waitingRuleRefusalOf() {
+        if (probe.waitingRuleFailure !== null)
+            return `the waiting fades' rule could not be loaded: ${probe.waitingRuleFailure}`;
+        if (probe.waitingRule === null) {
+            return `the waiting fades' rule (${WAITING_RULE_RELATIVE_PATH}) is not loaded yet: their fading changes ` +
+                'are not known';
+        }
+        const unclassifiedCount = probe.counters.unclassifiedCockpitChanges;
+        if (unclassifiedCount > 0) {
+            return `${unclassifiedCount} changes of a plate's cells or of the waiting bay came before the waiting ` +
+                "fades' rule loaded: not judged";
+        }
         return null;
     }
 

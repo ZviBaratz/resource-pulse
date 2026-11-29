@@ -356,8 +356,9 @@ check "nested: perf counts the MajorGC: lines of the shell's own pid past the wi
 
 # perf's verdict, a pure function of the counts. The disabled state shows 4
 # major collections and 2 frames; each enabled state is "<major collections>
-# <frames> <Samples> <top-bar paints> <card redirect> <fades> <fading changes>
-# <most fade frames>", in perf's order (no fade of the mark in these):
+# <frames> <Samples> <top-bar paints> <card redirect>" and ten fade words: the
+# mark's, the plates' and the bay's fades, fading changes and most fade frames,
+# then the frozen fades. In perf's order (no fade in these):
 # covered-idle, covered-busy, topbar-hidden-covered, visible-busy. The in-budget
 # counts sit on every bound's edge, and the disabled state's frames are above
 # zero, so a comparison off by one either way, or a frame bound that leaves the
@@ -369,8 +370,10 @@ PERF_VERDICT_DISABLED_FRAMES=2
 PERF_VERDICT_DISABLED_COUNTS=("$PERF_VERDICT_DISABLED_MAJORS" "$PERF_VERDICT_DISABLED_FRAMES")
 PERF_VERDICT_EDGE_MAJORS=5
 PERF_VERDICT_STATE_NAMES=(covered-idle covered-busy topbar-hidden-covered visible-busy)
-# The three words after the redirect: no fade, no fading change, no fade's frames.
-PERF_VERDICT_NO_FADES='0 0 0'
+# The ten words after the redirect: no fade of any kind, no fading change, no fade's frames, no frozen fade.
+PERF_VERDICT_NO_FADES='0 0 0 0 0 0 0 0 0 0'
+# The seven after the mark's three: no fade of a plate or the bay, and no frozen fade.
+PERF_VERDICT_NO_COCKPIT_FADES='0 0 0 0 0 0 0'
 PERF_VERDICT_EDGE_RECORDS=("$PERF_VERDICT_EDGE_MAJORS 5 30 0 ALWAYS $PERF_VERDICT_NO_FADES"
   "$PERF_VERDICT_EDGE_MAJORS 34 30 30 ALWAYS $PERF_VERDICT_NO_FADES"
   "$PERF_VERDICT_EDGE_MAJORS 34 30 0 ALWAYS $PERF_VERDICT_NO_FADES"
@@ -459,20 +462,20 @@ perf_unjudgeable_verdict() {
 }
 PERF_VERDICT_OTHER_EDGE_RECORDS=("${PERF_VERDICT_EDGE_RECORDS[@]:1}")
 perf_unjudgeable_summary="state-missing=$(perf_unjudgeable_verdict "${PERF_VERDICT_EDGE_RECORDS[@]:0:3}")"
-perf_unjudgeable_summary+=" not-a-number=$(perf_unjudgeable_verdict '5 x 30 0 ALWAYS 0 0 0' \
+perf_unjudgeable_summary+=" not-a-number=$(perf_unjudgeable_verdict "5 x 30 0 ALWAYS $PERF_VERDICT_NO_FADES" \
   "${PERF_VERDICT_OTHER_EDGE_RECORDS[@]}")"
 # A leading zero, which bash arithmetic would read as octal (08 is not a number to it).
-perf_unjudgeable_summary+=" leading-zero=$(perf_unjudgeable_verdict '5 08 30 0 ALWAYS 0 0 0' \
+perf_unjudgeable_summary+=" leading-zero=$(perf_unjudgeable_verdict "5 08 30 0 ALWAYS $PERF_VERDICT_NO_FADES" \
   "${PERF_VERDICT_OTHER_EDGE_RECORDS[@]}")"
-perf_unjudgeable_summary+=" short-record=$(perf_unjudgeable_verdict '5 5 30 0 ALWAYS 0 0' \
+perf_unjudgeable_summary+=" short-record=$(perf_unjudgeable_verdict "5 5 30 0 ALWAYS ${PERF_VERDICT_NO_FADES% 0}" \
   "${PERF_VERDICT_OTHER_EDGE_RECORDS[@]}")"
-perf_unjudgeable_summary+=" long-record=$(perf_unjudgeable_verdict '5 5 30 0 ALWAYS 0 0 0 9' \
+perf_unjudgeable_summary+=" long-record=$(perf_unjudgeable_verdict "5 5 30 0 ALWAYS $PERF_VERDICT_NO_FADES 9" \
   "${PERF_VERDICT_OTHER_EDGE_RECORDS[@]}")"
 for perf_dead_counter in frames Samples paints; do
   case "$perf_dead_counter" in
-    frames) perf_dead_record='5 0 30 60 ALWAYS 0 0 0' ;;
-    Samples) perf_dead_record='5 34 0 60 ALWAYS 0 0 0' ;;
-    paints) perf_dead_record='5 34 30 0 ALWAYS 0 0 0' ;;
+    frames) perf_dead_record="5 0 30 60 ALWAYS $PERF_VERDICT_NO_FADES" ;;
+    Samples) perf_dead_record="5 34 0 60 ALWAYS $PERF_VERDICT_NO_FADES" ;;
+    paints) perf_dead_record="5 34 30 0 ALWAYS $PERF_VERDICT_NO_FADES" ;;
   esac
   perf_unjudgeable_summary+=" visible-busy-no-$perf_dead_counter=$(perf_unjudgeable_verdict \
     "${PERF_VERDICT_EDGE_RECORDS[@]:0:3}" "$perf_dead_record")"
@@ -492,20 +495,33 @@ PERF_FADE_ALLOWANCE="$(nested_constant PERF_FADE_FRAMES_ALLOWANCE)"
 PERF_FADE_COVERED_BUSY_FRAME_BOUND=34
 PERF_FADE_ONE_FADE_FRAMES=$(( PERF_FADE_COVERED_BUSY_FRAME_BOUND + PERF_FADE_ALLOWANCE ))
 PERF_FADE_TWO_FADES_FRAMES=$(( PERF_FADE_COVERED_BUSY_FRAME_BOUND + 2 * PERF_FADE_ALLOWANCE ))
+PERF_FADE_THREE_FADES_FRAMES=$(( PERF_FADE_COVERED_BUSY_FRAME_BOUND + 3 * PERF_FADE_ALLOWANCE ))
 PERF_FADE_PASS_NEEDLE='perf: PASS: every count within its budget'
+# What a frame bound's breach says when it allows for a fade: a breach with no fade counted never says it.
+PERF_FADE_ALLOWANCE_NAMED_NEEDLE=' for each of its '
 PERF_FADE_COVERED_BUSY_FRAMES_NEEDLE="frames-per-sample: covered-busy drew"
-# perf_fade_verdict <state index> <frames> <fades> <fading changes> <most fade frames> <needle>: perf_breach_verdict
-# with that state's frames and three fade words, its other words as on the edge.
-perf_fade_verdict() {
+# perf_fade_words_verdict <state index> <frames> <fade words> <needle>: perf_breach_verdict with that state's frames
+# and ten fade words, its other words as on the edge.
+perf_fade_words_verdict() {
   local -a edge_words
   read -r -a edge_words <<<"${PERF_VERDICT_EDGE_RECORDS[$1]}"
-  perf_breach_verdict "$1" "${edge_words[0]} $2 ${edge_words[2]} ${edge_words[3]} ALWAYS $3 $4 $5" "$6"
+  perf_breach_verdict "$1" "${edge_words[0]} $2 ${edge_words[2]} ${edge_words[3]} ALWAYS $3" "$4"
 }
-# perf_fade_frames_needle <frames> <fades>: the frames breach covered-busy must print with that many fades.
-perf_fade_frames_needle() {
+# perf_fade_verdict <state index> <frames> <fades> <fading changes> <most fade frames> <needle>: perf_fade_words_verdict
+# with those three words for the mark, and no fade of a plate or the bay.
+perf_fade_verdict() {
+  perf_fade_words_verdict "$1" "$2" "$3 $4 $5 $PERF_VERDICT_NO_COCKPIT_FADES" "$6"
+}
+# perf_fades_frames_needle <frames> <fades> <fades by kind>: the frames breach covered-busy must print with that many
+# fades, of those kinds.
+perf_fades_frames_needle() {
   printf '%s %s frames, more than its 30 Samples plus the disabled state'"'"'s 2 frames plus 2 plus %s for each of' \
     "$PERF_FADE_COVERED_BUSY_FRAMES_NEEDLE" "$1" "$PERF_FADE_ALLOWANCE"
-  printf ' its %s fades of the mark' "$2"
+  printf ' its %s fades (%s)' "$2" "$3"
+}
+# perf_fade_frames_needle <frames> <fades>: perf_fades_frames_needle with that many fades, all of the mark.
+perf_fade_frames_needle() {
+  perf_fades_frames_needle "$1" "$2" "$2 of the top bar's mark"
 }
 # perf_unmatched_fades_needle <fades> <fading changes>: the breach of fades with too few changes that fade.
 perf_unmatched_fades_needle() {
@@ -539,13 +555,13 @@ fewer_fades_summary="one-fade-two-changes=$(perf_fade_verdict 1 "$PERF_FADE_ONE_
   "$PERF_FADE_ALLOWANCE" "$PERF_FADE_PASS_NEEDLE")"
 fewer_fades_summary+=" no-fade-one-change=$(perf_fade_verdict 1 "$PERF_FADE_COVERED_BUSY_FRAME_BOUND" 0 1 0 \
   "$PERF_FADE_PASS_NEEDLE")"
-perf_verdict_run "${PERF_VERDICT_EDGE_RECORDS[0]}" \
-  "$PERF_VERDICT_EDGE_MAJORS $((PERF_FADE_COVERED_BUSY_FRAME_BOUND + 1)) 30 30 ALWAYS 0 1 0" \
-  "${PERF_VERDICT_EDGE_RECORDS[@]:2}"
+no_fade_one_change_record="$PERF_VERDICT_EDGE_MAJORS $((PERF_FADE_COVERED_BUSY_FRAME_BOUND + 1)) 30 30 ALWAYS"
+no_fade_one_change_record+=" 0 1 0 $PERF_VERDICT_NO_COCKPIT_FADES"
+perf_verdict_run "${PERF_VERDICT_EDGE_RECORDS[0]}" "$no_fade_one_change_record" "${PERF_VERDICT_EDGE_RECORDS[@]:2}"
 fewer_fades_summary+=" no-fade-one-frame-more=$PERF_VERDICT_EXIT"
 fewer_fades_summary+="/$(grep -c -F "$no_fade_frames_needle" <<<"$PERF_VERDICT_OUTPUT")"
 fewer_fades_summary+="/$(grep -c -F 'FAIL: 1 count budget broken: ' <<<"$PERF_VERDICT_OUTPUT")"
-fewer_fades_summary+="/$(grep -c -F 'fades of the mark' <<<"$PERF_VERDICT_OUTPUT")"
+fewer_fades_summary+="/$(grep -c -F "$PERF_FADE_ALLOWANCE_NAMED_NEEDLE" <<<"$PERF_VERDICT_OUTPUT")"
 check "nested: perf's verdict passes fewer fades than fading changes (a change St drew with no fade, as with the top bar hidden or the animations off): one fade with two changes, and none with one at the frame bound; one frame over it fails, naming no fade, since frames are allowed for each fade counted, never for a change" \
   "$fewer_fades_summary" "one-fade-two-changes=0/1/0 no-fade-one-change=0/1/0 no-fade-one-frame-more=1/1/1/0"
 
@@ -556,13 +572,13 @@ perf_verdict_run "${PERF_VERDICT_EDGE_RECORDS[0]}" \
 uncounted_fade_needle="$PERF_FADE_COVERED_BUSY_FRAMES_NEEDLE $PERF_FADE_ONE_FADE_FRAMES frames, more than its 30"
 uncounted_fade_needle+=" Samples plus the disabled state's 2 frames plus 2"
 check "nested: perf's verdict fails (exit 1) a fade's frames over the frame bound with no fade counted, as it fails any frames over it, naming no fade" \
-  "$PERF_VERDICT_EXIT/$(grep -c -F "$uncounted_fade_needle" <<<"$PERF_VERDICT_OUTPUT")/$(grep -c -F 'fades of the mark' <<<"$PERF_VERDICT_OUTPUT")" \
+  "$PERF_VERDICT_EXIT/$(grep -c -F "$uncounted_fade_needle" <<<"$PERF_VERDICT_OUTPUT")/$(grep -c -F "$PERF_FADE_ALLOWANCE_NAMED_NEEDLE" <<<"$PERF_VERDICT_OUTPUT")" \
   "1/1/0"
 
 covered_idle_fade_frames=$(( 5 + PERF_FADE_ALLOWANCE ))
 covered_idle_fade_needle="covered-idle-frames: covered-idle drew $((covered_idle_fade_frames + 1)) frames, more than"
 covered_idle_fade_needle+=" the disabled state's 2 frames plus 3 plus $PERF_FADE_ALLOWANCE for each of its 1 fades"
-covered_idle_fade_needle+=" of the mark"
+covered_idle_fade_needle+=" (1 of the top bar's mark)"
 covered_idle_fade_summary="at-the-bound=$(perf_fade_verdict 0 "$covered_idle_fade_frames" 1 1 "$PERF_FADE_ALLOWANCE" \
   "$PERF_FADE_PASS_NEEDLE")"
 covered_idle_fade_summary+=" one-frame-more=$(perf_fade_verdict 0 "$((covered_idle_fade_frames + 1))" 1 1 \
@@ -580,35 +596,113 @@ hidden_fade_needle+=" (fades 1, allowed 0)"
 check "nested: perf's verdict fails (exit 1) a fade of the mark counted while the top bar is hidden, naming it" \
   "$(perf_fade_verdict 2 "$PERF_FADE_ONE_FADE_FRAMES" 1 1 "$PERF_FADE_ALLOWANCE" "$hidden_fade_needle")" "1/1/1"
 
-# perf_fade_unjudgeable_of <fades> <fading changes> <most fade frames>: covered-busy's record with those words.
+# The caption plates' and the waiting bay's fades, beside the mark's. Each fade of any kind adds one allowance to the
+# frame bound, whose breach names how many of each kind faded; each kind is matched with its own fading changes, never
+# another kind's, and held to its own longest fade (13 frames pass, 14 fail); a plate's or the bay's fade that started
+# while frozen is a breach; and one with the top bar hidden is not, since only the mark is on the top bar. The fade
+# words: the mark's three, the plates' three, the bay's three, then the frozen fades.
+PERF_PLATE_FADE_WORDS='0 0 0 1 1 12 0 0 0 0'
+PERF_BAY_FADE_WORDS="0 0 0 0 0 0 1 1 $PERF_FADE_ALLOWANCE 0"
+PERF_EVERY_KIND_FADE_WORDS='1 1 12 1 1 12 1 1 12 0'
+PERF_EVERY_KIND_NAMED="1 of the top bar's mark, 1 of the caption plates, 1 of the waiting bay"
+cockpit_fade_bound_summary="plate=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" \
+  "$PERF_PLATE_FADE_WORDS" "$PERF_FADE_PASS_NEEDLE")"
+cockpit_fade_bound_summary+=" plate-one-frame-more=$(perf_fade_words_verdict 1 "$((PERF_FADE_ONE_FADE_FRAMES + 1))" \
+  "$PERF_PLATE_FADE_WORDS" \
+  "$(perf_fades_frames_needle "$((PERF_FADE_ONE_FADE_FRAMES + 1))" 1 '1 of the caption plates')")"
+cockpit_fade_bound_summary+=" bay=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" "$PERF_BAY_FADE_WORDS" \
+  "$PERF_FADE_PASS_NEEDLE")"
+cockpit_fade_bound_summary+=" bay-one-frame-more=$(perf_fade_words_verdict 1 "$((PERF_FADE_ONE_FADE_FRAMES + 1))" \
+  "$PERF_BAY_FADE_WORDS" "$(perf_fades_frames_needle "$((PERF_FADE_ONE_FADE_FRAMES + 1))" 1 '1 of the waiting bay')")"
+cockpit_fade_bound_summary+=" every-kind=$(perf_fade_words_verdict 1 "$PERF_FADE_THREE_FADES_FRAMES" \
+  "$PERF_EVERY_KIND_FADE_WORDS" "$PERF_FADE_PASS_NEEDLE")"
+cockpit_fade_bound_summary+=" every-kind-one-frame-more=$(perf_fade_words_verdict 1 \
+  "$((PERF_FADE_THREE_FADES_FRAMES + 1))" "$PERF_EVERY_KIND_FADE_WORDS" \
+  "$(perf_fades_frames_needle "$((PERF_FADE_THREE_FADES_FRAMES + 1))" 3 "$PERF_EVERY_KIND_NAMED")")"
+check "nested: perf's verdict allows one fade's frames for each fade of a caption plate or the waiting bay as for the mark's: one of each kind at the frame bound plus its allowances passes, one frame more fails, naming how many of each kind faded" \
+  "$cockpit_fade_bound_summary" \
+  "plate=0/1/0 plate-one-frame-more=1/1/1 bay=0/1/0 bay-one-frame-more=1/1/1 every-kind=0/1/0 every-kind-one-frame-more=1/1/1"
+
+# perf_kind_unmatched_needle <kind's fades> <its fading changes> <kind noun> <changes noun>: the unmatched-fades breach
+# covered-busy must print for that kind.
+perf_kind_unmatched_needle() {
+  printf 'unmatched-fades: covered-busy counted %s fades of %s, more than its %s %s that fade:' "$1" "$3" "$2" "$4"
+  printf " a fade the extension's rule does not make"
+}
+PERF_PLATES_NOUN='the caption plates'
+PERF_PLATE_CHANGES_NOUN="changes of the plates' cells"
+cockpit_unmatched_summary="plate=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" '0 0 0 1 0 12 0 0 0 0' \
+  "$(perf_kind_unmatched_needle 1 0 "$PERF_PLATES_NOUN" "$PERF_PLATE_CHANGES_NOUN")")"
+cockpit_unmatched_summary+=" bay=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" '0 0 0 0 0 0 1 0 12 0' \
+  "$(perf_kind_unmatched_needle 1 0 'the waiting bay' 'changes of the bay')")"
+# A fade of one kind with a fading change of another: the totals match, and each kind fails on its own.
+cockpit_unmatched_summary+=" mark-fade-plate-change=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" \
+  '1 0 12 0 1 0 0 0 0 0' "$(perf_unmatched_fades_needle 1 0)")"
+cockpit_unmatched_summary+=" plate-fade-bay-change=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" \
+  '0 0 0 1 0 12 0 1 0 0' "$(perf_kind_unmatched_needle 1 0 "$PERF_PLATES_NOUN" "$PERF_PLATE_CHANGES_NOUN")")"
+check "nested: perf's verdict matches each kind's fades with that kind's fading changes alone: a fade of a caption plate or of the waiting bay with no change of it that fades fails, naming the kind, and so does one whose only fading change is another kind's" \
+  "$cockpit_unmatched_summary" "plate=1/1/1 bay=1/1/1 mark-fade-plate-change=1/1/1 plate-fade-bay-change=1/1/1"
+
+cockpit_long_fade_summary="plate=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" \
+  "0 0 0 1 1 $((PERF_FADE_ALLOWANCE + 1)) 0 0 0 0" \
+  "fade-frames: one fade of the caption plates in covered-busy drew $((PERF_FADE_ALLOWANCE + 1)) frames, more than 13")"
+cockpit_long_fade_summary+=" bay=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" \
+  "0 0 0 0 0 0 1 1 $((PERF_FADE_ALLOWANCE + 1)) 0" \
+  "fade-frames: one fade of the waiting bay in covered-busy drew $((PERF_FADE_ALLOWANCE + 1)) frames, more than 13")"
+check "nested: perf's verdict fails (exit 1) one fade of a caption plate or of the waiting bay that drew more frames than its allowance, inside the window's bound, naming the kind" \
+  "$cockpit_long_fade_summary" "plate=1/1/1 bay=1/1/1"
+
+frozen_fade_needle="frozen-fades: covered-busy started 1 fades of a caption plate or the waiting bay while it was"
+frozen_fade_needle+=" frozen, where a frozen part draws only at its reveal (allowed 0)"
+cockpit_frozen_summary="frozen=$(perf_fade_words_verdict 1 "$PERF_FADE_ONE_FADE_FRAMES" '0 0 0 1 1 12 0 0 0 1' \
+  "$frozen_fade_needle")"
+# The top bar hidden: its edge record draws 34 frames for 30 Samples and no paint.
+cockpit_frozen_summary+=" hidden-topbar=$(perf_fade_words_verdict 2 "$PERF_FADE_TWO_FADES_FRAMES" \
+  '0 0 0 1 1 12 1 1 12 0' "$PERF_FADE_PASS_NEEDLE")"
+check "nested: perf's verdict fails (exit 1) a fade of a caption plate or the waiting bay that started while it was frozen, naming it, and passes a plate's and the bay's fades with the top bar hidden, which hides only the mark" \
+  "$cockpit_frozen_summary" "frozen=1/1/1 hidden-topbar=0/1/0"
+
+# perf_fade_unjudgeable_of <fade words>: covered-busy's record with those ten words.
 perf_fade_unjudgeable_of() {
-  perf_unjudgeable_verdict "${PERF_VERDICT_EDGE_RECORDS[0]}" "$PERF_VERDICT_EDGE_MAJORS 34 30 30 ALWAYS $1 $2 $3" \
+  perf_unjudgeable_verdict "${PERF_VERDICT_EDGE_RECORDS[0]}" "$PERF_VERDICT_EDGE_MAJORS 34 30 30 ALWAYS $1" \
     "${PERF_VERDICT_EDGE_RECORDS[@]:2}"
 }
-fade_unjudgeable_summary="fades=$(perf_fade_unjudgeable_of x 0 0) fading-changes=$(perf_fade_unjudgeable_of 0 x 0)"
-fade_unjudgeable_summary+=" most-fade-frames=$(perf_fade_unjudgeable_of 0 0 x)"
-fade_unjudgeable_summary+=" leading-zero=$(perf_fade_unjudgeable_of 01 1 1)"
-check "nested: perf's verdict cannot judge (exit 2, never 0 or 1) a record whose fades, fading changes or most fade frames is not a whole number" \
-  "$fade_unjudgeable_summary" "fades=2/1 fading-changes=2/1 most-fade-frames=2/1 leading-zero=2/1"
+fade_unjudgeable_summary="fades=$(perf_fade_unjudgeable_of "x 0 0 $PERF_VERDICT_NO_COCKPIT_FADES")"
+fade_unjudgeable_summary+=" fading-changes=$(perf_fade_unjudgeable_of "0 x 0 $PERF_VERDICT_NO_COCKPIT_FADES")"
+fade_unjudgeable_summary+=" most-fade-frames=$(perf_fade_unjudgeable_of "0 0 x $PERF_VERDICT_NO_COCKPIT_FADES")"
+fade_unjudgeable_summary+=" leading-zero=$(perf_fade_unjudgeable_of "01 1 1 $PERF_VERDICT_NO_COCKPIT_FADES")"
+fade_unjudgeable_summary+=" plate-fades=$(perf_fade_unjudgeable_of '0 0 0 x 0 0 0 0 0 0')"
+fade_unjudgeable_summary+=" plate-most-fade-frames=$(perf_fade_unjudgeable_of '0 0 0 0 0 x 0 0 0 0')"
+fade_unjudgeable_summary+=" bay-fading-changes=$(perf_fade_unjudgeable_of '0 0 0 0 0 0 0 x 0 0')"
+fade_unjudgeable_summary+=" frozen-fades=$(perf_fade_unjudgeable_of '0 0 0 0 0 0 0 0 0 x')"
+check "nested: perf's verdict cannot judge (exit 2, never 0 or 1) a record whose fades, fading changes or most fade frames, of any kind, or whose frozen fades, is not a whole number" \
+  "$fade_unjudgeable_summary" \
+  "fades=2/1 fading-changes=2/1 most-fade-frames=2/1 leading-zero=2/1 plate-fades=2/1 plate-most-fade-frames=2/1 bay-fading-changes=2/1 frozen-fades=2/1"
 
 animations_clause_summary="on=[$(nested_call perf_animations_clause true)]"
 animations_clause_summary+=" off=[$(nested_call perf_animations_clause false)]"
-check "nested: perf's header says whether St's animations are on in the run, and so whether the mark's fades are drawn and counted" \
+check "nested: perf's header says whether St's animations are on in the run, and so whether the fades of the mark, the plates and the bay are drawn and counted" \
   "$animations_clause_summary" \
-  "on=[; St's animations are on, so the mark's fades are drawn and counted] off=[; St's animations are off, so no fade of the mark is drawn or counted]"
+  "on=[; St's animations are on, so the fades of the mark, the plates and the bay are drawn and counted] off=[; St's animations are off, so no fade of the mark, a plate or the bay is drawn or counted]"
 
-# record_perf_state's line and record for an enabled state whose window lit the ring by one fade of 12 frames.
+# record_perf_state's line and record for an enabled state whose window lit the ring by one fade of 12 frames, with
+# every other fade word its own number, so that each word's place is held.
 PERF_FADE_STATE_ANSWER='{"mode":"enabled","frames":46,"samples":30,"topbarPaints":60,"cardRedirect":"ALWAYS",'
 PERF_FADE_STATE_ANSWER+='"markFace":"ring","markFades":1,"markFadingChanges":1,"markMostFadeFrames":12,'
+PERF_FADE_STATE_ANSWER+='"plateFades":2,"plateFadingChanges":3,"plateMostFadeFrames":11,'
+PERF_FADE_STATE_ANSWER+='"bayFades":4,"bayFadingChanges":5,"bayMostFadeFrames":10,"frozenFades":6,'
 PERF_FADE_STATE_ANSWER+='"isCardVisible":true,"isIndicatorMapped":true}'
+PERF_FADE_STATE_LINE_WORDS='card-redirect=ALWAYS mark=ring mark-fades=1 mark-fading-changes=1 mark-most-fade-frames=12'
+PERF_FADE_STATE_LINE_WORDS+=' plate-fades=2 plate-fading-changes=3 plate-most-fade-frames=11 bay-fades=4'
+PERF_FADE_STATE_LINE_WORDS+=' bay-fading-changes=5 bay-most-fade-frames=10 frozen-fades=6'
 # shellcheck disable=SC2016  # Expanded by the child bash.
 fade_state_output="$(bash -c 'source "$1" || exit 99; PERF_WINDOW_MAJOR_COLLECTIONS=5
   record_perf_state visible-busy "$2"; printf "record=[%s] records=%s\n" "${PERF_ENABLED_STATE_RECORDS[0]}" \
   "${#PERF_ENABLED_STATE_RECORDS[@]}"' fade-state "$NESTED_SCRIPT" "$PERF_FADE_STATE_ANSWER" 2>&1)"
-fade_state_summary="line=$(grep -c -F 'card-redirect=ALWAYS mark=ring fades=1 fading-changes=1 most-fade-frames=12' \
+fade_state_summary="line=$(grep -c -F "$PERF_FADE_STATE_LINE_WORDS" \
   <<<"$fade_state_output") $(grep -F 'record=[' <<<"$fade_state_output")"
-check "nested: perf's state line names the mark's face at the window's end and its fades, fading changes and most fade frames, and its record carries the three counts after the card's redirect, as one record" \
-  "$fade_state_summary" "line=1 record=[5 46 30 60 ALWAYS 1 1 12] records=1"
+check "nested: perf's state line names the mark's face at the window's end, and the fades, fading changes and most fade frames of the mark, the plates and the bay, and the frozen fades; its record carries those ten counts after the card's redirect, in that order, as one record" \
+  "$fade_state_summary" "line=1 record=[5 46 30 60 ALWAYS 1 1 12 2 3 11 4 5 10 6] records=1"
 
 # What a probe answer must show before perf takes the request for done: a JSON
 # object, no refusal, and the mode the request ran in (.attached after an
@@ -655,7 +749,9 @@ check "nested: perf takes a probe answer for done only when it shows the mode it
 # lines, from record_perf_state on a read answer with in-budget counts. This row
 # runs the real jq: without it, it fails.
 PERF_SETUP_ANSWER_COUNTS='"mode":"enabled","frames":34,"samples":30,"topbarPaints":30,"cardRedirect":"ALWAYS",'
-PERF_SETUP_ANSWER_COUNTS+='"markFace":"none","markFades":0,"markFadingChanges":0,"markMostFadeFrames":0'
+PERF_SETUP_ANSWER_COUNTS+='"markFace":"none","markFades":0,"markFadingChanges":0,"markMostFadeFrames":0,'
+PERF_SETUP_ANSWER_COUNTS+='"plateFades":0,"plateFadingChanges":0,"plateMostFadeFrames":0,"bayFades":0,'
+PERF_SETUP_ANSWER_COUNTS+='"bayFadingChanges":0,"bayMostFadeFrames":0,"frozenFades":0'
 # perf_setup_verdict <state> <isCardVisible, as JSON> <isIndicatorMapped, as JSON> <needle> prints the case.
 perf_setup_verdict() {
   local setup_state="$1" setup_needle="$4" setup_answer setup_output setup_exit
@@ -962,12 +1058,13 @@ perf_run_judgement() {
     source "$1" || exit 99
     PERF_DISABLED_MAJOR_COLLECTIONS=4
     PERF_DISABLED_FRAMES=2
+    no_fades="0 0 0 0 0 0 0 0 0 0"
     case "$2" in
-      edge) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS 0 0 0" "5 34 30 30 ALWAYS 0 0 0" "5 34 30 0 ALWAYS 0 0 0"
-        "5 34 30 60 ALWAYS 0 0 0") ;;
-      breach) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS 0 0 0" "6 34 30 30 ALWAYS 0 0 0" "5 34 30 0 ALWAYS 0 0 0"
-        "5 34 30 60 ALWAYS 0 0 0") ;;
-      unjudgeable) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS 0 0 0") ;;
+      edge) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS $no_fades" "5 34 30 30 ALWAYS $no_fades"
+        "5 34 30 0 ALWAYS $no_fades" "5 34 30 60 ALWAYS $no_fades") ;;
+      breach) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS $no_fades" "6 34 30 30 ALWAYS $no_fades"
+        "5 34 30 0 ALWAYS $no_fades" "5 34 30 60 ALWAYS $no_fades") ;;
+      unjudgeable) PERF_ENABLED_STATE_RECORDS=("5 5 30 0 ALWAYS $no_fades") ;;
     esac
     designed="layer:NONE,system:ALWAYS,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS,plate-0:ALWAYS,plate-1:ALWAYS"
     case "$3" in
@@ -1137,7 +1234,7 @@ check "nested: perf's header names the run's monitor size and scale, the default
   "default=1 recorded=1 scaled=1 not-a-scale=exit-1 card-alone=1 cockpit-run=0"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=42
+EXPECTED_ROWS=46
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

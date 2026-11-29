@@ -388,10 +388,10 @@ readonly -a PERF_ENABLED_STATE_NAMES=("$PERF_COVERED_IDLE_STATE" "$PERF_COVERED_
 # plus one; its frames at most its Samples plus the disabled state's frames plus two; covered and idle, at most the
 # disabled state's frames plus three (the nested panel's clock and the covered card's dimmed repaint draw a few frames
 # in any window); no top-bar paint while the top bar is hidden; the card drawn through an offscreen texture (ALWAYS).
-# Each fade of the top bar's mark that the probe counts (St's own cross-fade, which draws a frame at every refresh
-# while it runs) adds PERF_FADE_FRAMES_ALLOWANCE frames to either frame bound, and is held to it on its own; a fade
-# with no change of the mark's face that the extension's rule says fades, or any fade while the top bar is hidden,
-# is a breach.
+# Each fade the probe counts, of the top bar's mark, of a caption plate or of the waiting bay (St's own cross-fade,
+# which draws a frame at every refresh while it runs), adds PERF_FADE_FRAMES_ALLOWANCE frames to either frame bound,
+# and is held to it on its own. A breach: more fades of a kind than changes of that kind the extension's rule says
+# fade; a fade of the mark while the top bar is hidden; a fade of a plate or the bay that starts while it is frozen.
 readonly PERF_MAJOR_COLLECTIONS_ALLOWANCE=1
 # And one absolute bound, on the disabled state itself, since the counted budgets are relative to it: an idle nested
 # shell makes one or two major collections a minute (three have been seen), and a forced-collection defect five or
@@ -402,13 +402,26 @@ readonly PERF_FRAMES_OVER_SAMPLES_ALLOWANCE=2
 readonly PERF_COVERED_IDLE_FRAMES_ALLOWANCE=3
 readonly PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED=0
 readonly PERF_WANTED_CARD_REDIRECT='ALWAYS'
-# How many words an enabled state's record has: major collections, frames, Samples, top-bar paints, card redirect,
-# then the mark's fades, its fading changes and the most frames one fade drew.
-readonly PERF_ENABLED_RECORD_WORD_COUNT=8
-# The frames one fade of the top bar's mark may draw: its 200 ms at the nested monitor's 60 Hz, as measured (the
-# guide's "What it costs" has the runs).
+# The probe's fade fields an enabled state's record carries after the card's redirect, in this order: for each kind
+# of fade (PERF_FADE_KIND_NOUNS), its fades, its fading changes and the most frames one of its fades drew; then the
+# fades of a plate or the bay that started while it was frozen.
+readonly -a PERF_FADE_ANSWER_FIELDS=(markFades markFadingChanges markMostFadeFrames plateFades plateFadingChanges
+    plateMostFadeFrames bayFades bayFadingChanges bayMostFadeFrames frozenFades)
+# The kinds of fade, in that order, by what fades and by what changes of it fade, as the verdict names them.
+readonly -a PERF_FADE_KIND_NOUNS=("the top bar's mark" 'the caption plates' 'the waiting bay')
+readonly -a PERF_FADE_CHANGE_NOUNS=("changes of the mark's face" "changes of the plates' cells" 'changes of the bay')
+readonly PERF_WORDS_PER_FADE_KIND=3
+readonly PERF_MARK_FADE_KIND_INDEX=0
+readonly PERF_FROZEN_FADES_WORD_INDEX=$(( ${#PERF_FADE_KIND_NOUNS[@]} * PERF_WORDS_PER_FADE_KIND ))
+# How many words an enabled state's record has: major collections, frames, Samples, top-bar paints and card
+# redirect, then the fade fields.
+readonly PERF_RECORD_WORDS_BEFORE_FADES=5
+readonly PERF_ENABLED_RECORD_WORD_COUNT=$(( PERF_RECORD_WORDS_BEFORE_FADES + ${#PERF_FADE_ANSWER_FIELDS[@]} ))
+# The frames one fade may draw: the mark's 200 ms at the nested monitor's 60 Hz, as measured (the guide's "What it
+# costs" has the runs); a plate's and the bay's fades last as long.
 readonly PERF_FADE_FRAMES_ALLOWANCE=13
 readonly PERF_HIDDEN_TOPBAR_FADES_ALLOWED=0
+readonly PERF_FROZEN_FADES_ALLOWED=0
 # The fields of the two facts a read answers about how an enabled state was set up (the extension's
 # _isAnyPartVisible, the indicator's mapped), and what jq prints for a fact: check_perf_state_setup compares them with
 # each state's name.
@@ -478,7 +491,7 @@ readonly PERF_ONE_WINDOW_JS="(() => {
 readonly PERF_EXTENSION_JS="Main.extensionManager.lookup('$EXTENSION_UUID').stateObj"
 readonly PERF_COUNT_WINDOWS_JS="$PERF_NORMAL_WINDOWS_JS.length"
 # Whether St animates in the nested shell: gnome-shell turns its animations off without GPU rendering, for remote
-# access or under VNC, and then no fade of the mark is drawn, so none is counted.
+# access or under VNC, and then no fade is drawn, so none is counted.
 readonly PERF_ANIMATIONS_ENABLED_JS='imports.gi.St.Settings.get().enable_animations'
 readonly PERF_DISABLE_EXTENSION_JS="(() => {
     Main.extensionManager.disableExtension('$EXTENSION_UUID');
@@ -2936,6 +2949,96 @@ are_counts() {
 }
 
 #######################################
+# Print one kind's three fade words from a record's fade words: its fades, its
+# fading changes and the most frames one of its fades drew. Pure.
+# Arguments:
+#   $1 - the kind's index in PERF_FADE_KIND_NOUNS
+#   $2.. - the record's fade words, in PERF_FADE_ANSWER_FIELDS's order
+#######################################
+perf_kind_fade_words() {
+    local kind_index="$1"
+    local -a fade_words=("${@:2}")
+    local first_word_index=$(( kind_index * PERF_WORDS_PER_FADE_KIND ))
+    printf '%s' "${fade_words[*]:first_word_index:PERF_WORDS_PER_FADE_KIND}"
+}
+
+#######################################
+# Print how many fades a record's fade words count, of every kind. Pure.
+# Arguments:
+#   $1.. - the record's fade words, in PERF_FADE_ANSWER_FIELDS's order
+#######################################
+perf_all_fades() {
+    local kind_index kind_fades all_fades=0
+    for kind_index in "${!PERF_FADE_KIND_NOUNS[@]}"; do
+        read -r kind_fades _ <<<"$(perf_kind_fade_words "$kind_index" "$@")"
+        all_fades=$(( all_fades + kind_fades ))
+    done
+    printf '%s' "$all_fades"
+}
+
+#######################################
+# Print the clause a frame bound's breach gives the fades a record counts: the
+# allowance for each, how many in all, and how many of each kind that faded;
+# nothing with no fade. Pure.
+# Arguments:
+#   $1.. - the record's fade words, in PERF_FADE_ANSWER_FIELDS's order
+#######################################
+perf_fades_clause() {
+    local kind_index kind_fades all_fades=0 fades_by_kind=''
+    for kind_index in "${!PERF_FADE_KIND_NOUNS[@]}"; do
+        read -r kind_fades _ <<<"$(perf_kind_fade_words "$kind_index" "$@")"
+        (( kind_fades == 0 )) && continue
+        all_fades=$(( all_fades + kind_fades ))
+        [[ -n "$fades_by_kind" ]] && fades_by_kind+=', '
+        fades_by_kind+="$kind_fades of ${PERF_FADE_KIND_NOUNS[kind_index]}"
+    done
+    (( all_fades > 0 )) || return 0
+    printf ' plus %s for each of its %s fades (%s)' "$PERF_FADE_FRAMES_ALLOWANCE" "$all_fades" "$fades_by_kind"
+}
+
+#######################################
+# Print each fade budget an enabled state's record breaks, one a line, and
+# nothing when it breaks none. For each kind, judged on its own: no more fades
+# than changes of that kind the extension's rule says fade, and no one fade
+# over PERF_FADE_FRAMES_ALLOWANCE frames. With the top bar hidden, no fade of
+# the mark; and no fade of a plate or the bay that started while it was
+# frozen. Pure.
+# Arguments:
+#   $1 - state name
+#   $2.. - the record's fade words, in PERF_FADE_ANSWER_FIELDS's order
+#######################################
+perf_fade_breaches() {
+    local state_name="$1" kind_index kind_noun fades fading_changes most_fade_frames mark_fades frozen_fades breach
+    local -a fade_words=("${@:2}")
+    for kind_index in "${!PERF_FADE_KIND_NOUNS[@]}"; do
+        kind_noun="${PERF_FADE_KIND_NOUNS[kind_index]}"
+        read -r fades fading_changes most_fade_frames <<<"$(perf_kind_fade_words "$kind_index" "${fade_words[@]}")"
+        if (( fades > fading_changes )); then
+            breach="unmatched-fades: $state_name counted $fades fades of $kind_noun, more than its $fading_changes"
+            breach+=" ${PERF_FADE_CHANGE_NOUNS[kind_index]} that fade: a fade the extension's rule does not make"
+            printf '%s\n' "$breach"
+        fi
+        if (( most_fade_frames > PERF_FADE_FRAMES_ALLOWANCE )); then
+            breach="fade-frames: one fade of $kind_noun in $state_name drew $most_fade_frames frames,"
+            breach+=" more than $PERF_FADE_FRAMES_ALLOWANCE"
+            printf '%s\n' "$breach"
+        fi
+    done
+    read -r mark_fades _ <<<"$(perf_kind_fade_words "$PERF_MARK_FADE_KIND_INDEX" "${fade_words[@]}")"
+    if [[ "$state_name" == "$PERF_TOPBAR_HIDDEN_STATE" ]] && (( mark_fades > PERF_HIDDEN_TOPBAR_FADES_ALLOWED )); then
+        breach="hidden-topbar-fades: $state_name faded the top bar's mark while the top bar was hidden"
+        breach+=" (fades $mark_fades, allowed $PERF_HIDDEN_TOPBAR_FADES_ALLOWED)"
+        printf '%s\n' "$breach"
+    fi
+    frozen_fades="${fade_words[PERF_FROZEN_FADES_WORD_INDEX]}"
+    if (( frozen_fades > PERF_FROZEN_FADES_ALLOWED )); then
+        breach="frozen-fades: $state_name started $frozen_fades fades of a caption plate or the waiting bay while"
+        breach+=" it was frozen, where a frozen part draws only at its reveal (allowed $PERF_FROZEN_FADES_ALLOWED)"
+        printf '%s\n' "$breach"
+    fi
+}
+
+#######################################
 # Judge a perf run's counts against the count budgets and print one line: the
 # pass, each broken budget by name, or why the counts cannot be judged. Pure:
 # it reads no file and starts nothing. Every enabled state is judged against
@@ -2944,10 +3047,9 @@ are_counts() {
 # its Samples plus the disabled state's frames plus
 # PERF_FRAMES_OVER_SAMPLES_ALLOWANCE; covered and idle, its frames at most the
 # disabled state's plus PERF_COVERED_IDLE_FRAMES_ALLOWANCE; either frame bound
-# plus PERF_FADE_FRAMES_ALLOWANCE for each fade of the mark counted; no more
-# fades than changes of the mark's face that fade, and no one fade over
-# PERF_FADE_FRAMES_ALLOWANCE; with the top bar hidden, no top-bar paint and no
-# fade; and the card's offscreen redirect ALWAYS. The
+# plus PERF_FADE_FRAMES_ALLOWANCE for each fade counted, of every kind; the
+# fade budgets (perf_fade_breaches); with the top bar hidden, no top-bar
+# paint; and the card's offscreen redirect ALWAYS. The
 # disabled state itself has one absolute bound: at most
 # PERF_MAX_DISABLED_MAJOR_COLLECTIONS major collections, so that a defect that
 # outlives disable() cannot hide in the state the others are measured against.
@@ -2956,7 +3058,8 @@ are_counts() {
 #   $2 - the disabled state's frames
 #   $3.. - each enabled state, in PERF_ENABLED_STATE_NAMES's order, as one word
 #          list: "<major collections> <frames> <Samples> <top-bar paints>
-#          <card redirect> <fades> <fading changes> <most fade frames>"
+#          <card redirect>" and then its fade words, in
+#          PERF_FADE_ANSWER_FIELDS's order
 # Returns:
 #   0 every count within its budget; 1 a budget broken; 2 the counts cannot be
 #   judged: a state missing, a record of the wrong length, a count that is not
@@ -2967,10 +3070,10 @@ are_counts() {
 perf_count_verdict() {
     local disabled_major_collections="${1:-}" disabled_frames="${2:-}" state_index state_name breach listed_breach
     local major_collections frames samples topbar_paints card_redirect joined_breaches budget_noun unjudgeable_reason
-    local major_collections_limit frames_limit covered_idle_frames_limit fades fading_changes most_fade_frames
-    local fade_frames_allowed fades_clause
+    local major_collections_limit frames_limit covered_idle_frames_limit fade_words_text all_fades fade_frames_allowed
+    local fades_clause
     local expected_argument_count=$(( 2 + ${#PERF_ENABLED_STATE_NAMES[@]} ))
-    local -a enabled_records=("${@:3}") record_words breaches=()
+    local -a enabled_records=("${@:3}") record_words fade_words state_fade_breaches breaches=()
     if (( $# != expected_argument_count )); then
         unjudgeable_reason="wanted the disabled state's two counts and a record per enabled state"
         print_unjudgeable_counts "$unjudgeable_reason ($expected_argument_count arguments), got $#"
@@ -2986,9 +3089,9 @@ perf_count_verdict() {
         state_name="${PERF_ENABLED_STATE_NAMES[state_index]}"
         read -r -a record_words <<<"${enabled_records[state_index]}"
         if (( ${#record_words[@]} != PERF_ENABLED_RECORD_WORD_COUNT )) || ! are_counts "${record_words[@]:0:4}" ||
-            ! are_counts "${record_words[@]:5:3}"; then
-            unjudgeable_reason="$state_name's record is not four whole numbers, the card's redirect and three whole"
-            unjudgeable_reason+=" numbers"
+            ! are_counts "${record_words[@]:PERF_RECORD_WORDS_BEFORE_FADES}"; then
+            unjudgeable_reason="$state_name's record is not four whole numbers, the card's redirect and"
+            unjudgeable_reason+=" ${#PERF_FADE_ANSWER_FIELDS[@]} whole numbers"
             print_unjudgeable_counts "$unjudgeable_reason: '${enabled_records[state_index]}'"
             return "$EXIT_REFUSED"
         fi
@@ -3007,11 +3110,12 @@ perf_count_verdict() {
     major_collections_limit=$(( disabled_major_collections + PERF_MAJOR_COLLECTIONS_ALLOWANCE ))
     for state_index in "${!PERF_ENABLED_STATE_NAMES[@]}"; do
         state_name="${PERF_ENABLED_STATE_NAMES[state_index]}"
-        read -r major_collections frames samples topbar_paints card_redirect fades fading_changes most_fade_frames \
+        read -r major_collections frames samples topbar_paints card_redirect fade_words_text \
             <<<"${enabled_records[state_index]}"
-        fade_frames_allowed=$(( fades * PERF_FADE_FRAMES_ALLOWANCE ))
-        fades_clause=""
-        (( fades > 0 )) && fades_clause=" plus $PERF_FADE_FRAMES_ALLOWANCE for each of its $fades fades of the mark"
+        read -r -a fade_words <<<"$fade_words_text"
+        all_fades="$(perf_all_fades "${fade_words[@]}")"
+        fade_frames_allowed=$(( all_fades * PERF_FADE_FRAMES_ALLOWANCE ))
+        fades_clause="$(perf_fades_clause "${fade_words[@]}")"
         frames_limit=$(( samples + disabled_frames + PERF_FRAMES_OVER_SAMPLES_ALLOWANCE + fade_frames_allowed ))
         covered_idle_frames_limit=$(( disabled_frames + PERF_COVERED_IDLE_FRAMES_ALLOWANCE + fade_frames_allowed ))
         if (( major_collections > major_collections_limit )); then
@@ -3031,21 +3135,8 @@ perf_count_verdict() {
             breach+="$fades_clause"
             breaches+=("$breach")
         fi
-        if (( fades > fading_changes )); then
-            breach="unmatched-fades: $state_name counted $fades fades of the top bar's mark, more than its"
-            breach+=" $fading_changes changes of the mark's face that fade: a fade the extension's rule does not make"
-            breaches+=("$breach")
-        fi
-        if (( most_fade_frames > PERF_FADE_FRAMES_ALLOWANCE )); then
-            breach="fade-frames: one fade of the top bar's mark in $state_name drew $most_fade_frames frames,"
-            breach+=" more than $PERF_FADE_FRAMES_ALLOWANCE"
-            breaches+=("$breach")
-        fi
-        if [[ "$state_name" == "$PERF_TOPBAR_HIDDEN_STATE" ]] && (( fades > PERF_HIDDEN_TOPBAR_FADES_ALLOWED )); then
-            breach="hidden-topbar-fades: $state_name faded the top bar's mark while the top bar was hidden"
-            breach+=" (fades $fades, allowed $PERF_HIDDEN_TOPBAR_FADES_ALLOWED)"
-            breaches+=("$breach")
-        fi
+        mapfile -t state_fade_breaches < <(perf_fade_breaches "$state_name" "${fade_words[@]}")
+        breaches+=("${state_fade_breaches[@]}")
         if [[ "$state_name" == "$PERF_TOPBAR_HIDDEN_STATE" ]] &&
             (( topbar_paints > PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED )); then
             breach="hidden-topbar-paints: $state_name painted the top bar while it was hidden"
@@ -3418,21 +3509,27 @@ measure_perf_window() {
 #######################################
 record_perf_state() {
     local state_name="$1" probe_answer="$2" frames samples topbar_paints card_redirect cpu_over_disabled
-    local samples_by_time cpu_report is_card_visible is_indicator_mapped mark_face fades fading_changes
-    local most_fade_frames state_record
+    local samples_by_time cpu_report is_card_visible is_indicator_mapped mark_face fade_field state_record
+    local -a fade_words=()
     local state_line_format='%s: cpu=%s tick-median=%sms major-collections=%s'
-    state_line_format+=' frames=%s samples=%s top-bar-paints=%s card-redirect=%s'
-    state_line_format+=' mark=%s fades=%s fading-changes=%s most-fade-frames=%s\n'
+    state_line_format+=' frames=%s samples=%s top-bar-paints=%s card-redirect=%s mark=%s'
+    state_line_format+=' mark-fades=%s mark-fading-changes=%s mark-most-fade-frames=%s'
+    state_line_format+=' plate-fades=%s plate-fading-changes=%s plate-most-fade-frames=%s'
+    state_line_format+=' bay-fades=%s bay-fading-changes=%s bay-most-fade-frames=%s frozen-fades=%s\n'
     frames="$(perf_probe_answer_field "$probe_answer" frames)"
     if [[ "$state_name" == "$PERF_DISABLED_STATE" ]]; then
         PERF_DISABLED_MAJOR_COLLECTIONS="$PERF_WINDOW_MAJOR_COLLECTIONS"
         PERF_DISABLED_FRAMES="$frames"
         PERF_DISABLED_CPU_PERCENT="$PERF_WINDOW_CPU_PERCENT"
         samples_by_time=$(( PERF_WINDOW_SECONDS / PERF_SAMPLE_INTERVAL_SECONDS ))
-        # shellcheck disable=SC2059  # The format is the two literals above, split only for the line's length.
+        # No top-bar paint, redirect, mark face or fade is read while disabled.
+        for fade_field in "${PERF_FADE_ANSWER_FIELDS[@]}"; do
+            fade_words+=(-)
+        done
+        # shellcheck disable=SC2059  # The format is the literals above, split only for the line's length.
         printf "$state_line_format" "$state_name" "$PERF_WINDOW_CPU_PERCENT%" "$PERF_WINDOW_TICK_MEDIAN_MS" \
             "$PERF_WINDOW_MAJOR_COLLECTIONS" "$frames" "$samples_by_time (by time: no client while disabled)" \
-            - - - - - -
+            - - - "${fade_words[@]}"
         return 0
     fi
     is_card_visible="$(perf_probe_answer_boolean "$probe_answer" "$PERF_CARD_VISIBLE_FIELD")"
@@ -3442,19 +3539,18 @@ record_perf_state() {
     topbar_paints="$(perf_probe_answer_field "$probe_answer" topbarPaints)"
     card_redirect="$(perf_probe_answer_field "$probe_answer" cardRedirect)"
     mark_face="$(perf_probe_answer_field "$probe_answer" markFace)"
-    fades="$(perf_probe_answer_field "$probe_answer" markFades)"
-    fading_changes="$(perf_probe_answer_field "$probe_answer" markFadingChanges)"
-    most_fade_frames="$(perf_probe_answer_field "$probe_answer" markMostFadeFrames)"
-    state_record="$PERF_WINDOW_MAJOR_COLLECTIONS $frames $samples $topbar_paints $card_redirect"
-    state_record+=" $fades $fading_changes $most_fade_frames"
+    for fade_field in "${PERF_FADE_ANSWER_FIELDS[@]}"; do
+        fade_words+=("$(perf_probe_answer_field "$probe_answer" "$fade_field")")
+    done
+    state_record="$PERF_WINDOW_MAJOR_COLLECTIONS $frames $samples $topbar_paints $card_redirect ${fade_words[*]}"
     PERF_ENABLED_STATE_RECORDS+=("$state_record")
     cpu_over_disabled="$(awk -v state_percent="$PERF_WINDOW_CPU_PERCENT" \
         -v disabled_percent="$PERF_DISABLED_CPU_PERCENT" 'BEGIN { printf "%+.3f", state_percent - disabled_percent }')"
     cpu_report="$PERF_WINDOW_CPU_PERCENT% ($cpu_over_disabled over disabled)"
-    # shellcheck disable=SC2059  # The format is the two literals above, split only for the line's length.
+    # shellcheck disable=SC2059  # The format is the literals above, split only for the line's length.
     printf "$state_line_format" "$state_name" "$cpu_report" "$PERF_WINDOW_TICK_MEDIAN_MS" \
         "$PERF_WINDOW_MAJOR_COLLECTIONS" "$frames" "$samples" "$topbar_paints" "$card_redirect" "$mark_face" \
-        "$fades" "$fading_changes" "$most_fade_frames"
+        "${fade_words[@]}"
 }
 
 #######################################
@@ -3881,9 +3977,9 @@ perf_header_line() {
 #######################################
 perf_animations_clause() {
     if [[ "$1" == true ]]; then
-        printf "; St's animations are on, so the mark's fades are drawn and counted"
+        printf "; St's animations are on, so the fades of the mark, the plates and the bay are drawn and counted"
     else
-        printf "; St's animations are off, so no fade of the mark is drawn or counted"
+        printf "; St's animations are off, so no fade of the mark, a plate or the bay is drawn or counted"
     fi
 }
 

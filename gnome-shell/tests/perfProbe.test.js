@@ -2,10 +2,11 @@
 // file's text through the nested shell's Eval; here the same text is evaluated under plain gjs against fakes of the
 // shell's objects (Main.extensionManager, global.stage, the extension's indicator, graphs, mark, card and client, a
 // clock and St's settings), with the same free names in scope and in strict mode, as the shell's Eval runs it; the
-// mark's rule is the extension's own file, which the probe imports. What they pin is what keeps the probe from
-// lying: it refuses, naming each missing part, rather than attach to nothing and count zero; it counts from zero at
-// every attach, once per event; it attaches again, to the new objects, after the extension is enabled again; and it
-// counts the mark's fades by St's own rule and its fading changes by the extension's.
+// mark's rule and the waiting fades' are the extension's own files, which the probe imports. What they pin is what
+// keeps the probe from lying: it refuses, naming each missing part, rather than attach to nothing and count zero; it
+// counts from zero at every attach, once per event; it attaches again, to the new objects, after the extension is
+// enabled again; and it counts the mark's, the caption plates' and the waiting bay's fades by St's own rule, one a
+// part, and their fading changes by the extension's.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
@@ -28,6 +29,11 @@ const INDICATOR_PART_NAMES = ['indicator', 'cpuGraphArea', 'memoryGraphArea', 'm
 const VISIBLE_AND_SHOWN = Object.freeze({isCardVisible: true, isIndicatorMapped: true});
 /** What an enabled read answers of the mark in a window where it did not change. */
 const NO_MARK_CHANGE = Object.freeze({markFace: 'none', markFades: 0, markFadingChanges: 0, markMostFadeFrames: 0});
+/** What an enabled read answers of the cockpit's fades in a window with none (or with no cockpit layer). */
+const NO_COCKPIT_FADES = Object.freeze({
+    plateFades: 0, plateFadingChanges: 0, plateMostFadeFrames: 0, bayFades: 0, bayFadingChanges: 0,
+    bayMostFadeFrames: 0, frozenFades: 0,
+});
 /** The extension's directory, whose lib/markFace.js the probe imports, as the shell's extension manager holds it. */
 const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
@@ -152,8 +158,11 @@ const FADING_IN_UNDER_ANOTHER_SLOT_NODE = makeThemeNode('lit', 200);
 /** A node that paints otherwise than the fading one, with a duration: St only changes a fade running then. */
 const REPAINTED_FADING_NODE = makeThemeNode('brighter', 200);
 
-/** One of the mark's St widgets, the ring or the disc: mapped, styled by St, telling style-changed and its mapping. */
-class FakeMarkWidget extends FakeSignalSource {
+/**
+ * An St widget whose fades the probe follows (the mark's ring or disc, a plate's cell, a row's amber edge or age
+ * cell): mapped, styled by St, telling style-changed and its mapping.
+ */
+class FakeStWidget extends FakeSignalSource {
     constructor() {
         super();
         this.mapped = true;
@@ -195,8 +204,8 @@ class FakeMarkWidget extends FakeSignalSource {
 /** The top bar's mark as machineMark.js keeps its face: the same face again changes nothing. */
 class FakeMark {
     constructor() {
-        this._ring = new FakeMarkWidget();
-        this._disc = new FakeMarkWidget();
+        this._ring = new FakeStWidget();
+        this._disc = new FakeStWidget();
         this._shownFace = markFaceOf({isRingLit: false, waitingCount: 0});
     }
 
@@ -290,15 +299,17 @@ function makeFakeShell(parts, {extensionDirectory = EXTENSION_DIRECTORY} = {}) {
 }
 
 /**
- * Attaches the probe with the extension enabled and waits for its import of the mark's rule to settle, as a window's
- * warm-up gives it time to in the shell.
+ * Attaches the probe with the extension enabled and waits for its imports of the mark's rule and the waiting fades'
+ * to settle, as a window's warm-up gives them time to in the shell.
  *
  * @param {object} shell - From makeFakeShell.
  * @returns {Promise<object>} The attach's answer.
  */
 async function attachEnabledWithRule(shell) {
     const attachAnswer = runProbe(shell.scope, 'attach-enabled');
-    await shell.scope.globalThis.__resourcePulsePerfProbe?.markRuleImport;
+    const probeState = shell.scope.globalThis.__resourcePulsePerfProbe;
+    await probeState?.markRuleImport;
+    await probeState?.waitingRuleImport;
     return attachAnswer;
 }
 
@@ -326,7 +337,7 @@ function runProbe(scope, request) {
  *
  * @param {object} shell - From makeFakeShell.
  * @param {object} parts - Its parts.
- * @param {FakeMarkWidget[]} [markWidgets] - The mark's ring and disc (the mark's own by default; a row that takes
+ * @param {FakeStWidget[]} [markWidgets] - The mark's ring and disc (the mark's own by default; a row that takes
  *     one away passes them as they were made).
  * @returns {{stage: number, cpuArea: number, memoryArea: number, client: number, markWidgets: number[],
  *     isSetMarkWrapped: boolean}} Handler counts: each mark widget's style-changed and notify::mapped together.
@@ -473,16 +484,16 @@ test('perf probe: attach-enabled counts frames, Samples and both graphs\' paints
         firstAttach: {attached: 'enabled', reattached: true},
         firstRead: {
             mode: 'enabled', frames: 2, samples: 3, topbarPaints: 3, cardRedirect: 'ALWAYS', ...NO_MARK_CHANGE,
-            ...VISIBLE_AND_SHOWN,
+            ...NO_COCKPIT_FADES, ...VISIBLE_AND_SHOWN,
         },
         secondAttach: {attached: 'enabled', reattached: false},
         zeroedRead: {
             mode: 'enabled', frames: 0, samples: 0, topbarPaints: 0, cardRedirect: 'ALWAYS', ...NO_MARK_CHANGE,
-            ...VISIBLE_AND_SHOWN,
+            ...NO_COCKPIT_FADES, ...VISIBLE_AND_SHOWN,
         },
         otherRedirectRead: {
             mode: 'enabled', frames: 1, samples: 0, topbarPaints: 0, cardRedirect: '4', ...NO_MARK_CHANGE,
-            ...VISIBLE_AND_SHOWN,
+            ...NO_COCKPIT_FADES, ...VISIBLE_AND_SHOWN,
         },
         handlers: {stage: 1, cpuArea: 1, memoryArea: 1, client: 1, markWidgets: [2, 2], isSetMarkWrapped: true},
     });
@@ -518,7 +529,7 @@ test('perf probe: after the extension is enabled again it attaches to the new pa
         reattach: {attached: 'enabled', reattached: true},
         newRead: {
             mode: 'enabled', frames: 0, samples: 2, topbarPaints: 2, cardRedirect: 'ALWAYS', ...NO_MARK_CHANGE,
-            ...VISIBLE_AND_SHOWN,
+            ...NO_COCKPIT_FADES, ...VISIBLE_AND_SHOWN,
         },
         newHandlers: {stage: 1, cpuArea: 1, memoryArea: 1, client: 1, markWidgets: [2, 2], isSetMarkWrapped: true},
         stageHandlers: 1,
@@ -560,16 +571,16 @@ test('perf probe: a read answers whether the card counts as visible and whether 
 });
 
 /**
- * Lights one of the mark's widgets as machineMark.js fades it in, as St styles it: mapped from dark, with its first
- * style (the class before its fade, from no node), then the fading class.
+ * Lights a widget as the extension fades it in, as St styles it: mapped (from dark, for the mark's), with the class
+ * before its fade, then the fading class.
  *
- * @param {FakeMarkWidget} markWidget - The ring or the disc, dark.
+ * @param {FakeStWidget} widget - The mark's ring or disc, dark; or a plate's cell or a row's edge or age cell.
  * @returns {void}
  */
-function fadeInMarkWidget(markWidget) {
-    markWidget.setMapped(true);
-    markWidget.restyle(BEFORE_FADE_NODE);
-    markWidget.restyle(FADING_IN_NODE);
+function fadeInWidget(widget) {
+    widget.setMapped(true);
+    widget.restyle(BEFORE_FADE_NODE);
+    widget.restyle(FADING_IN_NODE);
 }
 
 /**
@@ -604,10 +615,10 @@ test('perf probe: a fade of the mark counts as St starts one (a mapped widget re
     'animations off; a restyle with no duration or an unmap ends a running fade', async () => {
     /** @type {Object<string, (shell: object, parts: object) => void>} What each case does to the mark, dark. */
     const cases = {
-        'fade-in': (_shell, parts) => fadeInMarkWidget(parts.mark._ring),
+        'fade-in': (_shell, parts) => fadeInWidget(parts.mark._ring),
         'both-fade-in': (_shell, parts) => {
-            fadeInMarkWidget(parts.mark._ring);
-            fadeInMarkWidget(parts.mark._disc);
+            fadeInWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._disc);
         },
         'lit-at-once': (_shell, parts) => {
             parts.mark._ring.setMapped(true);
@@ -619,35 +630,35 @@ test('perf probe: a fade of the mark counts as St starts one (a mapped widget re
             parts.mark._ring.restyle(LIT_NODE);
         },
         'same-paint-after-the-fade': (shell, parts) => {
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
             shell.clock.nowUs = LONG_AFTER_FADE_US;
             parts.mark._ring.restyle(FADING_IN_UNDER_ANOTHER_SLOT_NODE);
         },
         'repainted-with-a-duration-while-fading': (_shell, parts) => {
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
             parts.mark._ring.restyle(REPAINTED_FADING_NODE);
         },
         'faded-again-while-fading': (_shell, parts) => {
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
             parts.mark._ring.restyle(BEFORE_FADE_NODE);
             parts.mark._ring.restyle(FADING_IN_NODE);
         },
         'asked-after-the-fade': (shell, parts) => {
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
             shell.clock.nowUs = LONG_AFTER_FADE_US;
             parts.mark._ring.restyle(BEFORE_FADE_NODE);
             parts.mark._ring.restyle(FADING_IN_NODE);
         },
         'dark-mid-fade-then-faded-again': (_shell, parts) => {
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
             parts.mark._ring.setMapped(false);
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
         },
         // St restyles a widget from no node at its map when its style changed while it was unmapped, as the mark's
         // going dark changes its class; with no such change St keeps the node, which the probe does not tell apart
         // (perf-probe.js's header).
         'first-style-after-a-map-with-a-duration': (shell, parts) => {
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
             shell.clock.nowUs = LONG_AFTER_FADE_US;
             parts.mark._ring.setMapped(false);
             parts.mark._ring.setMapped(true);
@@ -659,7 +670,7 @@ test('perf probe: a fade of the mark counts as St starts one (a mapped widget re
         },
         'animations-off': (shell, parts) => {
             shell.stSettings.enable_animations = false;
-            fadeInMarkWidget(parts.mark._ring);
+            fadeInWidget(parts.mark._ring);
         },
     };
     const fadesByCase = {};
@@ -695,7 +706,7 @@ test('perf probe: a fade\'s frames are the stage\'s from its start until one 60 
         return {frames: answer.frames, fades: answer.markFades, mostFadeFrames: answer.markMostFadeFrames};
     };
     shell.clock.nowUs = FADE_START_US;
-    fadeInMarkWidget(parts.mark._ring);
+    fadeInWidget(parts.mark._ring);
     const ringFrameTimes = frameTimesAfter(FADE_START_US, FRAME_INTERVAL_US, 14);
     paintFramesAt(shell, ringFrameTimes.slice(0, 5));
     const midFade = readFadeFrames();
@@ -704,7 +715,7 @@ test('perf probe: a fade\'s frames are the stage\'s from its start until one 60 
     // The disc fades at half the rate: fewer frames, so the most stays the ring's.
     const discFadeStartUs = LONG_AFTER_FADE_US;
     shell.clock.nowUs = discFadeStartUs;
-    fadeInMarkWidget(parts.mark._disc);
+    fadeInWidget(parts.mark._disc);
     paintFramesAt(shell, frameTimesAfter(discFadeStartUs, HALF_RATE_FRAME_INTERVAL_US, 8));
     const afterDiscFade = readFadeFrames();
     runProbe(shell.scope, 'attach-enabled');
@@ -761,6 +772,7 @@ test('perf probe: a read refuses while the mark\'s rule is not loaded, when it c
     const notLoadedYet = reasonOf(runProbe(notLoadedShell.scope, 'read'));
     notLoadedParts.mark.setMark({isRingLit: true, waitingCount: 0, mayFade: true});
     await notLoadedShell.scope.globalThis.__resourcePulsePerfProbe.markRuleImport;
+    await notLoadedShell.scope.globalThis.__resourcePulsePerfProbe.waitingRuleImport;
     const changeBeforeTheRule = reasonOf(runProbe(notLoadedShell.scope, 'read'));
     runProbe(notLoadedShell.scope, 'attach-enabled');
     const afterAttachAgain = runProbe(notLoadedShell.scope, 'read');
@@ -810,18 +822,89 @@ function makeFakeLayerPart() {
     };
 }
 
+/** A cell's shapes as lib/plateCells.js names them: "Waiting on you" lit is the filled one. */
+const UNLIT_SHAPE = 'unlit';
+const FILLED_SHAPE = 'filled';
+const OUTLINE_SHAPE = 'outline';
+/** The cells of each fake plate: "Waiting on you", then Stale. */
+const PLATE_CELL_COUNT = 2;
+/** The rows the fake Sessions tile builds at its first placement. */
+const FIRST_ROW_COUNT = 3;
+
+/**
+ * A fake caption plate, drawing through its own texture, as cockpitCaptionPlate.js keeps its cells (each its St
+ * widget and its shape) and its render gate's state.
+ *
+ * @returns {object} The plate: setShapes(shapes, draw) gives the next draw its cells' shapes and draws.
+ */
+function makeFakePlate() {
+    return {
+        ...makeFakeLayerPart(),
+        _cells: Array.from({length: PLATE_CELL_COUNT}, () => ({cell: new FakeStWidget(), shape: UNLIT_SHAPE})),
+        _renderGate: {isFrozen: false},
+        _nextShapes: null,
+        setShapes(shapes, draw) {
+            this._nextShapes = shapes;
+            this._drawCells(draw);
+        },
+        // The plate's one draw, as far as its cells' shapes go (their classes are the rows' to restyle).
+        _drawCells(_draw) {
+            this._cells.forEach((cellActors, cellIndex) => {
+                cellActors.shape = this._nextShapes[cellIndex];
+            });
+        },
+    };
+}
+
+/**
+ * A fake Sessions tile, drawing through its own texture, as sessionsTile.js keeps its waiting bay's state, its render
+ * gate's and its columns' rows, each row's amber edge and age cell an St widget, and the columns' row builder.
+ *
+ * @returns {object} The tile: its sessions draw takes {rowCount, waitingCount}, builds rows up to rowCount through
+ *     the columns' builder, and draws the bay where a session waits.
+ */
+function makeFakeSessionsTile() {
+    const columns = {
+        _rows: [],
+        _addRow() {
+            this._rows.push({_waitEdge: new FakeStWidget(), _age: new FakeStWidget()});
+        },
+    };
+    for (let rowIndex = 0; rowIndex < FIRST_ROW_COUNT; rowIndex++)
+        columns._addRow();
+    return {
+        ...makeFakeLayerPart(),
+        _columns: columns,
+        _isBayDrawn: false,
+        _hasDrawnSourceState: false,
+        _renderGate: {isFrozen: false},
+        _renderSessions({rowCount, waitingCount}, _draw) {
+            while (this._columns._rows.length < rowCount)
+                this._columns._addRow();
+            this._isBayDrawn = waitingCount > 0;
+            this._hasDrawnSourceState = true;
+        },
+    };
+}
+
 /**
  * A fake cockpit layer drawing the given cards and a caption plate for each of PLATE_GROUP_INDEXES, as cockpitLayer.js
  * holds them: every tile under its card id and every plate under "plate:<group index>" in one map, the plates listed
- * too. Its pacing's fallback timeout is not armed.
+ * too; the plates and the Sessions tile with what the probe follows their fades by. Its pacing's fallback timeout is
+ * not armed.
  *
  * @param {string[]} cardIds - The drawn card ids, in the layer's order.
  * @returns {{layer: object, partsById: Map<string, object>}} The layer, and its parts by id.
  */
 function makeFakeLayer(cardIds) {
     const plates = PLATE_GROUP_INDEXES.map(groupIndex => ({plateId: `plate:${groupIndex}`, groupIndex}));
+    const newPart = partId => {
+        if (partId.startsWith('plate:'))
+            return makeFakePlate();
+        return partId === 'sessions' ? makeFakeSessionsTile() : makeFakeLayerPart();
+    };
     const partIds = [...cardIds, ...plates.map(plate => plate.plateId)];
-    const partsById = new Map(partIds.map(partId => [partId, makeFakeLayerPart()]));
+    const partsById = new Map(partIds.map(partId => [partId, newPart(partId)]));
     const layer = {
         redirect: NO_REDIRECT,
         get_offscreen_redirect() {
@@ -1025,5 +1108,243 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
         nothingAttached: {refused: true},
         disabledMode: {refused: true},
         partsChanged: {refused: 'string'},
+    });
+});
+
+/**
+ * A fake shell whose extension has a cockpit layer drawing every card, attached in the enabled mode with its rules
+ * loaded.
+ *
+ * @returns {Promise<{shell: object, parts: object, plates: object[], sessionsTile: object, partsById: Map}>} The
+ *     shell, its parts, the layer's two plates, its Sessions tile and its parts by id.
+ */
+async function attachedCockpitShell() {
+    const parts = makeExtensionParts();
+    const shell = makeFakeShell(parts);
+    const {layer, partsById} = makeFakeLayer(COCKPIT_CARD_IDS);
+    addFakeCockpit(shell, parts, layer, COCKPIT_CARD_IDS);
+    await attachEnabledWithRule(shell);
+    const plates = PLATE_GROUP_INDEXES.map(groupIndex => partsById.get(`plate:${groupIndex}`));
+    return {shell, parts, plates, sessionsTile: partsById.get('sessions'), partsById};
+}
+
+/**
+ * Lights every given row's amber edge and age cell, as the columns fade a waiting bay in.
+ *
+ * @param {object[]} rows - The rows, from the fake Sessions tile's columns.
+ * @returns {void}
+ */
+function fadeInRows(rows) {
+    for (const row of rows) {
+        fadeInWidget(row._waitEdge);
+        fadeInWidget(row._age);
+    }
+}
+
+test('perf probe: with a cockpit layer, a caption plate\'s fade and the waiting bay\'s count as St starts them, one ' +
+    'a part: a plate\'s two cells at once are one fade, two plates two; a bay of three rows lit at once one, rows ' +
+    'the columns build after the attach (at a placement, or in a draw) followed too; a fade of a frozen part counts ' +
+    'as frozen as well', async () => {
+    /** @type {Object<string, (cockpit: object) => void>} What each case does to the cockpit, nothing lit. */
+    const cases = {
+        'plate-cell': ({plates}) => fadeInWidget(plates[0]._cells[0].cell),
+        'plate-both-cells-at-once': ({plates}) => plates[0]._cells.forEach(cellActors => fadeInWidget(cellActors.cell)),
+        'two-plates': ({plates}) => plates.forEach(plate => fadeInWidget(plate._cells[0].cell)),
+        'plate-again-after-its-fade': ({shell, plates}) => {
+            fadeInWidget(plates[0]._cells[0].cell);
+            shell.clock.nowUs = LONG_AFTER_FADE_US;
+            fadeInWidget(plates[0]._cells[0].cell);
+        },
+        'bay-three-rows-at-once': ({sessionsTile}) => fadeInRows(sessionsTile._columns._rows),
+        'bay-row-built-at-a-placement': ({sessionsTile}) => {
+            sessionsTile._columns._addRow();
+            fadeInRows(sessionsTile._columns._rows.slice(FIRST_ROW_COUNT));
+        },
+        'bay-row-built-in-a-draw': ({sessionsTile}) => {
+            sessionsTile._renderSessions({rowCount: FIRST_ROW_COUNT + 2, waitingCount: 1}, {isLiveDraw: true});
+            fadeInRows(sessionsTile._columns._rows.slice(FIRST_ROW_COUNT));
+        },
+        'frozen-plate': ({plates}) => {
+            plates[0]._renderGate.isFrozen = true;
+            fadeInWidget(plates[0]._cells[0].cell);
+        },
+        'frozen-bay': ({sessionsTile}) => {
+            sessionsTile._renderGate.isFrozen = true;
+            fadeInRows(sessionsTile._columns._rows);
+        },
+    };
+    const countsByCase = {};
+    for (const [caseName, changeCockpit] of Object.entries(cases)) {
+        const cockpit = await attachedCockpitShell();
+        cockpit.shell.clock.nowUs = FADE_START_US;
+        changeCockpit(cockpit);
+        const {plateFades, bayFades, frozenFades, markFades} = runProbe(cockpit.shell.scope, 'read');
+        countsByCase[caseName] = [plateFades, bayFades, frozenFades, markFades].join('/');
+    }
+    // plate fades / bay fades / frozen fades / the mark's.
+    assertEqual(countsByCase, {
+        'plate-cell': '1/0/0/0', 'plate-both-cells-at-once': '1/0/0/0', 'two-plates': '2/0/0/0',
+        'plate-again-after-its-fade': '2/0/0/0', 'bay-three-rows-at-once': '0/1/0/0',
+        'bay-row-built-at-a-placement': '0/1/0/0', 'bay-row-built-in-a-draw': '0/1/0/0', 'frozen-plate': '1/0/1/0',
+        'frozen-bay': '0/1/1/0',
+    });
+});
+
+test('perf probe: each kind\'s longest fade is its own: a plate\'s one fade draws twelve frames as the mark\'s ' +
+    'does, a row joining the bay\'s running fade counts its frames until the later end, and the mark\'s stays none',
+async () => {
+    const {shell, plates, sessionsTile} = await attachedCockpitShell();
+    const readMostFrames = () => {
+        const answer = runProbe(shell.scope, 'read');
+        return [answer.markMostFadeFrames, answer.plateMostFadeFrames, answer.bayMostFadeFrames, answer.bayFades];
+    };
+    shell.clock.nowUs = FADE_START_US;
+    fadeInWidget(plates[0]._cells[0].cell);
+    paintFramesAt(shell, frameTimesAfter(FADE_START_US, FRAME_INTERVAL_US, 14));
+    const afterPlateFade = readMostFrames();
+    const bayFadeStartUs = LONG_AFTER_FADE_US;
+    const joinedRowStartUs = bayFadeStartUs + 100000;
+    const bayFrameTimes = frameTimesAfter(bayFadeStartUs, FRAME_INTERVAL_US, 25);
+    shell.clock.nowUs = bayFadeStartUs;
+    fadeInRows(sessionsTile._columns._rows.slice(0, 1));
+    paintFramesAt(shell, bayFrameTimes.slice(0, 5));
+    shell.clock.nowUs = joinedRowStartUs;
+    fadeInRows(sessionsTile._columns._rows.slice(1, 2));
+    paintFramesAt(shell, bayFrameTimes.slice(5));
+    const afterBayFade = readMostFrames();
+    assertEqual({afterPlateFade, afterBayFade}, {
+        afterPlateFade: [0, 12, 0, 0],
+        // The joined row's fade ends 300 ms after the bay's started, and one 60 Hz frame after that: eighteen frames.
+        afterBayFade: [0, 12, 18, 1],
+    });
+});
+
+test('perf probe: a plate\'s draw is a fading change when the extension\'s rule fades a cell in, given the draw\'s ' +
+    'own mayFade and isLiveDraw, and the bay\'s sessions draw when it fades the bay in, never at the tile\'s first ' +
+    'state; the class\'s draws still draw', async () => {
+    const {shell, plates, sessionsTile} = await attachedCockpitShell();
+    const live = {mayFade: true, isLiveDraw: true};
+    const plateDraws = [
+        [[FILLED_SHAPE, UNLIT_SHAPE], live],
+        [[FILLED_SHAPE, OUTLINE_SHAPE], live],
+        [[UNLIT_SHAPE, UNLIT_SHAPE], live],
+        [[FILLED_SHAPE, UNLIT_SHAPE], {mayFade: false, isLiveDraw: true}],
+        [[UNLIT_SHAPE, UNLIT_SHAPE], live],
+        [[FILLED_SHAPE, UNLIT_SHAPE], {mayFade: true, isLiveDraw: false}],
+        [[UNLIT_SHAPE, OUTLINE_SHAPE], live],
+        [[FILLED_SHAPE, OUTLINE_SHAPE], live],
+        [[FILLED_SHAPE, OUTLINE_SHAPE], live],
+    ];
+    const plateFadingChangesAfterEach = plateDraws.map(([shapes, draw]) => {
+        plates[0].setShapes(shapes, draw);
+        return runProbe(shell.scope, 'read').plateFadingChanges;
+    });
+    const bayDraws = [
+        [0, true], [1, true], [2, true], [0, true], [1, false], [0, true], [1, true],
+    ];
+    const bayFadingChangesAfterEach = bayDraws.map(([waitingCount, isLiveDraw]) => {
+        sessionsTile._renderSessions({rowCount: FIRST_ROW_COUNT, waitingCount}, {isLiveDraw});
+        return runProbe(shell.scope, 'read').bayFadingChanges;
+    });
+    const firstStateShell = await attachedCockpitShell();
+    firstStateShell.sessionsTile._renderSessions({rowCount: FIRST_ROW_COUNT, waitingCount: 1}, {isLiveDraw: true});
+    assertEqual({
+        plateFadingChangesAfterEach,
+        shapesDrawn: plates[0]._cells.map(cellActors => cellActors.shape),
+        bayFadingChangesAfterEach,
+        isBayDrawn: sessionsTile._isBayDrawn,
+        bayAsTheFirstState: runProbe(firstStateShell.shell.scope, 'read').bayFadingChanges,
+    }, {
+        // Lit live; Stale outlined beside it; dark; lit where it may not fade; dark; lit in a draw not live; Stale
+        // alone; lit live beside Stale; the same again.
+        plateFadingChangesAfterEach: [1, 1, 1, 1, 1, 1, 1, 2, 2],
+        shapesDrawn: [FILLED_SHAPE, OUTLINE_SHAPE],
+        // The first list (the tile's first state) shows none waiting; then the bay appears live, a session joins, it
+        // goes, it comes back in a draw not live, goes, and appears live again.
+        bayFadingChangesAfterEach: [0, 1, 1, 1, 1, 1, 2],
+        isBayDrawn: true,
+        bayAsTheFirstState: 0,
+    });
+});
+
+test('perf probe: with a cockpit layer, attach-enabled refuses, naming it, a plate or a Sessions tile it cannot ' +
+    'follow; a read refuses when a new layout built the cockpit\'s parts again, while the waiting fades\' rule is ' +
+    'not loaded, and when a change it judges came before it loaded; an attach on the same cockpit attaches nothing ' +
+    'again', async () => {
+    /** @type {Object<string, (layer: object, partsById: Map) => void>} How each case breaks the cockpit. */
+    const breakages = {
+        noPlateDraw: (_layer, partsById) => {
+            delete partsById.get('plate:0')._drawCells;
+        },
+        noPlateGate: (_layer, partsById) => {
+            delete partsById.get('plate:1')._renderGate;
+        },
+        noPlateList: layer => {
+            layer._plates = null;
+        },
+        noRowBuilder: (_layer, partsById) => {
+            delete partsById.get('sessions')._columns._addRow;
+        },
+        noRowAge: (_layer, partsById) => {
+            delete partsById.get('sessions')._columns._rows[1]._age;
+        },
+        noBayState: (_layer, partsById) => {
+            delete partsById.get('sessions')._isBayDrawn;
+        },
+        noSessionsTile: (_layer, partsById) => {
+            partsById.set('sessions', null);
+        },
+    };
+    const refusals = {};
+    for (const [caseName, breakCockpit] of Object.entries(breakages)) {
+        const parts = makeExtensionParts();
+        const shell = makeFakeShell(parts);
+        const {layer, partsById} = makeFakeLayer(COCKPIT_CARD_IDS);
+        addFakeCockpit(shell, parts, layer, COCKPIT_CARD_IDS);
+        breakCockpit(layer, partsById);
+        const answer = runProbe(shell.scope, 'attach-enabled');
+        refusals[caseName] = {refused: typeof answer.refused, missing: answer.missing};
+    }
+    const reasonOf = answer => answer.refused ?? 'answered';
+    const rebuiltPlate = await attachedCockpitShell();
+    const sameCockpitAttach = runProbe(rebuiltPlate.shell.scope, 'attach-enabled');
+    rebuiltPlate.partsById.set('plate:0', makeFakePlate());
+    const afterPlatesRebuilt = reasonOf(runProbe(rebuiltPlate.shell.scope, 'read'));
+    const rebuiltAttach = runProbe(rebuiltPlate.shell.scope, 'attach-enabled');
+    const rebuiltTile = await attachedCockpitShell();
+    rebuiltTile.partsById.set('sessions', makeFakeSessionsTile());
+    const afterTileRebuilt = reasonOf(runProbe(rebuiltTile.shell.scope, 'read'));
+    const notLoadedParts = makeExtensionParts();
+    const notLoadedShell = makeFakeShell(notLoadedParts);
+    const notLoadedLayer = makeFakeLayer(COCKPIT_CARD_IDS);
+    addFakeCockpit(notLoadedShell, notLoadedParts, notLoadedLayer.layer, COCKPIT_CARD_IDS);
+    runProbe(notLoadedShell.scope, 'attach-enabled');
+    await notLoadedShell.scope.globalThis.__resourcePulsePerfProbe.markRuleImport;
+    const notLoadedYet = reasonOf(runProbe(notLoadedShell.scope, 'read'));
+    notLoadedLayer.partsById.get('plate:0').setShapes([FILLED_SHAPE, UNLIT_SHAPE], {mayFade: true, isLiveDraw: true});
+    await notLoadedShell.scope.globalThis.__resourcePulsePerfProbe.waitingRuleImport;
+    const changeBeforeTheRule = reasonOf(runProbe(notLoadedShell.scope, 'read'));
+    const cannotFollow = partKey => ({refused: 'string', missing: [partKey]});
+    assertEqual({
+        refusals,
+        sameCockpitAttach,
+        afterPlatesRebuilt: afterPlatesRebuilt.startsWith('the cockpit\'s parts changed during the window'),
+        rebuiltAttach,
+        afterTileRebuilt: afterTileRebuilt.startsWith('the cockpit\'s parts changed during the window'),
+        notLoadedYet: notLoadedYet.includes('lib/fadeIn.js) is not loaded yet'),
+        changeBeforeTheRule: changeBeforeTheRule.startsWith('1 changes of a plate\'s cells or of the waiting bay'),
+    }, {
+        refusals: {
+            noPlateDraw: cannotFollow('cockpitPlates'), noPlateGate: cannotFollow('cockpitPlates'),
+            noPlateList: cannotFollow('cockpitPlates'), noRowBuilder: cannotFollow('sessionsTile'),
+            noRowAge: cannotFollow('sessionsTile'), noBayState: cannotFollow('sessionsTile'),
+            noSessionsTile: cannotFollow('sessionsTile'),
+        },
+        sameCockpitAttach: {attached: 'enabled', reattached: false},
+        afterPlatesRebuilt: true,
+        rebuiltAttach: {attached: 'enabled', reattached: true},
+        afterTileRebuilt: true,
+        notLoadedYet: true,
+        changeBeforeTheRule: true,
     });
 });
