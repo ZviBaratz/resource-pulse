@@ -301,6 +301,32 @@ test('cockpitTooltipLines: each pressure strip says its peak by its caption\'s n
 test('cockpitTooltipLines: a lane id it does not know has no tooltip', () =>
     assertEqual(tooltipLines.laneTooltipLines('swap', {values: [1]}), null));
 
+test('cockpitTooltipLines: while the sampler is silent a lane says since when it has had no data, as its tile does, ' +
+    'never a peak and an age: no data pushes one gap and then nothing, so its slots no longer count time', () => {
+    const lanes = Object.values(tooltipLines.MonitorLane);
+    const silentLines = lastGoodClockLabel => lanes.map(lane => tooltipLines.laneTooltipLines(lane, {
+        values: lane === tooltipLines.MonitorLane.AGENTS ? [{workingCount: 3}, null] : [0.43, null],
+        memoryTotalBytes: 8 * 1024 ** 3, isLive: false, lastGoodClockLabel,
+    }));
+    assertEqual({
+        sinceTheLastGoodSample: silentLines('14:02'),
+        neverHadOne: silentLines(null),
+        live: tooltipLines.laneTooltipLines(tooltipLines.MonitorLane.CPU, {
+            values: [0.43, null], isLive: true, lastGoodClockLabel: '14:02',
+        }),
+    }, {
+        sinceTheLastGoodSample: [
+            ['CPU: no data since 14:02'], ['Memory: no data since 14:02'], ['CPU wait: no data since 14:02'],
+            ['Mem wait: no data since 14:02'], ['IO wait: no data since 14:02'], ['Agents: no data since 14:02'],
+        ],
+        neverHadOne: [
+            ['CPU: no data'], ['Memory: no data'], ['CPU wait: no data'], ['Mem wait: no data'], ['IO wait: no data'],
+            ['Agents: no data'],
+        ],
+        live: ['CPU: peak 43%, 2s ago'],
+    });
+});
+
 test('cockpitTooltipLines: "+N more" names the sessions it stands for in the order given, at most ' +
     'MORE_TOOLTIP_NAME_LIMIT, then counts the rest', () => {
     const limit = tooltipLines.MORE_TOOLTIP_NAME_LIMIT;

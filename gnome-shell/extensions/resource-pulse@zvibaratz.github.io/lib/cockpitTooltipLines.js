@@ -7,8 +7,9 @@
 // - A session is named by its first line, its name and its herdr pane: a name is its workspace's label, so two panes
 //   of one workspace share it, and the pane tells them apart.
 // - A lane's peak is the newest of its highest values, and its age counts the history's slots since it, each one
-//   Sample (or, for the agents strip, one cell): the histories hold a slot for every tick, a missed one included, so
-//   an age is time.
+//   Sample (or, for the agents strip, one cell). While the sampler answers, the histories hold a slot for every tick,
+//   and the ticks it missed are pushed as gaps once it answers again, so an age is time. While it is silent, no data
+//   pushes one gap and then nothing, so a lane says since when it has had no data instead, as its tile does.
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {AGENTS_TRACK_SAMPLES_PER_CELL} from './agentsTrack.js';
@@ -115,6 +116,13 @@ const WAIT_CAPTION_BY_STRIP_LANE = Object.freeze({
     [MonitorLane.CPU_WAIT]: MachineCaption.CPU_WAIT,
     [MonitorLane.MEM_WAIT]: MachineCaption.MEM_WAIT,
     [MonitorLane.IO_WAIT]: MachineCaption.IO_WAIT,
+});
+/** What each lane's line is about: the traces by their figure's name, each strip by its wait caption's. */
+const LANE_SUBJECT_BY_LANE = Object.freeze({
+    [MonitorLane.CPU]: 'CPU',
+    [MonitorLane.MEMORY]: 'Memory',
+    ...WAIT_CAPTION_BY_STRIP_LANE,
+    [MonitorLane.AGENTS]: 'Agents',
 });
 
 /**
@@ -467,6 +475,17 @@ function noLaneReadingLine(subject) {
 }
 
 /**
+ * @param {string} subject - What the lane is called.
+ * @param {string|null} lastGoodClockLabel - 'HH:MM' of the last sample with data; null for none.
+ * @returns {string} '<subject>: no data since 14:02', or '<subject>: no data' with no good sample.
+ */
+function noLaneDataLine(subject, lastGoodClockLabel) {
+    if (!isPresent(lastGoodClockLabel))
+        return `${subject}: no data`;
+    return `${subject}: no data since ${lastGoodClockLabel}`;
+}
+
+/**
  * @param {string} subject - What the trace is called.
  * @param {Array<number|null>} values - Its history of Samples, oldest first.
  * @param {(peakValue: number) => string} peakTextOf - The peak's words.
@@ -509,11 +528,11 @@ function pressureStripLine(caption, values) {
 }
 
 /**
+ * @param {string} subject - What the strip is called.
  * @param {Array<number|null>} workingCounts - The agents strip's cells' working counts, oldest first.
  * @returns {string} 'Agents: most working <N>, <age>', that none worked, or that it has no reading.
  */
-function agentsStripLine(workingCounts) {
-    const subject = 'Agents';
+function agentsStripLine(subject, workingCounts) {
     const peak = newestPeakOf(workingCounts);
     if (peak === null)
         return noLaneReadingLine(subject);
@@ -531,22 +550,29 @@ function agentsStripLine(workingCounts) {
  * - Each pressure strip: its `avg10` peak, by its wait caption's name, over the same Samples; with none above 0, that
  *   nothing stalled.
  * - The agents strip: the most sessions working in one of its 10 s cells.
+ * - While the sampler is silent (the client not live), since when it has had no data, never a peak: its histories
+ *   stop at the one gap no data pushes, so their slots no longer count time.
  *
  * @param {string} lane - A MonitorLane value.
  * @param {object} history - What the lane draws.
  * @param {Array<*>} history.values - Its history, oldest first: fractions 0 to 1 for CPU and memory, percents for a
  *     strip, and the agents strip's cells (lib/agentsTrack.js AgentsCell); null for no reading.
  * @param {number|null} [history.memoryTotalBytes] - The memory installed, for memory's lane; null when not known.
+ * @param {boolean} [history.isLive] - Whether the pulse client draws Samples now (pulseClient.js isLive).
+ * @param {string|null} [history.lastGoodClockLabel] - 'HH:MM' of its last sample with data; null for none.
  * @returns {string[]|null} The one line; null for a lane id it does not know.
  */
-export function laneTooltipLines(lane, {values, memoryTotalBytes = null}) {
+export function laneTooltipLines(lane, {values, memoryTotalBytes = null, isLive = true, lastGoodClockLabel = null}) {
+    if (!Object.hasOwn(LANE_SUBJECT_BY_LANE, lane))
+        return null;
+    const subject = LANE_SUBJECT_BY_LANE[lane];
+    if (!isLive)
+        return [noLaneDataLine(subject, lastGoodClockLabel)];
     if (lane === MonitorLane.CPU)
-        return [traceLaneLine('CPU', values, peakValue => formatWholePercent(peakValue * PERCENT_PER_FRACTION))];
+        return [traceLaneLine(subject, values, peakValue => formatWholePercent(peakValue * PERCENT_PER_FRACTION))];
     if (lane === MonitorLane.MEMORY)
-        return [traceLaneLine('Memory', values, peakValue => memoryPeakText(peakValue, memoryTotalBytes))];
-    if (Object.hasOwn(WAIT_CAPTION_BY_STRIP_LANE, lane))
-        return [pressureStripLine(WAIT_CAPTION_BY_STRIP_LANE[lane], values)];
+        return [traceLaneLine(subject, values, peakValue => memoryPeakText(peakValue, memoryTotalBytes))];
     if (lane === MonitorLane.AGENTS)
-        return [agentsStripLine(values.map(cell => cell?.workingCount ?? null))];
-    return null;
+        return [agentsStripLine(subject, values.map(cell => cell?.workingCount ?? null))];
+    return [pressureStripLine(subject, values)];
 }

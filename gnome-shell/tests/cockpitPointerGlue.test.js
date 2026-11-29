@@ -291,10 +291,12 @@ function historyStandIn(values) {
 }
 
 test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU and memory histories, memory\'s ' +
-    'installed size, each pressure history, and the agents strip\'s cells as last drawn', () => {
+    'installed size, each pressure history, and the agents strip\'s cells as last drawn; with the client not live, ' +
+    'since when it has had no data, the tile\'s own clock', () => {
     const scope = {MonitorLane, laneTooltipLines};
     const monitorStandIn = {
         _client: {
+            isLive: true, lastGoodClockLabel: '14:02',
             cpuHistory: historyStandIn([0.2, 0.61]),
             memoryHistory: historyStandIn([0.25, 0.5]),
             latestSnapshot: {memory: {usedBytes: 1, totalBytes: 8 * 1024 ** 3}},
@@ -308,15 +310,25 @@ test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU a
         scope);
     const laneTooltipLinesNow = compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_laneTooltipLinesNow(lane) {', ['lane'],
         scope);
-    assertEqual([...Object.values(MonitorLane), 'swap'].map(lane => laneTooltipLinesNow.call(monitorStandIn, lane)), [
-        ['CPU: peak 61%, now'],
-        ['Memory: peak 4.0 GiB, now'],
-        ['CPU wait: peak 30%, 2s ago'],
-        ['Mem wait: peak 12%, now'],
-        ['IO wait: no stall in the last 5 min'],
-        ['Agents: most working 3, 10s ago'],
-        [],
-    ]);
+    const linesOfEveryLane = () =>
+        [...Object.values(MonitorLane), 'swap'].map(lane => laneTooltipLinesNow.call(monitorStandIn, lane));
+    const live = linesOfEveryLane();
+    monitorStandIn._client.isLive = false;
+    assertEqual({live, silent: linesOfEveryLane()}, {
+        live: [
+            ['CPU: peak 61%, now'],
+            ['Memory: peak 4.0 GiB, now'],
+            ['CPU wait: peak 30%, 2s ago'],
+            ['Mem wait: peak 12%, now'],
+            ['IO wait: no stall in the last 5 min'],
+            ['Agents: most working 3, 10s ago'],
+            [],
+        ],
+        silent: [
+            ['CPU: no data since 14:02'], ['Memory: no data since 14:02'], ['CPU wait: no data since 14:02'],
+            ['Mem wait: no data since 14:02'], ['IO wait: no data since 14:02'], ['Agents: no data since 14:02'], [],
+        ],
+    });
 });
 
 test('monitorTile.js: a render refreshes each lane\'s tooltip, which builds lines only for a lane hovered (the ' +
