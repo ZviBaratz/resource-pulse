@@ -7,6 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The cockpit explains itself on hover: a caption says what it means and its reading, a lane of the monitor its
+  five-minute peak, and "+N more" the sessions it stands for. A click on "N waiting on you" takes you to the session
+  that has waited longest. With a desktop-icons extension over the desktop, the cockpit stays display-only, as
+  before.
+  - **The captions,** on a plate and in the dropdown, each show their reading and where they light, such as
+    "CPU wait: stalled 24% of the last 10 s; lights from 25%". Lit, "N waiting on you" lists the sessions waiting,
+    longest first; a plate's Stale names the sources it stands for and when each stopped.
+  - **The click** on a lit "N waiting on you" goes to the session the waiting bay lists first, chosen at the click
+    from what the cockpit holds; in the dropdown it closes the menu first, as a session row's click does. With
+    nobody waiting by then, nothing happens. No other caption takes a click, and a lane's click still opens
+    Resources.
+  - **Nothing is read for a part nobody hovers:** a tooltip's lines are built at the enter and refreshed only while
+    the part stays hovered, and shown again only when they changed. No `:hover` style is added, so an enter paints
+    nothing.
+
 ## [0.3.2] - 2026-12-01
 
 ### Changed
