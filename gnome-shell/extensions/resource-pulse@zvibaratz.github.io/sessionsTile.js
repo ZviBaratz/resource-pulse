@@ -3,9 +3,10 @@
 // Shell glue only, on the base every tile shares (cockpitTileBase.js): the flow decides what each column lists, and
 // lib/sessionsTileContent.js and lib/sessionsTileGeometry.js what each part says and where it stands.
 //
-// - Built once: the header, the columns' area and its first rows with the tile (SESSIONS_TILE_FIRST_ROW_COUNT, or
-//   fewer where the caller's placements never list that many); a placement whose flow can list more builds the rest
-//   then, and no update makes or destroys an actor.
+// - Built once: the header and the columns' area with the tile, each column's labels and run-on heading at the
+//   placement that first has the column, and a row only at the draw that first lists more sessions than the tile has
+//   rows, up to what its placement can list (sessionsTileColumns.js). A draw that lists no more than the tile ever
+//   has makes no actor, and none is destroyed before the tile is.
 // - A placement (setLayout) is the tile's rectangle, its column count, its lengths and its text widths. The tile
 //   calls the flow at every render with those same figures, so what it lists is what the layout counted. The column
 //   count is the caller's: the tile never changes one the layout gives, and bounds any other as the flow does.
@@ -29,8 +30,7 @@ import {
 } from './cockpitTileBase.js';
 import {
     SESSION_CELL_NO_ROOM_PX, SESSION_MARK_SIZE_PX, SESSION_ROW_PADDING_INLINE_PX, SESSION_STATE_COUNT_GAP_PX,
-    SESSIONS_HEADER_ITEM_GAP_PX, SESSIONS_TILE_FIRST_ROW_COUNT, SESSIONS_TITLE_COUNT_GAP_PX, TILE_BORDER_WIDTH_PX,
-    TILE_TITLE_GAP_BELOW_PX,
+    SESSIONS_HEADER_ITEM_GAP_PX, SESSIONS_TITLE_COUNT_GAP_PX, TILE_BORDER_WIDTH_PX, TILE_TITLE_GAP_BELOW_PX,
 } from './lib/drawingConstants.js';
 import {stateIconName} from './lib/cockpitFormat.js';
 import {DEFAULT_COCKPIT_SIZES, MOST_SESSIONS_COLUMN_COUNT} from './lib/cockpitCompositionSizes.js';
@@ -118,9 +118,9 @@ function newStateCount(state) {
 export const SessionsTile = GObject.registerClass(
 class SessionsTile extends CockpitTileBase {
     /**
-     * Builds the tile with its header, its columns' area and its first rows. It records "no data" under its title at
-     * once, which a tile covered before its first update draws as it is first mapped; it lists no session until it is
-     * placed (setLayout).
+     * Builds the tile with its header and its columns' area, and no row: each draw builds the rows it first needs. It
+     * records "no data" under its title at once, which a tile covered before its first update draws as it is first
+     * mapped; it lists no session until it is placed (setLayout).
      *
      * @param {object} options - The tile's options.
      * @param {import('./cockpitTooltip.js').CockpitTooltip} options.tooltip - The tooltip every tile shares.
@@ -128,14 +128,10 @@ class SessionsTile extends CockpitTileBase {
      *     clicked.
      * @param {number} [options.sidePaddingPx] - The tile's side padding, both sides together, from its edge: the
      *     composition's sheet's, so that the tile and the composition hold one figure. Fixed for the tile's life.
-     * @param {number} [options.firstRowCount] - The rows built with the tile: SESSIONS_TILE_FIRST_ROW_COUNT, the
-     *     cockpit's, unless the caller's placements list fewer (the dropdown's one column). Bounded as the flow bounds a
-     *     count, to SESSIONS_TILE_FIRST_ROW_COUNT at most; a placement that lists more builds them then.
      * @returns {void}
      */
     _init({
         tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX,
-        firstRowCount = SESSIONS_TILE_FIRST_ROW_COUNT,
     }) {
         super._init({
             tooltip, tileStyleClass: 'rp-sessions-tile', noDataStyleClass: 'rp-sessions-no-data',
@@ -151,8 +147,6 @@ class SessionsTile extends CockpitTileBase {
             hideHoverRow: hoverRow => this._hideHoverRow(hoverRow),
             hideTooltipIfHovered: hoverRow => this._hideTooltipIfHovered(hoverRow),
         });
-        const firstBuiltRowCount = boundedCount(firstRowCount, SESSIONS_TILE_FIRST_ROW_COUNT);
-        this._columns.ensureSlotsFor({columnCount: 1, rowCount: firstBuiltRowCount});
         this._dataBox.add_child(this._columns.actor);
         /** @type {object|null} The latest placement, in the figures each render reads. */
         this._placement = null;
@@ -194,10 +188,10 @@ class SessionsTile extends CockpitTileBase {
     }
 
     /**
-     * Places the tile: its size, its columns and the lengths and text widths it draws with. Builds the rows the
-     * placement can list over those built. Frozen, the tile's size and lengths (its text widths, its header's height
-     * and its columns' area) are set at once, as every tile's are, and the drawing that places its rows is only
-     * recorded. After destroy it does nothing.
+     * Places the tile: its size, its columns and the lengths and text widths it draws with. Builds its columns' labels
+     * and run-on headings over those built, and keeps the most sessions it can list, which a draw builds rows up to.
+     * Frozen, the tile's size and lengths (its text widths, its header's height and its columns' area) are set at
+     * once, as every tile's are, and the drawing that places its rows is only recorded. After destroy it does nothing.
      *
      * @param {object} layout - The placement.
      * @param {number} layout.widthPx - The tile's width.
@@ -227,9 +221,10 @@ class SessionsTile extends CockpitTileBase {
         const columnsGeometry = sessionsColumnsGeometry({
             tileWidthPx: widthPx, columnCount, columnGapPx, sidePaddingPx: this._sidePaddingPx,
         });
-        this._placement = {flowTile, wholeLengths, wholeTextWidthsPx, blockHeights, columnsGeometry};
+        const mostRowCount = mostSessionsATileLists(flowTile);
+        this._placement = {flowTile, wholeLengths, wholeTextWidthsPx, blockHeights, columnsGeometry, mostRowCount};
         this.setTileSize(widthPx, heightPx);
-        this._columns.ensureSlotsFor({columnCount, rowCount: mostSessionsATileLists(flowTile)});
+        this._columns.ensureColumnSlotsFor(columnCount);
         this._columns.setTextWidths(wholeTextWidthsPx);
         setActorStyle(this._header, HEADER_STYLE + pixelLengthStyle('height', blockHeights.headerHeightPx));
         this._columns.setAreaSize(columnsGeometry.areaWidthPx,
@@ -410,7 +405,9 @@ class SessionsTile extends CockpitTileBase {
             this._columns.hideAll();
             return;
         }
-        const {flowTile, wholeLengths, wholeTextWidthsPx, blockHeights, columnsGeometry} = this._placement;
+        const {
+            flowTile, wholeLengths, wholeTextWidthsPx, blockHeights, columnsGeometry, mostRowCount,
+        } = this._placement;
         const flow = sessionsFlow({...flowTile, sessionCountByState});
         this._columns.place({
             itemPlaces: sessionsItemPlaces(flow.columns, wholeLengths, blockHeights.flowHeightPx),
@@ -421,6 +418,7 @@ class SessionsTile extends CockpitTileBase {
                 columnWidthPx: columnsGeometry.columnWidthPx, textWidthsPx: wholeTextWidthsPx,
                 hasStateHistories: hasHistories,
             }),
+            mostRowCount,
         });
     }
 });

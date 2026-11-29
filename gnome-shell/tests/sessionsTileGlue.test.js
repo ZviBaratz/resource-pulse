@@ -51,16 +51,29 @@ const DECLARATION_LINE_PATTERN = /^(?: {4})?(?:export )?(?:function )?([_A-Za-z]
 const NOT_A_DECLARATION_PATTERN = /^\s*(?:if|for|while|switch|return)\b/;
 /** Where the tile may make an actor: its constructors, its builders, and the slot growing they call. */
 const ACTOR_BUILDING_FUNCTION_PATTERN = /^(?:_init|constructor|_build\w*|_add(?:Row|Slot)|new\w+)$/;
-/** A call of one of the tile's own builders, or of the slot growing, which only a builder or a placement may make. */
-const BUILDER_CALL_PATTERN = /\.(?:_addRow|_addSlot|ensureSlotsFor|_build\w*)\(|\bnew[A-Z]\w*\(/;
-/** Where a builder may be called: where an actor may be made, a placement, and the slot growing itself. */
+/**
+ * A call of one of the tile's own builders, or of the column slots' growing, which only a builder, a placement or the
+ * one draw step that grows the rows may make.
+ */
+const BUILDER_CALL_PATTERN = /\.(?:_addRow|_addSlot|ensureColumnSlotsFor|_build\w*)\(|\bnew[A-Z]\w*\(/;
+/** Where a builder may be called: where an actor may be made, a placement, and the column slots' growing itself. */
 const BUILDER_CALLING_FUNCTION_PATTERN =
-    /^(?:_init|constructor|_build\w*|_add(?:Row|Slot)|new\w+|setLayout|ensureSlotsFor)$/;
+    /^(?:_init|constructor|_build\w*|_add(?:Row|Slot)|new\w+|setLayout|ensureColumnSlotsFor)$/;
+/** The one draw step that builds rows, as a draw first lists more sessions than there are rows. */
+const ROW_GROWING_DRAW_STEP = '_showRows';
+/** That step's first statements: how many rows it builds, from the rows built, the sessions listed and the bound. */
+const ROW_GROWING_STATEMENTS = [
+    'const newRowCount = rowsToBuildCount({',
+    'builtRowCount: this._rows.length, listedRowCount: listedRows.length, mostRowCount,',
+    '});',
+    'for (let builtCount = 0; builtCount < newRowCount; builtCount++)',
+    'this._addRow();',
+];
 /** A render that puts an actor in the tree, which the builder scan must catch. */
 const RENDER_BUILDING_SOURCE = '    _renderSessions(sessions) {\n        this._box.add_child(new St.Label());\n    }\n';
 /** A render that grows the slots, which the builder-call scan must catch. */
 const RENDER_GROWING_SOURCE =
-    '    _placeColumns(rowsByState) {\n        this._columns.ensureSlotsFor({columnCount: 1, rowCount: 60});\n' +
+    '    _placeColumns(rowsByState) {\n        this._columns.ensureColumnSlotsFor(2);\n' +
     '        this._columns._addRow();\n    }\n';
 /** A builder with a call at the class's indent before its building line, which the scan must not take for a method. */
 const BUILDER_WITH_CALL_SOURCE =
@@ -264,42 +277,46 @@ test('the Sessions tile\'s modules import only Clutter, GObject, Pango and St an
     [[], [], [], [], []]));
 
 test('the Sessions tile: built once: every actor is made and put in the tree in a constructor or a builder, every ' +
-    'builder is called only from one of those or a placement, and nothing in its modules destroys an actor', () =>
+    'builder is called only from one of those, a placement, or the one draw step that grows the rows by ' +
+    'rowsToBuildCount before it gives the sessions rows; nothing in its modules destroys an actor', () =>
     assertEqual({
         outsideBuilders: SOURCE_FILES.map(fileName => functionNamesWithLine(codeOf(fileName), ACTOR_BUILDING_PATTERN)
             .filter(name => !ACTOR_BUILDING_FUNCTION_PATTERN.test(name ?? ''))),
         buildersCalledOutside: SOURCE_FILES.map(fileName => functionNamesWithLine(codeOf(fileName),
             BUILDER_CALL_PATTERN).filter(name => !BUILDER_CALLING_FUNCTION_PATTERN.test(name ?? ''))),
+        rowGrowing: statementsOf(methodBody(readExtensionFile(COLUMNS_SOURCE_FILE), `${ROW_GROWING_DRAW_STEP}(`))
+            .slice(1, 1 + ROW_GROWING_STATEMENTS.length),
+        rowsBuiltOnce: occurrenceCount(codeOf(COLUMNS_SOURCE_FILE), '._addRow()'),
         destroyCalls: SOURCE_FILES.map(fileName => occurrenceCount(codeOf(fileName), '.destroy(')),
         scanCatchesARender: functionNamesWithLine(RENDER_BUILDING_SOURCE, ACTOR_BUILDING_PATTERN),
         scanCatchesAGrowingRender: functionNamesWithLine(RENDER_GROWING_SOURCE, BUILDER_CALL_PATTERN),
         scanKeepsTheBuilder: functionNamesWithLine(BUILDER_WITH_CALL_SOURCE, ACTOR_BUILDING_PATTERN),
     }, {
-        outsideBuilders: [[], [], [], [], []], buildersCalledOutside: [[], [], [], [], []],
-        destroyCalls: [0, 0, 0, 0, 0], scanCatchesARender: ['_renderSessions'],
-        scanCatchesAGrowingRender: ['_placeColumns'], scanKeepsTheBuilder: ['newStateCount'],
+        outsideBuilders: [[], [], [], [], []], buildersCalledOutside: [[], [ROW_GROWING_DRAW_STEP], [], [], []],
+        rowGrowing: ROW_GROWING_STATEMENTS, rowsBuiltOnce: 1, destroyCalls: [0, 0, 0, 0, 0],
+        scanCatchesARender: ['_renderSessions'], scanCatchesAGrowingRender: ['_placeColumns'],
+        scanKeepsTheBuilder: ['newStateCount'],
     }));
 
-test('sessionsTile.js: a placement builds the rows the flow can list with the same figures the flow is handed at ' +
-    'every render, and draws the latest again; the tile builds its first rows with itself, the cockpit\'s 48 unless ' +
-    'its caller asks for fewer, bounded as the flow bounds a count', () => {
+test('sessionsTile.js: a placement builds its columns\' slots and keeps the most sessions the flow can list with ' +
+    'the same figures the flow is handed at every render, which each render hands the rows\' growing, and draws ' +
+    'the latest again; the tile builds no row with itself', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     const setLayoutBody = methodBody(tileSource, 'setLayout({');
+    const placeColumnsBody = methodBody(tileSource, '_placeColumns(');
     assertEqual({
         flowTile: occurrenceCount(setLayoutBody, 'const flowTile = {columnCount, tileHeightPx: heightPx, lengths};'),
-        grows: occurrenceCount(setLayoutBody,
-            'this._columns.ensureSlotsFor({columnCount, rowCount: mostSessionsATileLists(flowTile)});'),
+        keepsTheBound: occurrenceCount(setLayoutBody, 'const mostRowCount = mostSessionsATileLists(flowTile);'),
+        growsColumns: occurrenceCount(setLayoutBody, 'this._columns.ensureColumnSlotsFor(columnCount);'),
         redraws: statementsOf(setLayoutBody).at(-2),
-        flowsWithIt: occurrenceCount(methodBody(tileSource, '_placeColumns('),
+        flowsWithIt: occurrenceCount(placeColumnsBody,
             'const flow = sessionsFlow({...flowTile, sessionCountByState});'),
-        firstRowsDefault: occurrenceCount(methodBody(tileSource, '_init({'),
-            'firstRowCount = SESSIONS_TILE_FIRST_ROW_COUNT,'),
-        firstRows: statementsOf(methodBody(tileSource, '_init({')).filter(statement =>
-            statement.includes('firstBuiltRowCount')),
+        handsTheBound: statementsOf(placeColumnsBody).filter(statement => statement === 'mostRowCount,').length,
+        buildsInInit: statementsOf(methodBody(tileSource, '_init({')).filter(statement =>
+            /ensure\w*SlotsFor|_addRow|firstRowCount/.test(statement)),
     }, {
-        flowTile: 1, grows: 1, redraws: 'this._redrawLatestRender();', flowsWithIt: 1, firstRowsDefault: 1,
-        firstRows: ['const firstBuiltRowCount = boundedCount(firstRowCount, SESSIONS_TILE_FIRST_ROW_COUNT);',
-            'this._columns.ensureSlotsFor({columnCount: 1, rowCount: firstBuiltRowCount});'],
+        flowTile: 1, keepsTheBound: 1, growsColumns: 1, redraws: 'this._redrawLatestRender();', flowsWithIt: 1,
+        handsTheBound: 1, buildsInInit: [],
     });
 });
 

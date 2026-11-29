@@ -8,7 +8,8 @@
 //   class, padded from lib/drawingConstants.js, built non-reactive, clipped to its own edge and drawn through its own
 //   offscreen texture, so a window drawn over it paints one cached rectangle. No tile paints itself.
 // - Its actors are built with it and reused: an update sets a text, a class, a style or a visibility, each only when
-//   it changed. No update makes or destroys an actor.
+//   it changed. No update destroys an actor, and none makes one but the Sessions tile's draw that first lists more
+//   sessions than it has rows (sessionsTileColumns.js).
 // - Every update and layout is recorded as a render, and lib/tileRenderGate.js says when to draw it. Frozen (a window
 //   covers it), an update is only recorded; the content (never the surface) is dimmed by its actor opacity, since St
 //   reads no CSS opacity. The reveal undims it and draws the latest at once; repaintFrozen() draws it still dimmed. A
@@ -17,7 +18,7 @@
 //   recorded, whichever comes first, so it need not record one before it is first mapped.
 // - Interactive (setInteractive) only while nothing covers the desktop: its hover rows then take the pointer, light on
 //   hover (their :hover rule) and show their tooltip; a row given an id takes a primary-button click, which calls the
-//   tile's onRowActivated with that id. A row may join after construction (at a later placement): it takes the
+//   tile's onRowActivated with that id. A row may join after construction (at a later placement or draw): it takes the
 //   tile's interactive state as it joins, and leaves the tile's rows as it is destroyed. No leave-event is promised for
 //   a row hidden, or moved from under the pointer: a tile hides one through _hideHoverRow; calls
 //   _hideTooltipIfHovered for a row it moves or hides with the box that holds it, after any _showHoverRow of that
@@ -415,10 +416,10 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
-     * Makes an actor a hover row, at construction or at a later placement: it takes the pointer while the tile is
-     * interactive (as the tile is now, from the moment it joins), shows its lines in the shared tooltip while hovered,
-     * and takes a click once it is given an id. Its handlers are tied to the tile, so they go when the tile does; a
-     * row destroyed before the tile leaves the tile's rows, hiding the tooltip if it was hovered.
+     * Makes an actor a hover row, at construction or at a later placement or draw: it takes the pointer while the tile
+     * is interactive (as the tile is now, from the moment it joins), shows its lines in the shared tooltip while
+     * hovered, and takes a click once it is given an id. Its handlers are tied to the tile, so they go when the tile
+     * does; a row destroyed before the tile leaves the tile's rows, hiding the tooltip if it was hovered.
      *
      * @param {St.Widget} actor - The row, built with track_hover: true.
      * @returns {HoverRow} The row, with no tooltip lines and no id yet.

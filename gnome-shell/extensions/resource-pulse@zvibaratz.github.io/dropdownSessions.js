@@ -24,9 +24,7 @@ import {CockpitSourcePacing, drawCockpitDataCard} from './cockpitSourceDrawing.j
 import {CockpitTooltip} from './cockpitTooltip.js';
 import {COCKPIT_SESSIONS_CARD_ID, CockpitClientEventType} from './lib/constants.js';
 import {isDropdownSessionsItemShown} from './lib/cockpitWiring.js';
-import {
-    dropdownSessionsFirstRowCount, dropdownSessionsHeightPx, dropdownSessionsLayout,
-} from './lib/dropdownSessionsLayout.js';
+import {dropdownSessionsHeightPx, dropdownSessionsLayout} from './lib/dropdownSessionsLayout.js';
 import {describeErrorWithStack} from './lib/errorLog.js';
 import {DEFAULT_SESSIONS_TILE_LENGTHS} from './lib/sessionsFlow.js';
 import {runEveryStep} from './lib/teardown.js';
@@ -124,11 +122,11 @@ export class DropdownSessions {
 
     /**
      * Builds the sessions item: a SessionsTile with its own tooltip, whose row click reaches _onSessionActivated,
-     * with the rows one column at the tile's cap lists at the lengths of now (lib/dropdownSessionsLayout.js
-     * dropdownSessionsFirstRowCount: fewer than the cockpit's tile builds), in a non-reactive, unfocusable item, put
-     * in the menu right under the card item. The tile always takes the pointer (the open menu is above every window)
-     * and is frozen until it is shown with the menu open, as the system card is; its own CockpitSourcePacing paces it.
-     * It is placed when it is shown (_showLatestSessions), never here: the menu's room is read only as it opens.
+     * with no row yet (its first draw, at the menu's first open, builds the rows it lists: sessionsTile.js), in a
+     * non-reactive, unfocusable item, put in the menu right under the card item. The tile always takes the pointer
+     * (the open menu is above every window) and is frozen until it is shown with the menu open, as the system card
+     * is; its own CockpitSourcePacing paces it. It is placed when it is shown (_showLatestSessions), never here: the
+     * menu's room is read only as it opens.
      *
      * @returns {void}
      * @throws {Error} Whatever a step threw; _addSessionsItem destroys what was built.
@@ -137,7 +135,6 @@ export class DropdownSessions {
         this._sessionsTooltip = new CockpitTooltip();
         this._sessionsTile = new SessionsTile({
             tooltip: this._sessionsTooltip, onSessionActivated: sessionId => this._onSessionActivated(sessionId),
-            firstRowCount: dropdownSessionsFirstRowCount(this._sessionsTileLengths().lengths),
         });
         this._sessionsTile.setInteractive(true);
         this._sessionsTile.setFrozen(true);

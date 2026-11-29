@@ -12,14 +12,12 @@
 //   as any menu taller than its screen does.
 // - A figure that cannot be read leaves no room, so the tile stands at its floor, never at 0 or NaN; a menu with no
 //   max-height leaves the most.
-// - The tile first builds the rows one column at the cap can list at the lengths it is made with, under the cockpit
-//   tile's SESSIONS_TILE_FIRST_ROW_COUNT; a later placement that needs more builds them then (sessionsTile.js).
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {DEFAULT_COCKPIT_SIZES} from './cockpitCompositionSizes.js';
 import {SESSION_GROUP_ORDER} from './sessionOrder.js';
 import {
-    DEFAULT_SESSIONS_TILE_LENGTHS, mostSessionsATileLists, sessionsListHeightPx, sessionsTileLengthsInWholePixels,
+    DEFAULT_SESSIONS_TILE_LENGTHS, sessionsListHeightPx, sessionsTileLengthsInWholePixels,
 } from './sessionsFlow.js';
 
 /** The tallest the dropdown's Sessions tile grows, whatever room the screen leaves. */
@@ -96,19 +94,6 @@ export function dropdownSessionsHeightPx({menuMostHeightPx, restOfMenuHeightPx, 
     const listHeightPx = sessionsListHeightPx({sessionCountByState, lengths});
     const tallestPx = Math.min(DROPDOWN_SESSIONS_MOST_HEIGHT_PX, roomPx, listHeightPx);
     return Math.max(dropdownSessionsLeastHeightPx(lengths), tallestPx);
-}
-
-/**
- * The rows the tile builds when it is made: what one column at the cap can list at the lengths it is made with.
- *
- * @param {*} lengths - The tile's lengths; the defaults where they cannot be read.
- * @returns {number} The rows.
- */
-export function dropdownSessionsFirstRowCount(lengths) {
-    return mostSessionsATileLists({
-        columnCount: DROPDOWN_SESSIONS_COLUMN_COUNT, tileHeightPx: DROPDOWN_SESSIONS_MOST_HEIGHT_PX,
-        lengths: usableLengthsOf(lengths),
-    });
 }
 
 /**

@@ -4704,9 +4704,9 @@ test('indicator.js and dropdownSessions.js: the indicator makes its cockpit part
 
 test('dropdownSessions.js: the sessions item is a non-reactive, unfocusable PopupBaseMenuItem of class ' +
     'rp-cockpit-menu-sessions-item holding a SessionsTile with its own CockpitTooltip, whose row click reaches ' +
-    '_onSessionActivated, built with the rows one column at the tile\'s cap lists at the lengths of now ' +
-    '(dropdownSessionsFirstRowCount); the tile is interactive (the menu is above every window) and frozen at build, ' +
-    'paced by its own CockpitSourcePacing of the one sessions card id, and placed only when shown', () => {
+    '_onSessionActivated, built with no row (its first draw, at the menu\'s first open, builds them); the tile is ' +
+    'interactive (the menu is above every window) and frozen at build, paced by its own CockpitSourcePacing of the ' +
+    'one sessions card id, and placed only when shown', () => {
     const code = codeOf(DROPDOWN_SESSIONS_SOURCE_FILE);
     const buildStatements = dropdownSessionsMethodStatements('_buildSessionsItem() {');
     assertEqual({
@@ -4725,7 +4725,6 @@ test('dropdownSessions.js: the sessions item is a non-reactive, unfocusable Popu
             'this._sessionsTooltip = new CockpitTooltip();',
             'this._sessionsTile = new SessionsTile({',
             'tooltip: this._sessionsTooltip, onSessionActivated: sessionId => this._onSessionActivated(sessionId),',
-            'firstRowCount: dropdownSessionsFirstRowCount(this._sessionsTileLengths().lengths),',
             '});',
             'this._sessionsTile.setInteractive(true);',
             'this._sessionsTile.setFrozen(true);',

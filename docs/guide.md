@@ -846,12 +846,14 @@ for 300 ms.
     `no sessions`.
   - Where the header does not fit its width, the memory gives way first, then the title's word, each whole; no
     count gives way.
-- **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only
-  where it changed. Covered, a tile records its update and dims its content (not its surface) to 42 %; the reveal
-  draws the latest, and a tile covered before it ever drew draws its first update as soon as it is shown. When a
-  layout or an update moves the row under the pointer, its tooltip hides until the pointer enters a row again.
-  Each draws through its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js`
-  with the line boxes the measurer reads, so a tile's heights are the composition's.
+- **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only where
+  it changed. The Sessions tile's rows are the one exception: a draw that lists more sessions than the tile has rows
+  builds the rest, never more than its placement can list, and no row is destroyed, so a tile showing as many sessions
+  as it ever has builds nothing. Covered, a tile records its update and dims its content (not its surface) to 42 %; the
+  reveal draws the latest, and a tile covered before it ever drew draws its first update as soon as it is shown. When a
+  layout or an update moves the row under the pointer, its tooltip hides until the pointer enters a row again. Each
+  draws through its own offscreen texture, and its lengths are the fixed parts in `lib/drawingConstants.js` with the
+  line boxes the measurer reads, so a tile's heights are the composition's.
 - **A tile or a plate whose drawing throws** holds up no other part. A draw that throws leaves one journal line for
   the draws of every part, `cockpit layer could not draw a part`, at most once in ten minutes. A part that cannot be
   laid out as the cockpit is placed leaves a line of its own, which names it (`cockpit layer could not lay out its
@@ -1008,11 +1010,11 @@ with the menu open, or a line that wraps onto a second row, takes its room from 
 tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
 come from the extension's one measurer, made at `enable()`, which the cockpit's layer reads too. Where a layout is to be
 drawn, the layer's decision reads it first, inside `enable()` or as the service's layout arrives, and the tile is built
-from that read as the cockpit service first answers. With no layout to draw, the tile's build is the first read, usually
-with the menu closed. A text size changed while the menu is closed is read for the layer before the next frame, or only
-marked stale where no layout is to be drawn ([What it costs](#what-it-costs)); either way the tile takes the new lengths
-at the next open, before it is laid out. Should the measurer fail, one line in the shell's journal says so and the tile
-draws at its default lengths.
+from that read as the cockpit service first answers, with no row: its rows are built at the menu's first open, as it
+first draws. With no layout to draw, the tile's build is the first read, usually with the menu closed. A text size
+changed while the menu is closed is read for the layer before the next frame, or only marked stale where no layout is to
+be drawn ([What it costs](#what-it-costs)); either way the tile takes the new lengths at the next open, before it is
+laid out. Should the measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The tiles take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no

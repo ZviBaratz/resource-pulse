@@ -5,6 +5,8 @@
 // - A session keeps its row: a session still listed takes the row that showed it, so a reorder only moves rows. A
 //   session newly listed takes a row never used first, then one whose session is no longer listed, so a row whose
 //   session left keeps its painted strip should the session come back.
+// - A row is built when a draw first lists more sessions than the tile has rows, never past what its placement can
+//   list: a draw that lists no more than the tile ever has builds none, and no row is destroyed.
 // - Each heading and "+N more" line has a slot of its state's; a group run on into a later column takes that
 //   column's run-on heading.
 // - The header's state counts each carry their own gap, the first shown none, so an absent count leaves no gap.
@@ -49,6 +51,32 @@ export function rowIndexesForSessions(rowSessionIds, listedSessionIds) {
             takenRowIndexes.add(rowIndex);
         return rowIndex;
     });
+}
+
+/**
+ * @param {*} count - A count from the caller.
+ * @returns {boolean} Whether it is a whole number of 0 or more.
+ */
+function isWholeCount(count) {
+    return Number.isInteger(count) && count >= 0;
+}
+
+/**
+ * How many rows a draw builds before it gives each listed session its row: one for each session listed past the rows
+ * built, up to the most its placement can list, which the flow never passes. A draw in the steady state, listing no
+ * more sessions than there are rows, builds none, and no count ever destroys one.
+ *
+ * @param {object} counts - The rows and the sessions.
+ * @param {number} counts.builtRowCount - The rows the tile has built.
+ * @param {number} counts.listedRowCount - The sessions the draw lists.
+ * @param {number} counts.mostRowCount - The most sessions its placement can list (lib/sessionsFlow.js
+ *     mostSessionsATileLists).
+ * @returns {number} The rows to build, 0 or more; 0 where a count is not a whole number of 0 or more.
+ */
+export function rowsToBuildCount({builtRowCount, listedRowCount, mostRowCount} = {}) {
+    if (![builtRowCount, listedRowCount, mostRowCount].every(isWholeCount))
+        return 0;
+    return Math.max(0, Math.min(listedRowCount, mostRowCount) - builtRowCount);
 }
 
 /**
