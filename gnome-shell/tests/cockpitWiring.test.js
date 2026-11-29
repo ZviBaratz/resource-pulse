@@ -1,5 +1,6 @@
 // lib/cockpitWiring.js: whether the cockpit's layer is drawn and what a layout keeps across enables, where the v2 card
-// goes, which surfaces a cover leaves seen, what a client event changes and when, what a data card draws,
+// goes, which surfaces a cover leaves seen, whether the cockpit is wholly unseen and when it returns from that,
+// what a client event changes and when, what a data card draws,
 // which sources a tick pulls, and which frozen cards a tick repaints.
 import {test, assertEqual} from './harness.js';
 // Read through the namespace, so a missing export fails its row rather than the whole run.
@@ -255,6 +256,42 @@ test('cockpitWiring: a cockpit card is seen while the layer is shown with a card
         onlyAppsVisible: {isAnyCockpitCardVisible: true, isSnapshotCardVisible: true},
         systemAndConnectionsVisible: {isAnyCockpitCardVisible: true, isSnapshotCardVisible: true},
         everyCardCovered: {isAnyCockpitCardVisible: false, isSnapshotCardVisible: false},
+    });
+});
+
+test('cockpitWiring: the cockpit is wholly unseen with no layer, with the overview showing, and with no part ' +
+    'visible; a part visible with the layer shown and no overview is seen, whatever kind its id is', () => {
+    const isWhollyUnseen = (isCockpitLayerShown, visiblePartIds, isOverviewVisible) =>
+        wiring.isCockpitWhollyUnseen({isCockpitLayerShown, visiblePartIds, isOverviewVisible});
+    assertEqual({
+        noLayer: isWhollyUnseen(false, ['system'], false),
+        overviewShowing: isWhollyUnseen(true, ['system', 'sessions'], true),
+        noPartVisible: isWhollyUnseen(true, [], false),
+        aTileVisible: isWhollyUnseen(true, ['sessions'], false),
+        aPlateAloneVisible: isWhollyUnseen(true, ['plate:0'], false),
+    }, {noLayer: true, overviewShowing: true, noPartVisible: true, aTileVisible: false, aPlateAloneVisible: false});
+});
+
+test('cockpitWiring: the cockpit returns from wholly unseen when a check finds a part visible where the last ' +
+    'found none, and when the overview closes over a visible part; not from one part to two, not when the ' +
+    'overview closes over covered parts, and not as the layer is added', () => {
+    const state = (isCockpitLayerShown, visiblePartIds, isOverviewVisible) =>
+        ({isCockpitLayerShown, visiblePartIds, isOverviewVisible});
+    const isReturn = (before, now) => wiring.cockpitReturnsFromWhollyUnseen({before, now});
+    assertEqual({
+        noneSeenToOneSeen: isReturn(state(true, [], false), state(true, ['sessions'], false)),
+        oneSeenToTwo: isReturn(state(true, ['sessions'], false), state(true, ['sessions', 'apps'], false)),
+        overviewClosesOverASeenTile: isReturn(state(true, ['system'], true), state(true, ['system'], false)),
+        overviewClosesOverCoveredTiles: isReturn(state(true, [], true), state(true, [], false)),
+        overviewOpens: isReturn(state(true, ['system'], false), state(true, ['system'], true)),
+        oneSeenToNone: isReturn(state(true, ['system'], false), state(true, [], false)),
+        layerAddedWithATileSeen: isReturn(state(false, [], false), state(true, ['system'], false)),
+        layerRemoved: isReturn(state(true, [], false), state(false, ['system'], false)),
+        noLayerAtEither: isReturn(state(false, [], false), state(false, ['system'], false)),
+    }, {
+        noneSeenToOneSeen: true, oneSeenToTwo: false, overviewClosesOverASeenTile: true,
+        overviewClosesOverCoveredTiles: false, overviewOpens: false, oneSeenToNone: false,
+        layerAddedWithATileSeen: false, layerRemoved: false, noLayerAtEither: false,
     });
 });
 

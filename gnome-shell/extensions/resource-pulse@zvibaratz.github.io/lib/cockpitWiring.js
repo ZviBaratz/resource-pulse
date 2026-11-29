@@ -1,6 +1,7 @@
 // The pure decisions behind the cockpit's wiring (extension.js, cockpitLayer.js, cockpitSourceDrawing.js and the
 // dropdown in indicator.js): whether the cockpit's layer is drawn and which layout is kept across enables,
-// where the v2 card goes, which surfaces a cover leaves seen, what a cockpit client event changes and when,
+// where the v2 card goes, which surfaces a cover leaves seen, whether the cockpit is wholly unseen and when it
+// returns from that, what a cockpit client event changes and when,
 // what a data card draws, which sources a tick pulls on suspicion, which frozen cards a tick repaints,
 // and whether the dropdown shows its Sessions tile. The glue reads the shell and the clients
 // into the plain inputs below, calls these, and assigns. Pure: no Gio, GLib, Shell, St, Clutter or Meta import, so it
@@ -209,6 +210,38 @@ export function cockpitSurfacesSeen({isCockpitLayerShown, visibleCardIds}) {
         isAnyCockpitCardVisible: isCockpitLayerShown && visibleCardIds.length > 0,
         isSnapshotCardVisible: visibleCardIds.some(cardId => COCKPIT_SNAPSHOT_CARD_IDS.includes(cardId)),
     };
+}
+
+/**
+ * Says whether the cockpit is wholly unseen: no layer, the overview showing (it hides the layer), or no part of the
+ * layer found visible by the cover check. It judges whatever ids it is handed, of either kind of part.
+ *
+ * @param {object} cover - The layer, the cover and the overview.
+ * @param {boolean} cover.isCockpitLayerShown - The layer exists now.
+ * @param {string[]} cover.visiblePartIds - The layer's parts the cover check found visible.
+ * @param {boolean} cover.isOverviewVisible - The overview is showing.
+ * @returns {boolean} True while nothing of the cockpit can be seen.
+ */
+export function isCockpitWhollyUnseen({isCockpitLayerShown, visiblePartIds, isOverviewVisible}) {
+    return !isCockpitLayerShown || isOverviewVisible || visiblePartIds.length === 0;
+}
+
+/**
+ * Says whether the cockpit has come back from being wholly unseen (isCockpitWhollyUnseen) between two cover checks:
+ * a part found visible where the last check found none, or the overview closed over a visible part. Nobody was
+ * looking at it meanwhile, so it is one of the moments the count of Sessions' columns may change at
+ * (lib/keptCockpitComposition.js SessionsColumnCountMoment). A layer just added is no return: it is laid out, which
+ * is a moment of its own. Nor is the overview closing over parts that are all covered.
+ *
+ * @param {object} checks - The two checks, each isCockpitWhollyUnseen's inputs.
+ * @param {{isCockpitLayerShown: boolean, visiblePartIds: string[], isOverviewVisible: boolean}} checks.before - The
+ *     last check.
+ * @param {{isCockpitLayerShown: boolean, visiblePartIds: string[], isOverviewVisible: boolean}} checks.now - This one.
+ * @returns {boolean} True when the layer was shown at both, was wholly unseen at the last and is not now.
+ */
+export function cockpitReturnsFromWhollyUnseen({before, now}) {
+    const isLayerShownAtBoth = before.isCockpitLayerShown && now.isCockpitLayerShown;
+    return isLayerShownAtBoth && isCockpitWhollyUnseen(before) && !isCockpitWhollyUnseen(now);
 }
 
 /**
