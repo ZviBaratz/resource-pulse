@@ -17,6 +17,9 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/captionTooltipReadings.js';
 import {plateCaptionTooltipLines} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 import {CockpitClientState} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import * as hoveredCaptionTooltip from '../extensions/resource-pulse@zvibaratz.github.io/lib/hoveredCaptionTooltip.js';
+// Read through the namespace, so a missing export fails its rows rather than the whole run.
+import * as tooltipLinesModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 
 const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
@@ -125,14 +128,12 @@ class RecordingTooltip {
  * @returns {object} The stand-in tile, its methods the base's own.
  */
 function tileBaseStandIn({isFrozen = false, isInteractive = true} = {}) {
-    const areSameLines = compiledMethodOf(TILE_BASE_SOURCE_FILE, 'export function areSameLines(lines, otherLines) {',
-        ['lines', 'otherLines']);
     const setActorVisible = (actor, isVisible) => {
         actor.visible = isVisible;
     };
     const scope = {
-        Clutter: CLUTTER_STAND_IN, areSameLines, setActorVisible, FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN,
-        OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
+        Clutter: CLUTTER_STAND_IN, areSameLines: tooltipLinesModule.areSameLines, setActorVisible,
+        FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
     };
     const tile = {
         _tooltip: new RecordingTooltip(),
@@ -558,10 +559,13 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
 {}) {
     const providerCalls = [];
     const activations = [];
-    const areSameLines = compiledMethodOf(TILE_BASE_SOURCE_FILE, 'export function areSameLines(lines, otherLines) {',
-        ['lines', 'otherLines']);
+    const tooltip = new RecordingTooltip();
+    const captionTooltipLinesNow = (plateCaption, standsForSourceIds) => {
+        providerCalls.push([plateCaption, standsForSourceIds]);
+        return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
+    };
     const scope = {
-        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit, areSameLines,
+        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit,
         FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
     };
     const plate = {
@@ -574,14 +578,11 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
             },
         },
         _contentBox: {opacity: OPAQUE_OPACITY_STAND_IN},
-        _tooltip: new RecordingTooltip(),
+        _tooltip: tooltip,
+        _captionHover: new hoveredCaptionTooltip.HoveredCaptionTooltip({tooltip, captionTooltipLinesNow}),
         _standsForSourceIds: MACHINE_PLATE_SOURCE_IDS,
-        _captionTooltipLinesNow: (plateCaption, standsForSourceIds) => {
-            providerCalls.push([plateCaption, standsForSourceIds]);
-            return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
-        },
         _onWaitingActivated: () => activations.push('the longest wait'),
-        _hoveredCaption: null, _lights: drawnLights, _drawnLights: drawnLights,
+        _lights: drawnLights, _drawnLights: drawnLights,
         _cells: [
             {cell: plateCellStandIn(PlateCaption.CPU_WAIT)}, {cell: plateCellStandIn(PlateCaption.WAITING_ON_YOU)},
         ],
@@ -592,8 +593,6 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
         ['_onCellLeft() {', []],
         ['_onCellReleased(plateCaption, event) {', ['plateCaption', 'event']],
         ['refreshHoveredCaption() {', []],
-        ['_showHoveredCaptionLines() {', []],
-        ['_hideTooltipIfCaptionHovered() {', []],
         ['setFrozen(isFrozen) {', ['isFrozen']],
         ['setInteractive(isInteractive) {', ['isInteractive']],
         ['setLights(lights) {', ['lights']],
@@ -617,10 +616,12 @@ test('cockpitCaptionPlate.js: an enter on a cell asks for its caption\'s lines o
     const frozenEnterResult = frozen.plate._onCellEntered(PlateCaption.CPU_WAIT, frozen.plate._cells[0].cell);
     assertEqual({
         afterEnter,
-        afterLeave: {result: leaveResult, tooltip: plate._tooltip.calls, hoveredCaption: plate._hoveredCaption},
+        afterLeave: {
+            result: leaveResult, tooltip: plate._tooltip.calls, hoveredCaption: plate._captionHover.hoveredCaption,
+        },
         frozenEnter: {
             result: frozenEnterResult, providerCalls: frozen.providerCalls, tooltip: frozen.plate._tooltip.calls,
-            hoveredCaption: frozen.plate._hoveredCaption?.plateCaption,
+            hoveredCaption: frozen.plate._captionHover.hoveredCaption,
         },
     }, {
         afterEnter: {
@@ -694,7 +695,7 @@ test('cockpitCaptionPlate.js: a plate that freezes hides the tooltip while a cel
     plate.setInteractive(false);
     const reactiveWhileNot = plate._cells.map(({cell}) => cell.reactive);
     const tooltipWhileNot = [...plate._tooltip.calls];
-    const hoveredCaptionWhileNot = plate._hoveredCaption;
+    const hoveredCaptionWhileNot = plate._captionHover.hoveredCaption;
     plate.setInteractive(true);
     assertEqual({
         frozenHovered: hovered.plate._tooltip.calls, frozenNotHovered: notHovered.plate._tooltip.calls,
@@ -709,7 +710,8 @@ test('cockpitCaptionPlate.js: a plate that freezes hides the tooltip while a cel
 test('cockpitCaptionPlate.js: each cell is hover-tracked and left unreactive, as St builds it (setInteractive makes ' +
     'it reactive), ' +
     'with an enter, a leave and a release of its own caption, connected for the plate\'s life; the plate keeps the ' +
-    'sources its Stale stands for, from its group\'s cards, and a getter the layer reads at each Sample', () => {
+    'sources its Stale stands for, from its group\'s cards, and its hovered cell in lib/hoveredCaptionTooltip.js, ' +
+    'whose flag the layer reads at each Sample', () => {
     const buildStatements = methodStatements(PLATE_SOURCE_FILE, '_buildCell(plateCaption) {');
     const initStatements = methodStatements(PLATE_SOURCE_FILE,
         '_init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated}) {');
@@ -719,6 +721,7 @@ test('cockpitCaptionPlate.js: each cell is hover-tracked and left unreactive, as
         connectedFor: buildStatements[releaseIndex + 1],
         cellsBuilt: initStatements.filter(statement => statement.includes('this._buildCell(')),
         standsFor: initStatements.filter(statement => statement.includes('plateSourceIdsOf(')),
+        captionHover: initStatements.filter(statement => statement.includes('HoveredCaptionTooltip(')),
         hoveredGetter: methodStatements(PLATE_SOURCE_FILE, 'get isCaptionHovered() {').slice(1, -1),
     }, {
         cell: [
@@ -731,7 +734,8 @@ test('cockpitCaptionPlate.js: each cell is hover-tracked and left unreactive, as
         connectedFor: 'this);',
         cellsBuilt: ['this._cells = plateCaptions.captions.map(plateCaption => this._buildCell(plateCaption));'],
         standsFor: ['this._standsForSourceIds = plateSourceIdsOf(plateCaptions.drawnCardIds);'],
-        hoveredGetter: ['return this._hoveredCaption !== null;'],
+        captionHover: ['this._captionHover = new HoveredCaptionTooltip({tooltip, captionTooltipLinesNow});'],
+        hoveredGetter: ['return this._captionHover.isCaptionHovered;'],
     });
 });
 

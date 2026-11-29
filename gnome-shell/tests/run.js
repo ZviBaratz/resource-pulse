@@ -51,6 +51,7 @@ import './cockpitStaleness.test.js';
 import './cockpitFormat.test.js';
 import './cockpitTooltipLines.test.js';
 import './captionTooltipReadings.test.js';
+import './hoveredCaptionTooltip.test.js';
 import './cockpitPointerGlue.test.js';
 import './plateCaptions.test.js';
 import './plateCells.test.js';

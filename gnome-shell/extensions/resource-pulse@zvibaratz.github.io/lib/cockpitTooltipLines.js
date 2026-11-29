@@ -152,6 +152,17 @@ function countedRestLines(restCount, prefix) {
 }
 
 /**
+ * Whether two lists of tooltip lines are the same, so a tooltip already showing them is not told them again.
+ *
+ * @param {string[]} lines - One list.
+ * @param {string[]} otherLines - The other.
+ * @returns {boolean} True when they hold the same lines in the same order.
+ */
+export function areSameLines(lines, otherLines) {
+    return lines.length === otherLines.length && lines.every((line, lineIndex) => line === otherLines[lineIndex]);
+}
+
+/**
  * A session's first line, which tells two sessions of one name apart: its name and its herdr pane.
  *
  * @param {{name: string, paneId: string|null}} row - A session row.

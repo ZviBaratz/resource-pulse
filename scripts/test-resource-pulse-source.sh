@@ -861,7 +861,7 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# ninety-seven modules and the cockpit service's twenty-one (below), five of them
+# ninety-eight modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
 # The shell's eight cockpit modules are its client
 # (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
@@ -888,7 +888,7 @@ sorted_closure() {
 # The layer brings the other three tiles and the caption plate: monitorTile.js
 # with monitorLayout.js, monitorGraph.js and lib/monitorText.js, heaviestTile.js,
 # connectionsTile.js with lib/connectionsLinks.js, and cockpitCaptionPlate.js
-# with lib/plateCells.js; and lib/cockpitLayerParts.js, which says what each is
+# with lib/plateCells.js and lib/hoveredCaptionTooltip.js; and lib/cockpitLayerParts.js, which says what each is
 # handed. The extension brings what composes the cockpit: lib/cockpitComposition.js
 # with its arrangements and column modules, lib/keptCockpitComposition.js with
 # lib/sessionsColumnCount.js, and lib/cockpitHeldBackLine.js with
@@ -910,7 +910,8 @@ EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitTooltipLines.js lib/
 EXPECTED_SHELL_CLOSURE+='lib/compactCardGeometry.js '
 EXPECTED_SHELL_CLOSURE+='lib/connectionsFit.js lib/connectionsLinks.js lib/constants.js '
 EXPECTED_SHELL_CLOSURE+='lib/drawingConstants.js lib/dropdownSessionsLayout.js lib/errorLog.js lib/format.js '
-EXPECTED_SHELL_CLOSURE+='lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js lib/jsonFields.js '
+EXPECTED_SHELL_CLOSURE+='lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js '
+EXPECTED_SHELL_CLOSURE+='lib/hoveredCaptionTooltip.js lib/jsonFields.js '
 EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machineCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
 EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '

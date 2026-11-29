@@ -7587,7 +7587,7 @@ test('cockpitCaptionPlate.js: a draw keeps the lights it drew, for a click, and 
     const plateCode = codeOf(PLATE_SOURCE_FILE);
     assertEqual({
         drawCells: plateMethodStatements('_drawCells() {'),
-        visibility: /\.visible\b|setActorVisible|(?<!_tooltip)\.(?:show|hide)\(/.test(plateCode),
+        visibility: /\.visible\b|setActorVisible|(?<!_tooltip|_captionHover)\.(?:show|hide)\(/.test(plateCode),
         allocationReads: plateCode.match(ALLOCATION_READ_PATTERN) ?? [],
         pixelLiterals: PIXEL_LITERAL_PATTERN.test(plateCode),
         unnamedLengths: pixelLengthArguments(plateCode).filter(lengthText => !NAMED_LENGTH_PATTERN.test(lengthText)),
@@ -7660,7 +7660,7 @@ test('cockpitCaptionPlate.js: frozen, the plate dims its content box by FROZEN_C
         rootOpacity: false, mappedConnection: 1,
         setFrozen: [
             'setFrozen(isFrozen) {', 'if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)', 'return;',
-            'if (isFrozen)', 'this._hideTooltipIfCaptionHovered();',
+            'if (isFrozen)', 'this._captionHover.hide();',
             'this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;',
             'if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))', 'this._drawCells();', '}',
         ],

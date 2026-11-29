@@ -18,11 +18,11 @@
 // - No label of it ellipsizes: St cuts a letter-spaced label short of its own natural width, and a plate given its
 //   legend's width must draw every word it was measured with.
 // - Its cells alone take the pointer, while the cockpit does (setInteractive): each is hover-tracked, with no :hover
-//   rule, so an enter paints nothing. A hovered cell shows its caption's tooltip in the layer's shared tooltip, its
-//   lines asked of the provider it is handed (captionTooltipLinesNow) at the enter, at new lights and at each Sample
-//   (refreshHoveredCaption, from the layer) while it stays hovered, never for a cell nobody hovers, and shown only
-//   when they changed. A frozen plate shows none, and one that freezes hides it. A primary release on "Waiting on you"
-//   drawn lit calls onWaitingActivated; any other release goes on.
+//   rule, so an enter paints nothing. A hovered cell shows its caption's tooltip in the layer's shared tooltip
+//   (lib/hoveredCaptionTooltip.js), its lines asked of the provider it is handed (captionTooltipLinesNow) at the
+//   enter, at new lights and at each Sample (refreshHoveredCaption, from the layer) while it stays hovered, never for
+//   a cell nobody hovers, and shown only when they changed. A frozen plate shows none, and one that freezes hides it.
+//   A primary release on "Waiting on you" drawn lit calls onWaitingActivated; any other release goes on.
 // - No rule of its block has a transition.
 //
 // After destroy every call does nothing.
@@ -31,10 +31,9 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {
-    areSameLines, pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText, swapStyleClass,
-} from './cockpitTileBase.js';
+import {pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText, swapStyleClass} from './cockpitTileBase.js';
 import {FROZEN_CONTENT_OPACITY} from './lib/drawingConstants.js';
+import {HoveredCaptionTooltip} from './lib/hoveredCaptionTooltip.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
 import {
     CELL_SHAPE_STYLE_CLASSES, CellShape, PLATE_BOX_LENGTHS_PX, isWaitingOnYouLit, plateCellsOf, plateSourceIdsOf,
@@ -60,14 +59,6 @@ const GROUP_CAPTION_STYLE = pixelLengthStyle('margin-right', PLATE_BOX_LENGTHS_P
  * @property {St.Bin} cell - The cell: its border, padding and gap.
  * @property {St.Label} label - Its words.
  * @property {string|null} shapeStyleClass - The shape class it carries.
- */
-
-/**
- * @typedef {object} HoveredCaption The cell under the pointer.
- * @property {string} plateCaption - Its PlateCaption value.
- * @property {St.Bin} cell - Its actor, the tooltip's anchor.
- * @property {string[]|null} shownLines - The lines its tooltip last showed; null for none since the enter, a freeze
- *     or a hide.
  */
 
 /**
@@ -142,14 +133,12 @@ class CockpitCaptionPlate extends St.BoxLayout {
         // Every field the destroy handler reads is set before anything below can throw.
         this._isDestroyed = false;
         this._plateCaptions = plateCaptions;
-        this._tooltip = tooltip;
-        this._captionTooltipLinesNow = captionTooltipLinesNow;
         this._onWaitingActivated = onWaitingActivated;
         /** The sources its Stale stands for, by CaptionSource id, which a Stale tooltip names. */
         this._standsForSourceIds = plateSourceIdsOf(plateCaptions.drawnCardIds);
         this._isInteractive = false;
-        /** @type {HoveredCaption|null} */
-        this._hoveredCaption = null;
+        /** The cell under the pointer, and the lines its tooltip shows. */
+        this._captionHover = new HoveredCaptionTooltip({tooltip, captionTooltipLinesNow});
         this._lights = null;
         // The lights the last draw drew, which a click reads: the cell as the user sees it.
         this._drawnLights = null;
@@ -173,7 +162,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
 
     /** @returns {boolean} Whether a cell of the plate is under the pointer, so a Sample has a tooltip to refresh. */
     get isCaptionHovered() {
-        return this._hoveredCaption !== null;
+        return this._captionHover.isCaptionHovered;
     }
 
     /**
@@ -213,10 +202,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this._isInteractive = isInteractive;
         for (const {cell} of this._cells)
             cell.reactive = isInteractive;
-        if (!isInteractive && this._hoveredCaption !== null) {
-            this._hoveredCaption = null;
-            this._tooltip.hide();
-        }
+        if (!isInteractive)
+            this._captionHover.forget();
     }
 
     /**
@@ -226,29 +213,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
      * @returns {void}
      */
     refreshHoveredCaption() {
-        const hoveredCaption = this._hoveredCaption;
-        const isRefreshed = hoveredCaption !== null && !this._isDestroyed && this._isInteractive &&
-            !this._renderGate.isFrozen && hoveredCaption.cell.hover;
-        if (isRefreshed)
-            this._showHoveredCaptionLines();
-    }
-
-    /**
-     * Asks for the hovered cell's lines and shows them anchored on it, unless they are the ones it shows; no lines
-     * hide the tooltip.
-     *
-     * @returns {void}
-     */
-    _showHoveredCaptionLines() {
-        const hoveredCaption = this._hoveredCaption;
-        const lines = this._captionTooltipLinesNow(hoveredCaption.plateCaption, this._standsForSourceIds);
-        if (hoveredCaption.shownLines !== null && areSameLines(hoveredCaption.shownLines, lines))
-            return;
-        hoveredCaption.shownLines = lines;
-        if (lines.length > 0)
-            this._tooltip.showFor(hoveredCaption.cell, lines);
-        else
-            this._tooltip.hide();
+        if (!this._isDestroyed && this._isInteractive && !this._renderGate.isFrozen)
+            this._captionHover.refresh();
     }
 
     /**
@@ -260,9 +226,10 @@ class CockpitCaptionPlate extends St.BoxLayout {
      * @returns {boolean} Clutter.EVENT_PROPAGATE.
      */
     _onCellEntered(plateCaption, cell) {
-        this._hoveredCaption = {plateCaption, cell, shownLines: null};
-        if (!this._isDestroyed && !this._renderGate.isFrozen)
-            this._showHoveredCaptionLines();
+        this._captionHover.enter({
+            caption: plateCaption, cell, standsForSourceIds: this._standsForSourceIds,
+            isShown: !this._isDestroyed && !this._renderGate.isFrozen,
+        });
         return Clutter.EVENT_PROPAGATE;
     }
 
@@ -272,8 +239,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
      * @returns {boolean} Clutter.EVENT_PROPAGATE.
      */
     _onCellLeft() {
-        this._hoveredCaption = null;
-        this._tooltip.hide();
+        this._captionHover.leave();
         return Clutter.EVENT_PROPAGATE;
     }
 
@@ -294,18 +260,6 @@ class CockpitCaptionPlate extends St.BoxLayout {
         return Clutter.EVENT_STOP;
     }
 
-    /**
-     * Hides the tooltip if a cell of the plate is hovered, and forgets what it showed, so a refresh after the reveal
-     * shows it again.
-     *
-     * @returns {void}
-     */
-    _hideTooltipIfCaptionHovered() {
-        if (this._hoveredCaption === null)
-            return;
-        this._hoveredCaption.shownLines = null;
-        this._tooltip.hide();
-    }
 
     /**
      * Lays the plate out: its size at once (frozen too, since its size is not data), and its form and its cells'
@@ -352,7 +306,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
         if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)
             return;
         if (isFrozen)
-            this._hideTooltipIfCaptionHovered();
+            this._captionHover.hide();
         this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;
         if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))
             this._drawCells();

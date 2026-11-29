@@ -47,6 +47,7 @@ import St from 'gi://St';
 import {
     FROZEN_CONTENT_OPACITY, TILE_PADDING_BLOCK_PX, TILE_PADDING_INLINE_PX,
 } from './lib/drawingConstants.js';
+import {areSameLines} from './lib/cockpitTooltipLines.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
 import {TileRenderGate} from './lib/tileRenderGate.js';
 
@@ -176,17 +177,6 @@ export function swapStyleClass(actor, oldStyleClass, newStyleClass) {
  */
 export function pixelLengthStyle(property, lengthPx) {
     return `${property}: ${lengthPx}px;`;
-}
-
-/**
- * Whether two lists of tooltip lines are the same.
- *
- * @param {string[]} lines - One list.
- * @param {string[]} otherLines - The other.
- * @returns {boolean} True when they hold the same lines in the same order.
- */
-export function areSameLines(lines, otherLines) {
-    return lines.length === otherLines.length && lines.every((line, lineIndex) => line === otherLines[lineIndex]);
 }
 
 /**
