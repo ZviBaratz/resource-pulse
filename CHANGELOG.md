@@ -15,9 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   lit, the disc where nothing or the ring was. A mark that lit between two frames was easy to miss. Everything else
   shows at once, as before: the mark going dark, the disc giving way to the ring, a new count, and what was already
   lit when the extension starts, at login or at an unlock, so what was lit before a lock never shows as new. With the
-  desktop's animations turned off, in a remote session or without hardware rendering, it shows at once. A fade costs
-  the shell about a hundredth of a second of work: about two hundredths of a percent of one core even at one fade a
-  minute.
+  desktop's animations turned off, in a remote session or without hardware rendering, it shows at once. Measured in a
+  nested shell, a fade cost it about a hundredth of a second of work: about two hundredths of a percent of one core
+  even at one fade a minute.
 
 ## [0.2.5] - 2026-11-29
 
