@@ -86,6 +86,21 @@ const COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = [
     'rp-cockpit-state-blocked', 'rp-cockpit-state-idle', 'rp-cockpit-state-done', 'rp-cockpit-state-unknown',
     'rp-cockpit-name-waiting', 'rp-cockpit-row-long-idle', 'rp-cockpit-no-data',
 ];
+/**
+ * The card surface's classes in the stylesheet's first block that only the grid's cards set, and the rule that dimmed
+ * such a card while frozen: no file of the extension names either class any more, so all three rules are kept for an
+ * older copy of the code, as the cockpit block's are.
+ */
+const CARD_SURFACE_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = ['resource-pulse-card', 'resource-pulse-card-label'];
+const FROZEN_CARD_SURFACE_SELECTOR = '.resource-pulse-card:frozen';
+/** The three kept rules of the card surface, each by the selector that opens it in the stylesheet. */
+const CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY = [
+    ...CARD_SURFACE_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY.map(className => `.${className}`), FROZEN_CARD_SURFACE_SELECTOR,
+];
+/** A class of the card surface's family, or the start of one a source builds. */
+const CARD_SURFACE_CLASS_OR_PREFIX_PATTERN = /\bresource-pulse-card[\w-]*/g;
+/** What may follow a selector that opens a rule: its brace, or the comma before the next selector of the same rule. */
+const SELECTOR_LINE_ENDINGS = [' {', ','];
 /** A class of the cockpit block's own, wherever a source names one. */
 const COCKPIT_OWN_CLASS_PATTERN = /\brp-cockpit-[\w-]*\w/g;
 /** The same, or the start of one a source builds (a template that ends in a state's name, say). */
@@ -164,8 +179,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'd8b7a69c6ca69a0f72f7fff7bcf6f94c2cdb71cdf7176edef7dbeeacd81cfeff'},
     {block: 'the mark\'s fade', length: 30914,
         sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
-    {block: KEPT_RULES_BLOCK_NAME, length: 31833,
-        sha256: 'dc45dd8a3f981cf2ac3d33df7aacf8a86d1fadcd5fbb035a1eed95893e29903c'},
+    {block: KEPT_RULES_BLOCK_NAME, length: 32011,
+        sha256: 'bf90a63df74dd3bdc03c7858d0b160aeb8e8cd6674742e7c45aa1513eed677ec'},
 ];
 /** The length the first pin covers: the two blocks from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -407,33 +422,49 @@ test('stylesheet.css and the cockpit\'s glue: every class of the cockpit block\'
 
 test('the shell side\'s code sets none of the classes whose rules are kept for an older copy: no file names one, ' +
     'or builds one from the cockpit block\'s prefix, so the only classes of that prefix in the code are the three ' +
-    'the present code sets; the tile surface block\'s second rule selects by one of the kept classes, and is ' +
-    'kept as theirs are', () => {
-    const cockpitClassesInCode = [...new Set(shellSideFileNames().flatMap(fileName =>
-        codeOf(fileName).match(COCKPIT_CLASS_OR_PREFIX_PATTERN) ?? []))].sort();
+    'the present code sets; no file names a class of the card surface\'s family, which only the grid\'s cards ' +
+    'set; the tile surface block\'s second rule selects by one of the kept classes, and is kept as theirs are', () => {
+    const classesInCode = classPattern => [...new Set(shellSideFileNames().flatMap(fileName =>
+        codeOf(fileName).match(classPattern) ?? []))].sort();
     const tileSurfaceSelectors = pinnedBlockText('the tile surface').split('}')
         .map(rule => rule.split('{')[0].trim())
         .filter(selector => selector !== '');
-    assertEqual({cockpitClassesInCode, tileSurfaceSelectors}, {
+    assertEqual({
+        cockpitClassesInCode: classesInCode(COCKPIT_CLASS_OR_PREFIX_PATTERN),
+        cardSurfaceClassesInCode: classesInCode(CARD_SURFACE_CLASS_OR_PREFIX_PATTERN),
+        tileSurfaceSelectors,
+    }, {
         cockpitClassesInCode: [...COCKPIT_CLASS_NAMES].sort(),
+        cardSurfaceClassesInCode: [],
         tileSurfaceSelectors: [TILE_SURFACE_SELECTOR, TILE_WORKING_STATE_SELECTOR],
     });
 });
 
 test('stylesheet.css: the block added with the removal of the grid\'s cards is a note and no rule: it opens with ' +
     'its comment after every rule of the block before it, selects nothing, and names each class whose rule is kept ' +
-    'for an older copy of the code, and the tile surface\'s rule kept with them', () => {
+    'for an older copy of the code, the tile surface\'s rule kept with them, and the card surface\'s three rules ' +
+    'that only the grid\'s cards used, each of which opens one rule of the file', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
     const pinIndex = STYLESHEET_BLOCK_PINS.findIndex(({block}) => block === KEPT_RULES_BLOCK_NAME);
     const noteStart = STYLESHEET_BLOCK_PINS[pinIndex - 1].length;
     const noteText = stylesheet.slice(noteStart, STYLESHEET_BLOCK_PINS[pinIndex].length);
+    const stylesheetLines = stylesheet.split('\n');
     assertEqual({
         opensWithItsComment: noteText.trimStart().startsWith(`/* ${KEPT_RULES_BLOCK_MARKER}`),
         rulesText: pinnedBlockText(KEPT_RULES_BLOCK_NAME).trim(),
         keptClassesNotNamed: COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY
             .filter(className => !isClassNamedIn(noteText, className)),
         namesTheTileSurfacesRule: noteText.includes(TILE_WORKING_STATE_SELECTOR),
-    }, {opensWithItsComment: true, rulesText: '', keptClassesNotNamed: [], namesTheTileSurfacesRule: true});
+        cardSurfaceSelectorsNotNamed: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY
+            .filter(selector => !isSelectorNamedIn(noteText, selector)),
+        cardSurfaceRuleCounts: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY.map(selector =>
+            stylesheetLines.filter(line => SELECTOR_LINE_ENDINGS.some(ending => line === `${selector}${ending}`))
+                .length),
+    }, {
+        opensWithItsComment: true, rulesText: '', keptClassesNotNamed: [], namesTheTileSurfacesRule: true,
+        cardSurfaceSelectorsNotNamed: [],
+        cardSurfaceRuleCounts: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY.map(() => 1),
+    });
 });
 
 /**
@@ -485,6 +516,20 @@ test('stylesheet.css: the block pins catch one character changed in place in the
  */
 function isClassNamedIn(text, className) {
     return new RegExp(`(?<![\\w-])${className}(?![\\w-])`).test(text);
+}
+
+/**
+ * Whether a text names a selector whole: not as the start of a longer class, nor of the same class under a
+ * pseudo-class, so `.resource-pulse-card` is not named by `.resource-pulse-card-label`, nor by
+ * `.resource-pulse-card:frozen`.
+ *
+ * @param {string} text - The text, a comment's.
+ * @param {string} selector - A class selector, with a pseudo-class or without.
+ * @returns {boolean} True when it stands in the text as a selector of its own.
+ */
+function isSelectorNamedIn(text, selector) {
+    const escapedSelector = selector.replace(/[.:]/g, '\\$&');
+    return new RegExp(`(?<![\\w-])${escapedSelector}(?![\\w:-])`).test(text);
 }
 
 /**

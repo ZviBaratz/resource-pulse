@@ -864,7 +864,8 @@
    grid's cards: .rp-cockpit-caption, .rp-cockpit-cell, .rp-cockpit-row, .rp-cockpit-row-bar,
    .rp-cockpit-state-working, .rp-cockpit-state-blocked, .rp-cockpit-state-idle, .rp-cockpit-state-done,
    .rp-cockpit-state-unknown, .rp-cockpit-name-waiting, .rp-cockpit-row-long-idle and .rp-cockpit-no-data; nor the
-   tile surface block's .rp-tile-surface .rp-cockpit-state-working. They are kept because GNOME re-reads this file on
-   every enable but the code only at login: a copy of the code loaded before an update still draws the grid's cards
-   with them until the next login. For this code they are dead rules, to be cut in a later release, once no loaded
-   copy sets them. */
+   tile surface block's .rp-tile-surface .rp-cockpit-state-working; nor three selectors of the first block, which
+   only those cards used: .resource-pulse-card, .resource-pulse-card-label (in the rule it shares) and
+   .resource-pulse-card:frozen. They are kept because GNOME re-reads this file on every enable but the code only at
+   login: a copy of the code loaded before an update still draws the grid's cards with them until the next login. For
+   this code they are dead rules, to be cut in a later release, once no loaded copy sets them. */
