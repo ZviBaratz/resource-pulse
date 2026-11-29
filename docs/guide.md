@@ -170,6 +170,15 @@ the dropdown is open.
 **The mark.** Left of the graphs, in a slot 20 pixels wide that keeps its width lit or not, an amber ring shows
 while any caption is lit, and an amber disc with the count in place of the ring while a session waits on you
 (**N waiting on you**, below); from 100 the disc says 99, and the hover label and the dropdown the true count.
+A mark that lights between two frames while you look elsewhere is easy to miss, so when something starts needing
+you the mark fades in over 200 ms: the ring where nothing was, the disc where nothing or the ring was. Everything
+else shows at once: the mark going dark, the disc giving way to the ring, a new count on the disc, a mark that lit
+while the top bar was hidden as the top bar is shown again, and whatever the mark shows as the machine's captions or
+the cockpit's first arrive after an enable (and so after an unlock), or while either has not arrived since. So what
+was lit before a lock shows again at once, never as something new. The fade is St's own cross-fade, a
+`transition-duration` on the mark's class, with no timer of the extension's. Nothing fades where GNOME turns its
+animations off: with the desktop's animations off (`org.gnome.desktop.interface enable-animations`), in a remote
+session, or without hardware rendering; the mark then shows at once.
 The machine's captions are lit for every user, with a cockpit or without one:
 
 - **CPU wait**, **Mem wait** and **IO wait**: the resource is waited on, from 25 % of its `avg10`;
@@ -1242,7 +1251,8 @@ refuses the run before either service starts.
   handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
   no tile's and no hidden parent of the lengths measurer's among them, no measurer held, and the one it held
   destroyed; then enable, and the
-  new dropdown's Sessions tile judged again as at the first open); a
+  new dropdown's Sessions tile judged again as at the first open, and the top bar's disc lit at once with the
+  fixture's count, not faded in); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
   step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may
@@ -1281,9 +1291,11 @@ not. In a 60 s window:
 |---|---|
 | major collections with the extension disabled | at most 4: more means something outlives `disable()` |
 | major collections in any enabled state | at most one more than disabled |
-| frames in any enabled state | at most the Samples, plus the disabled state's frames, plus 2 |
-| frames with the card covered and idle input | at most the disabled state's frames plus 3 |
+| frames in any enabled state | at most the Samples, plus the disabled state's frames, plus 2, plus 13 for each fade of the top bar's mark |
+| frames with the card covered and idle input | at most the disabled state's frames plus 3, plus 13 for each fade of the mark |
 | top-bar paints while the top bar is hidden | none |
+| fades of the top bar's mark | at most its changes of face that fade (nothing to the ring; nothing or the ring to the disc), each in at most 13 frames |
+| fades of the mark while the top bar is hidden | none |
 | the card's offscreen redirect | always |
 | the offscreen redirect of each of the cockpit's apps, connections and sessions cards | always |
 | an offscreen redirect of the cockpit's layer, or of the system cell's wrapper around the card | none |
@@ -1307,8 +1319,10 @@ scripts/resource-pulse-nested.sh stop
 - **What it does.** It opens one `gnome-calculator` window in the nested session and measures five states,
   each after its own `scenario` request and 40 s to settle, over one 60 s window: disabled; covered with idle
   input; covered with busy input; top bar hidden and covered; visible with busy input. It prints one line a
-  state (CPU, the median per tick, collections, frames, Samples, top-bar paints, the card's redirect) and
-  then a verdict. It needs `gnome-calculator` and `jq`; a count it could not take is exit 2, never a pass.
+  state (CPU, the median per tick, collections, frames, Samples, top-bar paints, the card's redirect, the mark's
+  face at the window's end, its fades, its changes of face that fade, and the most frames one fade drew) and
+  then a verdict. Its header says whether St's animations are on in the nested shell: with them off, no fade is
+  drawn or counted. It needs `gnome-calculator` and `jq`; a count it could not take is exit 2, never a pass.
   A nested run whose monitor holds the grid draws it from its fixture, so in the covered states every card of the
   grid is covered and in the visible state every card is visible; after each enabled state's counts `perf`
   reads the grid (a line a state), and a second verdict line names each broken cockpit budget, the last
@@ -1331,6 +1345,16 @@ scripts/resource-pulse-nested.sh stop
   above guard the first and the third. No count moves for a timer that draws nothing, so the timers are guarded
   in the suite below: a row pins every timeout the shell side adds, by file and count, and a new one fails it
   until it is counted there on purpose.
+- **The mark's fade.** A fade of the top bar's mark draws frames that no Sample asks for. In one nested run on
+  2026-11-29, at the default size and scale 1, 40 fades (20 of the ring, 20 of the disc, each dark again 1.5 s later)
+  drew 13 frames each: its 200 ms at the monitor's 60 Hz, and the frame that starts it. Against the same calls with
+  no change of face, in two pairs of 60 s windows, they cost the shell 6 and 16 ms a fade (mean 11 ms), each one's
+  going-dark frame included: about 0.02 % of one core at one fade a minute. So each fade in a window adds 13 frames
+  to its frame budgets, and each must match a change of the mark's face that the extension fades. A fade with no
+  such change, a fade of more than 13 frames, or any fade while the top bar is hidden fails the state. Nothing
+  lights the mark in `perf`'s own states, so they count none. A run that lit the ring once in the visible state
+  passed, with 44 frames against 46. One that lit it twice in a covered state passed within two allowances, and in
+  the visible state it failed for a second fade made with no change of the face.
 - **On the live desktop the figures are about twice these.** One reading, at a load of 8 to 10, put the
   extension at 0.37 to 0.56 % of one core with the card covered or visible. About 0.15 of that is
   the compositor's own frame for each Sample that changes the top bar, which the nested shell draws more
@@ -1489,6 +1513,27 @@ between the change under two halves and `main` under one maximized window was th
 ms under the two halves against 0.68 under one window. Under the same two halves with the seam across the system
 card, `main` judged the system and connections cards visible and kept drawing them: one run read 0.129 idle and 0.230
 busy over the same windows disabled, with 2.90 and 3.51 ms per tick.
+
+**Measured in the nested shell, for the mark's fade (0.2.6),** with `perf` on 2026-11-29, at the default size and
+resource scale 1, with the card alone (`start --gc-log --replay --no-cockpit`). The change at `b73eb1e` was alternated
+with the `main` it stood on, `208b007`, three runs a side. On the change's side a helper lit the ring once through
+the mark's own `setMark`, 20 s into the visible state's window and nowhere else; on both sides the same helper polled
+once a second. The figures are % of one core over the disabled state, lowest to highest and then the median. One run
+of the change whose disabled state read 0.187 was set aside and measured again. Every count and fallback budget
+held in each run, and the visible state counted its one fade, of 13 frames, against its one fading change.
+
+| State | The change, three runs | `main`, three runs | Budget |
+|---|---|---|---|
+| card covered, idle input | 0.030 to 0.084 (0.055) | 0.060 to 0.084 (0.073) | 0.08 |
+| card covered, busy input | 0.081 to 0.126 (0.110) | 0.128 to 0.154 (0.144) | 0.20 |
+| top bar hidden, card covered | 0.056 to 0.303 (0.056) | 0.055 to 0.063 (0.062) | none yet |
+| card visible, busy input (one fade on the change's side) | 0.231 to 0.422 (0.252) | 0.196 to 0.239 (0.237) | 0.25 |
+
+The states with no fade read at or below `main`'s medians. The visible state's median is 0.015 above `main`'s, about
+one fade's cost (11 ms in a 60 s window is 0.018). That puts it 0.002 over the 0.25 that the card alone already stood
+over in 0.2.3. A second run, of counts only, lit the ring twice in the covered and busy state, 10 s apart with the
+ring dark between, and passed there within two allowances (58 frames against 59). In the visible state it faded the
+ring once more by its classes alone, with no change of the face, and failed there with `unmatched-fades`, as it must.
 
 **The services and memory,** at idle:
 
