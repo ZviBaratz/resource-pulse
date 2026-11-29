@@ -17,7 +17,7 @@
 //   (lib/cockpitWiring.js cockpitPlateId), with one set of the ids frozen. The extension's cover check reads the
 //   tiles' rectangles (tileRects) and freezes each tile on its own (setPartFrozen); a plate is frozen with its group
 //   (isPlateFrozenWithItsGroup), so it is never the only part of its group seen or dimmed. plateRects gives the
-//   plates' rectangles, which nothing judges yet.
+//   plates' rectangles, which the extension reads nowhere: the nested check judges them (`check cockpit`).
 // - What the tiles draw: the monitor and Heaviest the pulse client's snapshots (a snapshot listener), the monitor
 //   its agents track from the recorder it is handed and the count the layer is told (showAgentsWorkingCount);
 //   Connections and Sessions the cockpit client's sources, paced by the CockpitSourcePacing the layer shares with
