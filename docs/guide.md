@@ -798,7 +798,9 @@ for 300 ms, and so do each lane of the monitor and a "+N more" line of Sessions.
   grid's system card did; the desktop card itself takes no click. Each lane's tooltip gives its peak over the five
   minutes it draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`,
   `Memory: peak 16.0 GiB, 3m ago`, `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the
-  agents strip's the most sessions working at once. A lane takes no click of its own: the monitor's opens Resources.
+  agents strip's the most sessions working at once. While the sampler is silent, each says since when it has had no
+  data, as the tile does: `CPU: no data since 14:02`. A lane takes no click of its own: the monitor's opens
+  Resources.
 - **Heaviest** (`heaviestTile.js`) puts the sampler's two rankings side by side, "by CPU" and "by memory"
   ([Every number, defined](#every-number-defined)): a name, a bar against the largest of its own ranking (teal for
   CPU, purple for memory; an idle machine's rows read 0 %, each bar its 1 px mark) and the value. By CPU the value
@@ -959,7 +961,8 @@ is lit (`litCaptionsOf`), as the extension hands it on at each change.
   filled exactly. Covered, it records its update and dims its content, as a tile does. It has no transition.
 - **Its cells take the pointer,** as the tiles do ("Hover, clicks and ding", below); the plate's surface does not. A
   cell's tooltip says what its caption means, its reading and where it lights: `CPU wait: stalled 24% of the last
-  10 s; lights from 25%` (with `held lit for 10 s after it falls under 25%` while it is held),
+  10 s; lights from 25%` (with `held lit for 10 s after it falls under 25%` while it is held; a reading under the
+  threshold never reads as at it, so 24.6 says 24%),
   `Offline: NetworkManager reports limited; lights at none`, `Mount: every mount answered; lights while one does not`,
   or the mounts that did not answer. "Waiting on you" lit lists the sessions waiting, longest first, then
   `A click goes to the first.`; a Stale names the sources it stands for on that plate and when each stopped. The
@@ -1046,7 +1049,10 @@ Should the measurer fail, one line in the shell's journal says so and the tile d
 window (ding's) shows on the cockpit monitor, since that window would take the clicks. With ding on the cockpit
 is display-only: no tooltip and no click. Turning ding off is step 3 of turning the cockpit on (above); it costs
 the desktop's icons and its right-click menu. The dropdown's captions and rows take the pointer whenever it is
-open. A tooltip's lines are read only while its part is hovered, so a cockpit nobody points at reads none.
+open. The tooltips of the captions, the monitor's lanes and "+N more" are built only while their part is hovered,
+so with nobody pointing at them a Sample builds none; a row of Sessions, Heaviest or Connections keeps the lines made
+with it at each draw. A part revealed under a still pointer shows its tooltip again, and one hidden by the overview
+hides it.
 
 **Without the file,** the extension draws exactly what it draws with no cockpit: the card top right of the
 primary monitor, and the dropdown with its system card and **Open Resources**. systemd skips the unit at each

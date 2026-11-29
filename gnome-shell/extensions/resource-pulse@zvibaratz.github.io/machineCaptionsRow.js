@@ -7,11 +7,11 @@
 // surface drawn behind it and marks itself while the darker amber contrasts more with that surface than the usual
 // one does (lib/surfaceLuminance.js), so it follows any theme.
 //
-// Each cell takes the pointer, as the menu's rows do, with no :hover rule, so an enter paints nothing. A hovered cell
-// shows its caption's tooltip, what it means and its reading, in the tooltip the indicator hands the line
-// (lib/hoveredCaptionTooltip.js): its lines asked of the provider at the enter and at each Sample while it stays
-// hovered (refreshHoveredCaption), never for a cell nobody hovers. A primary release on "N waiting on you" calls
-// onWaitingActivated, which closes the menu and goes to the session that has waited longest; any other release
+// Each cell takes the pointer, as the menu's rows do, with no :hover rule, so an enter changes no pixel and starts no
+// fade. A hovered cell shows its caption's tooltip, what it means and its reading, in the tooltip the indicator hands
+// the line (lib/hoveredCaptionTooltip.js): its lines asked of the provider at the enter and at each Sample while it
+// stays hovered (refreshHoveredCaption), never for a cell nobody hovers. A primary release on "N waiting on you"
+// calls onWaitingActivated, which closes the menu and goes to the session that has waited longest; any other release
 // goes on.
 //
 // Shell glue only: its cells are rebuilt only when the lit captions change, which the indicator signals by handing

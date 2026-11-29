@@ -21,10 +21,12 @@
 //   click, which calls the tile's onRowActivated with that id. A row whose lines would cost a tick to keep (a lane of
 //   the monitor) is given a builder instead (_setTooltipLinesWhenHovered): it is called at the enter, and by
 //   _refreshHoveredRow, which a render calls, only while the row is hovered, so nothing is built for a row nobody
-//   hovers. Frozen, an enter shows no tooltip, since a recorded render is not drawn and its lines could be old, and a
-//   tile that freezes hides the tooltip of a row hovered then. A row may join after construction (at a later placement or update): it takes the
-//   tile's interactive state as it joins, and leaves the tile's rows as it is destroyed. No leave-event is promised for
-//   a row hidden, or moved from under the pointer: a tile hides one through _hideHoverRow; calls
+//   hovers. Frozen, an enter shows no tooltip, since a recorded render is not drawn and its lines could be old; a
+//   tile that freezes hides the tooltip of a row hovered then, and the reveal shows the hovered row's again, as an
+//   enter would. A row may join after construction (at a later placement or update): it takes the tile's
+//   interactive state as it joins, and leaves the tile's rows as it is destroyed. No leave-event is promised for a
+//   row unmapped (the overview hides the cockpit), hidden, or moved from under the pointer: a tile unmapped hides a
+//   hovered row's tooltip; a tile hides a row through _hideHoverRow; calls
 //   _hideTooltipIfHovered for a row it moves or hides with the box that holds it, after any _showHoverRow of that
 //   row in the same render; and calls _hideTooltipIfAnyRowHovered for a layout that moves its rows.
 // - A render shows or hides whole rows by visibility, and a leaf inside one (a bar, a drawing area, a label) by

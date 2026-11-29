@@ -1256,7 +1256,7 @@ test('extension.js: a dropdown caption\'s own id (here Machine stale, which a pl
 });
 
 test('stylesheet.css: no rule names :hover on a caption cell (a plate\'s or the dropdown line\'s), so an enter ' +
-    'paints nothing; the monitor\'s lane areas have no style class to name', () => {
+    'changes no pixel and starts no fade; the monitor\'s lane areas have no style class to name', () => {
     const selectors = [...readExtensionFile(STYLESHEET_FILE).replace(JS_COMMENT_PATTERN, '')
         .matchAll(CSS_RULE_SELECTOR_PATTERN)].flatMap(([, selectorList]) => selectorList.split(','))
         .map(selector => selector.trim());

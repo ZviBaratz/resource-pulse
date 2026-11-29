@@ -20,9 +20,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     from what the cockpit holds; in the dropdown it closes the menu first, as a session row's click does. With
     nobody waiting by then, nothing happens. No other caption takes a click, and a lane's click still opens
     Resources.
-  - **Nothing is read for a part nobody hovers:** a tooltip's lines are built at the enter and refreshed only while
-    the part stays hovered, and shown again only when they changed. No `:hover` style is added, so an enter paints
-    nothing.
+  - **A lane's tooltip** gives its peak over the five minutes it draws and how long ago that was; while the sampler
+    is silent, since when it has had no data, as the tile says.
+  - **The captions, the lanes and "+N more" build nothing while nobody hovers them:** their lines are built at the
+    enter and refreshed only while the part stays hovered, and shown again only when they changed. A row of
+    Sessions, Heaviest or Connections keeps the lines made with it at each draw, as before. No `:hover` style is
+    added, so an enter changes no pixel and starts no fade.
 
 ## [0.3.2] - 2026-12-01
 

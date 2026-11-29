@@ -18,10 +18,12 @@
 // - No label of it ellipsizes: St cuts a letter-spaced label short of its own natural width, and a plate given its
 //   legend's width must draw every word it was measured with.
 // - Its cells alone take the pointer, while the cockpit does (setInteractive): each is hover-tracked, with no :hover
-//   rule, so an enter paints nothing. A hovered cell shows its caption's tooltip in the layer's shared tooltip
-//   (lib/hoveredCaptionTooltip.js), its lines asked of the provider it is handed (captionTooltipLinesNow) at the
-//   enter, at new lights and at each Sample (refreshHoveredCaption, from the layer) while it stays hovered, never for
-//   a cell nobody hovers, and shown only when they changed. A frozen plate shows none, and one that freezes hides it.
+//   rule, so an enter changes no pixel and starts no fade. A hovered cell shows its caption's tooltip in the layer's
+//   shared tooltip (lib/hoveredCaptionTooltip.js), its lines asked of the provider it is handed
+//   (captionTooltipLinesNow) at the enter, at new lights and at each Sample (refreshHoveredCaption, from the layer)
+//   while it stays hovered, never for a cell nobody hovers, and shown only when they changed. A frozen plate shows
+//   none, one that freezes hides it, and the reveal shows it again at once. Unmapped (the overview hides the
+//   cockpit), it forgets its hovered cell, since no leave-event is promised there.
 //   A primary release on "Waiting on you" drawn lit calls onWaitingActivated; any other release goes on.
 // - No rule of its block has a transition.
 //
@@ -259,7 +261,6 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this._onWaitingActivated();
         return Clutter.EVENT_STOP;
     }
-
 
     /**
      * Lays the plate out: its size at once (frozen too, since its size is not data), and its form and its cells'

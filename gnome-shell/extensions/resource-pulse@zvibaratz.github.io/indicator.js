@@ -691,8 +691,8 @@ class PulseIndicator extends PanelMenu.Button {
      * placement and pending show, its client listener, the captions' cockpit client listener, the dropdown's cockpit
      * part (dropdownSessions.js destroy: its cockpit client listener, its pacing, its tile and its tooltip), the
      * dropdown card (its own listener goes with it), the caption line's tooltip and the hover label itself
-     * (destroying each also takes it out of the chrome, with its own handlers). Runs on the 'destroy' signal, which PanelMenu.Button connects, so it runs
-     * however the indicator is destroyed.
+     * (destroying each also takes it out of the chrome, with its own handlers). Runs on the 'destroy' signal, which
+     * PanelMenu.Button connects, so it runs however the indicator is destroyed.
      *
      * @returns {void}
      */

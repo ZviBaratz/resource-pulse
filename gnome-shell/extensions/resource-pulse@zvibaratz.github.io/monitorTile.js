@@ -26,10 +26,11 @@
 // - A primary-button release on it calls onActivated, while the tile takes the pointer (the base's setInteractive:
 //   only while nothing covers the desktop). What that opens is its maker's: this file names no app.
 // - Each lane (the two traces, the three pressure strips, the agents strip) has an empty area of its own over it,
-//   hover-tracked, with no style class, so it paints nothing and no :hover rule matches it: a hover row of the base
-//   with a builder and no id. Hovered, it shows the lane's five-minute peak (lib/cockpitTooltipLines.js), built from
-//   what the lane draws at the enter and at each render while it stays hovered, never for a lane nobody hovers. It
-//   takes no click: a release on it goes on to the tile's own.
+//   hover-tracked, with no style class, so it draws nothing of its own, an enter changes no pixel and starts no
+//   fade, and no :hover rule matches it: a hover row of the base with a builder and no id. Hovered, it shows the
+//   lane's five-minute peak (lib/cockpitTooltipLines.js), or while the sampler is silent since when it has had no
+//   data, built from what the lane draws at the enter and at each render while it stays hovered, never for a lane
+//   nobody hovers. It takes no click: a release on it goes on to the tile's own.
 // - Each drawing paints through paintDrawing, which frees its context whatever happens. A frozen tile is dimmed by the
 //   base, by its content's opacity, so no painter reads a frozen colour.
 import Clutter from 'gi://Clutter';
@@ -151,8 +152,9 @@ function paintDrawing(drawingArea, draw) {
 }
 
 /**
- * Makes a lane's area: empty, hover-tracked and with no style class, so it paints nothing and no :hover rule matches
- * it. The base makes it reactive while the tile is interactive.
+ * Makes a lane's area: empty, hover-tracked and with no style class, so it draws nothing of its own, an enter
+ * changes no pixel and starts no fade, and no :hover rule matches it. The base makes it reactive while the tile is
+ * interactive.
  *
  * @returns {St.Widget} The area, laid out over its lane by monitorLayout.js.
  */
@@ -392,7 +394,8 @@ class MonitorTile extends CockpitTileBase {
             waitingOn: newUncutLabel(TRACK_LABEL_STYLE_CLASS),
             meters: Array.from({length: PRESSURE_RESOURCE_COUNT}, newMeterParts),
             agents: {
-                strip: new St.DrawingArea(), present: newUncutLabel(AGENTS_PRESENT_STYLE_CLASS), laneArea: newLaneArea(),
+                strip: new St.DrawingArea(), present: newUncutLabel(AGENTS_PRESENT_STYLE_CLASS),
+                laneArea: newLaneArea(),
             },
         };
         this._parts = parts;
