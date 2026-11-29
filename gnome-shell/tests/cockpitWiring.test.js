@@ -413,14 +413,81 @@ test('cockpitWiring: a layout event that carries a config error and no layout (c
     });
 });
 
-test('cockpitWiring: the v2 card is held hidden (not drawn, kept frozen) only while the layer is shown and draws no ' +
-    'system card; in the system cell or top right it is not', () => {
+test('cockpitWiring: the v2 card is held hidden (not drawn, kept frozen) whenever the layer is shown, whose ' +
+    'monitor tile draws the machine in its place, whatever cards the layout names; top right with no layer it is ' +
+    'not', () => {
     const isHidden = (isCockpitLayerShown, drawnCardIds) =>
         wiring.isPulseCardHeldHidden({isCockpitLayerShown, drawnCardIds});
     assertEqual([
         isHidden(true, ['apps', 'connections', 'sessions']), isHidden(true, []),
         isHidden(true, ['system', 'apps']), isHidden(false, []), isHidden(false, ['apps']),
-    ], [true, true, false, false, false]);
+    ], [true, true, true, false, false]);
+});
+
+test('cockpitWiring: a plate\'s id is plate:<its group\'s place in the layout>, and no card id this release draws ' +
+    'begins as one, so a part\'s id tells a plate from a tile', () => {
+    assertEqual({
+        prefix: wiring.COCKPIT_PLATE_ID_PREFIX,
+        ids: [0, 1, 7].map(groupIndex => wiring.cockpitPlateId(groupIndex)),
+        drawnCardIdsThatBeginAsAPlates: constantsModule.COCKPIT_DRAWN_CARD_IDS
+            .filter(cardId => cardId.startsWith(wiring.COCKPIT_PLATE_ID_PREFIX)),
+        drawnCardIdCount: constantsModule.COCKPIT_DRAWN_CARD_IDS.length,
+    }, {prefix: 'plate:', ids: ['plate:0', 'plate:1', 'plate:7'], drawnCardIdsThatBeginAsAPlates: [], drawnCardIdCount: 4});
+});
+
+test('cockpitWiring: a plate is frozen with its group: while the group draws a tile and every tile of it is ' +
+    'frozen; one tile revealed reveals it, another group\'s frozen tiles do not freeze it, and a group with no ' +
+    'tile is not frozen', () => {
+    const isFrozen = (groupCardIds, frozenCardIds) => wiring.isPlateFrozenWithItsGroup({groupCardIds, frozenCardIds});
+    const machineCardIds = ['system', 'apps', 'connections'];
+    assertEqual({
+        everyTileFrozen: isFrozen(machineCardIds, ['connections', 'system', 'apps', 'sessions']),
+        oneTileRevealed: isFrozen(machineCardIds, ['system', 'connections']),
+        noTileFrozen: isFrozen(machineCardIds, []),
+        anotherGroupsTilesFrozen: isFrozen(['sessions'], machineCardIds),
+        itsOneTileFrozen: isFrozen(['sessions'], ['sessions']),
+        aGroupWithNoTile: isFrozen([], ['system', 'apps', 'connections', 'sessions']),
+        frozenAsASet: isFrozen(['sessions'], new Set(['sessions'])),
+    }, {
+        everyTileFrozen: true, oneTileRevealed: false, noTileFrozen: false, anotherGroupsTilesFrozen: false,
+        itsOneTileFrozen: true, aGroupWithNoTile: false, frozenAsASet: true,
+    });
+});
+
+test('cockpitWiring: a layout is one to draw while it is wanted and is not the one that failed in this enable ' +
+    '(the same JSON in a new object), whatever its monitor holds', () => {
+    const isToDraw = (clientState, layout, failedLayout) =>
+        wiring.isCockpitLayoutToDraw({clientState, layout, failedLayout});
+    assertEqual({
+        live: isToDraw(LIVE, LAYOUT, null), cachedAtEnable: isToDraw(STARTING, LAYOUT, null),
+        serviceGone: isToDraw(VANISHED, LAYOUT, null), skipped: isToDraw(SKIPPED, LAYOUT, null),
+        noLayout: isToDraw(LIVE, null, null), theOneThatFailed: isToDraw(LIVE, layoutFromALaterAnswer(), LAYOUT),
+        anotherAfterAFailure: isToDraw(LIVE, EDITED_LAYOUT, LAYOUT),
+    }, {
+        live: true, cachedAtEnable: true, serviceGone: true, skipped: false, noLayout: false, theOneThatFailed: false,
+        anotherAfterAFailure: true,
+    });
+});
+
+test('cockpitWiring: the sessions\' first answer after an enable that drew the layer before any answer is a ' +
+    'moment the count of Sessions\' columns may change at, once: while it is awaited, the layer is shown and the ' +
+    'sessions are known; it stays awaited while they are not known, and is no longer awaited once they are, ' +
+    'layer or not', () => {
+    const step = (isFirstAnswerAwaited, isCockpitLayerShown, areSessionsKnown) =>
+        wiring.sessionsFirstAnswerStep({isFirstAnswerAwaited, isCockpitLayerShown, areSessionsKnown});
+    assertEqual({
+        firstAnswer: step(true, true, true),
+        notKnownYet: step(true, true, false),
+        knownWithNoLayer: step(true, false, true),
+        notKnownWithNoLayer: step(true, false, false),
+        notAwaited: [step(false, true, true), step(false, true, false), step(false, false, true)],
+    }, {
+        firstAnswer: {isMoment: true, isFirstAnswerAwaited: false},
+        notKnownYet: {isMoment: false, isFirstAnswerAwaited: true},
+        knownWithNoLayer: {isMoment: false, isFirstAnswerAwaited: false},
+        notKnownWithNoLayer: {isMoment: false, isFirstAnswerAwaited: true},
+        notAwaited: [1, 2, 3].map(() => ({isMoment: false, isFirstAnswerAwaited: false})),
+    });
 });
 
 test('cockpitWiring: a cockpit card is seen while the layer is shown with a card visible; a card that draws the ' +

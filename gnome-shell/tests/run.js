@@ -63,6 +63,7 @@ import './connectionsLinks.test.js';
 import './connectionsFit.test.js';
 import './cockpitInteraction.test.js';
 import './cockpitWiring.test.js';
+import './cockpitLayerParts.test.js';
 import './processTree.test.js';
 import './nameGuard.test.js';
 import './sessions.test.js';

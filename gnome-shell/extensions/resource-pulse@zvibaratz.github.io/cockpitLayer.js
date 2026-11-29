@@ -1,130 +1,151 @@
 // The cockpit's layer: one actor in the layout manager's background group, above the wallpaper and below every window
-// (ding's DESKTOP window included), holding the grid on the cockpit monitor: a caption per group of the layout and a
-// card (cockpitCards.js) per card id this release draws, in the cells lib/cockpitGrid.js gives. Shell glue only: what
-// is drawn where and when is decided in lib/ (cockpitGrid.js, cockpitWiring.js); this file reads the two clients,
-// calls those rules and assigns.
+// (ding's DESKTOP window included), holding the cockpit on its monitor: a caption plate (cockpitCaptionPlate.js) for
+// each group of the layout that draws a card, and a tile for each card this release draws (the monitor, Heaviest,
+// Connections and Sessions), each at the rectangle one composition gives it (lib/cockpitComposition.js). Shell glue
+// only: which parts a layout has and what each is handed is decided in lib/ (cockpitLayerParts.js, cockpitWiring.js);
+// this file reads the two clients, calls those rules and assigns.
 //
-// - It is built from the cockpit client's layout. setLayout() keeps the cards a new layout still names (re-placed,
-//   never remade), destroys those it no longer names and makes the new ones; there is one caption per group. A card id
-//   this release does not know leaves its cell empty; its caption still draws.
-// - It holds the extension's v2 card (card.js PulseCard) from its construction to its destroy: in the system cell when
-//   the layout names one (SystemCockpitCard adopts it), else out of every parent, drawn nowhere. Its destroy gives the
-//   v2 card back unparented, for the extension to destroy or put back top right.
-// - placeOnMonitor() lays the grid out on a monitor's work area (cockpitGridGeometry). The extension's cover check
-//   reads each drawn card's rectangle (cardRects) and freezes each card on its own (setCardFrozen); setInteractive()
-//   follows ding's DESKTOP window, as the extension reads it.
-// - What the cards draw: the system card draws itself (the v2 card listens to the pulse client); the apps card the
-//   pulse client's snapshots (a snapshot listener); the connections and sessions cards the cockpit client's sources,
-//   paced by the CockpitSourcePacing the layer shares with the dropdown (cockpitSourceDrawing.js): a read's
-//   at once; a Changed's or a pull's on the next Sample (onSampleTick, from the extension's tick) or, with the sampler
-//   silent, by a one-shot timeout of COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS; each drawn by
-//   drawCockpitDataCard, so the service gone, or a source stale, draws "no data since HH:MM". A card revealed is first
-//   given what the clients hold now, so the reveal draws the latest at once; each Sample while the cockpit is seen
-//   pulls its suspect sources (pullIfSuspicious).
-// - It draws through no texture of its own (each card draws through its own) and paints nothing itself.
-// - Each card's draw runs under its own guard (_guardCardDraw): a card that throws is logged, rate-limited, and holds
-//   up neither the other cards nor the extension's cover check that called the layer (each card's draw is guarded
-//   on its own).
+// - It is built from the cockpit client's layout. setLayout() keeps the tiles a new layout still names (placed again,
+//   never remade), destroys those it no longer names and makes the new ones. The plates are built anew, since a
+//   plate's captions are fixed by its group; a plate keeps its id where its group keeps its place in the layout. A
+//   card id this release does not know has no tile and takes no room.
+// - placeComposition() puts each plate and tile at its rectangle of a composition and hands each its form and its
+//   lengths, all from the one read of the cockpit's text the composition was computed with. The layer composes
+//   nothing itself: whoever places it decided from that same composition that the cockpit is drawn at all.
+// - Its parts are kept in one map by id, a tile under its card id and a plate under its plate id
+//   (lib/cockpitWiring.js cockpitPlateId), with one set of the ids frozen. The extension's cover check reads the
+//   tiles' rectangles (tileRects) and freezes each tile on its own (setPartFrozen); a plate is frozen with its group
+//   (isPlateFrozenWithItsGroup), so it is never the only part of its group seen or dimmed. plateRects gives the
+//   plates' rectangles, which nothing judges yet.
+// - What the tiles draw: the monitor and Heaviest the pulse client's snapshots (a snapshot listener), the monitor
+//   its agents track from the recorder it is handed and the count the layer is told (showAgentsWorkingCount);
+//   Connections and Sessions the cockpit client's sources, paced by the CockpitSourcePacing the layer shares with
+//   the dropdown (cockpitSourceDrawing.js): a read's at once; a Changed's or a pull's on the next Sample
+//   (onSampleTick, from the extension's tick) or, with the sampler silent, by a one-shot timeout of
+//   COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS; each drawn by drawCockpitDataCard, so the service gone, or a source
+//   stale, draws "no data since HH:MM". A tile revealed is first given what the clients hold now, so the reveal
+//   draws the latest at once; each Sample while the cockpit is seen pulls its suspect sources (pullIfSuspicious).
+//   The plates show what is lit, as the layer is told it (setLights).
+// - A click on the monitor opens the system monitor (resourcesApp.js), while the tiles take the pointer
+//   (setInteractive, which follows ding's DESKTOP window, as the extension reads it).
+// - It draws through no texture of its own (each tile and plate draws through its own) and paints nothing itself.
+// - Each part's draw runs under its own guard (_guardPartDraw): a part that throws is logged, rate-limited, and
+//   holds up neither the other parts nor the extension's cover check that called the layer.
 //
 // destroy() removes everything the layer added outside itself, each step guarded: both client listeners and the
-// pacing (its fallback timeout) first, so nothing runs against a half-destroyed card; then the cards (the system card
-// giving the v2 card back), the captions, and last the tooltip, which a card hides as it goes.
+// pacing (its fallback timeout) first, so nothing runs against a half-destroyed tile; then the tiles, the plates,
+// and last the tooltip, which a tile hides as it goes.
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {AppsCockpitCard, ConnectionsCockpitCard, SessionsCockpitCard, SystemCockpitCard} from './cockpitCards.js';
+import {CockpitCaptionPlate} from './cockpitCaptionPlate.js';
 import {CockpitSourcePacing, drawCockpitDataCard} from './cockpitSourceDrawing.js';
 import {CockpitTooltip} from './cockpitTooltip.js';
-import {COCKPIT_APPS_CARD_ID} from './lib/constants.js';
-import {appsNoDataSinceClockLabel, cockpitCaptionText} from './lib/cockpitFormat.js';
-import {cockpitGridGeometry, drawnCockpitCardIds, drawnCockpitCells} from './lib/cockpitGrid.js';
+import {ConnectionsTile} from './connectionsTile.js';
+import {HeaviestTile} from './heaviestTile.js';
+import {COCKPIT_SYSTEM_CARD_ID} from './lib/constants.js';
+import {appsNoDataSinceClockLabel} from './lib/cockpitFormat.js';
+import {cockpitLayerPartsOf, cockpitPlateLayout, cockpitTileLayout} from './lib/cockpitLayerParts.js';
+import {cockpitPlateId, isPlateFrozenWithItsGroup} from './lib/cockpitWiring.js';
 import {describeErrorWithStack, runLoggingFailure} from './lib/errorLog.js';
 import {runEveryStep} from './lib/teardown.js';
+import {MonitorTile} from './monitorTile.js';
+import {openResourcesApp} from './resourcesApp.js';
+import {SessionsTile} from './sessionsTile.js';
 
 const LAYER_STYLE_CLASS = 'rp-cockpit-layer';
-const CAPTION_STYLE_CLASS = 'rp-cockpit-caption';
 /** The layer, as its pacing's journal line names it (cockpitSourceDrawing.js). */
 const PACING_SURFACE_NAME = 'the cockpit layer';
-/** The context of the journal line for a card whose draw threw: one template key for every card (lib/errorLog.js). */
-const CARD_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a card';
+/** The context of the journal line for a part whose draw threw: one template key for every part (lib/errorLog.js). */
+const PART_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a part';
 
-/** Makes each card this release draws (lib/constants.js COCKPIT_DRAWN_CARD_IDS), by its id. */
-const CARD_MAKERS_BY_ID = Object.freeze({
-    system: ({pulseCard, tooltip}) => new SystemCockpitCard({pulseCard, tooltip}),
-    apps: ({tooltip}) => new AppsCockpitCard({tooltip}),
-    connections: ({tooltip}) => new ConnectionsCockpitCard({tooltip}),
-    sessions: ({tooltip, onSessionActivated}) => new SessionsCockpitCard({tooltip, onRowActivated: onSessionActivated}),
+/** Makes the tile of each card this release draws (lib/constants.js COCKPIT_DRAWN_CARD_IDS), by the card's id. */
+const TILE_MAKERS_BY_ID = Object.freeze({
+    system: ({tooltip, pulseClient, agentsRecorder}) =>
+        new MonitorTile({tooltip, client: pulseClient, agentsRecorder, onActivated: () => openResourcesApp()}),
+    apps: ({tooltip}) => new HeaviestTile({tooltip}),
+    connections: ({tooltip}) => new ConnectionsTile({tooltip}),
+    sessions: ({tooltip, onSessionActivated, sessionsSidePaddingPx}) =>
+        new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),
 });
 
 /**
- * Gives each card that draws the sampler's snapshot the pulse client's latest, through its update, with the
- * client's last good clock label, so either card with no data says since when: the apps card only while the snapshot
- * carries no numbers, as the system card does (lib/cockpitFormat.js appsNoDataSinceClockLabel).
+ * Gives each tile that draws the sampler's snapshot a snapshot, through its update, with the client's last good
+ * clock label, so either with no data says since when: Heaviest only while the snapshot carries no numbers, as the
+ * monitor does (lib/cockpitFormat.js appsNoDataSinceClockLabel).
  */
-const SNAPSHOT_CARD_DRAWERS_BY_ID = Object.freeze({
-    system: (card, pulseClient) => card.update(pulseClient.latestSnapshot, pulseClient.lastGoodClockLabel),
-    apps: (card, pulseClient) => card.update(pulseClient.latestSnapshot?.apps ?? null,
-        appsNoDataSinceClockLabel(pulseClient.latestSnapshot, pulseClient.lastGoodClockLabel)),
+const SNAPSHOT_TILE_DRAWERS_BY_ID = Object.freeze({
+    system: (tile, snapshot, lastGoodClockLabel) => tile.update(snapshot, lastGoodClockLabel),
+    apps: (tile, snapshot, lastGoodClockLabel) =>
+        tile.update(snapshot?.apps ?? null, appsNoDataSinceClockLabel(snapshot, lastGoodClockLabel)),
 });
 
 /**
- * Places a group's caption at its rectangle of the grid, in the layer's coordinates (the stage's: the layer sits at
- * the background group's origin, which is the stage's). A card is placed by placeOnMonitor and sized by its own
- * setCellSize instead.
+ * A part's rectangle as the cover check reads it.
  *
- * @param {St.Label} actor - A group's caption.
- * @param {{x: number, y: number, width: number, height: number}} rect - Its rectangle, in logical pixels.
- * @returns {void}
+ * @param {{x: number, y: number, width: number, height: number}} part - A composition's tile or plate.
+ * @returns {{x: number, y: number, width: number, height: number}} Its rectangle alone, in stage pixels.
  */
-function placeActor(actor, {x, y, width, height}) {
-    actor.set_position(x, y);
-    actor.set_size(width, height);
+function rectOf({x, y, width, height}) {
+    return {x, y, width, height};
 }
 
 export const CockpitLayer = GObject.registerClass(
 class CockpitLayer extends St.Widget {
     /**
-     * Builds the layer: takes the v2 card out of the background group, adds itself to the background group, then
-     * builds and draws the grid from the cockpit client's layout and follows both clients. It is on the stage before
-     * any card draws, so no card asks St for the theme node of a tree off the stage. It lays nothing out until
-     * placeOnMonitor(), which the extension calls in the same turn of the main loop. A failure destroys whatever was
-     * built (which takes the layer out of the background group and gives the v2 card back) and rethrows.
+     * Builds the layer: adds itself to the background group, then builds the plates and tiles of the cockpit client's
+     * layout, draws each tile and follows both clients. It is on the stage before any tile draws, so no tile asks St
+     * for the theme node of a tree off the stage. It places nothing until placeComposition(), which the extension
+     * calls in the same turn of the main loop. A failure destroys whatever was built (which takes the layer out of
+     * the background group) and rethrows.
      *
      * @param {object} options - The layer's parts.
      * @param {import('./cockpitClient.js').CockpitClient} options.cockpitClient - The cockpit client: the layout and
      *     the sources.
-     * @param {import('./pulseClient.js').PulseClient} options.pulseClient - The pulse client: the apps card's
-     *     snapshots, and the system card's latest for a reveal or a frozen repaint.
-     * @param {import('./card.js').PulseCard} options.pulseCard - The extension's v2 card, which the system cell adopts;
-     *     the extension owns and destroys it.
+     * @param {import('./pulseClient.js').PulseClient} options.pulseClient - The pulse client: the monitor's and
+     *     Heaviest's snapshots, and the monitor's histories.
+     * @param {import('./lib/agentsTrack.js').AgentsTrackRecorder} options.agentsRecorder - The recorder whose cells
+     *     the monitor's agents track draws; the extension tells it each Sample and each sessions reading.
      * @param {import('./lib/errorLog.js').RateLimitedLogger} options.errorLog - Where the layer's own failures go.
      * @param {function(string): void} options.onSessionActivated - Called with a session's id when its row is clicked.
+     * @param {number} options.sessionsSidePaddingPx - The Sessions tile's side padding, the composition's sizes'
+     *     own, so the tile and the composition hold one figure.
      * @returns {void}
      */
-    _init({cockpitClient, pulseClient, pulseCard, errorLog, onSessionActivated}) {
+    _init({cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, sessionsSidePaddingPx}) {
         super._init({style_class: LAYER_STYLE_CLASS, reactive: false});
         // Every field _onDestroy reads is set before anything below can throw.
         this._cockpitClient = cockpitClient;
         this._pulseClient = pulseClient;
-        this._pulseCard = pulseCard;
+        this._agentsRecorder = agentsRecorder;
         this._errorLog = errorLog;
         this._onSessionActivated = onSessionActivated;
+        this._sessionsSidePaddingPx = sessionsSidePaddingPx;
         this._tooltip = null;
-        /** @type {Map<string, import('./cockpitCards.js').CockpitCardBase>} The cards drawn, by card id. */
-        this._cardsById = new Map();
-        /** @type {St.Label[]} One caption per group of the layout, in order. */
-        this._captionLabels = [];
+        /**
+         * @type {Map<string, Clutter.Actor>} The parts by id: each tile under its card id, each plate under its
+         *     plate id.
+         */
+        this._partsById = new Map();
+        /** @type {string[]} The card ids of the tiles drawn, in the layout's order. */
+        this._tileCardIds = [];
+        /** @type {import('./lib/cockpitLayerParts.js').CockpitLayerPlate[]} The plates held, in the layout's order. */
+        this._plates = [];
         this._layout = null;
         this._monitorIndex = null;
-        // The cells of the last placement that hold a card (drawnCockpitCells); none until placeOnMonitor().
-        this._drawnCells = [];
-        this._frozenCardIds = new Set();
+        // The composition of the last placement; none until placeComposition(), and none after a new layout.
+        this._placedComposition = null;
+        /** @type {Set<string>} The ids of the parts frozen, tiles and plates alike. */
+        this._frozenPartIds = new Set();
         this._isInteractive = false;
-        // What the data cards are given and when: its constructor only assigns, so it cannot throw.
+        // What is lit, and the sessions working now, as last told: a part made later is handed them.
+        this._lights = null;
+        this._agentsWorkingCount = null;
+        // What the data tiles are given and when: its constructor only assigns, so it cannot throw.
         this._pacing = new CockpitSourcePacing({
-            cockpitClient, drawnCardIds: () => this.drawnCardIds, drawCard: cardId => this._drawCard(cardId),
+            cockpitClient, drawnCardIds: () => this.drawnCardIds, drawCard: cardId => this._drawTile(cardId),
             errorLog, surfaceName: PACING_SURFACE_NAME,
         });
         this._cockpitListenerId = null;
@@ -132,8 +153,7 @@ class CockpitLayer extends St.Widget {
         this.connect('destroy', () => this._onDestroy());
         try {
             this._tooltip = new CockpitTooltip();
-            pulseCard.get_parent()?.remove_child(pulseCard);
-            // On the stage before setLayout() draws: a card drawn off it asks St for a theme node it cannot give.
+            // On the stage before setLayout() draws: a tile drawn off it asks St for a theme node it cannot give.
             Main.layoutManager._backgroundGroup.add_child(this);
             this.setLayout(cockpitClient.layout);
             this._cockpitListenerId = cockpitClient.addListener(event => this._pacing.onCockpitEvent(event));
@@ -144,7 +164,7 @@ class CockpitLayer extends St.Widget {
         }
     }
 
-    /** @returns {object} The layout the grid is drawn from (lib/cockpitProtocol.js parseLayout's shape). */
+    /** @returns {object} The layout the layer's parts are built from (lib/cockpitProtocol.js parseLayout's shape). */
     get layout() {
         return this._layout;
     }
@@ -154,63 +174,82 @@ class CockpitLayer extends St.Widget {
         return this._monitorIndex;
     }
 
-    /** @returns {string[]} The ids of the cards the layer draws. */
+    /** @returns {string[]} The ids of the cards the layer draws a tile for. */
     get drawnCardIds() {
-        return [...this._cardsById.keys()];
+        return [...this._tileCardIds];
     }
 
     /**
-     * Takes a layout: keeps the cards it still names, destroys the others and makes the missing ones, keeps one caption
-     * per group with the group's caption, and draws every card from what the clients hold. The grid is laid out again
-     * by the next placeOnMonitor(), which the extension calls next.
+     * Takes a layout: keeps the tiles it still names, destroys the others and makes the missing ones, builds its
+     * plates anew, and draws every tile from what the clients hold. Nothing is placed until the next
+     * placeComposition(), which the extension calls next; until then the layer has no rectangle to give.
      *
      * @param {object} layout - The layout (lib/cockpitProtocol.js parseLayout's shape).
      * @returns {void}
      */
     setLayout(layout) {
         this._layout = layout;
-        this._drawnCells = [];
-        this._syncCards(drawnCockpitCardIds(layout.groups));
-        this._syncCaptions(layout.groups);
-        for (const cardId of this._cardsById.keys())
-            this._drawCard(cardId);
+        this._placedComposition = null;
+        const {plates, tileCardIds} = cockpitLayerPartsOf(layout.groups);
+        this._syncTiles(tileCardIds);
+        this._rebuildPlates(plates);
+        for (const cardId of this._tileCardIds)
+            this._drawTile(cardId);
     }
 
     /**
-     * Lays the grid out on a monitor's work area (lib/cockpitGrid.js cockpitGridGeometry): each caption at its
-     * rectangle, each card in the first cell of its id (drawnCockpitCells), sized to the cell. A cell of an id this
-     * release does not know stays empty.
+     * Places the layer by a composition of its layout: each tile and plate at its rectangle (in the layer's
+     * coordinates, which are the stage's: the layer sits at the background group's origin), each handed its form and
+     * its lengths (lib/cockpitLayerParts.js) from the read the composition was computed with.
      *
-     * @param {number} monitorIndex - The cockpit monitor.
-     * @param {{x: number, y: number, width: number, height: number}} workArea - Its work area, in stage pixels.
+     * @param {number} monitorIndex - The cockpit monitor, whose work area the composition is for.
+     * @param {object} composition - A composition that draws the cockpit (lib/cockpitComposition.js), of the layer's
+     *     layout.
+     * @param {import('./lib/cockpitLayerParts.js').CockpitLengths} lengths - The read it was computed with.
      * @returns {void}
      */
-    placeOnMonitor(monitorIndex, workArea) {
+    placeComposition(monitorIndex, composition, lengths) {
         this._monitorIndex = monitorIndex;
-        const {captions, cells} = cockpitGridGeometry({workArea, groups: this._layout.groups});
-        captions.forEach((caption, captionIndex) => placeActor(this._captionLabels[captionIndex], caption));
-        this._drawnCells = drawnCockpitCells(cells);
-        for (const cell of this._drawnCells) {
-            const card = this._cardsById.get(cell.cardId);
-            card.set_position(cell.x, cell.y);
-            card.setCellSize(cell.width, cell.height);
+        this._placedComposition = composition;
+        const hasSessionsTile = composition.sessions !== null;
+        for (const tile of composition.tiles) {
+            const tileActor = this._partsById.get(tile.cardId);
+            tileActor.set_position(tile.x, tile.y);
+            tileActor.setLayout(cockpitTileLayout({tile, lengths, hasSessionsTile}));
+        }
+        for (const plate of composition.plates) {
+            const plateActor = this._partsById.get(cockpitPlateId(plate.groupIndex));
+            plateActor.set_position(plate.x, plate.y);
+            plateActor.setLayout(cockpitPlateLayout({plate, lengths}));
         }
     }
 
     /**
-     * Each drawn card's rectangle, for the extension's cover check: the cell of the last placement, in stage pixels
-     * (where the card is placed, whatever its last allocation).
+     * Each tile's rectangle, for the extension's cover check: the last placement's, in stage pixels (where the tile
+     * is placed, whatever its last allocation). The tiles alone: no plate is among them.
      *
-     * @returns {Array<{cardId: string, rect: {x: number, y: number, width: number, height: number}}>} One per drawn
-     *     card; none before the first placement.
+     * @returns {Array<{cardId: string, rect: {x: number, y: number, width: number, height: number}}>} One per tile;
+     *     none before the first placement of a layout.
      */
-    cardRects() {
-        return this._drawnCells.map(({cardId, x, y, width, height}) => ({cardId, rect: {x, y, width, height}}));
+    tileRects() {
+        const placedTiles = this._placedComposition?.tiles ?? [];
+        return placedTiles.map(tile => ({cardId: tile.cardId, rect: rectOf(tile)}));
     }
 
     /**
-     * Lets every card take the pointer, or not (ding's DESKTOP window over the cockpit monitor takes it). Only a change
-     * reaches the cards.
+     * Each plate's rectangle from the same placement, in stage pixels, under its plate id.
+     *
+     * @returns {Array<{plateId: string, rect: {x: number, y: number, width: number, height: number}}>} One per plate;
+     *     none before the first placement of a layout.
+     */
+    plateRects() {
+        const placedPlates = this._placedComposition?.plates ?? [];
+        return placedPlates.map(plate => ({plateId: cockpitPlateId(plate.groupIndex), rect: rectOf(plate)}));
+    }
+
+    /**
+     * Lets every tile take the pointer, or not (ding's DESKTOP window over the cockpit monitor takes it). Only a change
+     * reaches the tiles. A plate never takes it.
      *
      * @param {boolean} isInteractive - True while no DESKTOP window shows on the cockpit monitor.
      * @returns {void}
@@ -219,55 +258,61 @@ class CockpitLayer extends St.Widget {
         if (isInteractive === this._isInteractive)
             return;
         this._isInteractive = isInteractive;
-        for (const card of this._cardsById.values())
-            card.setInteractive(isInteractive);
+        for (const cardId of this._tileCardIds)
+            this._partsById.get(cardId).setInteractive(isInteractive);
     }
 
     /**
-     * Freezes one card while a window covers it, or unfreezes it on its reveal, which first draws it from what the
-     * clients hold now (still frozen, so only recorded), so the reveal draws the latest at once rather than what it
-     * knew when it was covered. A card the layer does not draw is ignored. The frozen state is recorded
-     * first and each draw is guarded (_guardCardDraw), so this never throws for a card's draw.
+     * Freezes one part while a window covers it, or unfreezes it on its reveal. A tile revealed is first drawn from
+     * what the clients hold now (still frozen, so only recorded), so the reveal draws the latest at once rather than
+     * what it knew when it was covered; and after a tile's freeze or reveal its group's plate is frozen or shown with
+     * the group (_freezePlateOfTile). A plate is frozen or shown as told: it records what is lit and draws it
+     * at its reveal. An id the layer holds no part for is ignored. The frozen state is recorded first and each draw
+     * is guarded (_guardPartDraw), so this never throws for a part's draw.
      *
-     * @param {string} cardId - The card's id.
+     * @param {string} partId - A tile's card id, or a plate's id.
      * @param {boolean} isFrozen - True while covered.
      * @returns {void}
      */
-    setCardFrozen(cardId, isFrozen) {
-        const card = this._cardsById.get(cardId);
-        if (card === undefined)
+    setPartFrozen(partId, isFrozen) {
+        const part = this._partsById.get(partId);
+        if (part === undefined)
             return;
-        const isRevealed = !isFrozen && this._frozenCardIds.has(cardId);
+        const isTile = this._tileCardIds.includes(partId);
+        const isRevealed = !isFrozen && this._frozenPartIds.has(partId);
         if (isFrozen)
-            this._frozenCardIds.add(cardId);
+            this._frozenPartIds.add(partId);
         else
-            this._frozenCardIds.delete(cardId);
-        if (isRevealed)
-            this._drawCard(cardId);
-        this._guardCardDraw(() => card.setFrozen(isFrozen));
+            this._frozenPartIds.delete(partId);
+        if (isRevealed && isTile)
+            this._drawTile(partId);
+        this._guardPartDraw(() => part.setFrozen(isFrozen));
+        if (isTile)
+            this._freezePlateOfTile(partId);
     }
 
     /**
-     * A frozen card's dimmed repaint: draws it from what the clients hold now, then repaints it, still
-     * dimmed, each draw guarded (_guardCardDraw). The extension decides when (lib/cockpitWiring.js
-     * frozenCardsDueRepaint). A card the layer does not draw is ignored.
+     * A frozen part's dimmed repaint: a tile is first drawn from what the clients hold now; then the part repaints,
+     * still dimmed, each draw guarded (_guardPartDraw). The extension decides when (lib/cockpitWiring.js
+     * frozenCardsDueRepaint). An id the layer holds no part for is ignored.
      *
-     * @param {string} cardId - The card's id.
+     * @param {string} partId - A tile's card id, or a plate's id.
      * @returns {void}
      */
-    repaintFrozenCard(cardId) {
-        const card = this._cardsById.get(cardId);
-        if (card === undefined)
+    repaintFrozenPart(partId) {
+        const part = this._partsById.get(partId);
+        if (part === undefined)
             return;
-        this._drawCard(cardId);
-        this._guardCardDraw(() => card.repaintFrozen());
+        if (this._tileCardIds.includes(partId))
+            this._drawTile(partId);
+        this._guardPartDraw(() => part.repaintFrozen());
     }
 
     /**
      * Says whether something of the cockpit can be seen, handed to the pacing: unseen, it holds what the service
      * sends; seen again, it draws what it holds at once.
      *
-     * @param {boolean} isSeen - A card of the cockpit can be seen outside the overview, or the dropdown is open.
+     * @param {boolean} isSeen - A tile of the cockpit can be seen outside the overview, or the dropdown is open.
      * @returns {void}
      */
     setSeen(isSeen) {
@@ -276,7 +321,7 @@ class CockpitLayer extends St.Widget {
 
     /**
      * One Sample of the pulse client (the extension's tick), handed to the pacing: while the cockpit is seen, it draws
-     * the sources a Changed or a pull left pending, then pulls on suspicion each source a drawn card draws.
+     * the sources a Changed or a pull left pending, then pulls on suspicion each source a drawn tile draws.
      *
      * @returns {void}
      */
@@ -285,107 +330,171 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Destroys the cards a layout no longer names, keeps the others, and makes the missing ones.
+     * Takes what is lit and hands it to every plate, each guarded (_guardPartDraw). A plate given the same object
+     * again draws nothing, so the caller hands out one object until something lights or unlights.
      *
-     * @param {string[]} cardIds - The card ids the layout's grid draws (lib/cockpitGrid.js drawnCockpitCardIds).
+     * @param {import('./lib/cockpitCaptions.js').CaptionsLit|null} lights - What is lit; null for nothing known.
      * @returns {void}
      */
-    _syncCards(cardIds) {
-        for (const [cardId, card] of [...this._cardsById]) {
-            if (cardIds.includes(cardId))
-                continue;
-            this._cardsById.delete(cardId);
-            this._frozenCardIds.delete(cardId);
-            card.destroy();
-        }
-        for (const cardId of cardIds) {
-            if (!this._cardsById.has(cardId))
-                this._addCard(cardId);
-        }
+    setLights(lights) {
+        this._lights = lights;
+        for (const {plateId} of this._plates)
+            this._guardPartDraw(() => this._partsById.get(plateId).setLights(lights));
     }
 
     /**
-     * Makes one card, adds it to the layer, and gives it the layer's interactivity.
+     * Takes the count of sessions working now, for the monitor's agents track, and hands it to the monitor tile,
+     * guarded (_guardPartDraw). The caller tells the recorder the reading first: the track is drawn from it.
+     *
+     * @param {number|null} workingCount - Sessions working now; null while not known.
+     * @returns {void}
+     */
+    showAgentsWorkingCount(workingCount) {
+        this._agentsWorkingCount = workingCount;
+        const monitorTile = this._partsById.get(COCKPIT_SYSTEM_CARD_ID);
+        this._guardPartDraw(() => monitorTile?.showAgentsWorkingCount(workingCount));
+    }
+
+    /**
+     * Destroys the tiles a layout no longer names, keeps the others, and makes the missing ones; the tiles are then
+     * held in the layout's order.
+     *
+     * @param {string[]} tileCardIds - The cards the layout draws (lib/cockpitLayerParts.js cockpitLayerPartsOf).
+     * @returns {void}
+     */
+    _syncTiles(tileCardIds) {
+        for (const cardId of [...this._tileCardIds]) {
+            if (tileCardIds.includes(cardId))
+                continue;
+            // A tile destroyed is forgotten (so drawnCardIds never names it) before it is destroyed.
+            const tile = this._partsById.get(cardId);
+            this._tileCardIds = this._tileCardIds.filter(heldCardId => heldCardId !== cardId);
+            this._partsById.delete(cardId);
+            this._frozenPartIds.delete(cardId);
+            tile.destroy();
+        }
+        for (const cardId of tileCardIds) {
+            if (!this._partsById.has(cardId))
+                this._addTile(cardId);
+        }
+        this._tileCardIds = [...tileCardIds];
+    }
+
+    /**
+     * Makes one tile, records it, adds it to the layer, and gives it the layer's interactivity; the monitor is told
+     * the sessions working now, as the layer was last told.
      *
      * @param {string} cardId - One of COCKPIT_DRAWN_CARD_IDS.
      * @returns {void}
      */
-    _addCard(cardId) {
-        const card = CARD_MAKERS_BY_ID[cardId]({
-            pulseCard: this._pulseCard, tooltip: this._tooltip,
+    _addTile(cardId) {
+        const tile = TILE_MAKERS_BY_ID[cardId]({
+            tooltip: this._tooltip, pulseClient: this._pulseClient, agentsRecorder: this._agentsRecorder,
             onSessionActivated: sessionId => this._onSessionActivated(sessionId),
+            sessionsSidePaddingPx: this._sessionsSidePaddingPx,
         });
-        this._cardsById.set(cardId, card);
-        this.add_child(card);
-        card.setInteractive(this._isInteractive);
+        this._partsById.set(cardId, tile);
+        this._tileCardIds.push(cardId);
+        this.add_child(tile);
+        tile.setInteractive(this._isInteractive);
+        if (cardId === COCKPIT_SYSTEM_CARD_ID)
+            tile.showAgentsWorkingCount(this._agentsWorkingCount);
     }
 
     /**
-     * Keeps one caption per group, each showing its group's caption upper-cased (lib/cockpitFormat.js
-     * cockpitCaptionText; set only when it changed).
+     * Destroys the plates held and builds a layout's: each takes its frozen state from its group's tiles, which keep
+     * their own, before it is added, so a plate built under a covering window is never drawn live for a frame; and
+     * each is told what is lit.
      *
-     * @param {Array<{caption: string}>} groups - The layout's groups.
+     * @param {import('./lib/cockpitLayerParts.js').CockpitLayerPlate[]} plates - The layout's plates.
      * @returns {void}
      */
-    _syncCaptions(groups) {
-        while (this._captionLabels.length > groups.length)
-            this._captionLabels.pop().destroy();
-        while (this._captionLabels.length < groups.length) {
-            const captionLabel = new St.Label({style_class: CAPTION_STYLE_CLASS});
-            this.add_child(captionLabel);
-            this._captionLabels.push(captionLabel);
+    _rebuildPlates(plates) {
+        this._destroyPlates();
+        for (const layerPlate of plates) {
+            const plate = new CockpitCaptionPlate({plateCaptions: layerPlate.plateCaptions});
+            this._partsById.set(layerPlate.plateId, plate);
+            this._plates.push(layerPlate);
+            this._freezePlateWithItsGroup(layerPlate);
+            plate.setLights(this._lights);
+            this.add_child(plate);
         }
-        groups.forEach((group, groupIndex) => {
-            const captionLabel = this._captionLabels[groupIndex];
-            const captionText = cockpitCaptionText(group.caption);
-            if (captionLabel.text !== captionText)
-                captionLabel.text = captionText;
-        });
     }
 
     /**
-     * Draws one card from what the clients hold now, guarded (_guardCardDraw): a card of the sampler's snapshot from
-     * the pulse client's latest, a data card from the cockpit client's sources (cockpitSourceDrawing.js
-     * drawCockpitDataCard). A frozen card only records it.
+     * Freezes or shows the plate of a tile's group with the group, after that tile was frozen or revealed. A card in
+     * no plate's group touches nothing.
      *
-     * @param {string} cardId - A drawn card's id.
+     * @param {string} cardId - The tile's card id.
      * @returns {void}
      */
-    _drawCard(cardId) {
-        const card = this._cardsById.get(cardId);
-        const drawSnapshotCard = SNAPSHOT_CARD_DRAWERS_BY_ID[cardId];
-        if (drawSnapshotCard)
-            this._guardCardDraw(() => drawSnapshotCard(card, this._pulseClient));
-        else
-            this._guardCardDraw(() => drawCockpitDataCard({cardId, card, cockpitClient: this._cockpitClient}));
+    _freezePlateOfTile(cardId) {
+        const groupPlate = this._plates.find(plate => plate.plateCaptions.drawnCardIds.includes(cardId));
+        if (groupPlate !== undefined)
+            this._freezePlateWithItsGroup(groupPlate);
     }
 
     /**
-     * Gives the apps card a pulse snapshot's apps and the client's last good clock label while the snapshot carries no
-     * numbers (appsNoDataSinceClockLabel), guarded (_guardCardDraw; the client tells snapshot listeners only while the
-     * detail watch is wanted, and the latest once when it becomes wanted).
+     * Freezes or shows a plate with its group (lib/cockpitWiring.js isPlateFrozenWithItsGroup: frozen while every
+     * tile of the group is), through setPartFrozen, as any part.
+     *
+     * @param {import('./lib/cockpitLayerParts.js').CockpitLayerPlate} layerPlate - The plate.
+     * @returns {void}
+     */
+    _freezePlateWithItsGroup({plateId, plateCaptions}) {
+        const isPlateFrozen = isPlateFrozenWithItsGroup({
+            groupCardIds: plateCaptions.drawnCardIds, frozenCardIds: this._frozenPartIds,
+        });
+        this.setPartFrozen(plateId, isPlateFrozen);
+    }
+
+    /**
+     * Draws one tile from what the clients hold now, guarded (_guardPartDraw): a tile of the sampler's snapshot from
+     * the pulse client's latest, a data tile from the cockpit client's sources (cockpitSourceDrawing.js
+     * drawCockpitDataCard). A frozen tile only records it.
+     *
+     * @param {string} cardId - A drawn tile's card id.
+     * @returns {void}
+     */
+    _drawTile(cardId) {
+        const tile = this._partsById.get(cardId);
+        const drawSnapshotTile = SNAPSHOT_TILE_DRAWERS_BY_ID[cardId];
+        if (drawSnapshotTile) {
+            this._guardPartDraw(() =>
+                drawSnapshotTile(tile, this._pulseClient.latestSnapshot, this._pulseClient.lastGoodClockLabel));
+        } else {
+            this._guardPartDraw(() => drawCockpitDataCard({cardId, card: tile, cockpitClient: this._cockpitClient}));
+        }
+    }
+
+    /**
+     * Gives each tile that draws the sampler's snapshot a pulse snapshot (SNAPSHOT_TILE_DRAWERS_BY_ID), each guarded
+     * (_guardPartDraw; the client tells snapshot listeners only while the detail watch is wanted, and the latest once
+     * when it becomes wanted).
      *
      * @param {import('./pulseClient.js').Snapshot|null} snapshot - The latest snapshot.
      * @returns {void}
      */
     _onSnapshot(snapshot) {
-        const appsCard = this._cardsById.get(COCKPIT_APPS_CARD_ID);
-        this._guardCardDraw(() => appsCard?.update(snapshot?.apps ?? null,
-            appsNoDataSinceClockLabel(snapshot, this._pulseClient.lastGoodClockLabel)));
+        for (const [cardId, drawSnapshotTile] of Object.entries(SNAPSHOT_TILE_DRAWERS_BY_ID)) {
+            const tile = this._partsById.get(cardId);
+            if (tile !== undefined)
+                this._guardPartDraw(() => drawSnapshotTile(tile, snapshot, this._pulseClient.lastGoodClockLabel));
+        }
     }
 
     /**
-     * Runs one card's draw under its own guard (lib/errorLog.js runLoggingFailure): a card whose draw, unfreeze or
-     * frozen repaint throws holds up neither the other cards nor what called the layer, such as the extension's cover
-     * check, which records what is visible, updates the watches and follows the covering windows after it (per
-     * card). The failure is the layer's own, logged on its error log under one context for every card, so once per
-     * interval however often it repeats.
+     * Runs one part's draw under its own guard (lib/errorLog.js runLoggingFailure): a part whose draw, unfreeze or
+     * frozen repaint throws holds up neither the other parts nor what called the layer, such as the extension's cover
+     * check, which records what is visible, updates the watches and follows the covering windows after it. The
+     * failure is the layer's own, logged on its error log under one context for every part, so once per interval
+     * however often it repeats.
      *
      * @param {function(): void} drawStep - The draw.
      * @returns {void}
      */
-    _guardCardDraw(drawStep) {
-        runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: CARD_DRAW_FAILURE_CONTEXT});
+    _guardPartDraw(drawStep) {
+        runLoggingFailure({run: drawStep, errorLog: this._errorLog, context: PART_DRAW_FAILURE_CONTEXT});
     }
 
     /**
@@ -415,30 +524,36 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Destroys every card, each under its own guard (the system card gives the v2 card back as it goes); the records
-     * are emptied first.
+     * Destroys every tile, each under its own guard; the records are emptied first.
      *
      * @returns {void}
      */
-    _destroyCards() {
-        const cards = [...this._cardsById.values()];
-        this._cardsById.clear();
-        this._frozenCardIds.clear();
-        this._drawnCells = [];
-        runEveryStep(cards.map(card => ({name: 'destroy a card', run: () => card.destroy()})),
+    _destroyTiles() {
+        const tiles = this._tileCardIds.map(cardId => this._partsById.get(cardId));
+        for (const cardId of this._tileCardIds) {
+            this._partsById.delete(cardId);
+            this._frozenPartIds.delete(cardId);
+        }
+        this._tileCardIds = [];
+        this._placedComposition = null;
+        runEveryStep(tiles.map(tile => ({name: 'destroy a tile', run: () => tile.destroy()})),
             (stepName, error) => this._logFailure(`cockpit layer teardown could not ${stepName}`, error));
     }
 
     /**
-     * Destroys every caption.
+     * Destroys every plate, each under its own guard; the records are emptied first.
      *
      * @returns {void}
      */
-    _destroyCaptions() {
-        const captionLabels = this._captionLabels;
-        this._captionLabels = [];
-        for (const captionLabel of captionLabels)
-            captionLabel.destroy();
+    _destroyPlates() {
+        const plateActors = this._plates.map(({plateId}) => this._partsById.get(plateId));
+        for (const {plateId} of this._plates) {
+            this._partsById.delete(plateId);
+            this._frozenPartIds.delete(plateId);
+        }
+        this._plates = [];
+        runEveryStep(plateActors.map(plate => ({name: 'destroy a plate', run: () => plate.destroy()})),
+            (stepName, error) => this._logFailure(`cockpit layer teardown could not ${stepName}`, error));
     }
 
     /**
@@ -456,7 +571,7 @@ class CockpitLayer extends St.Widget {
 
     /**
      * Removes everything the layer added outside itself, each step guarded (lib/teardown.js runEveryStep): both client
-     * listeners and the pacing (its pending sources and its fallback timeout) first, then the cards, the captions and
+     * listeners and the pacing (its pending sources and its fallback timeout) first, then the tiles, the plates and
      * last the tooltip. Runs on 'destroy', before Clutter destroys the children, however the layer is destroyed.
      *
      * @returns {void}
@@ -466,8 +581,8 @@ class CockpitLayer extends St.Widget {
             {name: 'remove the cockpit client listener', run: () => this._removeCockpitListener()},
             {name: 'remove the snapshot listener', run: () => this._removeSnapshotListener()},
             {name: 'destroy the pacing', run: () => this._pacing.destroy()},
-            {name: 'destroy the cards', run: () => this._destroyCards()},
-            {name: 'destroy the captions', run: () => this._destroyCaptions()},
+            {name: 'destroy the tiles', run: () => this._destroyTiles()},
+            {name: 'destroy the plates', run: () => this._destroyPlates()},
             {name: 'destroy the tooltip', run: () => this._tooltip?.destroy()},
         ], (stepName, error) => this._logFailure(`cockpit layer teardown could not ${stepName}`, error));
     }

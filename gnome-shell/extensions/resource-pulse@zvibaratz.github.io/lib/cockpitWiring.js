@@ -24,8 +24,8 @@
 // area and where each part goes (lib/cockpitComposition.js), so the layer is decided from it for the monitor chosen
 // now, and only the journal line waits for DisplayConfig's answer.
 import {
-    COCKPIT_SNAPSHOT_CARD_IDS, COCKPIT_SOURCE_NAMES_BY_CARD_ID, COCKPIT_SYSTEM_CARD_ID, CockpitClientEventType,
-    CockpitClientState, CockpitSourcesCause,
+    COCKPIT_SNAPSHOT_CARD_IDS, COCKPIT_SOURCE_NAMES_BY_CARD_ID, CockpitClientEventType, CockpitClientState,
+    CockpitSourcesCause,
 } from './constants.js';
 import {isCockpitGridDrawable} from './cockpitGrid.js';
 import {COCKPIT_SOURCE_NAMES} from './cockpitProtocol.js';
@@ -103,6 +103,20 @@ export function cockpitLayoutToKeep({clientState, layout, failedLayout}) {
  */
 function isLayoutToDraw({clientState, layout, failedLayout}) {
     return isCockpitLayerWanted({clientState, layout}) && !isSameAsJson(layout, failedLayout);
+}
+
+/**
+ * Says whether the client's layout is one to draw (wanted, and not the one that failed to draw in this enable): the
+ * layouts a composition is computed for, and the cockpit's text measured for.
+ *
+ * @param {object} situation - The client and the extension.
+ * @param {string} situation.clientState - The client's CockpitClientState.
+ * @param {object|null} situation.layout - The client's layout, or null.
+ * @param {object|null} situation.failedLayout - The layout that failed in this enable, or null.
+ * @returns {boolean} True for a layout to draw.
+ */
+export function isCockpitLayoutToDraw({clientState, layout, failedLayout}) {
+    return isLayoutToDraw({clientState, layout, failedLayout});
 }
 
 /**
@@ -289,17 +303,65 @@ export function cockpitConfigErrorLine(event) {
 }
 
 /**
- * Says whether the v2 card is held hidden: the layer is shown and its layout names no system card, so the
- * card is drawn nowhere (the layer holds it out of the background group), is kept frozen, and no cover check counts
- * it. In the system cell, or top right with no layer, it is not.
+ * Says whether the v2 card is held hidden: the layer is shown. Its monitor tile draws the machine where the layout
+ * names a system card, and nothing does where it names none; either way the v2 card is drawn nowhere (out of the
+ * background group), is kept frozen, and no cover check counts it. Top right with no layer, it is not.
  *
  * @param {object} layer - The layer.
  * @param {boolean} layer.isCockpitLayerShown - The layer exists now.
- * @param {string[]} layer.drawnCardIds - The card ids it draws.
  * @returns {boolean} True while the v2 card is held hidden.
  */
-export function isPulseCardHeldHidden({isCockpitLayerShown, drawnCardIds}) {
-    return isCockpitLayerShown && !drawnCardIds.includes(COCKPIT_SYSTEM_CARD_ID);
+export function isPulseCardHeldHidden({isCockpitLayerShown}) {
+    return isCockpitLayerShown;
+}
+
+/** What every caption plate's id begins with among the layer's parts; no card id begins so. */
+export const COCKPIT_PLATE_ID_PREFIX = 'plate:';
+
+/**
+ * A caption plate's id among the layer's parts, beside its tiles' card ids: by its group's place in the layout, so
+ * a plate rebuilt for a layout that keeps its group's place keeps its id.
+ *
+ * @param {number} groupIndex - The group's place in the layout's groups.
+ * @returns {string} `plate:<groupIndex>`.
+ */
+export function cockpitPlateId(groupIndex) {
+    return `${COCKPIT_PLATE_ID_PREFIX}${groupIndex}`;
+}
+
+/**
+ * Says whether a caption plate is frozen with its group: the group draws a tile, and every tile of it is frozen.
+ * A plate stands above its group's first tile, and the cover check judges the tiles alone, so a plate is dimmed
+ * with its whole group and shown as soon as one of its tiles is.
+ *
+ * @param {object} group - The plate's group and the layer's frozen parts.
+ * @param {readonly string[]} group.groupCardIds - The cards the plate's group draws.
+ * @param {Set<string>|readonly string[]} group.frozenCardIds - The ids of the tiles frozen now.
+ * @returns {boolean} True while the plate is frozen.
+ */
+export function isPlateFrozenWithItsGroup({groupCardIds, frozenCardIds}) {
+    const frozenIds = new Set(frozenCardIds);
+    return groupCardIds.length > 0 && groupCardIds.every(cardId => frozenIds.has(cardId));
+}
+
+/**
+ * Whether the sessions' first answer after an enable is a moment now, and whether it is still awaited
+ * (lib/keptCockpitComposition.js SessionsColumnCountMoment.UNLOCK). An enable that draws the layer from the layout
+ * kept across enables draws it before any answer of the service, with the count of Sessions' columns it had; the
+ * first time the sessions are known after it, the count may change, once.
+ *
+ * @param {object} situation - The enable, the layer and the sessions.
+ * @param {boolean} situation.isFirstAnswerAwaited - The enable drew the layer before any answer, and the sessions
+ *     have not been known since.
+ * @param {boolean} situation.isCockpitLayerShown - The layer exists now.
+ * @param {boolean} situation.areSessionsKnown - The sessions are known now.
+ * @returns {{isMoment: boolean, isFirstAnswerAwaited: boolean}} Whether the count is to be decided now, and whether
+ *     the answer is awaited from now on: not once the sessions are known, whether or not a layer is shown (one added
+ *     later is laid out, which is a moment of its own).
+ */
+export function sessionsFirstAnswerStep({isFirstAnswerAwaited, isCockpitLayerShown, areSessionsKnown}) {
+    const isAnswered = isFirstAnswerAwaited && areSessionsKnown;
+    return {isMoment: isAnswered && isCockpitLayerShown, isFirstAnswerAwaited: isFirstAnswerAwaited && !isAnswered};
 }
 
 /**

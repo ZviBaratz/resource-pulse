@@ -1,0 +1,144 @@
+// Which plates and tiles the cockpit's layer holds for a layout, and how each is laid out: from the composition's
+// rectangle for it (lib/cockpitComposition.js) and one read of the cockpit's lengths (cockpitLengthsMeasurer.js).
+// The layer builds the parts this module names and hands each the layout it gives. Pure: no Shell, St, Clutter or
+// GLib import, so it runs under plain gjs.
+//
+// - A layout's parts are one plate for each group that draws a card, and one tile for each card drawn: each known
+//   card once, at the first place the layout names it (lib/plateCaptions.js). A group is told by its place in the
+//   layout, as the composition tells it, so a plate's captions are its own group's whatever groups before it draw
+//   nothing.
+// - Every tile is handed lengths from the read the composition was computed with, so the size the composition gives
+//   a tile is the size the tile lays itself out against: the line boxes, the tile's own text widths, and the sheet's
+//   own lengths where the tile takes one (Heaviest's stop, the gap between two columns of Sessions).
+// - With nothing measured (no measurer, or a read that threw) the lengths are DEFAULT_COCKPIT_LENGTHS, and each tile
+//   and plate takes its own defaults for what was not read.
+import {COCKPIT_TILE_CARD_ID} from './cockpitCompositionGroups.js';
+import {DEFAULT_COCKPIT_SIZES} from './cockpitCompositionSizes.js';
+import {cockpitPlateId} from './cockpitWiring.js';
+import {ANNUNCIATOR_CELL_FIXED_HEIGHT_PX} from './drawingConstants.js';
+import {LineKind, wholeReadingPx} from './measuredLengths.js';
+import {sheetHoldingMonitorHeightNeeds} from './measuredMonitorHeights.js';
+import {monitorNowColumnWidthPx} from './monitorGeometry.js';
+import {plateCaptionsByGroup} from './plateCaptions.js';
+import {DEFAULT_SESSIONS_TILE_LENGTHS} from './sessionsFlow.js';
+
+/**
+ * @typedef {object} CockpitLengths One read of the cockpit's lengths, as the measurer's getters give them.
+ * @property {object} sheet - The sizes the composition is computed with.
+ * @property {Array<number|null>} plateLegendWidthsPx - Each group's plate legend, by the group's place.
+ * @property {object} sessionsLengths - The Sessions tile's lengths.
+ * @property {object} textWidthsPx - Each tile's text widths, by its key; a tile left out takes its defaults.
+ * @property {object|null} lineBoxesPx - Each kind of line's box, keyed by LineKind value; null where none was read.
+ * @property {number|null} countSlotWidthPx - The "Waiting on you" cell's one width; null where not read.
+ */
+
+/**
+ * The lengths with nothing measured: the composition's default sizes, the monitor's three heights held to what its
+ * tile needs at the default text size's lines (which is how the tile draws with no line read), the Sessions tile's
+ * default lengths, and nothing read beside them.
+ *
+ * @type {CockpitLengths}
+ */
+export const DEFAULT_COCKPIT_LENGTHS = Object.freeze({
+    sheet: sheetHoldingMonitorHeightNeeds(DEFAULT_COCKPIT_SIZES, null),
+    plateLegendWidthsPx: Object.freeze([]),
+    sessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
+    textWidthsPx: Object.freeze({}),
+    lineBoxesPx: null,
+    countSlotWidthPx: null,
+});
+
+/**
+ * @typedef {object} CockpitLayerPlate A plate the layer holds.
+ * @property {string} plateId - Its id among the layer's parts (lib/cockpitWiring.js cockpitPlateId).
+ * @property {number} groupIndex - Its group's place in the layout, which a composition's plate names too.
+ * @property {import('./plateCaptions.js').PlateCaptions} plateCaptions - Its captions and the cards its group draws.
+ */
+
+/**
+ * The parts the layer holds for a layout: a plate for each group that draws a card, in the layout's order, and the
+ * cards drawn, each once, in the layout's order.
+ *
+ * @param {*} groups - The layout's groups, as the protocol's lenient reader gives them.
+ * @returns {{plates: CockpitLayerPlate[], tileCardIds: string[]}} The plates and the tiles' card ids; none of either
+ *     for a layout that draws no card, or groups that are not a list.
+ */
+export function cockpitLayerPartsOf(groups) {
+    const plates = [];
+    plateCaptionsByGroup(groups).forEach((plateCaptions, groupIndex) => {
+        if (plateCaptions !== null)
+            plates.push({plateId: cockpitPlateId(groupIndex), groupIndex, plateCaptions});
+    });
+    return {plates, tileCardIds: plates.flatMap(plate => plate.plateCaptions.drawnCardIds)};
+}
+
+/** What each tile's setLayout is handed beside its size, by its card id. */
+const TILE_LAYOUT_PARTS_BY_CARD_ID = Object.freeze({
+    [COCKPIT_TILE_CARD_ID.MONITOR]: ({tile, lengths, hasSessionsTile}) => ({
+        form: tile.monitorForm,
+        // The agents track counts the sessions the Sessions tile lists, so it is drawn only beside one.
+        hasAgentsTrack: hasSessionsTile,
+        lineBoxesPx: lengths.lineBoxesPx,
+        nowColumnWidthPx: monitorNowColumnWidthPx(lengths.textWidthsPx.monitor),
+    }),
+    [COCKPIT_TILE_CARD_ID.HEAVIEST]: ({tile, lengths}) => ({
+        rankingRowCount: tile.rankingRowCount,
+        lineBoxesPx: lengths.lineBoxesPx,
+        textWidthsPx: lengths.textWidthsPx.heaviest,
+        stopWidthPx: lengths.sheet.heaviest.stopWidthPx,
+    }),
+    [COCKPIT_TILE_CARD_ID.CONNECTIONS]: ({tile, lengths}) => ({
+        connectionsForm: tile.connectionsForm,
+        lineBoxesPx: lengths.lineBoxesPx,
+    }),
+    [COCKPIT_TILE_CARD_ID.SESSIONS]: ({tile, lengths}) => ({
+        columnCount: tile.columnCount,
+        lengths: lengths.sessionsLengths,
+        lineBoxesPx: lengths.lineBoxesPx,
+        textWidthsPx: lengths.textWidthsPx.sessions,
+        columnGapPx: lengths.sheet.sessions.columnGapPx,
+    }),
+});
+
+/**
+ * What a tile's setLayout is handed for its rectangle of a composition: the rectangle's size, the tile's form, and
+ * the lengths it draws with, from the read the composition was computed with.
+ *
+ * @param {object} placement - The tile's place and the read.
+ * @param {object} placement.tile - The composition's tile: its `cardId`, `width`, `height` and form.
+ * @param {CockpitLengths} placement.lengths - The read the composition was computed with.
+ * @param {boolean} placement.hasSessionsTile - The composition draws the Sessions tile.
+ * @returns {object} The tile's layout, as its own setLayout takes it.
+ */
+export function cockpitTileLayout({tile, lengths, hasSessionsTile}) {
+    const layoutParts = TILE_LAYOUT_PARTS_BY_CARD_ID[tile.cardId]({tile, lengths, hasSessionsTile});
+    return {widthPx: tile.width, heightPx: tile.height, ...layoutParts};
+}
+
+/**
+ * A plate's cell's whole height: the annunciator's line box and the cell's fixed part.
+ *
+ * @param {*} lineBoxesPx - The measured line boxes, keyed by LineKind value.
+ * @returns {number|null} The height; null where the annunciator's line was not read.
+ */
+export function annunciatorCellHeightPx(lineBoxesPx) {
+    const isObject = lineBoxesPx !== null && typeof lineBoxesPx === 'object';
+    const annunciatorLinePx = wholeReadingPx(isObject ? lineBoxesPx[LineKind.ANNUNCIATOR] : undefined);
+    return annunciatorLinePx === null ? null : ANNUNCIATOR_CELL_FIXED_HEIGHT_PX + annunciatorLinePx;
+}
+
+/**
+ * What a plate's setLayout is handed for its rectangle of a composition: the rectangle's size, whether its legend is
+ * short, and the lengths measured for its cells.
+ *
+ * @param {object} placement - The plate's place and the read.
+ * @param {{width: number, height: number, isLegendShort: boolean}} placement.plate - The composition's plate.
+ * @param {CockpitLengths} placement.lengths - The read the composition was computed with.
+ * @returns {import('../cockpitCaptionPlate.js').PlateLayout} The plate's layout.
+ */
+export function cockpitPlateLayout({plate, lengths}) {
+    return {
+        widthPx: plate.width, heightPx: plate.height, isLegendShort: plate.isLegendShort,
+        countSlotWidthPx: lengths.countSlotWidthPx, cellHeightPx: annunciatorCellHeightPx(lengths.lineBoxesPx),
+    };
+}

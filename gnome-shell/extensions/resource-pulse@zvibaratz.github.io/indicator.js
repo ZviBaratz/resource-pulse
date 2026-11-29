@@ -125,12 +125,16 @@ class PulseIndicator extends PanelMenu.Button {
      * @param {import('./cockpitLengthsMeasurer.js').CockpitLengthsMeasurer|null} cockpit.lengthsMeasurer - The
      *     extension's measurer, whose lengths, line boxes and text widths the Sessions tile is drawn at; null where it
      *     could not be made, and the tile is drawn at the defaults.
+     * @param {function(object): void} [cockpit.onLitCaptionsChanged] - Called with the lit captions (litCaptions)
+     *     each time a caption lights or unlights, or the waiting count changes: the cockpit's caption plates light
+     *     from the same answer. It must not throw.
      * @returns {void}
      */
-    _init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {
+    _init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {}}) {
         super._init(MENU_ALIGNMENT, ACCESSIBLE_NAME);
         // Every field _onDestroy reads is set before anything below can throw.
         this._client = client;
+        this._onLitCaptionsChanged = onLitCaptionsChanged;
         // The captions' follower reads the cockpit client and logs to the error log; the dropdown's cockpit part
         // is handed both too.
         this._cockpitClient = cockpitClient;
@@ -277,6 +281,15 @@ class PulseIndicator extends PanelMenu.Button {
         this._syncOpenResourcesVisibility();
         this._dropdownSessions?.followMenu(isOpen);
         this._syncHoverLabel();
+    }
+
+    /**
+     * @returns {import('./lib/cockpitCaptions.js').CaptionsLit|null} The lit captions, the machine's and the
+     *     cockpit's in the one order, as last judged: the same object until a caption lights or unlights or the
+     *     waiting count changes; null only before the first.
+     */
+    get litCaptions() {
+        return this._litCaptions;
     }
 
     /**
@@ -521,8 +534,10 @@ class PulseIndicator extends PanelMenu.Button {
      * (lib/cockpitCaptions.js litCaptionsOf), keeps the answer held while the next lights the same (keptCaptionsLit),
      * and hands it to the mark (the disc with the waiting count, else the ring) and the dropdown's caption line; each
      * touches an actor only when a caption lit or unlit, or the count changed. The mark's change may fade only when
-     * each half that changed had given its first state before this join (lib/markFace.js mayMarkFade). With neither
-     * half changed since the last join (each keeps its object while unchanged) it does nothing.
+     * each half that changed had given its first state before this join (lib/markFace.js mayMarkFade). Then, where
+     * the answer held is a new one, it tells whoever asked to follow it (onLitCaptionsChanged: the cockpit's caption
+     * plates). With neither half changed since the last join (each keeps its object while unchanged) it does
+     * nothing.
      *
      * @returns {void}
      */
@@ -536,7 +551,8 @@ class PulseIndicator extends PanelMenu.Button {
         this._joinedMachineCaptions = machineCaptions;
         this._joinedCockpitCaptions = cockpitCaptions;
         const judgedCaptions = litCaptionsOf({machineCaptions, cockpitCaptions});
-        this._litCaptions = keptCaptionsLit(this._litCaptions, judgedCaptions);
+        const previousLitCaptions = this._litCaptions;
+        this._litCaptions = keptCaptionsLit(previousLitCaptions, judgedCaptions);
         const mayFade = mayMarkFade({
             isMachineHalfChanged, hasMachineHalfReported: this._hasMachineHalfReported,
             isCockpitHalfChanged, hasCockpitHalfReported: this._hasCockpitHalfReported,
@@ -545,6 +561,8 @@ class PulseIndicator extends PanelMenu.Button {
             isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount, mayFade,
         });
         this._captionsRow.setCaptions(this._litCaptions);
+        if (this._litCaptions !== previousLitCaptions)
+            this._onLitCaptionsChanged(this._litCaptions);
     }
 
     /**

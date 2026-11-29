@@ -485,7 +485,9 @@ class ConnectionsTile extends CockpitTileBase {
 
     /**
      * Sets a slot's icon, words and inks for its form, each only when it changed, without showing it; a detail of ''
-     * is hidden in the line and shown empty in the list, so a list row keeps its gaps.
+     * takes no room in the line and keeps its place, empty, in the list, so a list row keeps its gaps. Either way it
+     * is transparent while empty (setActorOpaque): a label with no text has no area, and one painted so has St draw
+     * through a texture of no size, which Cogl refuses with a critical at every paint.
      *
      * @param {LinkSlot} slot - The row or link.
      * @param {import('./lib/connectionsLinks.js').ConnectionsLink} link - The link.
@@ -500,6 +502,7 @@ class ConnectionsTile extends CockpitTileBase {
             slot.icon.icon_name = link.iconName;
         setLabelText(slot.nameLabel, link.name);
         setLabelText(slot.detailLabel, detailText);
+        setActorOpaque(slot.detailLabel, detailText !== '');
         if (isLine) {
             // The detail stays visible (a leaf shown or hidden draws a second frame); empty, it takes no room.
             const detailStyle = detailText === '' ? EMPTY_DETAIL_STYLE : DETAIL_GAP_STYLE;

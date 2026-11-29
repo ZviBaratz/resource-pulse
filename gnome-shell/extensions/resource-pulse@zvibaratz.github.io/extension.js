@@ -4,18 +4,25 @@
 // resource-pulse-cockpit.service) through one CockpitClient; this file only draws. Both follow their service on the session bus.
 //
 // Where it draws: while the cockpit's layout is known (the one cached from the last enable, or one the
-// service sent) and the cockpit is not SKIPPED, the cockpit's layer (cockpitLayer.js) holds a grid of cards on the
-// cockpit monitor (lib/cockpitMonitor.js: the monitor the layout names, as Mutter's DisplayConfig identifies it, else
-// the only one, else the largest non-primary), and the v2 card sits in its system cell; with none, the v2 card sits
-// top right of the primary monitor's work area, as it always has. So it does too while the columns and rows the layout
-// uses do not fit the cockpit monitor's work area with room for the cards' content (lib/cockpitGrid.js
-// isCockpitGridDrawable), with one journal line as that begins. Both live in the layout manager's background group
-// (above the wallpaper, below every window) and follow their work area as monitors and panels change, placed in one
-// later before the next frame, which first decides the layer again, so a dock brings the grid back.
+// service sent) and the cockpit is not SKIPPED, the cockpit's layer (cockpitLayer.js) holds its caption plates and
+// tiles on the cockpit monitor (lib/cockpitMonitor.js: the monitor the layout names, as Mutter's DisplayConfig
+// identifies it, else the only one, else the largest non-primary), each at the rectangle one composition gives it
+// (lib/cockpitComposition.js), and the v2 card is held out of sight, frozen; with none, the v2 card sits top right
+// of the primary monitor's work area, as it always has. So it does too while the composition draws nothing on the
+// cockpit monitor's work area (too small for every arrangement, or a layout that names no card this release draws),
+// with one journal line as that begins. Both live in the layout manager's background group (above the wallpaper,
+// below every window) and follow their work area as monitors and panels change, placed in one later before the next
+// frame, which first decides the layer again, so a dock brings the cockpit back.
+//
+// The composition is kept with what it was composed from (lib/keptCockpitComposition.js) and composed again only
+// when the work area, the layout, the text's lengths or the count of the Sessions tile's columns changes. That count
+// is held, across enables beside the layout, and decided only at a moment: as the cockpit is laid out, as it comes
+// back from being wholly unseen, and at the sessions' first answer after an enable that drew the layer before any.
+// While the shell is starting up, before its panels are in the work area, no layer is added.
 //
 // Only a card can show apps, so the pulse client asks the service for its detail watch (the faster app scan) only while
-// a card that draws the sampler's snapshot can be seen (lib/wiring.js isDetailWatchWanted: the v2 card, the system or
-// the apps cell), and the cockpit client holds the cockpit's watch only while a card of the cockpit can be seen
+// a card that draws the sampler's snapshot can be seen (lib/wiring.js isDetailWatchWanted: the v2 card, the monitor
+// tile or Heaviest), and the cockpit client holds the cockpit's watch only while a tile of the cockpit can be seen
 // (lib/cockpitInteraction.js isCockpitWatchWanted); the overview hides them all, and so does a window covering them,
 // which is most of the day. Its Changed subscription is held from enable to disable, so the top bar follows the cockpit
 // unseen, at the service's unwatched pace, while the layer holds what it hears until a card is seen. Each drawn card is
@@ -35,13 +42,16 @@
 // only while none does. The shell's budgets are per state: docs/guide.md, "What it costs".
 //
 // The cockpit's text is measured by one CockpitLengthsMeasurer (cockpitLengthsMeasurer.js), made in enable() before
-// the indicator, which draws the dropdown's Sessions tile at its lengths. Making it reads nothing: the tile's build,
-// when the cockpit service first answers and usually with the menu closed, reads once. Then a theme's `changed` or a
-// monitors change is read at once only while the menu is open, and the indicator is told when what it gives has
-// changed; with the menu closed it only marks the read stale, and the next open reads again. A measurer that cannot
-// be made is one journal line, and the tile draws at the defaults.
+// the indicator, which draws the dropdown's Sessions tile at its lengths; the cockpit is composed and its tiles laid
+// out with the same lengths, one read to a placement. Making it reads nothing: its first read is its first reader's
+// asking, the layer's decision once a layout is to be drawn, or the dropdown's tile at its build. Then a theme's
+// `changed` or a monitors change is read at once while a reader shows (a layout to draw, or the menu open), and the
+// cockpit is placed again and the indicator told when what it gives has changed; with none it only marks the read
+// stale. Its hidden labels are built under an anchor of the extension's, a 1 px actor that is never painted and is
+// kept on the cockpit monitor, so the text is measured at that monitor's scale; a change of the anchor's scale
+// measures again. A measurer that cannot be made is one journal line, and everything draws at the defaults.
 //
-// A click on a session row (the layer's sessions card or the dropdown's Sessions tile) does one safe thing or nothing,
+// A click on a session row (the layer's Sessions tile or the dropdown's) does one safe thing or nothing,
 // one click at a time: it asks the cockpit service to focus the session's herdr pane (FocusSession), and when it
 // answers, activates the window that shows herdr, as a dock click does (Main.activateWindow, the shell's one action).
 // No matching window, no action: one journal line, at most once per 10 minutes for each reason. An answer after
@@ -90,7 +100,9 @@ import {CockpitLengthsMeasurer} from './cockpitLengthsMeasurer.js';
 import {DisplayConfigReader} from './displayConfig.js';
 import {PulseIndicator} from './indicator.js';
 import {PulseClient} from './pulseClient.js';
-import {AgentsTrackRecorder, cockpitClientSessionsReading} from './lib/agentsTrack.js';
+import {
+    AgentsTrackRecorder, cockpitClientSessionsReading, cockpitClientSessionsSource, presentWorkingCount,
+} from './lib/agentsTrack.js';
 import {
     COCKPIT_SYSTEM_CARD_ID, COVER_FALLBACK_INTERVAL_SECONDS, CockpitClientEventType,
 } from './lib/constants.js';
@@ -98,13 +110,19 @@ import {
     DESKTOP_WINDOW_TYPE, focusSessionOutcome, isCockpitWatchWanted, isDesktopInteractive, pickWindowToActivate,
 } from './lib/cockpitInteraction.js';
 import {DEFAULT_COCKPIT_SIZES} from './lib/cockpitCompositionSizes.js';
-import {cockpitGridTooSmallLine} from './lib/cockpitGrid.js';
+import {cockpitHeldBackLine} from './lib/cockpitHeldBackLine.js';
+import {DEFAULT_COCKPIT_LENGTHS} from './lib/cockpitLayerParts.js';
 import {cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled} from './lib/cockpitMonitor.js';
 import {
-    CockpitLayerChange, cockpitConfigErrorLine, cockpitLayerChange, cockpitLayoutToKeep, cockpitSurfacesSeen,
-    frozenCardsDueRepaint, isCockpitGridDrawableNow, isCockpitGridHeldBack, isPulseCardHeldHidden,
+    CockpitLayerChange, cockpitConfigErrorLine, cockpitHeldBackLineStep, cockpitLayerChangeForComposition,
+    cockpitLayoutToKeep, cockpitReturnsFromWhollyUnseen, cockpitSurfacesSeen, frozenCardsDueRepaint,
+    isCockpitHeldBack, isCockpitLayoutToDraw, isPulseCardHeldHidden, sessionsFirstAnswerStep,
 } from './lib/cockpitWiring.js';
 import {RateLimitedLogger, describeErrorWithStack} from './lib/errorLog.js';
+import {isSameAsJson} from './lib/jsonFields.js';
+import {
+    KeptCockpitComposition, SessionsColumnCountMoment, sessionCountByStateOf, sessionsColumnCountAtMoment,
+} from './lib/keptCockpitComposition.js';
 import {DEFAULT_SESSIONS_TILE_LENGTHS} from './lib/sessionsFlow.js';
 import {runEveryStep} from './lib/teardown.js';
 import {
@@ -130,13 +148,34 @@ const COVERING_WINDOW_TYPES = new Set([Meta.WindowType.NORMAL, Meta.WindowType.D
 const NO_WINDOWS_ON_MONITOR = Object.freeze({metaWindows: [], frameRects: [], desktopWindows: []});
 /** The template key of the journal line for a layer that could not be built, rebuilt or placed (lib/errorLog.js). */
 const COCKPIT_LAYER_FAILURE_LOG_KEY = 'could not draw the cockpit layer';
-/** The template key of the journal line for a grid its work area is too small for (lib/errorLog.js): the limiter's
- * name for the line, kept as it was when the line's words changed. */
-const COCKPIT_GRID_TOO_SMALL_LOG_KEY = 'the cockpit grid needs a larger work area';
+/** The template key of the journal line for a cockpit its work area holds back (lib/errorLog.js). */
+const COCKPIT_HELD_BACK_LOG_KEY = 'the cockpit is not drawn on its work area';
 /** The template key of the journal line for a layout the cockpit service could not read (lib/errorLog.js). */
 const COCKPIT_CONFIG_ERROR_LOG_KEY = 'could not read the cockpit layout';
-/** The grid's fit while there is no layout to draw: nothing is held back. */
-const NO_LAYOUT_GRID_FIT = Object.freeze({workArea: null, isGridDrawable: true});
+/**
+ * The cockpit's placement while there is none to compute: no layout to draw, no monitor at all, or a shell still
+ * starting up. No composition, so nothing is held back and a layer stays as it is.
+ */
+const NO_COCKPIT_PLACEMENT = Object.freeze({
+    monitorIndex: null, placementInputs: null, composition: null, lengths: null,
+});
+/** The layer's decision, as the measurer's reader (cockpitLengthsMeasurer.js setReaderShowing). */
+const COCKPIT_LAYER_READER_NAME = 'the cockpit layer';
+/** What the cover checks know of the cockpit before the first: no layer, so nothing of it is seen. */
+const NOTHING_OF_THE_COCKPIT_SEEN = Object.freeze({
+    isCockpitLayerShown: false, visiblePartIds: Object.freeze([]), isOverviewVisible: false,
+});
+/** No count of the Sessions tile's columns decided yet (lib/keptCockpitComposition.js SessionsColumnCountMoment). */
+const NO_SESSIONS_COLUMN_COUNT_DECISION = Object.freeze({count: 0, lastMomentName: null});
+/** The side, in px, of the anchor the cockpit's text is measured under: the least that lies on a monitor. */
+const LENGTHS_ANCHOR_SIZE_PX = 1;
+/**
+ * The placements the shell's startup-complete owes before the cockpit is decided. The placement queued as the shell
+ * says it has started up runs in the same batch of laters as the shell's own, which puts its panels in the work
+ * area, and Mutter runs a batch newest first: so that first placement runs before the panels are in, and hands on
+ * to one in the next frame, which decides.
+ */
+const PLACEMENTS_OWED_AFTER_STARTUP = 2;
 /**
  * The window types a session row's click may bring forward: ordinary windows and dialogs. Never an override-redirect
  * window (a menu, a tooltip), which Mutter neither activates nor orders by stacking, nor a desktop, dock or panel.
@@ -147,9 +186,11 @@ const SESSION_ACTIVATION_FAILURE_LOG_KEY = 'could not activate a session';
 /** The template key of the journal line for a cockpit text measurer that could not be made (lib/errorLog.js). */
 const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\'s text';
 /** What a measurer that could not be made leaves: the journal line's consequence. */
-const LENGTHS_MEASURER_FAILURE_CONSEQUENCE = 'so the dropdown draws at the default lengths';
+const LENGTHS_MEASURER_FAILURE_CONSEQUENCE = 'so the cockpit and the dropdown draw at the default lengths';
 /** What a read again that throws (at a monitors change) leaves: the journal line's consequence. */
-const LENGTHS_REMEASURE_FAILURE_CONSEQUENCE = 'so the dropdown keeps the lengths it last read';
+const LENGTHS_REMEASURE_FAILURE_CONSEQUENCE = 'so the cockpit and the dropdown keep the lengths they last read';
+/** What a read that throws as the cockpit is placed leaves: the journal line's consequence. */
+const LENGTHS_READ_FAILURE_CONSEQUENCE = 'so the cockpit is placed at the default lengths';
 
 /**
  * The index in its panel box of the system menu (quick settings), so an indicator inserted there sits just left
@@ -223,6 +264,10 @@ export default class ResourcePulseExtension extends Extension {
         this._cockpitClient = null;
         this._indicator = null;
         this._lengthsMeasurer = null;
+        // The actor the measurer builds its hidden labels under, kept on the cockpit monitor (_newLengthsAnchor).
+        this._lengthsAnchor = null;
+        // The layout's groups the measurer was last told (its legends are measured for them), or null.
+        this._measuredGroups = null;
         this._card = null;
         this._layer = null;
         this._displayConfigReader = null;
@@ -259,6 +304,18 @@ export default class ResourcePulseExtension extends Extension {
         // Whether something of the cockpit was seen at the last check, the answer the watch was last given
         // (lib/cockpitInteraction.js isCockpitWatchWanted). The Changed subscription is held whatever it says.
         this._isCockpitSeen = false;
+        // What the last cover check knew of the cockpit, with the overview as it showed since: the next check asks
+        // whether the cockpit has come back from being wholly unseen (lib/cockpitWiring.js
+        // cockpitReturnsFromWhollyUnseen).
+        this._lastCockpitSeen = NOTHING_OF_THE_COCKPIT_SEEN;
+        // The cockpit's composition, kept with what it was composed from, for this enable.
+        this._keptCockpitComposition = new KeptCockpitComposition();
+        // True from an enable that drew the layer before any answer of the service until the sessions are first
+        // known: that first answer is a moment the count of the Sessions tile's columns may change at.
+        this._isSessionsFirstAnswerAwaited = false;
+        // The placements still owed after the shell's startup-complete (PLACEMENTS_OWED_AFTER_STARTUP, counted
+        // down as each runs): while any is, the cockpit is not decided, as while the shell is starting up.
+        this._placementsOwedAfterStartup = 0;
         this._dropdownMenu = null;
         this._isDropdownOpen = false;
         // True from a session row's click until its activation ends (_activateSession): one at a time.
@@ -277,9 +334,17 @@ export default class ResourcePulseExtension extends Extension {
         // Kept the same way: the cockpit's layout the layer was drawn from (lib/cockpitWiring.js cockpitLayoutToKeep),
         // seeded into the next cockpit client, so after an unlock or a blank the grid is drawn at once.
         this._lastCockpitLayout = null;
-        // Kept the same way: whether the grid was held back by its work area at the last decision, so its
-        // journal line is written as that begins, and not again at each unlock or blank while it lasts.
-        this._isCockpitGridHeldBack = false;
+        // Kept the same way: whether the journal line for a cockpit held back by its work area was written since
+        // that began, so it is written once, and not again at each unlock or blank while it lasts.
+        this._isCockpitHeldBackLineWritten = false;
+        // Kept the same way, beside the layout and dropped with it: the count of columns the Sessions tile holds,
+        // null before the first decision. It is the one input of the composition that follows the sessions, so it
+        // changes only at a moment (lib/keptCockpitComposition.js SessionsColumnCountMoment), and an unlock draws
+        // the composition it had.
+        this._heldSessionsColumnCount = null;
+        // Kept the same way: how many times that count was decided, and at which moment last. The count only
+        // grows, so a check reads it before and after a step. _decideHeldSessionsColumnCount alone writes it.
+        this._sessionsColumnCountDecisions = NO_SESSIONS_COLUMN_COUNT_DECISION;
         // Kept the same way: the monitor's agents track, five minutes of sessions working and blocked, a slot per
         // Sample (lib/agentsTrack.js). Plain data in the shell's memory, never written anywhere: each teardown holds it
         // (holdAcrossDisable), and the next enable's first state counts the time between, from the Samples' real time
@@ -292,7 +357,8 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * Creates the clients, holding the detail watch and the cockpit's watch only while a card that needs them can be
-     * seen; measures the cockpit's text (_newLengthsMeasurer); puts the indicator just left of the system menu; puts
+     * seen; makes the measurer of the cockpit's text (_newLengthsMeasurer); puts the indicator just left of the system
+     * menu, telling the layer's plates whenever what is lit changes; puts
      * the v2 card on the desktop, keeps it placed and freezes it while a window covers it; follows the cockpit, drawing
      * its layer at once from the layout the last enable kept; then starts the clients, which ask systemd for their
      * services and follow them on the bus, all after enable() returns.
@@ -317,6 +383,7 @@ export default class ResourcePulseExtension extends Extension {
                 cockpitClient: this._cockpitClient, errorLog: this._errorLog,
                 onSessionActivated: sessionId => this._activateSession(sessionId),
                 lengthsMeasurer: this._lengthsMeasurer,
+                onLitCaptionsChanged: litCaptions => this._layer?.setLights(litCaptions),
             });
             Main.panel.addToStatusArea(this.uuid, this._indicator, systemMenuPanelIndex(), PANEL_BOX);
             this._followDropdown();
@@ -342,40 +409,136 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Makes the one measurer of the cockpit's text (cockpitLengthsMeasurer.js), under the Shell's uiGroup, which lies
-     * on every monitor, against the composition's default sizes and the Sessions tile's default lengths, with St
-     * handed in. It reads nothing now: its first read is the first reader's asking (the dropdown's Sessions tile, built
-     * when the cockpit first answers), so an install with no cockpit service never reads. A theme `changed` or a
-     * measureAgain is read at once while a reader shows (the dropdown's menu open), and _onCockpitLengthsChanged called
-     * when what it gives has changed; with none showing, it is read at the next reader's asking. Its construction is
-     * the one statement guarded: one that throws is one journal line and null, the dropdown's Sessions tile then draws
-     * at the defaults, and enable() goes on.
+     * Makes the one measurer of the cockpit's text (cockpitLengthsMeasurer.js), under the extension's own anchor
+     * (_newLengthsAnchor), against the composition's default sizes and the Sessions tile's default lengths, with St
+     * handed in. It reads nothing now: its first read is the first reader's asking (the layer's decision once a
+     * layout is to be drawn, or the dropdown's Sessions tile, built when the cockpit first answers), so an install
+     * with no cockpit service never reads. A theme `changed` or a measureAgain is read at once while a reader shows
+     * (a layout to draw, or the dropdown's menu open), and _onCockpitLengthsChanged called when what it gives has
+     * changed; with none showing, it is read at the next reader's asking. Making the anchor and the measurer is all
+     * that is guarded: either that throws is one journal line and null, the cockpit and the dropdown then draw at the
+     * defaults, and enable() goes on.
      *
      * @returns {CockpitLengthsMeasurer|null} The measurer, or null where it could not be made.
      */
     _newLengthsMeasurer() {
         try {
+            this._lengthsAnchor = this._newLengthsAnchor();
             return new CockpitLengthsMeasurer({
-                St, parentActor: Main.uiGroup, themeContext: St.ThemeContext.get_for_stage(global.stage),
+                St, parentActor: this._lengthsAnchor, themeContext: St.ThemeContext.get_for_stage(global.stage),
                 defaultSheet: DEFAULT_COCKPIT_SIZES, defaultSessionsLengths: DEFAULT_SESSIONS_TILE_LENGTHS,
                 onLengthsChanged: () => this._onCockpitLengthsChanged(),
             });
         } catch (error) {
-            const errorText = describeErrorWithStack(error);
-            const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_MEASURER_FAILURE_CONSEQUENCE}: ${errorText}`;
-            this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);
+            this._logLengthsFailure(error, LENGTHS_MEASURER_FAILURE_CONSEQUENCE);
             return null;
         }
     }
 
     /**
-     * The measurer's lengths changed: the indicator lays its Sessions tile out again if its menu is open (it never
-     * throws into the theme's signal handler). Nothing once the indicator is gone.
+     * Makes the anchor the measurer builds its hidden labels under: an actor of LENGTHS_ANCHOR_SIZE_PX a side in the
+     * Shell's uiGroup, mapped, so that Clutter gives it the scale of the monitor it lies on, and never painted
+     * (wholly transparent) nor taking the pointer. The decision keeps it on the cockpit monitor
+     * (_placeLengthsAnchor), so the text is measured at that monitor's scale, where under the uiGroup itself, which
+     * lies on every monitor, it was measured at the highest scale of any. A change of the anchor's scale (it moved to
+     * a monitor of another scale, or its monitor's scale changed) measures again. Until a layout is known it stays
+     * where it is made, at the stage's origin. Destroyed by anything but teardown (the shell's own end destroys
+     * the uiGroup under an enabled extension), it is forgotten, so nothing places a destroyed actor.
+     *
+     * @returns {St.Widget} The anchor, on the stage.
+     */
+    _newLengthsAnchor() {
+        const lengthsAnchor = new St.Widget({
+            width: LENGTHS_ANCHOR_SIZE_PX, height: LENGTHS_ANCHOR_SIZE_PX, opacity: 0, reactive: false,
+        });
+        Main.uiGroup.add_child(lengthsAnchor);
+        lengthsAnchor.connectObject(
+            'resource-scale-changed', () => this._measureLengthsAgain(),
+            'destroy', () => this._onLengthsAnchorDestroyed(lengthsAnchor),
+            this);
+        return lengthsAnchor;
+    }
+
+    /**
+     * The measurer's anchor was destroyed: it is forgotten if it is still the one held (teardown has let go of it
+     * before it destroys it). The measurer follows its parent's destroy itself, and stops.
+     *
+     * @param {St.Widget} lengthsAnchor - The anchor destroyed.
+     * @returns {void}
+     */
+    _onLengthsAnchorDestroyed(lengthsAnchor) {
+        if (this._lengthsAnchor === lengthsAnchor)
+            this._lengthsAnchor = null;
+    }
+
+    /**
+     * Puts the measurer's anchor on a monitor, at its origin: the cockpit monitor, as each decision chooses it.
+     * Nothing without an anchor, or a monitor of that index.
+     *
+     * @param {number} monitorIndex - The cockpit monitor.
+     * @returns {void}
+     */
+    _placeLengthsAnchor(monitorIndex) {
+        const monitor = Main.layoutManager.monitors[monitorIndex];
+        if (monitor !== undefined)
+            this._lengthsAnchor?.set_position(monitor.x, monitor.y);
+    }
+
+    /**
+     * The measurer's lengths changed: the indicator lays its Sessions tile out again if its menu is open, and the
+     * cockpit is placed again before the next frame, which composes it with the new lengths (it never throws into the
+     * theme's signal handler: it only queues). Nothing once the indicator is gone.
      *
      * @returns {void}
      */
     _onCockpitLengthsChanged() {
         this._indicator?.onLengthsChanged();
+        this._queueCardPlacement();
+    }
+
+    /**
+     * Writes the one journal line for a failure to measure the cockpit's text, rate-limited by its template key.
+     *
+     * @param {*} error - What the measurer threw.
+     * @param {string} consequence - What the failure leaves, in the line's words.
+     * @returns {void}
+     */
+    _logLengthsFailure(error, consequence) {
+        const errorText = describeErrorWithStack(error);
+        this._errorLog.log(`${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${consequence}: ${errorText}`,
+            LENGTHS_MEASURER_FAILURE_LOG_KEY);
+    }
+
+    /**
+     * One read of the cockpit's lengths, for one placement of a layout: the sizes the composition is computed with
+     * and every length a tile or a plate is then handed, all from the measurer's one stored read. First tells the
+     * measurer the layout's groups where they changed (it measures their plates' legends) and that the layer's
+     * decision now reads it, so a change of text size is read at once and the cockpit placed again. With no measurer,
+     * or where a read throws (one journal line), the lengths are the defaults.
+     *
+     * @param {Array<object>} groups - The layout's groups.
+     * @returns {import('./lib/cockpitLayerParts.js').CockpitLengths} The read.
+     */
+    _cockpitLengthsFor(groups) {
+        const lengthsMeasurer = this._lengthsMeasurer;
+        if (lengthsMeasurer === null)
+            return DEFAULT_COCKPIT_LENGTHS;
+        const areGroupsMeasured = groups === this._measuredGroups || isSameAsJson(groups, this._measuredGroups);
+        // The measurer reads St when it is told new groups while a reader shows, and at a getter's asking.
+        try {
+            if (!areGroupsMeasured)
+                lengthsMeasurer.setGroups(groups);
+            this._measuredGroups = groups;
+            lengthsMeasurer.setReaderShowing(COCKPIT_LAYER_READER_NAME, true);
+            return {
+                sheet: lengthsMeasurer.sheet, plateLegendWidthsPx: lengthsMeasurer.plateLegendWidthsPx,
+                sessionsLengths: lengthsMeasurer.sessionsLengths, textWidthsPx: lengthsMeasurer.textWidthsPx,
+                lineBoxesPx: lengthsMeasurer.lineBoxesPx, countSlotWidthPx: lengthsMeasurer.countSlotWidthPx,
+            };
+        } catch (error) {
+            this._logLengthsFailure(error, LENGTHS_READ_FAILURE_CONSEQUENCE);
+            return DEFAULT_COCKPIT_LENGTHS;
+        }
     }
 
     /**
@@ -434,13 +597,17 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Records whether the overview is showing, and updates both watches.
+     * Records whether the overview is showing, and updates both watches. As it shows, the cockpit is wholly unseen
+     * from then on, which the next cover check after it closes asks about (_noteCockpitSeen); its closing is recorded
+     * by that check alone.
      *
      * @param {boolean} isOverviewVisible - True while the overview is showing or opening.
      * @returns {void}
      */
     _onOverviewVisibilityChanged(isOverviewVisible) {
         this._isOverviewVisible = isOverviewVisible;
+        if (isOverviewVisible)
+            this._lastCockpitSeen = {...this._lastCockpitSeen, isOverviewVisible: true};
         this._syncDetailWatch();
         this._syncCockpitWatch();
     }
@@ -495,23 +662,43 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * Creates the v2 card, puts it top right (_putCardTopRight: in the background group, above the wallpaper, below
      * every window; a new wallpaper actor goes to the bottom of that group, so the card stays above it), places it, and
-     * places the cards again whenever the monitors change, a work area changes (a panel or dock strut) or the v2
-     * card's own width changes while it is top right, each just before the next frame (_queueCardPlacement).
+     * places the cards again whenever the monitors change, the shell finishes starting up (its panels are then in the
+     * work area, and the layer, which is not added before, is decided), a work area changes (a panel or dock strut)
+     * or the v2 card's own width changes while it is top right, each just before the next frame
+     * (_queueCardPlacement).
      *
      * @returns {void}
      */
     _addCard() {
         this._card = new PulseCard(this._client);
-        Main.layoutManager.connectObject('monitors-changed', () => this._onMonitorsChanged(), this);
+        Main.layoutManager.connectObject(
+            'monitors-changed', () => this._onMonitorsChanged(),
+            'startup-complete', () => this._onShellStartupComplete(),
+            this);
         global.display.connectObject('workareas-changed', () => this._queueCardPlacement(), this);
         this._putCardTopRight();
         this._placeCard();
     }
 
     /**
-     * Puts the v2 card back where it is drawn with no cockpit: out of any parent (the layer gives it back unparented;
-     * this is for a failure that did not), in the background group, at its natural size (clearCellSize), its width
-     * followed again so a change of it re-places the card.
+     * The shell has finished starting up: the cards are placed once its panels are in the work area, which decides
+     * the layer the startup held back. The shell queued the later that puts them there just before it said so, and
+     * the placement queued here runs in the same batch, before it (PLACEMENTS_OWED_AFTER_STARTUP), so that one only
+     * hands on to the next frame's (_placeCardsAgain). Until the last owed has run the cockpit still counts as
+     * starting up (_cockpitLayerChangeNow), so nothing is decided, and no journal line written, on the work area
+     * without its panels.
+     *
+     * @returns {void}
+     */
+    _onShellStartupComplete() {
+        this._placementsOwedAfterStartup = PLACEMENTS_OWED_AFTER_STARTUP;
+        this._queueCardPlacement();
+    }
+
+    /**
+     * Puts the v2 card back where it is drawn with no cockpit: out of any parent (it has none while a layer is
+     * shown; this is for a failure that left it one), in the background group, at its natural size (clearCellSize),
+     * its width followed again so a change of it re-places the card.
      *
      * @returns {void}
      */
@@ -523,8 +710,8 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Follows the v2 card's width while it sits top right, where its left edge depends on it. The system cell sizes
-     * it otherwise, so _addCockpitLayer disconnects this.
+     * Follows the v2 card's width while it sits top right, where its left edge depends on it. It is drawn nowhere
+     * while a layer is shown, so _addCockpitLayer disconnects this.
      *
      * @returns {void}
      */
@@ -535,8 +722,8 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * The monitors changed: DisplayConfig's answer describes the old ones, so it is forgotten, with the mark that it
      * was asked for; the cockpit's text is measured again, since a monitor of another scale changes no theme yet can
-     * change a length (the measurer tells the indicator only when something changed; a read that throws is one journal
-     * line, _measureLengthsAgain); and the cards are placed before the next frame, whatever the read did. That
+     * change a length (the measurer tells the extension only when something changed; a read that throws is one
+     * journal line, _measureLengthsAgain); and the cards are placed before the next frame, whatever the read did. That
      * placement decides the layer again, which asks DisplayConfig about the new monitors whenever the client holds a
      * layout, a layer shown or not (until it answers, the monitor rule falls back).
      *
@@ -550,10 +737,10 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Asks the measurer to read the cockpit's text again: at once while the dropdown's menu is open (a reader shows),
-     * else at its next open. A read builds hidden labels, and an St call there may throw: that is one journal line,
-     * and the dropdown keeps the lengths it last read, so the monitors' handler goes on to place the cards. Nothing
-     * without a measurer.
+     * Asks the measurer to read the cockpit's text again: at once while a reader shows (a layout to draw, or the
+     * dropdown's menu open), else at its next reader's asking. A read builds hidden labels, and an St call there may
+     * throw: that is one journal line, and the cockpit and the dropdown keep the lengths last read, so the monitors'
+     * handler goes on to place the cards. Nothing without a measurer.
      *
      * @returns {void}
      */
@@ -561,16 +748,14 @@ export default class ResourcePulseExtension extends Extension {
         try {
             this._lengthsMeasurer?.measureAgain();
         } catch (error) {
-            const errorText = describeErrorWithStack(error);
-            const line = `${LENGTHS_MEASURER_FAILURE_LOG_KEY}, ${LENGTHS_REMEASURE_FAILURE_CONSEQUENCE}: ${errorText}`;
-            this._errorLog.log(line, LENGTHS_MEASURER_FAILURE_LOG_KEY);
+            this._logLengthsFailure(error, LENGTHS_REMEASURE_FAILURE_CONSEQUENCE);
         }
     }
 
     /**
      * Places what is drawn, and checks whether a window covers it there: the v2 card top right of the primary monitor's
-     * work area while no cockpit layer is shown, else the layer on the cockpit monitor (the system cell holds the v2
-     * card then, and nothing may move it).
+     * work area while no cockpit layer is shown, else the layer on the cockpit monitor (the v2 card is drawn nowhere
+     * then).
      *
      * @returns {void}
      */
@@ -583,22 +768,18 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Places the layer on the cockpit monitor (lib/cockpitMonitor.js cockpitMonitorIndexFor: the shell's monitors,
-     * DisplayConfig's last answer and the layout's rule) at its work area. With no monitor at all the layer stays where
-     * it is until the monitors come back.
+     * Places the layer by its layout's composition on the cockpit monitor (_cockpitPlacement: the kept composition,
+     * with the one read of the lengths it was computed with, which the layer hands its tiles and plates). With no
+     * monitor at all there is no composition, and the layer stays where it is until the monitors come back; nor is it
+     * placed by a composition that draws nothing, which the decision answers by removing it.
      *
      * @returns {void}
      */
     _placeCockpitLayer() {
-        const monitorIndex = cockpitMonitorIndexFor({
-            monitors: shellMonitors(),
-            displayConfigState: this._displayConfigState,
-            monitorRule: this._layer.layout.monitor,
-        });
-        if (monitorIndex === null)
+        const {monitorIndex, composition, lengths} = this._cockpitPlacement(this._layer.layout);
+        if (composition === null || !composition.isDrawn)
             return;
-        const workArea = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
-        this._layer.placeOnMonitor(monitorIndex, workArea);
+        this._layer.placeComposition(monitorIndex, composition, lengths);
     }
 
     /**
@@ -714,13 +895,23 @@ export default class ResourcePulseExtension extends Extension {
      * still frozen, which only record it, and each revealed card renders once, from the latest. Does nothing without
      * a card.
      *
+     * Before any of that, a check that finds the cockpit back from being wholly unseen (_noteCockpitSeen) is a moment
+     * the count of the Sessions tile's columns may change at: it is decided once, and where it changed the layer is
+     * placed by the new composition and the cover read again for the new rectangles
+     * (_placeForNewColumnCountAndReadCover), so the tiles are revealed where they now stand. That second read
+     * decides nothing.
+     *
      * @returns {void}
      */
     _syncCardCover() {
         if (this._card === null)
             return;
-        const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} =
-            this._readCardCover();
+        let cardCover = this._readCardCover();
+        const isReturnFromWhollyUnseen = this._noteCockpitSeen(cardCover.visibleCardIds);
+        if (isReturnFromWhollyUnseen &&
+            this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN))
+            cardCover = this._placeForNewColumnCountAndReadCover();
+        const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;
         this._ticksSinceCoverCheck = 0;
         this._frozenCardPaintedAtUsecByCardId = frozenPaintStamps({
             stampsByCardId: this._frozenCardPaintedAtUsecByCardId, coveredCardIds, nowUsec: GLib.get_monotonic_time(),
@@ -739,8 +930,46 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
+     * Records what a cover check knows of the cockpit (whether a layer is shown, which of its tiles are visible, and
+     * the overview), and says whether the cockpit has come back from being wholly unseen since the last record
+     * (lib/cockpitWiring.js cockpitReturnsFromWhollyUnseen): a tile found visible where none was, or the overview
+     * closed over a visible one. The ids are the tiles' alone: the cover check judges no plate.
+     *
+     * @param {string[]} visiblePartIds - The layer's parts the check found visible.
+     * @returns {boolean} True at a return from wholly unseen.
+     */
+    _noteCockpitSeen(visiblePartIds) {
+        const cockpitSeen = {
+            isCockpitLayerShown: this._layer !== null, visiblePartIds, isOverviewVisible: this._isOverviewVisible,
+        };
+        const isReturn = cockpitReturnsFromWhollyUnseen({before: this._lastCockpitSeen, now: cockpitSeen});
+        this._lastCockpitSeen = cockpitSeen;
+        return isReturn;
+    }
+
+    /**
+     * After the count of the Sessions tile's columns changed at a return from wholly unseen: places the layer by the
+     * new composition, inside the placement's own guard (a placement that throws falls back to the v2 card top
+     * right, as at any other time), then reads the cover again, for the rectangles as they now are, and records it.
+     * This second read never decides the count.
+     *
+     * @returns {object} The cover (_readCardCover) of what is drawn now.
+     */
+    _placeForNewColumnCountAndReadCover() {
+        try {
+            this._placeCockpitLayer();
+        } catch (error) {
+            this._fallBackToTopRightCard(error);
+            this._card.placeOnPrimaryMonitor();
+        }
+        const cardCover = this._readCardCover();
+        this._noteCockpitSeen(cardCover.visibleCardIds);
+        return cardCover;
+    }
+
+    /**
      * Freezes or unfreezes one drawn card: the v2 card top right with no layer (checked under the system card's id),
-     * else the layer's card.
+     * else the layer's tile (its plate follows its group's tiles: cockpitLayer.js setPartFrozen).
      *
      * @param {string} cardId - The card's id.
      * @param {boolean} isFrozen - True while covered.
@@ -750,7 +979,7 @@ export default class ResourcePulseExtension extends Extension {
         if (this._layer === null)
             this._card.setFrozen(isFrozen);
         else
-            this._layer.setCardFrozen(cardId, isFrozen);
+            this._layer.setPartFrozen(cardId, isFrozen);
     }
 
     /**
@@ -823,14 +1052,14 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * Repaints one frozen card, dimmed: with no layer the v2 card top right, given the client's latest snapshot here
      * because the client tells a covered card none while the detail watch is released (unless the dropdown is open);
-     * else the layer's card, which the layer draws from what the clients hold.
+     * else the layer's tile, which the layer draws from what the clients hold.
      *
      * @param {string} cardId - The card's id.
      * @returns {void}
      */
     _repaintFrozenCard(cardId) {
         if (this._layer !== null) {
-            this._layer.repaintFrozenCard(cardId);
+            this._layer.repaintFrozenPart(cardId);
             return;
         }
         const client = this._client;
@@ -892,14 +1121,14 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Each drawn card's rectangle on the stage: the layer's cards' cells, or with no layer the v2 card, under the
-     * system card's id.
+     * Each drawn card's rectangle on the stage: the layer's tiles' (the tiles alone: no plate is judged by the cover
+     * check), or with no layer the v2 card, under the system card's id.
      *
      * @returns {Array<{cardId: string, rect: {x: number, y: number, width: number, height: number}}>} One per card.
      */
     _drawnCardRects() {
         if (this._layer !== null)
-            return this._layer.cardRects();
+            return this._layer.tileRects();
         return [{cardId: COCKPIT_SYSTEM_CARD_ID, rect: this._cardRectOnStage()}];
     }
 
@@ -1065,15 +1294,26 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * Places what is drawn again, as the monitors, a work area, DisplayConfig's answer or the v2 card's width changed:
-     * first decides the layer again (_syncCockpitLayer), since the cockpit monitor's work area may now hold the grid or
-     * no longer does (a dock brings the grid back, an undock puts the card top right), which places
-     * whatever it changed. With nothing changed, a shown layer is placed again inside the build's guard
+     * first decides the layer again (_syncCockpitLayer), since the cockpit monitor's work area may now hold the
+     * cockpit or no longer does (a dock brings it back, an undock puts the card top right), which places whatever it
+     * changed. With nothing changed, a shown layer is placed again inside the build's guard
      * (_drawCockpitLayer), so a placement that throws falls back to the v2 card top right whenever it happens,
      * the cover then checked over it; with no layer the v2 card is placed top right, as it always was.
+     *
+     * A placement owed after the shell's startup (_onShellStartupComplete) that is not the last only queues the
+     * next, for the frame after the shell has put its panels in the work area; the last decides the layer the
+     * startup held back.
      *
      * @returns {void}
      */
     _placeCardsAgain() {
+        if (this._placementsOwedAfterStartup > 0) {
+            this._placementsOwedAfterStartup -= 1;
+            if (this._placementsOwedAfterStartup > 0) {
+                this._queueCardPlacement();
+                return;
+            }
+        }
         const layerChange = this._syncCockpitLayer(false);
         if (layerChange !== CockpitLayerChange.NONE)
             return;
@@ -1102,7 +1342,9 @@ export default class ResourcePulseExtension extends Extension {
      * _askDisplayConfigForTheseMonitors), follows the cockpit client's events, and draws the layer at once when the
      * cached layout says so (a login's first enable has none, so the v2 card sits top right until the service's
      * layout comes; a layer that cannot be built from it or placed leaves the v2 card top right too, and
-     * so does a cockpit monitor whose work area is too small for the grid).
+     * so does a cockpit monitor whose work area the cockpit's composition draws nothing on). A layer drawn here is
+     * drawn before any answer of the service, with the count of the Sessions tile's columns it had, so the sessions'
+     * first answer is then awaited as a moment that count may change at (_decideColumnCountAtFirstSessionsAnswer).
      *
      * @returns {void}
      */
@@ -1112,14 +1354,18 @@ export default class ResourcePulseExtension extends Extension {
         });
         this._cockpitListenerId = this._cockpitClient.addListener(event => this._onCockpitClientEvent(event));
         this._syncCockpitLayer(false);
+        this._isSessionsFirstAnswerAwaited = this._layer !== null;
     }
 
     /**
      * A cockpit client event: a layout that could not be read (the service's configError, lib/cockpitWiring.js
      * cockpitConfigErrorLine) is one warning on the client log under its own template key, since the grid then goes
-     * with no other word; then the layer follows the client's state and its layout (_syncCockpitLayer), and last the
-     * agents track's recorder takes the sessions reading (_recordAgentsSessions), so nothing the recorder meets can
-     * cost the layer its event. The layer follows the sources itself. The client logs a listener that throws.
+     * with no other word; then the layer follows the client's state and its layout (_syncCockpitLayer), and the
+     * sessions' first answer after an enable, if one is awaited, decides the count of the Sessions tile's columns
+     * (_decideColumnCountAtFirstSessionsAnswer); last the agents track's recorder takes the sessions reading
+     * (_recordAgentsSessions), so nothing the recorder meets can cost the layer its event, and the layer's monitor is
+     * told the sessions working now (_showAgentsWorkingCount), after the recorder its track is drawn from. The layer
+     * follows the sources itself. The client logs a listener that throws.
      *
      * @param {object} event - The client's event (CockpitClientEventType).
      * @returns {void}
@@ -1129,7 +1375,41 @@ export default class ResourcePulseExtension extends Extension {
         if (configErrorLine !== null)
             this._clientLog.log(configErrorLine, COCKPIT_CONFIG_ERROR_LOG_KEY);
         this._syncCockpitLayer(event.type === CockpitClientEventType.LAYOUT);
+        this._decideColumnCountAtFirstSessionsAnswer();
         this._recordAgentsSessions();
+        this._showAgentsWorkingCount();
+    }
+
+    /**
+     * Tells the layer's monitor tile the sessions working now, for its agents track's present
+     * (lib/agentsTrack.js presentWorkingCount of the sessions source the cockpit client holds while it can be read):
+     * after the recorder was told the same reading, since the track is drawn from it. Nothing without a layer.
+     *
+     * @returns {void}
+     */
+    _showAgentsWorkingCount() {
+        this._layer?.showAgentsWorkingCount(presentWorkingCount(cockpitClientSessionsSource(this._cockpitClient)));
+    }
+
+    /**
+     * The sessions' first answer after an enable that drew the layer before any (lib/cockpitWiring.js
+     * sessionsFirstAnswerStep): the count of the Sessions tile's columns is decided once, as at an unlock, and where
+     * it changed the cockpit is placed again before the next frame. Asked at every cockpit client event, and nothing
+     * once the answer is no longer awaited.
+     *
+     * @returns {void}
+     */
+    _decideColumnCountAtFirstSessionsAnswer() {
+        if (!this._isSessionsFirstAnswerAwaited)
+            return;
+        const sessionCountByState = sessionCountByStateOf(cockpitClientSessionsSource(this._cockpitClient));
+        const {isMoment, isFirstAnswerAwaited} = sessionsFirstAnswerStep({
+            isFirstAnswerAwaited: this._isSessionsFirstAnswerAwaited, isCockpitLayerShown: this._layer !== null,
+            areSessionsKnown: sessionCountByState !== null,
+        });
+        this._isSessionsFirstAnswerAwaited = isFirstAnswerAwaited;
+        if (isMoment && this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.UNLOCK))
+            this._queueCardPlacement();
     }
 
     /**
@@ -1165,10 +1445,10 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Adds, removes or rebuilds the layer as lib/cockpitWiring.js cockpitLayerChange says (_cockpitLayerChangeNow:
-     * never from the layout that failed to draw in this enable, and away from a layer when that layout
-     * comes back; never on a work area too small for the grid). After a removal the v2 card is
-     * held frozen if nothing draws it and the cards are placed again, unguarded, as with no cockpit; an add or a
+     * Adds, removes or rebuilds the layer as lib/cockpitWiring.js cockpitLayerChangeForComposition says
+     * (_cockpitLayerChangeNow: never from the layout that failed to draw in this enable, and away from a layer when
+     * that layout comes back; never where its composition draws nothing). After a removal the v2 card is
+     * put back top right and the cards are placed again, unguarded, as with no cockpit; an add or a
      * rebuild does the same inside its own guard (_drawCockpitLayer). Nothing else changes nothing.
      *
      * @param {boolean} isLayoutEvent - The event is a layout event (a shown layer is rebuilt from it).
@@ -1186,11 +1466,14 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * What the layer is to do now (lib/cockpitWiring.js cockpitLayerChange), from the cockpit client, the layout that
-     * failed in this enable and the grid's fit on its monitor (_cockpitGridFit; with no layout there is nothing to
-     * fit). With a layout it first asks DisplayConfig which monitor is which, if it has not been asked for these
-     * monitors (_askDisplayConfigForTheseMonitors), so the answer comes whether or not this adds a layer; and it writes
-     * the journal line if the grid has just become held back by its work area (_noteCockpitGridHeldBack).
+     * What the layer is to do now (lib/cockpitWiring.js cockpitLayerChangeForComposition), from the cockpit client,
+     * the layout that failed in this enable and the one composition of the cockpit on its monitor
+     * (_cockpitPlacement), which also places the layer. With a layout it first asks DisplayConfig which monitor is
+     * which, if it has not been asked for these monitors (_askDisplayConfigForTheseMonitors), so the answer comes
+     * whether or not this adds a layer. A layout that is not to be drawn is composed for nothing, and what was kept
+     * for it is forgotten (_forgetCockpitPlacement); nor is one composed while the shell is starting up, when the
+     * work area is not yet the one the cockpit will stand on and no layer is added. It writes the journal line if the
+     * cockpit has just become held back by its work area (_noteCockpitHeldBack).
      *
      * @param {boolean} isLayoutEvent - The event is a layout event.
      * @returns {string} One of CockpitLayerChange's values.
@@ -1201,12 +1484,32 @@ export default class ResourcePulseExtension extends Extension {
         const failedLayout = this._failedCockpitLayout;
         if (layout !== null)
             this._askDisplayConfigForTheseMonitors();
-        const {workArea, isGridDrawable} = layout === null ? NO_LAYOUT_GRID_FIT : this._cockpitGridFit(layout);
-        const isHeldBack = isCockpitGridHeldBack({clientState, layout, failedLayout, isGridDrawable});
-        this._noteCockpitGridHeldBack(isHeldBack, workArea, layout);
-        return cockpitLayerChange({
-            isLayerShown: this._layer !== null, clientState, layout, isLayoutEvent, failedLayout, isGridDrawable,
+        // The shell's own field: one without it reads as started up, and decides as at any other time.
+        const isShellStartingUp = Main.layoutManager._startingUp === true || this._placementsOwedAfterStartup > 0;
+        let placement = NO_COCKPIT_PLACEMENT;
+        if (!isCockpitLayoutToDraw({clientState, layout, failedLayout}))
+            this._forgetCockpitPlacement();
+        else if (!isShellStartingUp)
+            placement = this._cockpitPlacement(layout);
+        const {composition} = placement;
+        const isHeldBack = isCockpitHeldBack({clientState, layout, failedLayout, composition, isShellStartingUp});
+        this._noteCockpitHeldBack(isHeldBack, layout, placement);
+        return cockpitLayerChangeForComposition({
+            isLayerShown: this._layer !== null, clientState, layout, isLayoutEvent, failedLayout, composition,
+            isShellStartingUp,
         });
+    }
+
+    /**
+     * Forgets what was kept for a layout that is no longer to be drawn: the composition, so the next layout is
+     * composed afresh, and the layer's decision as the measurer's reader, so a change of text size reads nothing
+     * for a cockpit nobody draws.
+     *
+     * @returns {void}
+     */
+    _forgetCockpitPlacement() {
+        this._keptCockpitComposition.drop();
+        this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, false);
     }
 
     /**
@@ -1246,53 +1549,125 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * The grid's fit on the monitor a layout is drawn on: that monitor's work area, chosen as
-     * _placeCockpitLayer chooses it, and whether the layout's grid may be drawn there now (lib/cockpitWiring.js
-     * isCockpitGridDrawableNow: the layout's groups fit; or there is no monitor; or DisplayConfig's answer could still
-     * move it to another monitor, lib/cockpitMonitor.js isCockpitMonitorChoiceSettled, an answer asked for as the
-     * layer is decided).
+     * The cockpit's placement for a layout: the monitor it is drawn on (lib/cockpitMonitor.js cockpitMonitorIndexFor:
+     * the shell's monitors, DisplayConfig's last answer and the layout's rule; the fallback while that answer is
+     * awaited), the one read of the lengths (_cockpitLengthsFor), and the composition of the layout on that monitor's
+     * work area with them (lib/keptCockpitComposition.js: the kept one where no input changed). The measurer's anchor
+     * is put on that monitor first, so the lengths are that monitor's. A placement from another work area, layout or
+     * lengths than the kept composition's lays the cockpit out anew, which is a moment the count of the Sessions
+     * tile's columns may change at: it is decided before the composition is computed. With no monitor at all there
+     * is no placement.
      *
-     * @param {object} layout - The client's layout (lib/cockpitProtocol.js parseLayout's shape).
-     * @returns {{workArea: object|null, isGridDrawable: boolean}} The monitor's work area (null with no monitor) and
-     *     whether the grid may be drawn there.
+     * @param {object} layout - A layout to draw (lib/cockpitProtocol.js parseLayout's shape).
+     * @returns {{monitorIndex: number|null, placementInputs: object|null, composition: object|null,
+     *     lengths: object|null}} The monitor, what the composition is placed from (its work area, groups, sizes and
+     *     legends), the composition (drawn or not) and the lengths; NO_COCKPIT_PLACEMENT with no monitor.
      */
-    _cockpitGridFit(layout) {
-        const monitors = shellMonitors();
-        const displayConfigState = this._displayConfigState;
-        const monitorRule = layout.monitor;
-        const monitorIndex = cockpitMonitorIndexFor({monitors, displayConfigState, monitorRule});
-        const workArea = monitorIndex === null ? null : Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
-        const isMonitorChoiceSettled =
-            isCockpitMonitorChoiceSettled({monitorCount: monitors.length, displayConfigState, monitorRule});
-        const groups = layout.groups;
-        return {workArea, isGridDrawable: isCockpitGridDrawableNow({workArea, groups, isMonitorChoiceSettled})};
+    _cockpitPlacement(layout) {
+        const monitorIndex = cockpitMonitorIndexFor({
+            monitors: shellMonitors(), displayConfigState: this._displayConfigState, monitorRule: layout.monitor,
+        });
+        if (monitorIndex === null)
+            return NO_COCKPIT_PLACEMENT;
+        this._placeLengthsAnchor(monitorIndex);
+        const lengths = this._cockpitLengthsFor(layout.groups);
+        const placementInputs = {
+            workArea: Main.layoutManager.getWorkAreaForMonitor(monitorIndex), groups: layout.groups,
+            sizes: lengths.sheet, plateLegendWidthsPx: lengths.plateLegendWidthsPx,
+        };
+        if (!this._keptCockpitComposition.isPlacedFrom(placementInputs))
+            this._decideHeldSessionsColumnCount(SessionsColumnCountMoment.LAID_OUT, {placementInputs, lengths});
+        const composition = this._keptCockpitComposition.compositionFor({
+            ...placementInputs, sessionsColumnCount: this._heldSessionsColumnCount,
+        });
+        return {monitorIndex, placementInputs, composition, lengths};
     }
 
     /**
-     * Writes one journal line as the grid becomes held back by its work area: a warning on the client log,
-     * under its own template key (so rate-limited too), naming the work area and the length the layout's grid is
-     * short of (lib/cockpitGrid.js cockpitGridTooSmallLine); then remembers whether it is held back, across enables, so
-     * the line is not written again at each unlock while it lasts, nor when the layout changes to another that does
-     * not fit. It is called on every decision, with no layout too (every user without a cockpit, at each enable), so
-     * the layout is read only while the grid is held back, which it never is without one.
+     * Decides the count of columns the Sessions tile holds, at one of its moments, by the tile's own rule
+     * (lib/keptCockpitComposition.js sessionsColumnCountAtMoment): from the count held, the sessions the cockpit
+     * client holds while they can be read (the rows', as the tile lists them; not known before the first answer,
+     * while stale or with the service gone), and the cockpit as it is placed. Sessions that are not known keep the
+     * count. The one place that holds a new count, and the only writer of the decisions' record, whose count grows
+     * by one at every call.
      *
-     * @param {boolean} isHeldBack - The grid is held back by its work area now (lib/cockpitWiring.js
-     *     isCockpitGridHeldBack).
-     * @param {{width: number, height: number}|null} workArea - The cockpit monitor's work area: never null while held
-     *     back.
-     * @param {{groups: Array<object>}|null} layout - The client's layout, or null: never null while held back.
+     * @param {string} momentName - A SessionsColumnCountMoment value.
+     * @param {object} placement - The cockpit as it is placed.
+     * @param {object} placement.placementInputs - Its work area, groups, sizes and legends.
+     * @param {object} placement.lengths - The read they came from, for the Sessions tile's lengths.
      * @returns {void}
      */
-    _noteCockpitGridHeldBack(isHeldBack, workArea, layout) {
-        if (isHeldBack && !this._isCockpitGridHeldBack)
-            this._clientLog.log(cockpitGridTooSmallLine(workArea, layout.groups), COCKPIT_GRID_TOO_SMALL_LOG_KEY);
-        this._isCockpitGridHeldBack = isHeldBack;
+    _decideHeldSessionsColumnCount(momentName, {placementInputs, lengths}) {
+        const sessionsSource = cockpitClientSessionsSource(this._cockpitClient);
+        this._heldSessionsColumnCount = sessionsColumnCountAtMoment({
+            heldColumnCount: this._heldSessionsColumnCount, sessionCountByState: sessionCountByStateOf(sessionsSource),
+            placementInputs, sessionsLengths: lengths.sessionsLengths,
+        });
+        this._sessionsColumnCountDecisions = {
+            count: this._sessionsColumnCountDecisions.count + 1, lastMomentName: momentName,
+        };
+    }
+
+    /**
+     * Decides the count of the Sessions tile's columns for the layer as it is placed now, at a moment other than
+     * its laying out: its return from wholly unseen, or the sessions' first answer after an enable. The count is
+     * decided once: where the placement asked for here is itself laid out anew (its work area or lengths changed
+     * and no placement has run since), that laying out has decided, and the moment adds no decision. Nothing with
+     * no layer, or no monitor to place it on.
+     *
+     * @param {string} momentName - A SessionsColumnCountMoment value.
+     * @returns {boolean} True when the count held changed, so the layer is to be placed by a new composition.
+     */
+    _decideColumnCountOfShownLayer(momentName) {
+        if (this._layer === null)
+            return false;
+        const countHeldBefore = this._heldSessionsColumnCount;
+        const decisionCountBefore = this._sessionsColumnCountDecisions.count;
+        const placement = this._cockpitPlacement(this._layer.layout);
+        if (placement.composition === null)
+            return false;
+        if (this._sessionsColumnCountDecisions.count === decisionCountBefore)
+            this._decideHeldSessionsColumnCount(momentName, placement);
+        return this._heldSessionsColumnCount !== countHeldBefore;
+    }
+
+    /**
+     * Writes one journal line as the cockpit becomes held back by its work area, once the monitor's choice is
+     * settled (lib/cockpitWiring.js cockpitHeldBackLineStep: a fallback monitor too small for the cockpit writes no
+     * line while DisplayConfig's answer could still move it, and a read that failed counts as settled): a warning on
+     * the client log, under its own template key (so rate-limited too), naming the least work area of each
+     * arrangement that draws the layout at the lengths it was composed with, and the work area
+     * (lib/cockpitHeldBackLine.js). Whether it was written is remembered across enables, so it is not written again
+     * at each unlock while the cockpit stays held back, nor when the layout changes to another that does not fit. It
+     * is called on every decision, with no layout too (every user without a cockpit, at each enable), so the layout
+     * and the monitors are read only while the cockpit is held back, which it never is without a layout.
+     *
+     * @param {boolean} isHeldBack - The cockpit is held back by its work area now (lib/cockpitWiring.js
+     *     isCockpitHeldBack).
+     * @param {{monitor: object, groups: Array<object>}|null} layout - The client's layout: never null while held
+     *     back.
+     * @param {{placementInputs: object|null}} placement - The cockpit's placement (_cockpitPlacement): its inputs
+     *     are never null while held back.
+     * @returns {void}
+     */
+    _noteCockpitHeldBack(isHeldBack, layout, {placementInputs}) {
+        const isMonitorChoiceSettled = isHeldBack && isCockpitMonitorChoiceSettled({
+            monitorCount: Main.layoutManager.monitors.length, displayConfigState: this._displayConfigState,
+            monitorRule: layout.monitor,
+        });
+        const {isLineToWrite, isLineWritten} = cockpitHeldBackLineStep({
+            isHeldBack, isMonitorChoiceSettled, hasDisplayConfigReadFailed: this._hasDisplayConfigReadFailed,
+            isLineWritten: this._isCockpitHeldBackLineWritten,
+        });
+        if (isLineToWrite)
+            this._clientLog.log(cockpitHeldBackLine(placementInputs), COCKPIT_HELD_BACK_LOG_KEY);
+        this._isCockpitHeldBackLineWritten = isLineWritten;
     }
 
     /**
      * Adds the layer, or rebuilds the shown one from the client's layout, or neither (a shown layer placed again),
-     * then, with the layer shown, holds the v2 card frozen if the layer draws it nowhere and places the layer, which
-     * checks the cover over its cards. A layer that cannot be built, rebuilt or placed never takes the extension down,
+     * then, with the layer shown, holds the v2 card frozen, since it is drawn nowhere, and places the layer, which
+     * checks the cover over its tiles. A layer that cannot be built, rebuilt or placed never takes the extension down,
      * at enable(), on an event or on a placement: any of those steps failing is a failed build, so the v2
      * card goes back top right (_fallBackToTopRightCard), and then the hold and the placement run once more for it,
      * outside this guard, as with no cockpit: a failure of the core there (the v2 card, the cover, the watches) is
@@ -1316,7 +1691,7 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * After the layer changed: holds the v2 card frozen if the layer now draws it nowhere, then places
+     * After the layer changed: holds the v2 card frozen while a layer is shown, then places
      * what is drawn, which checks the cover.
      *
      * @returns {void}
@@ -1330,7 +1705,7 @@ export default class ResourcePulseExtension extends Extension {
      * The layer could not be built, rebuilt or placed: remembers the client's layout as the one that failed in this
      * enable (lib/cockpitWiring.js: not drawn again while the client holds it, nor kept for the next enable), logs the
      * failure (an error of the extension's own, rate-limited by its template key), destroys a layer that was built or
-     * half-rebuilt (which gives the v2 card back; a layer that failed to build has destroyed itself already) and puts
+     * half-rebuilt (a layer that failed to build has destroyed itself already) and puts
      * the v2 card back top right, as with no cockpit; the caller places it there. The layer's destroy runs each of its
      * steps under its own guard, so it throws nothing here.
      *
@@ -1349,40 +1724,49 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Keeps the v2 card frozen while the layer draws it nowhere (lib/cockpitWiring.js isPulseCardHeldHidden: the
-     * layout names no system card), so it does no work for nobody; no cover check counts it then.
+     * Keeps the v2 card frozen while it is drawn nowhere (lib/cockpitWiring.js isPulseCardHeldHidden: a layer is
+     * shown, whose monitor tile draws the machine in its place), so it does no work for nobody; no cover check counts
+     * it then.
      *
      * @returns {void}
      */
     _holdHiddenPulseCardFrozen() {
-        const isHeldHidden = isPulseCardHeldHidden({
-            isCockpitLayerShown: this._layer !== null, drawnCardIds: this._layer?.drawnCardIds ?? [],
-        });
-        if (isHeldHidden)
+        if (isPulseCardHeldHidden({isCockpitLayerShown: this._layer !== null}))
             this._card.setFrozen(true);
     }
 
     /**
-     * Makes the layer, which takes the v2 card out of the background group (into its system cell, or nowhere). The v2
-     * card's width no longer places it: the cell sizes it. DisplayConfig was asked as the layer was decided
-     * (_cockpitLayerChangeNow), so the add asks again only after a read that failed (_askDisplayConfigAgainIfItFailed).
+     * Freezes the v2 card and takes it out of the background group, to be drawn nowhere while the layer is shown
+     * (its width no longer places it), and makes the layer, handed the agents track's recorder and the Sessions
+     * tile's side padding from the sizes the cockpit is composed with; then tells it whether the cockpit is seen,
+     * what is lit (the indicator's one answer) and the sessions working now. DisplayConfig was asked as the layer was
+     * decided (_cockpitLayerChangeNow), so the add asks again only after a read that failed
+     * (_askDisplayConfigAgainIfItFailed).
      *
      * @returns {void}
-     * @throws {Error} What the layer threw while building, having destroyed what it built and given the v2 card back
-     *     (_drawCockpitLayer puts the card back top right).
+     * @throws {Error} What the layer threw while building, having destroyed what it built (_drawCockpitLayer puts
+     *     the card back top right, where the next cover check unfreezes it).
      */
     _addCockpitLayer() {
         this._card.disconnectObject(this);
+        // Frozen while it is still on the stage: a freeze repaints the card once, and a card off the stage asks St
+        // for a theme node it cannot give.
+        this._card.setFrozen(true);
+        this._card.get_parent()?.remove_child(this._card);
+        const {sheet} = this._cockpitLengthsFor(this._cockpitClient.layout.groups);
         this._layer = new CockpitLayer({
-            cockpitClient: this._cockpitClient, pulseClient: this._client, pulseCard: this._card,
+            cockpitClient: this._cockpitClient, pulseClient: this._client, agentsRecorder: this._agentsRecorder,
             errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),
+            sessionsSidePaddingPx: sheet.sessions.sidePaddingPx,
         });
         this._layer.setSeen(this._isCockpitSeen);
+        this._layer.setLights(this._indicator?.litCaptions ?? null);
+        this._showAgentsWorkingCount();
         this._askDisplayConfigAgainIfItFailed();
     }
 
     /**
-     * Destroys the layer, which gives the v2 card back, and puts the v2 card back top right.
+     * Destroys the layer and puts the v2 card back top right.
      *
      * @returns {void}
      */
@@ -1485,16 +1869,18 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * Undoes enable(), whatever it got to, and never throws: keeps the client's last good clock label and the
      * cockpit's layout for the next enable (getter reads, before anything is destroyed, guarded as each step is: on a
-     * failure what is already kept stays; never a layout that failed to draw), and leaves whether the grid is held back
-     * by its work area as it is; clears every other field (the failed layout too, so each enable tries the
-     * layout it is sent, and the activation in flight, whose answer is then ignored);
+     * failure what is already kept stays; never a layout that failed to draw), drops the count of the Sessions tile's
+     * columns where no layout is kept, and leaves whether the held-back line was written, and the count's decisions,
+     * as they are; clears every other field (the failed layout too, so each enable tries the
+     * layout it is sent, the kept composition, and the activation in flight, whose answer is then ignored);
      * then disconnects from the overview, the layout manager, the display, the window manager, the workspace manager,
      * the card, the dropdown menu and the covering windows, removes the three client listeners (the covered check's
      * and the agents track's on the pulse client, the extension's own on the cockpit client), holds the agents track's
      * recorder across the disable (it is kept, not cleared), removes the pending cover check, the fallback timeout and
-     * a pending placement, and cancels the DisplayConfig read; then destroys the layer (which
-     * gives the v2 card back), the card (which also takes it out of the background group), the indicator, the
-     * measurer (after the indicator, which reads it) and the clients. Each step runs under its own guard
+     * a pending placement, and cancels the DisplayConfig read; then destroys the layer, the card (which also takes it
+     * out of the background group), the indicator, the measurer (after the indicator, which reads it), the
+     * measurer's anchor (after the measurer, which follows its destroy) and the clients. Each step runs under its own
+     * guard
      * (lib/teardown.js runEveryStep): one that throws is logged, rate-limited, and the rest still run.
      *
      * @returns {void}
@@ -1504,6 +1890,7 @@ export default class ResourcePulseExtension extends Extension {
         const layer = this._layer;
         const indicator = this._indicator;
         const lengthsMeasurer = this._lengthsMeasurer;
+        const lengthsAnchor = this._lengthsAnchor;
         const client = this._client;
         const cockpitClient = this._cockpitClient;
         const displayConfigReader = this._displayConfigReader;
@@ -1529,11 +1916,20 @@ export default class ResourcePulseExtension extends Extension {
         } catch (error) {
             this._logTearDownFailure('read the cockpit client\'s layout', error);
         }
+        // The count is kept beside the layout, and dropped with it: with none kept, the next layout decides afresh.
+        if (this._lastCockpitLayout === null)
+            this._heldSessionsColumnCount = null;
         // Cleared first: whatever a step below throws, no later enable() or disable() finds a half-destroyed part.
         this._card = null;
         this._layer = null;
         this._indicator = null;
         this._lengthsMeasurer = null;
+        this._lengthsAnchor = null;
+        this._measuredGroups = null;
+        this._keptCockpitComposition.drop();
+        this._isSessionsFirstAnswerAwaited = false;
+        this._placementsOwedAfterStartup = 0;
+        this._lastCockpitSeen = NOTHING_OF_THE_COCKPIT_SEEN;
         this._client = null;
         this._cockpitClient = null;
         this._displayConfigReader = null;
@@ -1560,6 +1956,7 @@ export default class ResourcePulseExtension extends Extension {
             {name: 'disconnect from the window manager', run: () => global.window_manager.disconnectObject(this)},
             {name: 'disconnect from the workspace manager', run: () => global.workspace_manager.disconnectObject(this)},
             {name: 'disconnect from the card', run: () => card?.disconnectObject(this)},
+            {name: 'disconnect from the lengths anchor', run: () => lengthsAnchor?.disconnectObject(this)},
             {name: 'disconnect from the dropdown menu', run: () => dropdownMenu?.disconnectObject(this)},
             {name: 'disconnect from the covering windows', run: () => this._disconnectCoveringWindows()},
             {name: 'remove the covered check\'s client listener', run: () => {
@@ -1579,12 +1976,13 @@ export default class ResourcePulseExtension extends Extension {
             {name: 'remove the cover fallback timeout', run: () => this._removeCoverFallbackTimer()},
             {name: 'cancel the pending card placement', run: () => this._cancelCardPlacement()},
             {name: 'cancel the display config read', run: () => displayConfigReader?.destroy()},
-            // The layer first: the most visible part, it gives the v2 card back as it goes; then the card, since one
-            // left behind would show frozen numbers as live.
+            // The layer first: the most visible part; then the card, since one left behind would show frozen numbers
+            // as live.
             {name: 'destroy the cockpit layer', run: () => layer?.destroy()},
             {name: 'destroy the card', run: () => card?.destroy()},
             {name: 'destroy the indicator', run: () => indicator?.destroy()},
             {name: 'destroy the lengths measurer', run: () => lengthsMeasurer?.destroy()},
+            {name: 'destroy the lengths anchor', run: () => lengthsAnchor?.destroy()},
             {name: 'destroy the cockpit client', run: () => cockpitClient?.destroy()},
             {name: 'destroy the client', run: () => client?.destroy()},
         ], (stepName, error) => this._logTearDownFailure(stepName, error));

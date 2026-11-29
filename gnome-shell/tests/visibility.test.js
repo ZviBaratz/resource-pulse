@@ -1507,7 +1507,7 @@ test('stylesheet.css dims the frozen compact card in rules of their own: its dra
 test('extension.js: while a card is frozen every tick, whether or not the backstop checked the cover, and the ' +
     'fallback timeout repaint it, dimmed, once frozenCardsDueRepaint says so, timing from its freeze and then from ' +
     'each repaint (only frozen cards hold a stamp: a revealed card is left to the reveal); the v2 card top right ' +
-    'repaints from the client\'s latest, the cockpit\'s cards through the layer', () => {
+    'repaints from the client\'s latest, the cockpit\'s tiles through the layer, each by its card\'s id', () => {
     const extensionSource = readExtensionFile('extension.js');
     const tickLines = declarationBody(extensionSource, '_onCardCoverTick() {').split('\n');
     const timeoutLines = trimmedLines(declarationBody(extensionSource, '_onCoverFallbackTimeout() {'));
@@ -1541,7 +1541,7 @@ test('extension.js: while a card is frozen every tick, whether or not the backst
         recordsEachRepaint: 1,
         repaintsEachDueCard: 1,
         repaintsOne: [
-            'if (this._layer !== null) {', 'this._layer.repaintFrozenCard(cardId);', 'return;', '}',
+            'if (this._layer !== null) {', 'this._layer.repaintFrozenPart(cardId);', 'return;', '}',
             'const client = this._client;', 'this._card.update(client.latestSnapshot, client.lastGoodClockLabel);',
             'this._card.repaintFrozen();',
         ],
@@ -1554,9 +1554,10 @@ test('extension.js: while a card is frozen every tick, whether or not the backst
 test('extension.js checks the cover on a restack, a window created or leaving a monitor, a fullscreen change, a ' +
     'minimize, an unminimize, a size change, the end of a drag, a workspace switch, "show desktop", every client ' +
     'update and a covering window\'s move, ' +
-    'resize, move to another workspace or close, and its teardown disconnects every object it connects to (the ' +
-    'covering windows through _disconnectCoveringWindows) and removes that history listener, and the agents ' +
-    'track\'s, each as one', () => {
+    'resize, move to another workspace or close; it places the cards again as the shell finishes starting up, ' +
+    'and follows the scale and the end of the anchor its text is measured under; its teardown disconnects every ' +
+    'object it connects to (the covering windows through _disconnectCoveringWindows) and removes that history ' +
+    'listener, and the agents track\'s, each as one', () => {
     const extensionSource = readExtensionFile('extension.js');
     const tearDownBody = declarationBody(extensionSource, '_tearDown() {');
     const tearDownDisconnectsTheCoveringWindows = tearDownBody.includes('() => this._disconnectCoveringWindows()');
@@ -1585,6 +1586,7 @@ test('extension.js checks the cover on a restack, a window created or leaving a 
     }, {
         connectedSignals: [
             'Main.layoutManager monitors-changed',
+            'Main.layoutManager startup-complete',
             'Main.overview hidden',
             'Main.overview showing',
             'global.display grab-op-end',
@@ -1598,6 +1600,8 @@ test('extension.js checks the cover on a restack, a window created or leaving a 
             'global.window_manager switch-workspace',
             'global.window_manager unminimize',
             'global.workspace_manager showing-desktop-changed',
+            'lengthsAnchor destroy',
+            'lengthsAnchor resource-scale-changed',
             'metaWindow position-changed',
             'metaWindow size-changed',
             'metaWindow unmanaged',
@@ -1628,15 +1632,16 @@ test('extension.js: enable() follows the cover right after adding the card, befo
     }, {counts: [1, 1, 1], areConsecutive: true});
 });
 
-test('extension.js: _placeCard() places the v2 card top right only while no cockpit layer is shown (the system ' +
-    'cell holds it otherwise, so it is never drawn twice), else the layer, and checks the cover ' +
+test('extension.js: _placeCard() places the v2 card top right only while no cockpit layer is shown (it is drawn ' +
+    'nowhere otherwise: the layer\'s monitor tile stands for it), else the layer, and checks the cover ' +
     'right after placing', () =>
     assertEqual(trimmedLines(declarationBody(readExtensionFile('extension.js'), '_placeCard() {')).slice(1, -1), [
         'if (this._layer === null)', 'this._card?.placeOnPrimaryMonitor();', 'else', 'this._placeCockpitLayer();',
         'this._syncCardCover();',
     ]));
 
-test('extension.js: _syncCardCover() freezes each covered card and unfreezes each visible one, records whether any ' +
+test('extension.js: _syncCardCover() reads the cover once (again only where a return from wholly unseen changed ' +
+    'the layer\'s place), freezes each covered card and unfreezes each visible one, records whether any ' +
     'can be seen and which, restarts the backstop\'s count, sets the layer\'s interactivity, follows the covering ' +
     'windows, and updates the fallback timeout, the detail watch and the cockpit\'s watch; each loop freezes the ' +
     'cards it names as its pair says (the covered frozen, the visible unfrozen); the cockpit\'s watch is updated ' +
@@ -1646,8 +1651,8 @@ test('extension.js: _syncCardCover() freezes each covered card and unfreezes eac
     const syncLines = trimmedLines(syncBody);
     const lineAfter = (lines, line) => (lines.includes(line) ? lines[lines.indexOf(line) + 1] : null);
     const statements = [
-        'const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} =',
-        'this._readCardCover();',
+        'let cardCover = this._readCardCover();',
+        'const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;',
         'this._ticksSinceCoverCheck = 0;',
         'this._followCoveringWindows(coveringWindows);',
         'for (const cardId of coveredCardIds)',
@@ -1885,7 +1890,8 @@ test('extension.js: when the overview has closed, the cover is checked again', (
 // The top-bar dropdown: indicator.js is a PanelMenu.Button whose menu holds a second card and "Open Resources".
 const INDICATOR_SOURCE_FILE = 'indicator.js';
 /** The indicator's constructor: the pulse client, then the cockpit's options (the dropdown's Sessions tile). */
-const INDICATOR_INIT_DECLARATION = '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer}) {';
+const INDICATOR_INIT_DECLARATION =
+    '_init(client, {cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {}}) {';
 
 test('indicator.js is a PanelMenu.Button with a menu of its own, and the click that launched Resources directly is ' +
     'gone', () => {
