@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-29
+
 ### Changed
 
 - An unlock, and the end of an idle blank, pause the shell for less. The cockpit's Sessions tile builds a row only
@@ -447,7 +449,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.6...v0.3.0
 [0.2.6]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/ZviBaratz/resource-pulse/compare/v0.2.4...v0.2.5
