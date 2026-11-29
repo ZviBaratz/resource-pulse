@@ -404,8 +404,9 @@ readonly PERF_ENABLED_RECORD_WORD_COUNT=8
 # guide's "What it costs" has the runs).
 readonly PERF_FADE_FRAMES_ALLOWANCE=13
 readonly PERF_HIDDEN_TOPBAR_FADES_ALLOWED=0
-# The fields of the two facts a read answers about how an enabled state was set up (the extension's _isCardVisible,
-# the indicator's mapped), and what jq prints for a fact: check_perf_state_setup compares them with each state's name.
+# The fields of the two facts a read answers about how an enabled state was set up (the extension's
+# _isAnyPartVisible, the indicator's mapped), and what jq prints for a fact: check_perf_state_setup compares them with
+# each state's name.
 readonly PERF_CARD_VISIBLE_FIELD='isCardVisible'
 readonly PERF_INDICATOR_MAPPED_FIELD='isIndicatorMapped'
 readonly PERF_FACT_PATTERN='^(true|false)$'
@@ -946,6 +947,8 @@ CHECK_DECOY_PID=""
 CHECK_SEAM_CARD_ID=""
 # The cards the column open at that seam crosses, a JSON array (tile_check_windows_at_card), empty while none.
 CHECK_SEAM_OPEN_CARD_IDS_JSON=""
+# The caption plates that column crosses, a JSON array (tile_check_windows_at_card), empty while none.
+CHECK_SEAM_OPEN_PLATE_IDS_JSON=""
 CHECK_OK_STEP_COUNT=0
 CHECK_BAD_STEP_COUNT=0
 CHECK_UNJUDGED_STEP_COUNT=0
@@ -5055,7 +5058,8 @@ check_cockpit_cover_steps() {
 # plate frozen, the watch dropped and both windows followed. Then the right
 # window one pixel right (cover-by-two-sliver): the tiles that column crosses
 # (that one, and any stacked above or below it, as tile-at-card names them by
-# their cards) alone visible and drawn, the cockpit seen. Then the seam closed
+# their cards) and the caption plates it crosses, each judged by its own
+# cover, alone visible and drawn, the cockpit seen. Then the seam closed
 # again (cover-by-two-closed): every tile and plate frozen again; both windows
 # minimized, so the steps after see every tile. A layer with no tile to tile
 # across could not be judged, and nor could windows that never landed where
@@ -5084,11 +5088,14 @@ check_cockpit_cover_by_two_steps() {
     tile_check_windows_at_card 1
     if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
         poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
-            "$(jq -cn --argjson open_ids "$CHECK_SEAM_OPEN_CARD_IDS_JSON" '{expect: "cards", visible: $open_ids}')"
+            "$(jq -cn --argjson open_ids "$CHECK_SEAM_OPEN_CARD_IDS_JSON" \
+                --argjson open_plate_ids "$CHECK_SEAM_OPEN_PLATE_IDS_JSON" \
+                '{expect: "cards", visible: $open_ids, visiblePlates: $open_plate_ids}')"
         note_answer
     fi
     end_check_step cover-by-two-sliver "a one-pixel column opened at the seam showed the cards it crosses\
- ($(jq -r 'join(", ")' <<<"${CHECK_SEAM_OPEN_CARD_IDS_JSON:-[]}")) alone, drawn, and took the watch"
+ ($(jq -r 'join(", ")' <<<"${CHECK_SEAM_OPEN_CARD_IDS_JSON:-[]}")) and the plates\
+ ($(jq -r 'join(", ")' <<<"${CHECK_SEAM_OPEN_PLATE_IDS_JSON:-[]}")) alone, drawn, and took the watch"
     begin_check_step
     tile_check_windows_at_card 0
     if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
@@ -5114,13 +5121,15 @@ check_cockpit_cover_by_two_steps() {
 # Globals:
 #   CHECK_SEAM_CARD_ID - set to the card the seam crosses, or emptied
 #   CHECK_SEAM_OPEN_CARD_IDS_JSON - set to the cards the open column crosses, a JSON array
+#   CHECK_SEAM_OPEN_PLATE_IDS_JSON - set to the caption plates it crosses, a JSON array
 # Arguments:
 #   $1 - the open column's width, in stage pixels
 #######################################
 tile_check_windows_at_card() {
-    local placements_json seam_card_id open_card_ids_json
+    local placements_json seam_card_id open_card_ids_json open_plate_ids_json
     CHECK_SEAM_CARD_ID=""
     CHECK_SEAM_OPEN_CARD_IDS_JSON=""
+    CHECK_SEAM_OPEN_PLATE_IDS_JSON=""
     ask_check tile-at-card "$(jq -cn --argjson left "$CHECK_DECOY_PID" --argjson right "$CHECK_PROBE_PID" \
         --argjson sliver "$1" '{leftPid: $left, rightPid: $right, sliverPx: $sliver}')"
     note_setup_answer
@@ -5128,6 +5137,7 @@ tile_check_windows_at_card() {
     seam_card_id="$(check_answer_field cardId)"
     placements_json="$(jq -c '{placements: (.placements // [])}' <<<"$CHECK_ANSWER")"
     open_card_ids_json="$(jq -c '[.openCardIds // [] | .[] | strings]' <<<"$CHECK_ANSWER")"
+    open_plate_ids_json="$(jq -c '[.openPlateIds // [] | .[] | strings]' <<<"$CHECK_ANSWER")"
     if [[ -z "$seam_card_id" ]]; then
         note_unjudged "tile-at-card named no card"
         return 0
@@ -5141,6 +5151,7 @@ tile_check_windows_at_card() {
     [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
     CHECK_SEAM_CARD_ID="$seam_card_id"
     CHECK_SEAM_OPEN_CARD_IDS_JSON="$open_card_ids_json"
+    CHECK_SEAM_OPEN_PLATE_IDS_JSON="$open_plate_ids_json"
 }
 
 #######################################

@@ -23,9 +23,14 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitMonitor.js';
 import {
     CockpitLayerChange, cockpitHeldBackLineStep, cockpitLayerChangeForComposition, cockpitLayoutToKeep, cockpitPlateId,
-    cockpitReturnsFromWhollyUnseen, isCockpitHeldBack, isCockpitLayoutToDraw, isPlateFrozenWithItsGroup,
+    cockpitReturnsFromWhollyUnseen, cockpitSurfacesSeen, isCockpitHeldBack, isCockpitLayoutToDraw,
     isPulseCardHeldHidden, sessionsFirstAnswerStep,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitWiring.js';
+import {isCockpitWatchWanted} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitInteraction.js';
+import {
+    CoverFallbackTimerChange, coverFallbackTimerChange,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/visibility.js';
+import {isDetailWatchWanted} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wiring.js';
 import {
     canDrawConnectionsTile, connectionsLinks, connectionsNoDataText,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/connectionsLinks.js';
@@ -1165,8 +1170,8 @@ test('cockpitLayer.js: the layer paces its data tiles through one CockpitSourceP
 
 test('cockpitLayer.js: a part is frozen or revealed by its id, a tile\'s card id or a plate\'s, and an id the layer ' +
     'holds no part for is ignored; a tile revealed is first drawn from what the clients hold, then unfrozen, so ' +
-    'the reveal draws the latest at once, and after a tile\'s freeze or reveal its group\'s plate follows the ' +
-    'group; a frozen repaint draws a tile from the clients too, then repaints the part, still dimmed', () => {
+    'the reveal draws the latest at once, and a freeze touches the one part it names, never its group\'s plate; ' +
+    'a frozen repaint draws a tile from the clients too, then repaints the part, still dimmed', () => {
     assertEqual({
         freeze: layerMethodStatements('setPartFrozen('),
         repaint: layerMethodStatements('repaintFrozenPart('),
@@ -1185,8 +1190,6 @@ test('cockpitLayer.js: a part is frozen or revealed by its id, a tile\'s card id
             'if (isRevealed && isTile)',
             'this._drawTile(partId);',
             'this._guardPartDraw(() => part.setFrozen(isFrozen));',
-            'if (isTile)',
-            'this._freezePlateOfTile(partId);',
         ],
         repaint: [
             'const part = this._partsById.get(partId);',
@@ -1331,14 +1334,15 @@ test('cockpitLayer.js: the layer\'s own failures are logged rate-limited by thei
     ]));
 
 test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed first, then each new one recorded ' +
-    'under its id, frozen with its group (isPlateFrozenWithItsGroup, through setPartFrozen as any part) and told ' +
-    'what is lit, all before it is added to the layer; a tile\'s freeze or reveal reaches its own group\'s plate ' +
-    'the same way', () =>
+    'under its id and told what is lit before it is added to the layer; no plate is frozen with its group: the ' +
+    'extension freezes each by its own cover (setPartFrozen, as any part)', () => {
+    const layerCode = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
         rebuild: layerMethodStatements('_rebuildPlates('),
-        ofTile: layerMethodStatements('_freezePlateOfTile('),
-        withItsGroup: layerMethodStatements('_freezePlateWithItsGroup('),
-        platesMade: occurrenceCount(codeOf(LAYER_SOURCE_FILE), 'new CockpitCaptionPlate('),
+        groupRuleMentions: [
+            occurrenceCount(layerCode, 'isPlateFrozenWithItsGroup'), occurrenceCount(layerCode, '_freezePlate'),
+        ],
+        platesMade: occurrenceCount(layerCode, 'new CockpitCaptionPlate('),
     }, {
         rebuild: [
             'this._destroyPlates();',
@@ -1346,24 +1350,14 @@ test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed
             'const plate = new CockpitCaptionPlate({plateCaptions: layerPlate.plateCaptions});',
             'this._partsById.set(layerPlate.plateId, plate);',
             'this._plates.push(layerPlate);',
-            'this._freezePlateWithItsGroup(layerPlate);',
             'plate.setLights(this._lights);',
             'this.add_child(plate);',
             '}',
         ],
-        ofTile: [
-            'const groupPlate = this._plates.find(plate => plate.plateCaptions.drawnCardIds.includes(cardId));',
-            'if (groupPlate !== undefined)',
-            'this._freezePlateWithItsGroup(groupPlate);',
-        ],
-        withItsGroup: [
-            'const isPlateFrozen = isPlateFrozenWithItsGroup({',
-            'groupCardIds: plateCaptions.drawnCardIds, frozenCardIds: this._frozenPartIds,',
-            '});',
-            'this.setPartFrozen(plateId, isPlateFrozen);',
-        ],
+        groupRuleMentions: [0, 0],
         platesMade: 1,
-    }));
+    });
+});
 
 test('cockpitLayer.js: what is lit is kept and handed to every plate, and the sessions working now are kept and ' +
     'handed to the monitor tile if the layer holds one, each under the part\'s guard; a plate or a monitor made ' +
@@ -1455,9 +1449,6 @@ function layerStandInFor(groups) {
         {runLoggingFailure, PART_DRAW_FAILURE_CONTEXT: LAYER_PART_DRAW_FAILURE_CONTEXT});
     standIn.setPartFrozen = compiledLayerMethod('setPartFrozen(partId, isFrozen) {', ['partId', 'isFrozen']);
     standIn.repaintFrozenPart = compiledLayerMethod('repaintFrozenPart(partId) {', ['partId']);
-    standIn._freezePlateOfTile = compiledLayerMethod('_freezePlateOfTile(cardId) {', ['cardId']);
-    standIn._freezePlateWithItsGroup = compiledLayerMethod('_freezePlateWithItsGroup({plateId, plateCaptions}) {',
-        ['{plateId, plateCaptions}'], {isPlateFrozenWithItsGroup});
     standIn.placeComposition = compiledLayerMethod('placeComposition(monitorIndex, composition, lengths) {',
         ['monitorIndex', 'composition', 'lengths'],
         {
@@ -1485,8 +1476,8 @@ function layerCallsOf(calls, step) {
 
 test('cockpitLayer.js, its own methods on a stand-in: a freeze and a frozen repaint reach a part by its id, a ' +
     'plate\'s the plate and a tile\'s the tile, and an id the layer holds no part for touches nothing; a tile ' +
-    'revealed is first drawn from the clients and a plate never is; after a tile\'s freeze or reveal its group\'s ' +
-    'plate is frozen once every tile of the group is, and shown as soon as one is not', () => {
+    'revealed is first drawn from the clients and a plate never is; a tile\'s freeze or reveal leaves its group\'s ' +
+    'plate as it was, so every tile of a group frozen leaves a plate still seen unfrozen', () => {
     const {standIn, calls} = layerStandInFor(TEMPLATE_GROUPS);
     const callsOf = step => layerCallsOf(calls, step);
     assertEqual({
@@ -1512,12 +1503,12 @@ test('cockpitLayer.js, its own methods on a stand-in: a freeze and a frozen repa
         plateFrozen: ['plate:0 setFrozen true'],
         plateRecordedAsFrozen: ['plate:0'],
         plateShown: ['plate:0 setFrozen false'],
-        itsOneTileFrozen: ['sessions setFrozen true', 'plate:1 setFrozen true'],
-        itsOneTileRevealed: ['sessions drawn from the clients', 'sessions setFrozen false', 'plate:1 setFrozen false'],
-        firstOfThreeFrozen: ['system setFrozen true', 'plate:0 setFrozen false'],
-        secondOfThreeFrozen: ['apps setFrozen true', 'plate:0 setFrozen false'],
-        lastOfThreeFrozen: ['connections setFrozen true', 'plate:0 setFrozen true'],
-        oneOfThreeRevealed: ['apps drawn from the clients', 'apps setFrozen false', 'plate:0 setFrozen false'],
+        itsOneTileFrozen: ['sessions setFrozen true'],
+        itsOneTileRevealed: ['sessions drawn from the clients', 'sessions setFrozen false'],
+        firstOfThreeFrozen: ['system setFrozen true'],
+        secondOfThreeFrozen: ['apps setFrozen true'],
+        lastOfThreeFrozen: ['connections setFrozen true'],
+        oneOfThreeRevealed: ['apps drawn from the clients', 'apps setFrozen false'],
         tileRepainted: ['system drawn from the clients', 'system repaintFrozen'],
         plateRepainted: ['plate:0 repaintFrozen'],
         idsOfNoPart: [],
@@ -1752,8 +1743,8 @@ test('cockpitLayer.js, its own methods on a stand-in: the plates keep their ids 
 });
 
 test('cockpitLayer.js, its own methods on a stand-in: building a layout\'s plates destroys and forgets the old ' +
-    'ones first; each new plate is then frozen with its group, whose tiles keep their own state, and told what is ' +
-    'lit before it is added, so a plate built over a frozen group is never drawn live', () => {
+    'ones first, their frozen marks with them; each new plate is told what is lit before it is added, and frozen by ' +
+    'nothing of its group\'s: the cover check every layout change ends with freezes it by its own cover', () => {
     const groups = layoutOf(['system', 'apps', 'connections'], ['sessions']);
     const {standIn, calls} = layerStandInFor(groups);
     /** The plate the layer makes: named by its group's caption, recording as any part. */
@@ -1776,10 +1767,10 @@ test('cockpitLayer.js, its own methods on a stand-in: building a layout\'s plate
     }, {
         rebuildCalls: [
             'plate:0 destroy', 'plate:1 destroy',
-            'G0 setFrozen false', 'G0 setLights what is lit', 'G0 added',
-            'G1 setFrozen true', 'G1 setLights what is lit', 'G1 added',
+            'G0 setLights what is lit', 'G0 added',
+            'G1 setLights what is lit', 'G1 added',
         ],
-        frozenAfter: ['sessions', 'plate:1'],
+        frozenAfter: ['sessions'],
         heldAfter: [['plate:0', 'plate:1'], ['system', 'apps', 'connections', 'sessions', 'plate:0', 'plate:1']],
     });
 });
@@ -2009,7 +2000,8 @@ async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null} = {})
 test('cockpitLayer.js, built whole on stand-ins: making the layer runs _init on one object: the pacing and the ' +
     'tooltip are made, the layer joins the background group, and the layout\'s parts are built and drawn before ' +
     'either client is listened to: each tile made, added and given the layer\'s interactivity (the monitor the ' +
-    'count too), each plate made, shown with its group, told what is lit and only then added, and each tile drawn ' +
+    'count too), each plate made, told what is lit and only then added (frozen by nothing of its group\'s), and ' +
+    'each tile drawn ' +
     'from the clients; _init leaves the parts in one map by id, the tiles\' ids in the layout\'s order, the plates ' +
     'held, a set of the frozen ids, no pointer, nothing lit and no count, and the object has no field that _init ' +
     'does not set', async () => {
@@ -2042,9 +2034,9 @@ test('cockpitLayer.js, built whole on stand-ins: making the layer runs _init on 
             'Heaviest made', 'Heaviest added', 'Heaviest interactive false',
             'Connections made', 'Connections added', 'Connections interactive false',
             'Sessions made', 'Sessions added', 'Sessions interactive false',
-            'plate MACHINE made', 'plate MACHINE shown', 'plate MACHINE told what is lit: nothing known',
+            'plate MACHINE made', 'plate MACHINE told what is lit: nothing known',
             'plate MACHINE added',
-            'plate AGENTS made', 'plate AGENTS shown', 'plate AGENTS told what is lit: nothing known',
+            'plate AGENTS made', 'plate AGENTS told what is lit: nothing known',
             'plate AGENTS added',
             'monitor updated', 'Heaviest updated', 'Connections drawn from the cockpit client',
             'Sessions drawn from the cockpit client',
@@ -2147,24 +2139,24 @@ test('cockpitLayer.js, built whole on stand-ins: a placement puts each tile and 
         // The tiles are kept and drawn again; the plates are destroyed and built anew.
         theSameLayoutAgain: [
             'plate MACHINE destroyed', 'plate AGENTS destroyed',
-            'plate MACHINE made', 'plate MACHINE shown', 'plate MACHINE told what is lit: nothing known',
+            'plate MACHINE made', 'plate MACHINE told what is lit: nothing known',
             'plate MACHINE added',
-            'plate AGENTS made', 'plate AGENTS shown', 'plate AGENTS told what is lit: nothing known',
+            'plate AGENTS made', 'plate AGENTS told what is lit: nothing known',
             'plate AGENTS added',
             'monitor updated', 'Heaviest updated', 'Connections drawn from the cockpit client',
             'Sessions drawn from the cockpit client',
         ],
         afterTheSameLayoutAgain: {tileRects: [], plateRects: [], placementMadeAgain: everyPartLaidOut},
-        sessionsFrozen: ['Sessions frozen', 'plate AGENTS frozen'],
+        sessionsFrozen: ['Sessions frozen'],
         layoutWithoutConnections: [
             'Connections destroyed', 'plate MACHINE destroyed', 'plate AGENTS destroyed',
-            'plate G0 made', 'plate G0 shown', 'plate G0 told what is lit: nothing known', 'plate G0 added',
-            'plate G1 made', 'plate G1 frozen', 'plate G1 told what is lit: nothing known', 'plate G1 added',
+            'plate G0 made', 'plate G0 told what is lit: nothing known', 'plate G0 added',
+            'plate G1 made', 'plate G1 told what is lit: nothing known', 'plate G1 added',
             'monitor updated', 'Heaviest updated', 'Sessions drawn from the cockpit client',
         ],
         afterTheNewLayout: {
             drawnCardIds: ['system', 'apps', 'sessions'], partIds: ['system', 'apps', 'sessions', 'plate:0', 'plate:1'],
-            frozenPartIds: ['sessions', 'plate:1'], isTheMonitorKept: true, tileRects: [],
+            frozenPartIds: ['sessions'], isTheMonitorKept: true, tileRects: [],
         },
         withoutASessionsTile: {partsHandedOtherwise: [], monitorHasAgentsTrack: false},
         loggedFailureContexts: [],
@@ -3061,7 +3053,7 @@ test('extension.js, its own methods on a stand-in: the teardown forgets what bel
         Main: {overview: disconnecting, layoutManager: disconnecting},
         global: {display: disconnecting, window_manager: disconnecting, workspace_manager: disconnecting},
         runEveryStep, cockpitLayoutToKeep, NOTHING_OF_THE_COCKPIT_SEEN: NOTHING_SEEN_BEFORE_A_CHECK,
-        IS_CARD_VISIBLE_BEFORE_COVER_CHECK: true, VISIBLE_CARD_IDS_BEFORE_COVER_CHECK: ['system'],
+        IS_ANY_PART_VISIBLE_BEFORE_COVER_CHECK: true, VISIBLE_PART_IDS_BEFORE_COVER_CHECK: ['system'],
     });
     const tornDown = situation => {
         const {standIn, calls} = extensionStandInToTearDown(situation);
@@ -3221,7 +3213,7 @@ function extensionCoverStandIn(options) {
     };
     Object.assign(standIn, {
         _card: {placeOnPrimaryMonitor() {}}, _isOverviewVisible: false, _ticksSinceCoverCheck: 0,
-        _frozenCardPaintedAtUsecByCardId: {}, _isCardVisible: true, _visibleCardIds: [],
+        _frozenPaintedAtUsecByPartId: {}, _isAnyPartVisible: true, _visiblePartIds: [],
         _lastCockpitSeen: {isCockpitLayerShown: false, visiblePartIds: [], isOverviewVisible: false},
         _layer: {
             layout: TEMPLATE_LAYOUT, setInteractive() {},
@@ -3238,7 +3230,7 @@ function extensionCoverStandIn(options) {
                 coveringWindows: [], visibleCardIds: [...cover.visibleCardIds], isCockpitInteractive: true,
             };
         },
-        _setCardFrozen: (cardId, isFrozen) => cover.freezes.push(`${cardId} ${isFrozen ? 'frozen' : 'shown'}`),
+        _setPartFrozen: (cardId, isFrozen) => cover.freezes.push(`${cardId} ${isFrozen ? 'frozen' : 'shown'}`),
         _syncCockpitWatch() {}, _syncCoverFallbackTimer() {}, _syncDetailWatch() {},
         _followCoveringWindows() {}, _fallBackToTopRightCard() {},
     });
@@ -3314,7 +3306,7 @@ test('extension.js, its own methods on a stand-in: where a return from wholly un
         Object.assign(cover, {visibleCardIds, coveredCardIds, coverAfterAPlacement, freezes: []});
         standIn._syncCardCover();
         return {
-            freezes: [...cover.freezes], keptAsVisible: standIn._visibleCardIds,
+            freezes: [...cover.freezes], keptAsVisible: standIn._visiblePartIds,
             placements: cover.placedCompositions.length - placementsBefore,
         };
     };
@@ -3374,6 +3366,84 @@ function extensionStandInAfterEnable({isLayerDrawnAtEnable, heldSessionsColumnCo
             {sessionCountByStateOf, cockpitClientSessionsSource, sessionsFirstAnswerStep, SessionsColumnCountMoment});
     return {standIn, queuedPlacements};
 }
+
+/** The fallback timeout's interval the stand-in's GLib is asked for: any, since the stand-in only records the start. */
+const STAND_IN_FALLBACK_INTERVAL_SECONDS = 5;
+/** The source id the stand-in's GLib gives the fallback timeout. */
+const STAND_IN_FALLBACK_SOURCE_ID = 11;
+
+test('extension.js, its own methods on a stand-in: a cover check that finds a caption plate seen and every tile ' +
+    'covered freezes the tiles and not the plate, holds the cockpit\'s watch and tells the layer it is seen before ' +
+    'the plate is shown, asks no detail watch (a plate draws no snapshot) and starts no fallback timeout; with the ' +
+    'plate covered too every part is frozen, the watch released and, the service silent, the fallback timeout ' +
+    'started; the plate seen alone again is a return from wholly unseen, and the timeout is removed', () => {
+    const {standIn, cover} = extensionCoverStandIn({sessionsSource: idleSessionsSource(20)});
+    const told = [];
+    Object.assign(standIn, {
+        _isDropdownOpen: false, _isCockpitSeen: true, _coverFallbackSourceId: null,
+        _client: {isLive: false, setDetailWatchWanted: isWanted => told.push(`detail watch ${isWanted}`)},
+        _setPartFrozen: (partId, isFrozen) => told.push(`${partId} ${isFrozen ? 'frozen' : 'shown'}`),
+        _removeCoverFallbackTimer() {
+            standIn._coverFallbackSourceId = null;
+            told.push('fallback timeout removed');
+        },
+    });
+    standIn._cockpitClient.setWatchWanted = isWanted => told.push(`cockpit watch ${isWanted}`);
+    standIn._layer.setSeen = isSeen => told.push(`layer seen ${isSeen}`);
+    standIn._surfacesSeen = compiledExtensionMethod('_surfacesSeen() {', [], {cockpitSurfacesSeen});
+    standIn._syncCockpitWatch = compiledExtensionMethod('_syncCockpitWatch() {', [], {isCockpitWatchWanted});
+    standIn._syncDetailWatch = compiledExtensionMethod('_syncDetailWatch() {', [], {isDetailWatchWanted});
+    const recordingGLib = {
+        PRIORITY_DEFAULT: GLib.PRIORITY_DEFAULT,
+        timeout_add_seconds: () => {
+            told.push('fallback timeout started');
+            return STAND_IN_FALLBACK_SOURCE_ID;
+        },
+    };
+    standIn._syncCoverFallbackTimer = compiledExtensionMethod('_syncCoverFallbackTimer() {', [], {
+        coverFallbackTimerChange, CoverFallbackTimerChange, GLib: recordingGLib,
+        COVER_FALLBACK_INTERVAL_SECONDS: STAND_IN_FALLBACK_INTERVAL_SECONDS,
+    });
+    const tileIds = ['system', 'apps', 'connections', 'sessions'];
+    const checkWith = (visibleCardIds, coveredCardIds) => {
+        Object.assign(cover, {visibleCardIds, coveredCardIds});
+        told.length = 0;
+        standIn._syncCardCover();
+        return {told: [...told], isAnyPartVisible: standIn._isAnyPartVisible, visible: standIn._visiblePartIds};
+    };
+    const frozen = partIds => partIds.map(partId => `${partId} frozen`);
+    assertEqual({
+        aPlateSeen: checkWith(['plate:0'], [...tileIds, 'plate:1']),
+        everyPartCovered: checkWith([], [...tileIds, 'plate:0', 'plate:1']),
+        theDecisionsBefore: {...standIn._sessionsColumnCountDecisions},
+        thePlateSeenAgain: checkWith(['plate:0'], [...tileIds, 'plate:1']),
+        theDecisionsAfter: {...standIn._sessionsColumnCountDecisions},
+    }, {
+        aPlateSeen: {
+            told: [
+                ...frozen([...tileIds, 'plate:1']), 'cockpit watch true', 'layer seen true', 'plate:0 shown',
+                'detail watch false',
+            ],
+            isAnyPartVisible: true, visible: ['plate:0'],
+        },
+        everyPartCovered: {
+            told: [
+                ...frozen([...tileIds, 'plate:0', 'plate:1']), 'cockpit watch false', 'layer seen false',
+                'fallback timeout started', 'detail watch false',
+            ],
+            isAnyPartVisible: false, visible: [],
+        },
+        theDecisionsBefore: {count: 1, lastMomentName: 'laid-out'},
+        thePlateSeenAgain: {
+            told: [
+                ...frozen([...tileIds, 'plate:1']), 'cockpit watch true', 'layer seen true', 'plate:0 shown',
+                'fallback timeout removed', 'detail watch false',
+            ],
+            isAnyPartVisible: true, visible: ['plate:0'],
+        },
+        theDecisionsAfter: {count: 2, lastMomentName: 'return-from-wholly-unseen'},
+    });
+});
 
 test('extension.js, its own methods on a stand-in: an enable that draws the layer from the layout kept across ' +
     'enables awaits the sessions\' first answer; an event before they are known decides nothing; the first event ' +
@@ -4076,7 +4146,7 @@ test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same
             'this._layer?.setSeen(isSeen);',
         ],
         surfaces: ['return cockpitSurfacesSeen({isCockpitLayerShown: this._layer !== null, visiblePartIds: ' +
-            'this._visibleCardIds});'],
+            'this._visiblePartIds});'],
         detailWatchCountsTheSnapshotCards: [
             'const {isSnapshotCardVisible} = this._surfacesSeen();', 'const isWanted = isDetailWatchWanted({',
             'isCardVisible: isSnapshotCardVisible,',
@@ -4088,17 +4158,17 @@ test('extension.js: the cockpit\'s watch and the layer\'s seen mark get the same
     });
 });
 
-test('extension.js: every drawn card is checked on its own (cardsCover) against the windows on its monitor (the ' +
-    'primary for the v2 card, the cockpit monitor for the layer\'s tiles, and the tiles alone: no plate\'s ' +
-    'rectangle is read), frozen on its own by its id, and the layer\'s ' +
+test('extension.js: every drawn part is checked on its own (cardsCover) against the windows on its monitor (the ' +
+    'primary for the v2 card, the cockpit monitor for the layer\'s tiles and caption plates, a plate under its ' +
+    'plate id), frozen on its own by its id, and the layer\'s ' +
     'interactivity follows a DESKTOP window showing there (isDesktopInteractive), read in the same pass', () => {
     const extensionCode = codeOf(EXTENSION_SOURCE_FILE);
     const readStatements = extensionMethodStatements('_readCardCover() {');
     assertEqual({
         monitor: extensionMethodStatements('_coverMonitor() {'),
-        cards: extensionMethodStatements('_drawnCardRects() {'),
+        cards: extensionMethodStatements('_drawnPartRects() {'),
         platesRead: occurrenceCount(extensionCode, 'plateRects('),
-        freezeOne: extensionMethodStatements('_setCardFrozen(cardId, isFrozen) {'),
+        freezeOne: extensionMethodStatements('_setPartFrozen(partId, isFrozen) {'),
         readsTheMonitorWindows: readStatements.slice(2, 4),
         interactivity: readStatements.includes('isCockpitInteractive: isDesktopInteractive({windowsOnMonitor: ' +
             'desktopWindows}),'),
@@ -4114,13 +4184,14 @@ test('extension.js: every drawn card is checked on its own (cardsCover) against 
             'return Main.layoutManager.monitors[this._layer.monitorIndex] ?? null;',
         ],
         cards: [
-            'if (this._layer !== null)', 'return this._layer.tileRects();',
-            'return [{cardId: COCKPIT_SYSTEM_CARD_ID, rect: this._cardRectOnStage()}];',
+            'if (this._layer === null)', 'return [{cardId: COCKPIT_SYSTEM_CARD_ID, rect: this._cardRectOnStage()}];',
+            'const plateRects = this._layer.plateRects().map(({plateId, rect}) => ({cardId: plateId, rect}));',
+            'return [...this._layer.tileRects(), ...plateRects];',
         ],
-        platesRead: 0,
+        platesRead: 1,
         freezeOne: [
             'if (this._layer === null)', 'this._card.setFrozen(isFrozen);', 'else',
-            'this._layer.setPartFrozen(cardId, isFrozen);',
+            'this._layer.setPartFrozen(partId, isFrozen);',
         ],
         readsTheMonitorWindows: [
             'const {metaWindows, frameRects: windowRects, desktopWindows} =',
@@ -4540,8 +4611,8 @@ test('extension.js: teardown keeps the layout to cache before anything is destro
         'this._layer = null;', 'this._cockpitClient = null;', 'this._displayConfigReader = null;',
         'this._displayConfigState = null;', 'this._isDisplayConfigAsked = false;',
         'this._hasDisplayConfigReadFailed = false;', 'this._cockpitListenerId = null;',
-        'this._failedCockpitLayout = null;', 'this._visibleCardIds = VISIBLE_CARD_IDS_BEFORE_COVER_CHECK;',
-        'this._frozenCardPaintedAtUsecByCardId = {};', 'this._isCockpitSeen = false;',
+        'this._failedCockpitLayout = null;', 'this._visiblePartIds = VISIBLE_PART_IDS_BEFORE_COVER_CHECK;',
+        'this._frozenPaintedAtUsecByPartId = {};', 'this._isCockpitSeen = false;',
         'this._isActivationInFlight = false;',
     ];
     const firstDestroyIndex = tearDownStatements.findIndex(statement => statement.includes('?.destroy()'));

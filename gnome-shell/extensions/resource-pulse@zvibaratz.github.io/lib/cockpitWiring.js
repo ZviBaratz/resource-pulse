@@ -263,21 +263,6 @@ export function cockpitPlateId(groupIndex) {
 }
 
 /**
- * Says whether a caption plate is frozen with its group: the group draws a tile, and every tile of it is frozen.
- * A plate stands above its group's first tile, and the cover check judges the tiles alone, so a plate is dimmed
- * with its whole group and shown as soon as one of its tiles is.
- *
- * @param {object} group - The plate's group and the layer's frozen parts.
- * @param {readonly string[]} group.groupCardIds - The cards the plate's group draws.
- * @param {Set<string>|readonly string[]} group.frozenCardIds - The ids of the tiles frozen now.
- * @returns {boolean} True while the plate is frozen.
- */
-export function isPlateFrozenWithItsGroup({groupCardIds, frozenCardIds}) {
-    const frozenIds = new Set(frozenCardIds);
-    return groupCardIds.length > 0 && groupCardIds.every(cardId => frozenIds.has(cardId));
-}
-
-/**
  * Whether the sessions' first answer after a decision made without them is a moment now, and whether it is still
  * awaited (lib/keptCockpitComposition.js SessionsColumnCountMoment.UNLOCK). An enable that draws the layer from the
  * layout kept across enables lays it out before any answer of the service, with the count of Sessions' columns it

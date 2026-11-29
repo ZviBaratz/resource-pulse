@@ -27,19 +27,21 @@
 //   remember-windows, windows-unchanged the focus and the minimized windows now, then judged unchanged since
 //   focus-calls-arm, focus-calls-read   counts the extension's FocusSession calls between the two (the client's
 //     {expectedCount}                   method wrapped on its object, then put back)
-//   cover-state {expect, visible,       'covered': no card visible, every drawn tile frozen, the cockpit unseen,
-//     followedPids}                     its watch dropped and its subscription held; 'visible': every drawn tile
-//                                       visible, none frozen, the watch and the subscription held; 'cards': exactly
-//                                       the cards named in visible are visible and unfrozen, every other drawn tile
-//                                       frozen, the cockpit seen. Frozen is each part's own render gate's word, and a
-//                                       plate is frozen exactly while every tile of its group is. With followedPids,
-//                                       the windows the extension follows are exactly those processes' windows
+//   cover-state {expect, visible,       'covered': no part visible, every drawn tile and caption plate frozen, the
+//     visiblePlates, followedPids}      cockpit unseen, its watch dropped and its subscription held; 'visible':
+//                                       every drawn tile and plate visible, none frozen, the watch and the
+//                                       subscription held; 'cards': exactly the tiles named in visible and the plates
+//                                       named in visiblePlates (none if not given) are visible and unfrozen, every
+//                                       other tile and plate frozen, the cockpit seen. Frozen is each part's own
+//                                       render gate's word; a plate is judged by its own cover, as a tile is. With
+//                                       followedPids, the windows the extension follows are exactly those processes'
 //   tile-at-card {leftPid, rightPid,    unminimizes and unmaximizes both windows and tiles them over the work area
 //     sliverPx}                         side by side, the seam at the middle of the layer's first card at least
 //                                       SEAM_CARD_MIN_WIDTH_PX wide, the right window sliverPx right of it; answers
-//                                       the card, the seam, the two placements and openCardIds, the cards the open
+//                                       the card, the seam, the two placements, openCardIds, the cards the open
 //                                       column crosses (it runs the work area's full height, so a card stacked
-//                                       above or below the seam card is open too). No card to cross: could not judge
+//                                       above or below the seam card is open too), and openPlateIds, the caption
+//                                       plates it crosses. No card to cross: could not judge
 //   windows-placed {placements}         each window's frame is its placement's rect, pending while one is not (the
 //                                       move may not have landed yet)
 //   row-name {surface, name}            the first session row of that surface shows that name
@@ -434,26 +436,33 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * Judges the cover's state against one of three expectations: every card covered, every card visible, or exactly
-     * the named cards visible (the rest frozen); with followedPids, also that the windows followed are exactly those
-     * processes' windows.
+     * Judges the cover's state against one of three expectations: every tile and caption plate covered, every one
+     * visible, or exactly the named tiles and plates visible (the rest frozen); with followedPids, also that the
+     * windows followed are exactly those processes' windows. Each plate is judged by its own cover, as a tile is.
      *
-     * @param {{expect: string, visible?: string[], followedPids?: number[]|null}} expectation - COVERED_EXPECTATION,
-     *     VISIBLE_EXPECTATION or CARDS_EXPECTATION; for CARDS_EXPECTATION, the ids of the cards that must be visible;
-     *     and, when given, the processes whose windows must be the ones followed.
+     * @param {{expect: string, visible?: string[], visiblePlates?: string[], followedPids?: number[]|null}}
+     *     expectation - COVERED_EXPECTATION, VISIBLE_EXPECTATION or CARDS_EXPECTATION; for CARDS_EXPECTATION, the
+     *     card ids of the tiles and the plate ids of the plates that must be visible; and, when given, the processes
+     *     whose windows must be the ones followed.
      * @returns {object} cover-state's answer.
      */
-    function judgeCoverState({expect, visible = [], followedPids = null}) {
+    function judgeCoverState({expect, visible = [], visiblePlates = [], followedPids = null}) {
         const expectations = [COVERED_EXPECTATION, VISIBLE_EXPECTATION, CARDS_EXPECTATION];
         if (!expectations.includes(expect))
             throw new CouldNotJudgeError(`cover-state expects one of '${expectations.join("', '")}'`);
         const stateObj = extensionObject();
         const layer = cockpitLayer(stateObj);
-        const isCardVisible = readField(stateObj, '_isCardVisible', "the extension's visible mark");
-        const visibleCardIds = [...readField(stateObj, '_visibleCardIds', "the extension's visible card ids")].sort();
+        const isAnyPartVisible = readField(stateObj, '_isAnyPartVisible', "the extension's visible mark");
+        const visiblePartIds = [...readField(stateObj, '_visiblePartIds', "the extension's visible part ids")].sort();
         const partsById = layerParts(layer);
         const drawnCardIds = [...layer.drawnCardIds].sort();
-        const frozenCardIds = new Set(drawnCardIds.filter(cardId => isPartFrozen(layerTile(layer, cardId), cardId)));
+        const plateIds = listField(layer, '_plates', "the layer's plates").map(({plateId}) => plateId);
+        const partsToJudge = [
+            ...drawnCardIds.map(cardId => ({partId: cardId, part: layerTile(layer, cardId)})),
+            ...plateIds.map(plateId => ({partId: plateId, part: partsById.get(plateId)})),
+        ];
+        const frozenPartIds = new Set(partsToJudge.filter(({partId, part}) => isPartFrozen(part, partId))
+            .map(({partId}) => partId));
         const cockpitClient = readField(stateObj, '_cockpitClient', "the extension's cockpit client");
         const seenMarks = [
             readField(stateObj, '_isCockpitSeen', "the extension's seen mark"),
@@ -463,33 +472,30 @@ function resourcePulseCockpitCheck(request, options = {}) {
             "the cockpit client's subscription mark");
         const wantedVisibleIdsByExpectation = {
             [COVERED_EXPECTATION]: [],
-            [VISIBLE_EXPECTATION]: drawnCardIds,
-            [CARDS_EXPECTATION]: [...visible].sort(),
+            [VISIBLE_EXPECTATION]: [...drawnCardIds, ...plateIds],
+            [CARDS_EXPECTATION]: [...visible, ...visiblePlates],
         };
-        const wantedVisibleIds = wantedVisibleIdsByExpectation[expect];
+        const wantedVisibleIds = [...wantedVisibleIdsByExpectation[expect]].sort();
         const wantedVisibleIdSet = new Set(wantedVisibleIds);
-        const isAnyCardWantedVisible = wantedVisibleIds.length > 0;
+        const isAnyPartWantedVisible = wantedVisibleIds.length > 0;
+        const judgedPartIds = partsToJudge.map(({partId}) => partId);
         const faults = [];
-        if (isCardVisible !== isAnyCardWantedVisible)
-            faults.push(`_isCardVisible is ${isCardVisible}`);
-        if (JSON.stringify(visibleCardIds) !== JSON.stringify(wantedVisibleIds))
-            faults.push(`the visible cards are [${visibleCardIds.join(', ')}], not [${wantedVisibleIds.join(', ')}]`);
-        const notFrozenIds = drawnCardIds.filter(cardId =>
-            !wantedVisibleIdSet.has(cardId) && !frozenCardIds.has(cardId));
+        if (isAnyPartVisible !== isAnyPartWantedVisible)
+            faults.push(`_isAnyPartVisible is ${isAnyPartVisible}`);
+        if (JSON.stringify(visiblePartIds) !== JSON.stringify(wantedVisibleIds)) {
+            const visibleText = visiblePartIds.join(', ');
+            faults.push(`the visible parts are [${visibleText}], not [${wantedVisibleIds.join(', ')}]`);
+        }
+        const notFrozenIds = judgedPartIds.filter(partId =>
+            !wantedVisibleIdSet.has(partId) && !frozenPartIds.has(partId));
         if (notFrozenIds.length > 0)
             faults.push(`${notFrozenIds.join(', ')} not frozen`);
-        const stillFrozenIds = drawnCardIds.filter(cardId =>
-            wantedVisibleIdSet.has(cardId) && frozenCardIds.has(cardId));
+        const stillFrozenIds = judgedPartIds.filter(partId =>
+            wantedVisibleIdSet.has(partId) && frozenPartIds.has(partId));
         if (stillFrozenIds.length > 0)
             faults.push(`${stillFrozenIds.join(', ')} still frozen`);
-        // A plate follows its group: frozen exactly while every tile of the group is.
-        for (const {plateId, plateCaptions} of listField(layer, '_plates', "the layer's plates")) {
-            const isGroupFrozen = plateCaptions.drawnCardIds.every(cardId => frozenCardIds.has(cardId));
-            if (isPartFrozen(partsById.get(plateId), plateId) !== isGroupFrozen)
-                faults.push(`${plateId} is ${isGroupFrozen ? 'not frozen with' : 'frozen without'} its group's tiles`);
-        }
-        if (seenMarks.some(isSeen => isSeen !== isAnyCardWantedVisible)) {
-            faults.push(isAnyCardWantedVisible ? 'the cockpit is not seen, its watch dropped'
+        if (seenMarks.some(isSeen => isSeen !== isAnyPartWantedVisible)) {
+            faults.push(isAnyPartWantedVisible ? 'the cockpit is not seen, its watch dropped'
                 : 'the cockpit is still seen, its watch wanted');
         }
         if (isSubscriptionWanted !== true)
@@ -504,9 +510,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
         }
         const okDetailsByExpectation = {
             [COVERED_EXPECTATION]: 'every tile and plate frozen, the watch dropped, the subscription held',
-            [VISIBLE_EXPECTATION]: 'every tile visible and drawn, no plate frozen, the watch and the subscription held',
-            [CARDS_EXPECTATION]: `${wantedVisibleIds.join(', ')} visible and drawn, every other tile frozen, each ` +
-                'plate with its group, the watch and the subscription held',
+            [VISIBLE_EXPECTATION]: 'every tile and plate visible and drawn, the watch and the subscription held',
+            [CARDS_EXPECTATION]: `${wantedVisibleIds.join(', ')} visible and drawn, every other tile and plate ` +
+                'frozen, the watch and the subscription held',
         };
         return judged(faults, okDetailsByExpectation[expect]);
     }
@@ -530,18 +536,16 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * The cards a column of the work area's full height crosses, in the layer's order: those whose tile overlaps it
-     * horizontally. Empty for a column with no width.
+     * The parts a column of the work area's full height crosses, in the order given: those whose rectangle overlaps
+     * it horizontally. Empty for a column with no width.
      *
-     * @param {Array<{cardId: string, rect: object}>} tileRects - The layer's cards and their tiles' rectangles.
+     * @param {Array<{rect: object}>} partRects - The layer's tiles or plates, each with its rectangle.
      * @param {{x: number, width: number}} column - The column's left edge and width, in stage pixels.
-     * @returns {string[]} The ids of the cards it crosses.
+     * @returns {Array<{rect: object}>} The entries of the parts it crosses.
      */
-    function cardIdsCrossingColumn(tileRects, {x, width}) {
+    function partsCrossingColumn(partRects, {x, width}) {
         const columnRight = x + width;
-        return tileRects
-            .filter(({rect}) => width > 0 && rect.x < columnRight && rect.x + rect.width > x)
-            .map(({cardId}) => cardId);
+        return partRects.filter(({rect}) => width > 0 && rect.x < columnRight && rect.x + rect.width > x);
     }
 
     /**
@@ -575,9 +579,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
                 window.unmaximize();
             window.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
         }
-        const openCardIds = cardIdsCrossingColumn(layer.tileRects(), {x: seamX, width: sliverPx});
+        const openColumn = {x: seamX, width: sliverPx};
+        const openCardIds = partsCrossingColumn(layer.tileRects(), openColumn).map(tile => tile.cardId);
+        const openPlateIds = partsCrossingColumn(layer.plateRects(), openColumn).map(plate => plate.plateId);
         return okAnswer(`tiled with the seam at x ${seamX}, across the ${cardId} card, ${sliverPx} px open`,
-            {cardId, seamX, placements, openCardIds});
+            {cardId, seamX, placements, openCardIds, openPlateIds});
     }
 
     /**

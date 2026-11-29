@@ -359,25 +359,6 @@ test('cockpitWiring: a plate\'s id is plate:<its group\'s place in the layout>, 
     }, {prefix: 'plate:', ids: ['plate:0', 'plate:1', 'plate:7'], drawnCardIdsThatBeginAsAPlates: [], drawnCardIdCount: 4});
 });
 
-test('cockpitWiring: a plate is frozen with its group: while the group draws a tile and every tile of it is ' +
-    'frozen; one tile revealed reveals it, another group\'s frozen tiles do not freeze it, and a group with no ' +
-    'tile is not frozen', () => {
-    const isFrozen = (groupCardIds, frozenCardIds) => wiring.isPlateFrozenWithItsGroup({groupCardIds, frozenCardIds});
-    const machineCardIds = ['system', 'apps', 'connections'];
-    assertEqual({
-        everyTileFrozen: isFrozen(machineCardIds, ['connections', 'system', 'apps', 'sessions']),
-        oneTileRevealed: isFrozen(machineCardIds, ['system', 'connections']),
-        noTileFrozen: isFrozen(machineCardIds, []),
-        anotherGroupsTilesFrozen: isFrozen(['sessions'], machineCardIds),
-        itsOneTileFrozen: isFrozen(['sessions'], ['sessions']),
-        aGroupWithNoTile: isFrozen([], ['system', 'apps', 'connections', 'sessions']),
-        frozenAsASet: isFrozen(['sessions'], new Set(['sessions'])),
-    }, {
-        everyTileFrozen: true, oneTileRevealed: false, noTileFrozen: false, anotherGroupsTilesFrozen: false,
-        itsOneTileFrozen: true, aGroupWithNoTile: false, frozenAsASet: true,
-    });
-});
-
 test('cockpitWiring: a layout is one to draw while it is wanted and is not the one that failed in this enable ' +
     '(the same JSON in a new object), whatever its monitor holds', () => {
     const isToDraw = (clientState, layout, failedLayout) =>

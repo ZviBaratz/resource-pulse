@@ -62,10 +62,12 @@ const TILE_RECTS_BY_CARD_ID = Object.freeze(Object.fromEntries(COMPOSITION.tiles
     ({cardId, x, y, width, height}) => [cardId, Object.freeze({x, y, width, height})])));
 const PLATE_RECTS_BY_PLATE_ID = Object.freeze(Object.fromEntries(COMPOSITION.plates.map(
     ({groupIndex, x, y, width, height}) => [`plate:${groupIndex}`, Object.freeze({x, y, width, height})])));
-/** The cards each group of the layout draws, by its plate's id: a plate is frozen with these tiles. */
+/** The cards each group of the layout draws, by its plate's id. */
 const GROUP_CARD_IDS_BY_PLATE_ID = Object.freeze({
     'plate:0': ['system', 'apps', 'connections'], 'plate:1': ['sessions'],
 });
+/** The ids of the layout's caption plates, in its order. */
+const PLATE_IDS = Object.freeze(Object.keys(PLATE_RECTS_BY_PLATE_ID));
 const COMPOSITION_OPTIONS = Object.freeze({
     expectedCaptions: CAPTIONS, expectedCardIds: KNOWN_CARD_IDS, unknownCardIds: UNKNOWN_CARD_IDS,
 });
@@ -969,19 +971,6 @@ function setPartFrozen(shell, partId, isFrozen) {
 }
 
 /**
- * Freezes or shows every plate with its group, as the layer does after a tile's freeze or reveal: frozen exactly
- * while every tile of its group is.
- *
- * @param {object} shell - From makeHealthyShell.
- * @returns {void}
- */
-function freezePlatesWithTheirGroups(shell) {
-    const partsById = shell.stateObj._layer._partsById;
-    for (const [plateId, groupCardIds] of Object.entries(GROUP_CARD_IDS_BY_PLATE_ID))
-        setPartFrozen(shell, plateId, groupCardIds.every(cardId => partsById.get(cardId)._renderGate.isFrozen));
-}
-
-/**
  * Takes the layer away as the extension does when the layout can no longer be read (a REMOVE): the layer out of the
  * background group and forgotten, the v2 card put back top right in the background group.
  *
@@ -1138,7 +1127,8 @@ function buildExtensionParts(shell) {
     layer._placedComposition = kept.composition;
     return {
         _layer: layer, _card: v2Card, _client: pulseClient, _cockpitClient: new FakeCockpitClient(),
-        _indicator: indicator, _isCardVisible: true, _visibleCardIds: [...KNOWN_CARD_IDS], _lengthsMeasurer: null,
+        _indicator: indicator, _isAnyPartVisible: true, _visiblePartIds: [...KNOWN_CARD_IDS, ...PLATE_IDS],
+        _lengthsMeasurer: null,
         // The actor the measurer builds its labels under, in the uiGroup; it carries no class.
         _lengthsAnchor: shell.uiGroup.add_child(new FakeActor()),
         _keptCockpitComposition: {_kept: kept},
@@ -2467,24 +2457,22 @@ test('cockpit check: focus-calls counts the extension\'s FocusSession calls betw
 });
 
 /**
- * Covers every card, as a maximized window does: none visible, each frozen, the cockpit unseen and its watch dropped,
- * the subscription held.
+ * Covers every part, as a maximized window does: none visible, each tile and plate frozen, the cockpit unseen and its
+ * watch dropped, the subscription held.
  *
  * @param {object} shell - From makeHealthyShell.
  * @returns {void}
  */
 function coverEveryCard(shell) {
-    Object.assign(shell.stateObj, {_isCardVisible: false, _visibleCardIds: [], _isCockpitSeen: false});
+    Object.assign(shell.stateObj, {_isAnyPartVisible: false, _visiblePartIds: [], _isCockpitSeen: false});
     shell.stateObj._cockpitClient._isWatchWanted = false;
-    KNOWN_CARD_IDS.forEach(cardId => setPartFrozen(shell, cardId, true));
-    freezePlatesWithTheirGroups(shell);
+    [...KNOWN_CARD_IDS, ...PLATE_IDS].forEach(partId => setPartFrozen(shell, partId, true));
 }
 
-test('cockpit check: cover-state is ok covered (nothing visible, every tile frozen by its own render gate, each ' +
-    'plate with its group, the cockpit unseen and its watch dropped, the subscription held) and visible (every ' +
-    'tile visible, none frozen, the cockpit seen, its watch and the subscription held); bad for each part that does ' +
-    'not match, a plate not frozen with its group or frozen without it among them; could-not-judge for a part with ' +
-    'no render gate', async () => {
+test('cockpit check: cover-state is ok covered (nothing visible, every tile and plate frozen by its own render ' +
+    'gate, the cockpit unseen and its watch dropped, the subscription held) and visible (every tile and plate ' +
+    'visible, none frozen, the cockpit seen, its watch and the subscription held); bad for each part that does not ' +
+    'match, a plate judged by its own cover as a tile is; could-not-judge for a part with no render gate', async () => {
     const covered = {expect: 'covered'};
     const visible = {expect: 'visible'};
     assertEqual(await verdictsOfCases('cover-state', {
@@ -2492,20 +2480,26 @@ test('cockpit check: cover-state is ok covered (nothing visible, every tile froz
         visible: {options: visible},
         'covered-but-marked-visible': {breakShell: shell => {
             coverEveryCard(shell);
-            shell.stateObj._isCardVisible = true;
-        }, options: covered, needle: '_isCardVisible is true'},
+            shell.stateObj._isAnyPartVisible = true;
+        }, options: covered, needle: '_isAnyPartVisible is true'},
         'covered-one-not-frozen': {breakShell: shell => {
             coverEveryCard(shell);
             setPartFrozen(shell, 'apps', false);
-            freezePlatesWithTheirGroups(shell);
         }, options: covered, needle: 'apps not frozen'},
         'covered-plate-not-frozen': {breakShell: shell => {
             coverEveryCard(shell);
             setPartFrozen(shell, 'plate:1', false);
-        }, options: covered, needle: "plate:1 is not frozen with its group's tiles"},
+        }, options: covered, needle: 'plate:1 not frozen'},
+        'covered-plate-seen': {breakShell: shell => {
+            coverEveryCard(shell);
+            shell.stateObj._visiblePartIds = ['plate:1'];
+        }, options: covered, needle: 'the visible parts are [plate:1], not []'},
         'visible-plate-frozen': {breakShell: shell => {
             setPartFrozen(shell, 'plate:0', true);
-        }, options: visible, needle: "plate:0 is frozen without its group's tiles"},
+        }, options: visible, needle: 'plate:0 still frozen'},
+        'visible-plate-not-seen': {breakShell: shell => {
+            shell.stateObj._visiblePartIds = [...KNOWN_CARD_IDS, 'plate:1'];
+        }, options: visible, needle: 'the visible parts are [apps, connections, plate:1, sessions, system], not'},
         'no-render-gate': {breakShell: shell => {
             delete layerTileOf(shell, 'apps')._renderGate;
         }, options: visible},
@@ -2529,16 +2523,17 @@ test('cockpit check: cover-state is ok covered (nothing visible, every tile froz
         }, options: visible, needle: 'the cockpit is not seen, its watch dropped'},
         'visible-one-frozen': {breakShell: shell => {
             setPartFrozen(shell, 'sessions', true);
-            freezePlatesWithTheirGroups(shell);
         }, options: visible, needle: 'sessions still frozen'},
         'visible-one-not-seen': {breakShell: shell => {
-            shell.stateObj._visibleCardIds = ['system', 'apps', 'connections'];
-        }, options: visible, needle: 'the visible cards are [apps, connections, system]'},
+            shell.stateObj._visiblePartIds = ['system', 'apps', 'connections', ...PLATE_IDS];
+        }, options: visible, needle: 'the visible parts are [apps, connections, plate:0, plate:1, system], not'},
         'unknown-expectation': {options: {expect: 'dim'}},
     }), {
         covered: OK, visible: OK, 'covered-but-marked-visible': `${BAD}+needle`,
         'covered-one-not-frozen': `${BAD}+needle`, 'covered-plate-not-frozen': `${BAD}+needle`,
-        'visible-plate-frozen': `${BAD}+needle`, 'no-render-gate': COULD_NOT_JUDGE, 'no-plates-field': COULD_NOT_JUDGE,
+        'covered-plate-seen': `${BAD}+needle`, 'visible-plate-frozen': `${BAD}+needle`,
+        'visible-plate-not-seen': `${BAD}+needle`, 'no-render-gate': COULD_NOT_JUDGE,
+        'no-plates-field': COULD_NOT_JUDGE,
         'covered-watch-held': `${BAD}+needle`,
         'covered-still-seen': `${BAD}+needle`, 'covered-subscription-dropped': `${BAD}+needle`,
         'visible-watch-dropped': `${BAD}+needle`,
@@ -2548,25 +2543,36 @@ test('cockpit check: cover-state is ok covered (nothing visible, every tile froz
 });
 
 /**
- * The cover two tiled windows leave with a one-pixel column open across the system card: the system card alone
- * visible and unfrozen, every other card frozen, the cockpit seen.
+ * Leaves exactly these parts visible and unfrozen, every other tile and plate frozen, and the cockpit seen.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {string[]} partIds - The tiles' card ids and the plates' ids to open.
+ * @returns {void}
+ */
+function openOnly(shell, partIds) {
+    coverEveryCard(shell);
+    Object.assign(shell.stateObj, {_isAnyPartVisible: true, _visiblePartIds: [...partIds], _isCockpitSeen: true});
+    shell.stateObj._cockpitClient._isWatchWanted = true;
+    partIds.forEach(partId => setPartFrozen(shell, partId, false));
+}
+
+/**
+ * The cover two tiled windows leave with a one-pixel column open across the system card: the system card and the
+ * plate above it alone visible and unfrozen, every other part frozen, the cockpit seen.
  *
  * @param {object} shell - From makeHealthyShell.
  * @returns {void}
  */
 function openOnlyTheSystemCard(shell) {
-    coverEveryCard(shell);
-    Object.assign(shell.stateObj, {_isCardVisible: true, _visibleCardIds: ['system'], _isCockpitSeen: true});
-    shell.stateObj._cockpitClient._isWatchWanted = true;
-    setPartFrozen(shell, 'system', false);
-    freezePlatesWithTheirGroups(shell);
+    openOnly(shell, ['system', 'plate:0']);
 }
 
-test('cockpit check: cover-state cards is ok with exactly the named cards visible and unfrozen, every other tile ' +
-    'frozen, the plate of a group with a tile revealed shown and the other frozen, and the cockpit seen; bad for a ' +
-    'tile left frozen, another visible, or the watch dropped; with followedPids it is bad unless the windows ' +
-    'followed are exactly those', async () => {
-    const onlySystem = {expect: 'cards', visible: ['system']};
+test('cockpit check: cover-state cards is ok with exactly the named tiles and plates visible and unfrozen, every ' +
+    'other tile and plate frozen, and the cockpit seen, a plate seen alone among them; bad for a part left frozen, ' +
+    'another visible, a plate seen that is not named, or the watch dropped; with followedPids it is bad unless the ' +
+    'windows followed are exactly those', async () => {
+    const onlySystem = {expect: 'cards', visible: ['system'], visiblePlates: ['plate:0']};
+    const onlyThePlates = {expect: 'cards', visible: [], visiblePlates: [...PLATE_IDS]};
     const coveredFollowingBoth = {expect: 'covered', followedPids: [PROBE_PID, DECOY_PID]};
     const followBoth = shell => {
         coverEveryCard(shell);
@@ -2577,18 +2583,28 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
         'system-still-frozen': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
             setPartFrozen(shell, 'system', true);
-            freezePlatesWithTheirGroups(shell);
         }, options: onlySystem, needle: 'system still frozen'},
+        'its-plate-frozen': {breakShell: shell => {
+            openOnlyTheSystemCard(shell);
+            setPartFrozen(shell, 'plate:0', true);
+        }, options: onlySystem, needle: 'plate:0 still frozen'},
+        'its-plate-not-named': {breakShell: openOnlyTheSystemCard, options: {expect: 'cards', visible: ['system']},
+            needle: 'the visible parts are [plate:0, system], not [system]'},
+        onlyThePlates: {breakShell: shell => openOnly(shell, [...PLATE_IDS]), options: onlyThePlates},
+        'only-the-plates-one-frozen': {breakShell: shell => {
+            openOnly(shell, [...PLATE_IDS]);
+            setPartFrozen(shell, 'plate:1', true);
+        }, options: onlyThePlates, needle: 'plate:1 still frozen'},
         'apps-visible-too': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
-            shell.stateObj._visibleCardIds = ['system', 'apps'];
+            shell.stateObj._visiblePartIds = ['system', 'apps'];
             setPartFrozen(shell, 'apps', false);
         }, options: onlySystem, needle: 'apps not frozen'},
         'watch-dropped': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
             shell.stateObj._cockpitClient._isWatchWanted = false;
         }, options: onlySystem, needle: 'the cockpit is not seen, its watch dropped'},
-        'every-card-covered': {breakShell: coverEveryCard, options: onlySystem, needle: '_isCardVisible is false'},
+        'every-card-covered': {breakShell: coverEveryCard, options: onlySystem, needle: '_isAnyPartVisible is false'},
         followingBoth: {breakShell: followBoth, options: coveredFollowingBoth},
         'following-one': {breakShell: shell => {
             followBoth(shell);
@@ -2596,7 +2612,9 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
         }, options: coveredFollowingBoth, needle: `the windows followed are pids [${PROBE_PID}], not`},
         'no-followed-field': {breakShell: coverEveryCard, options: coveredFollowingBoth},
     }), {
-        onlySystem: OK, 'system-still-frozen': `${BAD}+needle`, 'apps-visible-too': `${BAD}+needle`,
+        onlySystem: OK, 'system-still-frozen': `${BAD}+needle`, 'its-plate-frozen': `${BAD}+needle`,
+        'its-plate-not-named': `${BAD}+needle`, onlyThePlates: OK, 'only-the-plates-one-frozen': `${BAD}+needle`,
+        'apps-visible-too': `${BAD}+needle`,
         'watch-dropped': `${BAD}+needle`, 'every-card-covered': `${BAD}+needle`, followingBoth: OK,
         'following-one': `${BAD}+needle`, 'no-followed-field': COULD_NOT_JUDGE,
     });
@@ -2605,7 +2623,8 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
 test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and tiles them over the work area, the ' +
     'seam at the middle of the layer\'s first tile wide enough and the right window the sliver right of it, and ' +
     'names the cards the open column crosses (none while closed, every tile of the column the seam runs down, not ' +
-    'one that only touches it); with no tile, or none wide enough, it could not judge', () => {
+    'one that only touches it) and, apart, the caption plates it crosses; with no tile, or none wide enough, it ' +
+    'could not judge', () => {
     const tiling = sliverPx => ({leftPid: DECOY_PID, rightPid: PROBE_PID, sliverPx});
     const systemRect = TILE_RECTS_BY_CARD_ID.system;
     const seamX = Math.round(systemRect.x + systemRect.width / 2);
@@ -2633,6 +2652,10 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         {cardId: 'apps', rect: {x: seamX + 1, y: 1000, width: 600, height: 300}},
         {cardId: 'connections', rect: {x: seamX - 40, y: 1000, width: 40, height: 300}},
     ];
+    // The plates moved right of the seam, each one pixel clear of the open column.
+    const noPlateOverTheSeamShell = makeHealthyShell();
+    noPlateOverTheSeamShell.stateObj._layer.plateRects = () => PLATE_IDS.map(plateId =>
+        ({plateId, rect: {...PLATE_RECTS_BY_PLATE_ID[plateId], x: seamX + 2, width: 100}}));
     const noCardShell = makeHealthyShell();
     noCardShell.stateObj._layer.tileRects = () => [];
     const tooNarrowShell = makeHealthyShell();
@@ -2642,6 +2665,8 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         closedFrames, unmaximizeArgumentLists, shownAgain, sliverFrames,
         openCardIds: [closedAnswer.openCardIds, sliverAnswer.openCardIds,
             check(touchingShell, 'tile-at-card', tiling(1)).openCardIds],
+        openPlateIds: [closedAnswer.openPlateIds, sliverAnswer.openPlateIds,
+            check(noPlateOverTheSeamShell, 'tile-at-card', tiling(1)).openPlateIds],
         skipsANarrowCard: check(narrowShell, 'tile-at-card', tiling(0)).cardId,
         noCard: Object.values(check(noCardShell, 'tile-at-card', tiling(0))),
         tooNarrow: check(tooNarrowShell, 'tile-at-card', tiling(0)).verdict,
@@ -2655,6 +2680,7 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         shownAgain: true,
         sliverFrames: [leftFrame, rightFrameFrom(seamX + 1)],
         openCardIds: [[], ['system', 'apps', 'connections'], ['system']],
+        openPlateIds: [[], ['plate:0'], []],
         skipsANarrowCard: 'sessions',
         noCard: [COULD_NOT_JUDGE, 'the layer draws no card to tile the windows across'],
         tooNarrow: COULD_NOT_JUDGE,

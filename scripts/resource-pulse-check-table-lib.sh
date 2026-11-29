@@ -334,9 +334,9 @@ write_healthy_check_answers() {
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.text-scaling"
   printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the open tile\",\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX,\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT}" \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.dropdown-tile"
-  # tile-at-card's seam across the system card's tile, as the default size's first tile gives it, and the two tiles
-  # stacked below it, which an open column there also crosses.
-  printf '%s\n' '{"verdict":"ok","detail":"tiled","cardId":"system","seamX":972,"placements":[{"pid":1,"rect":{"x":0,"y":32,"width":972,"height":1888}},{"pid":2,"rect":{"x":972,"y":32,"width":2100,"height":1888}}],"openCardIds":["system","apps","connections"]}' \
+  # tile-at-card's seam across the system card's tile, as the default size's first tile gives it, the two tiles
+  # stacked below it and the caption plate above them, which an open column there also crosses.
+  printf '%s\n' '{"verdict":"ok","detail":"tiled","cardId":"system","seamX":972,"placements":[{"pid":1,"rect":{"x":0,"y":32,"width":972,"height":1888}},{"pid":2,"rect":{"x":972,"y":32,"width":2100,"height":1888}}],"openCardIds":["system","apps","connections"],"openPlateIds":["plate:0"]}' \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.tile-at-card"
   # The focus lines the third click (candidates matching no window) and the fifth (not focused) provoke.
   printf '%s\n' '(gnome-shell:7): Gjs-Console-WARNING **: 10:00:02.000: resource-pulse: cockpit: focus: no window for pids [4194305]' \
