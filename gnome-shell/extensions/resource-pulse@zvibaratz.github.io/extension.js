@@ -961,7 +961,10 @@ export default class ResourcePulseExtension extends Extension {
      * then a moment the count of the Sessions tile's columns may change at: it is decided once. Where the lengths
      * moved or the count changed, the layer is placed by the new composition and the cover read again for the new
      * rectangles (_placeAgainAtReturnAndReadCover), in this same check, so the parts are revealed where they now
-     * stand and at the sizes they are drawn at. That second read decides nothing.
+     * stand and at the sizes they are drawn at. That second read decides nothing, and where it finds every part
+     * covered (the new placement moved them under the windows) it records nothing either: the return stands, so a
+     * part seen at the next check is not a second return, and only an ordinary check that finds the cockpit wholly
+     * unseen starts a new one.
      *
      * @returns {void}
      */
@@ -1018,7 +1021,9 @@ export default class ResourcePulseExtension extends Extension {
      * After the lengths moved or the count of the Sessions tile's columns changed at a return from wholly unseen:
      * places the layer by the new composition, inside the placement's own guard (a placement that throws falls back
      * to the v2 card top right, as at any other time), then reads the cover again, for the rectangles as they now
-     * are, and records it.
+     * are, and records it unless it finds every part covered. Then the new placement alone moved the parts under the
+     * windows, in the check that found the return, and recording it would make the next part seen a second return
+     * the user never made: the return's own record stands instead, and the check still freezes what is covered.
      * This second read never decides the count.
      *
      * @returns {object} The cover (_readCardCover) of what is drawn now.
@@ -1031,7 +1036,9 @@ export default class ResourcePulseExtension extends Extension {
             this._card.placeOnPrimaryMonitor();
         }
         const cardCover = this._readCardCover();
-        this._noteCockpitSeen(cardCover.visibleCardIds);
+        const isFoundWhollyUnseen = cardCover.visibleCardIds.length === 0;
+        if (!isFoundWhollyUnseen)
+            this._noteCockpitSeen(cardCover.visibleCardIds);
         return cardCover;
     }
 

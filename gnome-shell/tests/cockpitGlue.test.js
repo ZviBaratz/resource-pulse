@@ -3300,6 +3300,41 @@ test('extension.js, its own methods on a stand-in: a cover check that finds a ti
     });
 });
 
+test('extension.js, its own methods on a stand-in: a return whose place-again read finds every part covered (its ' +
+    'own placement moved them under the windows) keeps the return: that read freezes what it finds covered and ' +
+    'records no wholly-unseen state, so a part seen at the next check decides nothing; an ordinary check that finds ' +
+    'every part covered after it starts a new one, and the part seen after that is a return', () => {
+    const {standIn, cover} = extensionCoverStandIn({sessionsSource: idleSessionsSource(20)});
+    const decisionsAfterACheckWith = visibleCardIds => {
+        cover.visibleCardIds = visibleCardIds;
+        standIn._syncCardCover();
+        return {...standIn._sessionsColumnCountDecisions};
+    };
+    decisionsAfterACheckWith(['system']);
+    decisionsAfterACheckWith([]);
+    // Forty sessions more while nothing was seen: the return's new count places the layer again, and that
+    // placement leaves every tile under the windows.
+    standIn._cockpitClient.sourcesByName.sessions = idleSessionsSource(60);
+    const everyTileId = ['system', 'apps', 'connections', 'sessions'];
+    cover.coverAfterAPlacement = {visibleCardIds: [], coveredCardIds: everyTileId};
+    const freezesBefore = cover.freezes.length;
+    const theReturn = decisionsAfterACheckWith(['sessions']);
+    const freezesAtTheReturn = cover.freezes.slice(freezesBefore);
+    const returned = count => ({count, lastMomentName: 'return-from-wholly-unseen'});
+    assertEqual({
+        theReturn, freezesAtTheReturn,
+        aPartSeenAtTheNextCheck: decisionsAfterACheckWith(['sessions']),
+        everyPartCoveredAtAnOrdinaryCheck: decisionsAfterACheckWith([]),
+        aPartSeenAfterThat: decisionsAfterACheckWith(['apps']),
+    }, {
+        theReturn: returned(2),
+        freezesAtTheReturn: everyTileId.map(cardId => `${cardId} frozen`),
+        aPartSeenAtTheNextCheck: returned(2),
+        everyPartCoveredAtAnOrdinaryCheck: returned(2),
+        aPartSeenAfterThat: returned(3),
+    });
+});
+
 /**
  * Gives a stand-in for the extension the layer reader's own methods, compiled from extension.js, and what they read:
  * the cover's last record (a tile seen) and the overview hidden, unless the stand-in has its own.
@@ -3791,6 +3826,8 @@ test('extension.js: the count of the Sessions tile\'s columns has one place that
             'this._card.placeOnPrimaryMonitor();',
             '}',
             'const cardCover = this._readCardCover();',
+            'const isFoundWhollyUnseen = cardCover.visibleCardIds.length === 0;',
+            'if (!isFoundWhollyUnseen)',
             'this._noteCockpitSeen(cardCover.visibleCardIds);',
             'return cardCover;',
         ],
