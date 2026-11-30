@@ -653,9 +653,12 @@ readonly PLATE_CLOSED_THEME_CHANGE_COUNT=5
 # The text size plate-return sets with every part of the cockpit covered: smaller than the run's first, so a work area
 # that holds the cockpit at the first size holds it at this one, and the lengths move.
 readonly PLATE_COVERED_TEXT_SCALING_FACTOR=0.9
-# extension.js SessionsColumnCountMoment.LAID_OUT: the moment plate-return's return decides the count at, the
-# lengths having moved under cover.
+# extension.js SessionsColumnCountMoment.LAID_OUT: the moment plate-return's count is decided at, both times. The
+# smaller size shrinks the top bar, so the work area moves under cover and the cockpit is laid out there once, from
+# the last read; the lengths read again at the return lay it out anew.
 readonly LAID_OUT_MOMENT_NAME='laid-out'
+readonly PLATE_COVERED_DECISION_COUNT=1
+readonly PLATE_RETURN_DECISION_COUNT=2
 # Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
 # activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
 readonly FIXTURE_RELOAD_WAIT_SECONDS=2
@@ -5133,15 +5136,19 @@ check_cockpit_cover_by_two_steps() {
 # freeze stamped, and the layer's decision no reader of the text measurer, so
 # a burst of the theme's changed reads nothing and leaves the read stale. Then
 # (plate-return) the text size made smaller while still covered, which reads
-# nothing either, and the left window lowered again: its plate seen, the
-# measurer read once and the layer reading again, the cockpit composed at the
-# new size by the time the check that revealed it is answered (asked once, not
-# again while it is wrong), and the count of the Sessions tile's columns
-# decided once, as laid out anew. The count is stopped on every path, the text
-# size put back and the cockpit judged at it again, and both windows minimized,
-# so the steps after see every tile at the first size. A layer with no
-# gap between groups, or windows that never landed where they were placed,
-# could not be judged: the harness's own setup.
+# nothing either: the smaller top bar moves the work area, so the cockpit is
+# laid out under cover from the last read, the count decided once. Then the
+# left window lowered again: its plate seen, the measurer read once and the
+# layer reading again, the cockpit composed at the new size by the time the
+# check that revealed it is answered (asked once, not again while it is
+# wrong), and the count of the Sessions tile's columns decided once more, as
+# laid out anew, and not again for that one return. The windows leave a few
+# pixels' room (plates-peek), so a placement at the return judges the read and
+# the decision, not where the windows stand. The count is stopped on every
+# path, the text size put back and the cockpit judged at it again, and both
+# windows minimized, so the steps after see every tile at the first size. A
+# layer with no gap between groups, or windows that never landed where they
+# were placed, could not be judged: the harness's own setup.
 #######################################
 check_cockpit_plate_steps() {
     if [[ -z "$CHECK_PROBE_PID" || -z "$CHECK_DECOY_PID" ]]; then
@@ -5185,14 +5192,16 @@ check_cockpit_plate_steps() {
     note_setup_answer
     poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "visible"}'
     note_setup_answer
-    end_check_step plate-return "the text size changed under cover read nothing; the left window lowered showed its\
- plate again: one read of the text sizes, the layer reading again, the cockpit composed at the new size and the count\
- decided once, as laid out anew; the size put back and both windows minimized"
+    end_check_step plate-return "the text size changed under cover read nothing and laid the cockpit out once from\
+ the last read; the left window lowered showed its plate again: one read of the text sizes, the layer reading again,\
+ the cockpit composed at the new size and the count decided once more, as laid out anew; the size put back and both\
+ windows minimized"
 }
 
 #######################################
 # Within plate-return: the text size made smaller with every part covered,
-# which must read nothing; the left window lowered, then the cover, the
+# which must read nothing and lay the cockpit out once (polled: that
+# placement is queued); the left window lowered, then the cover, the
 # composition at the new size, asked once, and the reads and the count's
 # decision. The count of reads stopped on every path, then the text size put
 # back and the cockpit judged at it again (polled: that placement is queued).
@@ -5200,13 +5209,16 @@ check_cockpit_plate_steps() {
 # were not placed.
 #######################################
 check_cockpit_plate_return_in_step() {
-    local text_scaling_options previous_factor="" composition_options reads_json
+    local text_scaling_options previous_factor="" composition_options covered_reads_json reads_json
     text_scaling_options="$(jq -cn --argjson factor "$PLATE_COVERED_TEXT_SCALING_FACTOR" '{factor: $factor}')"
     ask_check text-scaling "$text_scaling_options"
     note_setup_answer
     if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
         previous_factor="$(check_answer_field previousFactor)"
-        ask_check reads-read '{"readCount": 0, "isLayerReading": false, "isStale": true}'
+        covered_reads_json="$(jq -cn --arg moment "$LAID_OUT_MOMENT_NAME" \
+            --argjson decisions "$PLATE_COVERED_DECISION_COUNT" '{readCount: 0, isLayerReading: false, isStale: true,
+            decisionCount: $decisions, lastMomentName: $moment}')"
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check reads-read "$covered_reads_json"
         note_answer
         peek_check_windows false true
     fi
@@ -5221,8 +5233,8 @@ check_cockpit_plate_return_in_step() {
         else
             note_unjudged "cannot read the layout of the run's fixture"
         fi
-        reads_json="$(jq -cn --arg moment "$LAID_OUT_MOMENT_NAME" '{readCount: 1, isLayerReading: true,
-            isStale: false, decisionCount: 1, lastMomentName: $moment}')"
+        reads_json="$(jq -cn --arg moment "$LAID_OUT_MOMENT_NAME" --argjson decisions "$PLATE_RETURN_DECISION_COUNT" \
+            '{readCount: 1, isLayerReading: true, isStale: false, decisionCount: $decisions, lastMomentName: $moment}')"
         ask_check reads-read "$reads_json"
         note_answer
     fi

@@ -45,10 +45,12 @@
 //   windows-placed {placements}         each window's frame is its placement's rect, pending while one is not (the
 //                                       move may not have landed yet)
 //   plates-peek {leftPid, rightPid,     tiles both windows side by side, the seam in a gap between two groups that no
-//     isLeftPlateCovered,               tile or plate spans, each from the tiles' top line down, so every tile is
-//     isRightPlateCovered}              covered and the caption plates above them open; a window whose plates are
-//                                       covered reaches the plates' top line. Answers the seam, the placements, the
-//                                       plate ids and openPlateIds, the plates no window holds whole
+//     isLeftPlateCovered,               tile or plate spans, each from halfway up the gap between the plates and the
+//     isRightPlateCovered}              tiles down, so every tile is covered and the caption plates above them open; a
+//                                       window whose plates are covered reaches the work area's top. A placement a
+//                                       few pixels off, as at a return, leaves the same parts open. Answers the seam,
+//                                       the placements, the plate ids and openPlateIds, the plates no window holds
+//                                       whole
 //   reads-arm, reads-read {readCount,   counts the text measurer's reads from the arm (its _read wrapped, then put
 //     isLayerReading, isStale,          back at isLastRead), and judges what is given: the reads counted, the layer's
 //     decisionCount, lastMomentName,    decision among the measurer's readers, its read stale, the count of the
@@ -651,8 +653,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * Tiles two windows side by side over the work area, the seam between two groups (seamBetweenGroups), each from
-     * the tiles' top line to the work area's bottom, so every tile is covered and the band of caption plates above
-     * them is open; a window whose plates are to be covered reaches up to the plates' top line instead.
+     * halfway up the gap between the plates' bottom line and the tiles' top line to the work area's bottom, so every
+     * tile is covered and the band of caption plates above them is open; a window whose plates are to be covered
+     * reaches up to the work area's top instead. Either holds where the cockpit is placed again a few pixels off
+     * (smaller text at a return moves the tiles up by the plates' lost height): the same parts stay open.
      *
      * @param {{leftPid: number, rightPid: number, isLeftPlateCovered?: boolean, isRightPlateCovered?: boolean}}
      *     peek - The two windows' processes, and which of them also covers the plates above it.
@@ -669,9 +673,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const workArea = Main.layoutManager.getWorkAreaForMonitor(ONLY_MONITOR_INDEX);
         const workAreaBottom = workArea.y + workArea.height;
         const tilesTopY = Math.min(...tileRects.map(({rect}) => rect.y));
-        const platesTopY = Math.min(...plateRects.map(({rect}) => rect.y));
+        const platesBottomY = Math.max(...plateRects.map(({rect}) => rect.y + rect.height));
+        const openWindowTopY = tilesTopY - Math.floor((tilesTopY - platesBottomY) / 2);
         const placementOf = (pid, x, rightX, isPlateCovered) => {
-            const y = isPlateCovered ? platesTopY : tilesTopY;
+            const y = isPlateCovered ? workArea.y : openWindowTopY;
             return {pid, rect: {x, y, width: rightX - x, height: workAreaBottom - y}};
         };
         const placements = [

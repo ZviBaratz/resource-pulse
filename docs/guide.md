@@ -1340,9 +1340,11 @@ refuses the run before either service starts.
   and plates that column crosses and no other, and closed again; the two windows over every tile with the band of
   plates above them open, which leaves every plate seen and live and the watch held, then one window raised over
   its plate, which freezes that plate alone, then both, where five `changed` signals of the theme read nothing,
-  and a smaller text size, set while every part is covered, reads nothing either; then the first lowered again,
-  which reads the text sizes once, finds the cockpit composed at the new size and decides the count of the Sessions
-  tile's columns once, as laid out anew, before the size is put back; a source made stale and put back (the tile's
+  and a smaller text size, set while every part is covered, reads nothing either and lays the cockpit out once
+  from the last read, as the smaller top bar moves the work area; then the first lowered again, which reads the
+  text sizes once, finds the cockpit composed at the new size and decides the count of the Sessions tile's columns
+  once more, as laid out anew, before the size is put back (the windows leave a few pixels' room, so the
+  placement at the return leaves the same parts covered and open); a source made stale and put back (the tile's
   line standing in place of its data, then the data again); the layout taken away (an
   unreadable `cockpit.json`, so the card goes back top right, drawn again and not frozen) and given back (every tile
   and plate at its rectangle

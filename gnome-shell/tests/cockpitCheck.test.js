@@ -2710,9 +2710,10 @@ class FakeReadingMeasurer {
 }
 
 test('cockpit check: plates-peek unmaximizes and tiles both windows side by side, the seam halfway across the gap ' +
-    'between the two groups that no tile or plate spans, each window from the tiles\' top line to the work area\'s ' +
-    'bottom, or from the plates\' top line where its plates are covered, and names the plates no window holds whole; ' +
-    'with no plate, or a plate across every gap, it could not judge', () => {
+    'between the two groups that no tile or plate spans, each window down to the work area\'s bottom from halfway ' +
+    'up the gap between the plates and the tiles, or from the work area\'s top where its plates are covered (so a ' +
+    'placement a few pixels off at a return leaves the same parts open), and names the plates no window holds ' +
+    'whole; with no plate, or a plate across every gap, it could not judge', () => {
     const peek = (isLeftPlateCovered, isRightPlateCovered) =>
         ({leftPid: DECOY_PID, rightPid: PROBE_PID, isLeftPlateCovered, isRightPlateCovered});
     const rectsOfGroup = plateId => [
@@ -2724,6 +2725,8 @@ test('cockpit check: plates-peek unmaximizes and tiles both windows side by side
     const seamX = Math.round((firstGroupRightX + secondGroupLeftX) / 2);
     const tilesTopY = Math.min(...Object.values(TILE_RECTS_BY_CARD_ID).map(rect => rect.y));
     const platesTopY = Math.min(...Object.values(PLATE_RECTS_BY_PLATE_ID).map(rect => rect.y));
+    const platesBottomY = Math.max(...Object.values(PLATE_RECTS_BY_PLATE_ID).map(rect => rect.y + rect.height));
+    const openTopY = tilesTopY - Math.floor((tilesTopY - platesBottomY) / 2);
     const workAreaRight = WORK_AREA.x + WORK_AREA.width;
     const workAreaBottom = WORK_AREA.y + WORK_AREA.height;
     const frameOf = (x, rightX, y) => ({x, y, width: rightX - x, height: workAreaBottom - y});
@@ -2749,11 +2752,11 @@ test('cockpit check: plates-peek unmaximizes and tiles both windows side by side
         noPlate: Object.values(check(noPlateShell, 'plates-peek', peek(false, false))),
         spanned: Object.values(check(spannedShell, 'plates-peek', peek(false, false))),
     }, {
-        platesOpen: {verdict: OK, seamX, openPlateIds: ['plate:0', 'plate:1'], frames: framesOf(tilesTopY, tilesTopY)},
+        platesOpen: {verdict: OK, seamX, openPlateIds: ['plate:0', 'plate:1'], frames: framesOf(openTopY, openTopY)},
         isUnmaximized: true,
-        leftCovered: {verdict: OK, seamX, openPlateIds: ['plate:1'], frames: framesOf(platesTopY, tilesTopY)},
-        bothCovered: {verdict: OK, seamX, openPlateIds: [], frames: framesOf(platesTopY, platesTopY)},
-        rightCovered: {verdict: OK, seamX, openPlateIds: ['plate:0'], frames: framesOf(tilesTopY, platesTopY)},
+        leftCovered: {verdict: OK, seamX, openPlateIds: ['plate:1'], frames: framesOf(WORK_AREA.y, openTopY)},
+        bothCovered: {verdict: OK, seamX, openPlateIds: [], frames: framesOf(WORK_AREA.y, WORK_AREA.y)},
+        rightCovered: {verdict: OK, seamX, openPlateIds: ['plate:0'], frames: framesOf(openTopY, WORK_AREA.y)},
         noPlate: [COULD_NOT_JUDGE, 'the layer draws no tile or no caption plate to peek at'],
         spanned: [COULD_NOT_JUDGE, 'no gap between two groups of the layer that no tile or plate spans'],
     });
