@@ -1736,7 +1736,7 @@ At resource scale 2:
 
 **Every state these two tables give a budget is within it at both scales,** by 0.3.0's median. The state under a
 window redrawing 60 times a second, which the first table budgets at 0.3, is not among them: `perf` does not measure
-it, and its figure is not resolved (below). Visible with busy input at scale 1, 0.3.0 reads 0.264 % of one core
+it, and it is read apart, at the budget (below). Visible with busy input at scale 1, 0.3.0 reads 0.264 % of one core
 against `main`'s 0.196, and 4.07 ms a tick against 3.32. It draws more there: four tiles and two caption plates where
 `main` drew four cards, the Sessions tile listing each of the fixture's 42 sessions where the card listed six. At
 scale 2 the two read alike, 0.212 against 0.229. Covered, 0.3.0's median is under `main`'s, or above it by less than
@@ -1829,23 +1829,22 @@ So where several extensions' stylesheets load in one frame at an unlock, the coc
 with the cockpit covered or held back, as long as a layout is to be drawn. How many frames an unlock's signals
 spread over on a desk with other extensions was not measured.
 
-**The state under a window redrawing 60 times a second is not resolved.** It was read by hand in the nested shell:
-a window that repaints on every frame over every tile, and the shell's CPU under it with the extension disabled and
-then enabled, 60 s each, the cost taken by the painted frame. The readings do not settle it: that day's noise was
-about twice the 0.3 budget, and nothing told 0.3.0 from `main`.
+**Under a window redrawing 60 times a second, 0.3.2 reads 0.32 % of one core and 0.3.1 reads 0.31 %:** 0.054
+and 0.052 ms a painted frame at the median. Both sit 0.01 to 0.02 over the 0.3 budget, and the caption plates that
+0.3.2 keeps live under such a window, where 0.3.1 froze them, add nothing measurable. The state was read in the
+nested shell at 1920 × 1080, with the machine otherwise idle: the same window on both versions, 1920 × 910 with its
+top on the tiles' line, so every tile is covered and the plates above stay open, repainting its whole area every
+frame. Each run reads the extension disabled, then enabled, then disabled again, each state settled 30 s and then
+read for 60 s, and takes the cost by the painted frame: the enabled state's ms a frame less the mean of the two
+disabled ones. A run whose two disabled readings differ by more than 0.05 ms a frame says nothing; none did (0.006 to
+0.034). Three runs a side, alternated:
 
-- **What was read.** In one round of three runs a side, the extension's cost read 0.29, 1.63 and 1.88 % of one core on
-  0.3.0, and 0.51 and 0.46 on `main` (its first run was spoiled by other work). The same state, with nothing changed,
-  then read 0.835 and 0.951 ms a painted frame four minutes apart, which is 0.7 % of one core at 60 frames a second:
-  the readings drift upward through a run, and the disabled state had always been read first. With the disabled state
-  read before and after the enabled one, one pair read 0.3.0 at 0.35 % and `main` at 1.18 %, the two disabled readings
-  of one run 0.4 and 0.75 % apart.
-- **What the runs do show.** With the whole cockpit layer hidden, a frame costs the same: 0.829 ms against 0.835. So
-  what the compositor paints of the covered tiles is not where a frame's cost goes; each tile and plate is one
-  cached texture. The extension connects nothing that runs by the frame, and every tile and plate was frozen in
-  every run.
-- **What is owed.** The state is to be measured with the next change to the cover check, on a machine with nothing
-  else running, the disabled state read before and after the enabled one.
+- **0.3.2:** 0.054, 0.048 and 0.092 ms a painted frame (the last ended with the load average at 3.6), median 0.054.
+- **0.3.1:** 0.052, 0.049 and 0.066 ms, median 0.052. 0.3.2's median is 0.002 above it, inside 0.3.1's own range.
+
+With the whole cockpit layer hidden, a frame costs the same, so what the compositor paints of the covered tiles is
+not where a frame's cost goes: each tile and plate is one cached texture, and the extension connects nothing that
+runs by the frame.
 
 **The composition, and memory.** One composition of the template takes 0.03 to 0.04 ms at the median in the shell,
 and one decision of the Sessions tile's column count 0.06 to 0.15 ms; neither runs on a Sample, since the
