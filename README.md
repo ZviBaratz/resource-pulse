@@ -6,8 +6,9 @@ optional cockpit covers the desktop of one monitor with tiles: the machine over 
 heaviest apps, the network connections and mounts, and the Claude Code sessions running in herdr, by what each
 needs from you.
 
-**Status: early.** It supports GNOME Shell 50 on Wayland only. Its names, paths and interfaces may change before
-1.0.
+**Status: early, and built for one desk.** It is its author's own monitor and cockpit, published in the open. It
+supports GNOME Shell 50 on Wayland only, installs by hand from a checkout, and is not on extensions.gnome.org. Its
+names, paths and interfaces may change before 1.0.
 
 ## How it works
 
