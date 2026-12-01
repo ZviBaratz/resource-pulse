@@ -300,6 +300,25 @@ test('cockpitSourceDrawing: unseen, the pacing holds every event\'s sources: a r
         {whileUnseen: [], armed: 0, atTheReveal: ['draw connections', 'draw sessions'], onTheNextSample: []});
 });
 
+test('cockpitSourceDrawing: each card draw is told whether its sources were held: held as the surface is seen ' +
+    'again and draws what it held, a Changed left waiting before it went unseen among them; not held for a read, a ' +
+    'Sample\'s draw or the fallback\'s', () => {
+    const drawsWithTheirWord = [];
+    const drawCard = (cardId, {wasHeld}) => drawsWithTheirWord.push(`${cardId}${wasHeld ? ' held' : ''}`);
+    const {pacing, timeouts} = makePacingFixture({drawCard});
+    pacing.onCockpitEvent(sourcesEvent(['sessions'], READ));
+    pacing.onCockpitEvent(sourcesEvent(['sessions'], CHANGED));
+    pacing.onSample();
+    pacing.onCockpitEvent(sourcesEvent(['network'], CHANGED));
+    timeouts.fire(timeouts.armedIds[0]);
+    pacing.onCockpitEvent(sourcesEvent(['mounts'], CHANGED));
+    pacing.setSeen(false);
+    pacing.onCockpitEvent(sourcesEvent(['sessions'], READ));
+    pacing.setSeen(true);
+    assertEqual(drawsWithTheirWord,
+        ['sessions', 'sessions', 'connections', 'connections held', 'sessions held']);
+});
+
 test('cockpitSourceDrawing: going unseen removes a fallback armed while seen and keeps what waits, which is drawn ' +
     'once seen again; telling the pacing what it already knows does nothing (seen again with a Changed waiting, it ' +
     'draws nothing and keeps the fallback armed, as the cover check tells it at every Sample), and a LIVE state ' +
@@ -518,9 +537,10 @@ class FakeDataCard {
  * @param {string} client.state - The client's state.
  * @param {string[]} [client.staleSourceNames] - The sources sourceFreshness calls stale.
  * @param {object} [client.sourcesByName] - The sources it holds.
+ * @param {boolean} [client.wasHeld] - The draw is of sources the pacing held; left out, the drawing's default.
  * @returns {{updates: Array, noDataTexts: string[]}} What the card was given.
  */
-function drawnDataCard({cardId, state, staleSourceNames = [], sourcesByName = SOURCES}) {
+function drawnDataCard({cardId, state, staleSourceNames = [], sourcesByName = SOURCES, wasHeld}) {
     const card = new FakeDataCard();
     const cockpitClient = {
         state,
@@ -530,17 +550,20 @@ function drawnDataCard({cardId, state, staleSourceNames = [], sourcesByName = SO
         sourceFreshness: sourceName =>
             ({isStale: staleSourceNames.includes(sourceName), shouldPull: false, ageSeconds: 0}),
     };
-    sourceDrawingModule.drawCockpitDataCard({cardId, card, cockpitClient});
+    const heldWord = wasHeld === undefined ? {} : {wasHeld};
+    sourceDrawingModule.drawCockpitDataCard({cardId, card, cockpitClient, ...heldWord});
     return {updates: card.updates, noDataTexts: card.noDataTexts};
 }
 
 test('cockpitSourceDrawing: drawCockpitDataCard gives a LIVE card its fresh sources through its own update (sessions ' +
-    'its sessions; connections its network, then its mounts); while one of its sources is stale or the service is ' +
-    'gone, "no data since" the oldest stamp of its sources in local time, and a plain "no data" when one has ' +
-    'none', () =>
+    'its sessions, told whether the pacing held them, not held by default; connections its network, then its ' +
+    'mounts, told nothing); while one of its sources is stale or the service is gone, "no data since" the oldest ' +
+    'stamp of its sources in local time, and a plain "no data" when one has none', () =>
     assertEqual({
         sessions: drawnDataCard({cardId: 'sessions', state: LIVE}),
+        sessionsHeld: drawnDataCard({cardId: 'sessions', state: LIVE, wasHeld: true}),
         connections: drawnDataCard({cardId: 'connections', state: LIVE}),
+        connectionsHeld: drawnDataCard({cardId: 'connections', state: LIVE, wasHeld: true}),
         mountsStale: drawnDataCard({cardId: 'connections', state: LIVE, staleSourceNames: ['mounts']}),
         vanished: drawnDataCard({cardId: 'sessions', state: VANISHED}),
         noStamp: drawnDataCard({
@@ -548,8 +571,10 @@ test('cockpitSourceDrawing: drawCockpitDataCard gives a LIVE card its fresh sour
             sourcesByName: {...SOURCES, sessions: null},
         }),
     }, {
-        sessions: {updates: [[SESSIONS_SOURCE]], noDataTexts: []},
+        sessions: {updates: [[SESSIONS_SOURCE, {wasHeld: false}]], noDataTexts: []},
+        sessionsHeld: {updates: [[SESSIONS_SOURCE, {wasHeld: true}]], noDataTexts: []},
         connections: {updates: [[NETWORK_SOURCE, MOUNTS_SOURCE]], noDataTexts: []},
+        connectionsHeld: {updates: [[NETWORK_SOURCE, MOUNTS_SOURCE]], noDataTexts: []},
         mountsStale: {updates: [], noDataTexts: [`no data since ${localClockOf(NETWORK_SAMPLED_AT_USEC)}`]},
         vanished: {updates: [], noDataTexts: [`no data since ${localClockOf(SESSIONS_SAMPLED_AT_USEC)}`]},
         noStamp: {updates: [], noDataTexts: ['no data']},

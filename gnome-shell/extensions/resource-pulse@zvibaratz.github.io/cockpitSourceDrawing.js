@@ -8,11 +8,13 @@
 //   and one frame, or, with the sampler silent, for a one-shot timeout of COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS, armed
 //   once however many events wait and removed by each Sample. A Sample then pulls on suspicion the sources its cards
 //   draw. While its surface is not seen (setSeen) it holds every event's sources, drawing, arming and pulling nothing,
-//   and draws what it holds at once when the surface is seen again. reset() forgets what waits and removes the timeout
-//   (the dropdown closing); destroy() does the same for good, and nothing is drawn, armed or pulled after it.
+//   and draws what it holds at once when the surface is seen again, telling the card's draw it was held: nobody saw
+//   those sources change, so the Sessions tile draws them with no fade. reset() forgets what waits and removes the
+//   timeout (the dropdown closing); destroy() does the same for good, and nothing is drawn, armed or pulled after it.
 // - drawCockpitDataCard draws a data card (connections or sessions) from the cockpit client: "no data since HH:MM" (the
 //   oldest stamp of its sources, local time) while the service is gone or one of its sources is stale, else its
-//   sources, through the tile's own update. A frozen tile only records it (cockpitTileBase.js).
+//   sources, through the tile's own update, which the Sessions tile is told whether they were held. A frozen tile only
+//   records it (cockpitTileBase.js).
 //
 // It runs inside gnome-shell: the timeout's callback never throws out (a failure is logged, rate-limited by the
 // surface), and nothing it arms outlives reset() or destroy().
@@ -42,10 +44,13 @@ const GLIB_TIMEOUTS = Object.freeze({
     remove: sourceId => GLib.source_remove(sourceId),
 });
 
-/** Gives each card that draws cockpit sources its sources, through its update. */
+/**
+ * Gives each card that draws cockpit sources its sources, through its update; the Sessions tile, which fades its
+ * waiting bay in, is also told whether they were held while unseen.
+ */
 const DATA_CARD_UPDATERS_BY_ID = Object.freeze({
     connections: (card, sourcesByName) => card.update(sourcesByName.network, sourcesByName.mounts),
-    sessions: (card, sourcesByName) => card.update(sourcesByName.sessions),
+    sessions: (card, sourcesByName, draw) => card.update(sourcesByName.sessions, draw),
 });
 
 /**
@@ -69,9 +74,11 @@ export function formatClockLabel(realUsec) {
  * @param {import('./cockpitTileBase.js').CockpitTileBase} drawing.card - The tile that draws it; a frozen one only
  *     records it.
  * @param {import('./cockpitClient.js').CockpitClient} drawing.cockpitClient - Its state, sources and their freshness.
+ * @param {boolean} [drawing.wasHeld] - The sources were held while the surface was unseen (CockpitSourcePacing), so
+ *     the draw is not live; false, the default, for any other draw.
  * @returns {void}
  */
-export function drawCockpitDataCard({cardId, card, cockpitClient}) {
+export function drawCockpitDataCard({cardId, card, cockpitClient, wasHeld = false}) {
     const sourcesByName = cockpitClient.sourcesByName;
     const sources = COCKPIT_SOURCE_NAMES_BY_CARD_ID[cardId].map(sourceName => ({
         sampledAtUsec: sourcesByName[sourceName]?.sampledAtUsec ?? null,
@@ -81,7 +88,7 @@ export function drawCockpitDataCard({cardId, card, cockpitClient}) {
     if (drawing.isNoData)
         card.showNoData(noDataText(drawing.noDataSinceUsec, formatClockLabel));
     else
-        DATA_CARD_UPDATERS_BY_ID[cardId](card, sourcesByName);
+        DATA_CARD_UPDATERS_BY_ID[cardId](card, sourcesByName, {wasHeld});
 }
 
 /** One surface's pacing of what the cockpit client's events bring, shared by every surface. */
@@ -90,7 +97,8 @@ export class CockpitSourcePacing {
      * @param {object} options - The surface's parts, and the timeouts (injectable, so the rows run on fakes).
      * @param {{pullIfSuspicious: (sourceName: string) => Promise}} options.cockpitClient - Asked to pull on suspicion.
      * @param {() => string[]} options.drawnCardIds - The ids of the cards the surface draws now.
-     * @param {(cardId: string) => void} options.drawCard - Draws one of them from what the clients hold now.
+     * @param {(cardId: string, draw: {wasHeld: boolean}) => void} options.drawCard - Draws one of them from what the
+     *     clients hold now, told whether its sources were held while the surface was unseen.
      * @param {import('./lib/errorLog.js').RateLimitedLogger} options.errorLog - Where the fallback's failure goes.
      * @param {string} options.surfaceName - The surface, as the fallback's journal line names it ('the cockpit
      *     layer'); it keys the line's rate limit, so one surface's failure never silences another's.
@@ -116,7 +124,8 @@ export class CockpitSourcePacing {
     /**
      * Says whether the surface can be seen. Unseen, every event's sources are held (nothing drawn, armed or pulled),
      * and a fallback armed while seen is removed; seen again, what is held is drawn at once, so a revealed card shows
-     * the latest without waiting for a Sample. Only a change acts; nothing once destroyed.
+     * the latest without waiting for a Sample, each card told its sources were held (none changed where it could be
+     * seen). Only a change acts; nothing once destroyed.
      *
      * @param {boolean} isSeen - Something the pacing draws can be seen.
      * @returns {void}
@@ -126,7 +135,7 @@ export class CockpitSourcePacing {
             return;
         this._isSeen = isSeen;
         if (isSeen)
-            this._drawPendingSources();
+            this._drawPendingSources({wasHeld: true});
         else
             this._removeFallback();
     }
@@ -204,26 +213,31 @@ export class CockpitSourcePacing {
      * holds now; those sources are pending no longer.
      *
      * @param {string[]} sourceNames - The sources.
+     * @param {{wasHeld: boolean}} [draw] - They were held while the surface was unseen; false, the default, for a
+     *     draw as they come.
      * @returns {void}
      */
-    _drawSources(sourceNames) {
+    _drawSources(sourceNames, {wasHeld = false} = {}) {
         for (const sourceName of sourceNames)
             this._pendingSourceNames.delete(sourceName);
         const cardIds = cockpitCardIdsDrawing({drawnCardIds: this._drawnCardIds(), sourceNames});
         for (const cardId of cardIds)
-            this._drawCard(cardId);
+            this._drawCard(cardId, {wasHeld});
     }
 
     /**
-     * Draws the pending sources, removing the fallback first: each Sample, and the fallback itself.
+     * Draws the pending sources, removing the fallback first: each Sample, the fallback itself, and the surface seen
+     * again, which draws what it held.
      *
+     * @param {{wasHeld: boolean}} [draw] - They were held while the surface was unseen; false, the default, for a
+     *     Sample's or the fallback's draw.
      * @returns {void}
      */
-    _drawPendingSources() {
+    _drawPendingSources({wasHeld = false} = {}) {
         this._removeFallback();
         if (this._pendingSourceNames.size === 0)
             return;
-        this._drawSources([...this._pendingSourceNames]);
+        this._drawSources([...this._pendingSourceNames], {wasHeld});
     }
 
     /**

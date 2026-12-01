@@ -1141,9 +1141,10 @@ test('cockpitLayer.js: the layer draws through no offscreen texture of its own (
 
 test('cockpitLayer.js: the layer paces its data tiles through one CockpitSourcePacing (cockpitSourceDrawing.js, ' +
     'shared with the dropdown), made before the build with the layer\'s client, its drawn card ids, ' +
-    '_drawTile, its error log and its name; each client event goes to it, each Sample (onSampleTick, from the ' +
-    'extension\'s tick) is its onSample, and whether the cockpit is seen (setSeen) is its setSeen; the layer keeps ' +
-    'no pending set, timeout, event rule, pull or seen mark of its own', () => {
+    '_drawTile (handed each draw\'s word on whether its sources were held), its error log and its name; each ' +
+    'client event goes to it, each Sample (onSampleTick, from the extension\'s tick) is its onSample, and whether ' +
+    'the cockpit is seen (setSeen) is its setSeen; the layer keeps no pending set, timeout, event rule, pull or ' +
+    'seen mark of its own', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     const initStatements = layerMethodStatements('_init(');
     const pacingIndex = initStatements.indexOf('this._pacing = new CockpitSourcePacing({');
@@ -1163,8 +1164,8 @@ test('cockpitLayer.js: the layer paces its data tiles through one CockpitSourceP
     }, {
         pacing: [
             'this._pacing = new CockpitSourcePacing({',
-            'cockpitClient, drawnCardIds: () => this.drawnCardIds, drawCard: cardId => this._drawTile(cardId),',
-            'errorLog, surfaceName: PACING_SURFACE_NAME,',
+            'cockpitClient, drawnCardIds: () => this.drawnCardIds,',
+            'drawCard: (cardId, draw) => this._drawTile(cardId, draw), errorLog, surfaceName: PACING_SURFACE_NAME,',
             '});',
         ],
         madeBeforeTheBuild: true, surfaceName: 1, eventsGoToIt: 1,
@@ -1213,7 +1214,7 @@ test('cockpitLayer.js: the monitor and Heaviest draw the pulse client\'s snapsho
     'tile the layer holds), each through its own update, Heaviest with the clock label only while the snapshot ' +
     'carries no numbers (appsNoDataSinceClockLabel); _drawTile draws one tile from what the clients hold now: a ' +
     'tile of the snapshot through its drawer, else drawCockpitDataCard (cockpitSourceDrawing.js, shared with the ' +
-    'dropdown); the layer keeps no data-tile drawing of its own', () => {
+    'dropdown), told whether the pacing held its sources; the layer keeps no data-tile drawing of its own', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     const ownDataCardNeedles = ['_drawDataCard', 'DATA_CARD_UPDATERS_BY_ID', 'cockpitDataCardDrawing', 'noDataText',
         'formatClockLabel', 'GLib.DateTime'];
@@ -1232,7 +1233,8 @@ test('cockpitLayer.js: the monitor and Heaviest draw the pulse client\'s snapsho
             'this._guardPartDraw(() =>',
             'drawSnapshotTile(tile, this._pulseClient.latestSnapshot, this._pulseClient.lastGoodClockLabel));',
             '} else {',
-            'this._guardPartDraw(() => drawCockpitDataCard({cardId, card: tile, cockpitClient: this._cockpitClient}));',
+            'this._guardPartDraw(() =>',
+            'drawCockpitDataCard({cardId, card: tile, cockpitClient: this._cockpitClient, wasHeld}));',
             '}',
         ],
         onSnapshot: [

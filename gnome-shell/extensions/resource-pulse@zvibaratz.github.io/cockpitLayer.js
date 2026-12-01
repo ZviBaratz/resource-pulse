@@ -24,7 +24,9 @@
 //   (onSampleTick, from the extension's tick) or, with the sampler silent, by a one-shot timeout of
 //   COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS; each drawn by drawCockpitDataCard, so the service gone, or a source
 //   stale, draws "no data since HH:MM". A tile revealed is first given what the clients hold now, so the reveal
-//   draws the latest at once; each Sample while the cockpit is seen pulls its suspect sources (pullIfSuspicious).
+//   draws the latest at once; what the pacing held while nothing of the cockpit was seen (the overview open) is drawn
+//   as it is seen again, never live, so it shows at once; each Sample while the cockpit is seen pulls its suspect
+//   sources (pullIfSuspicious).
 //   The plates show what is lit, as the layer is told it (setLights), and whether its change may fade "Waiting on
 //   you" in; a plate built at a layout change is given what is lit with no fade.
 // - A click on the monitor opens the system monitor (resourcesApp.js), while the tiles and the plates take the pointer
@@ -170,8 +172,8 @@ class CockpitLayer extends St.Widget {
         this._agentsWorkingCount = null;
         // What the data tiles are given and when: its constructor only assigns, so it cannot throw.
         this._pacing = new CockpitSourcePacing({
-            cockpitClient, drawnCardIds: () => this.drawnCardIds, drawCard: cardId => this._drawTile(cardId),
-            errorLog, surfaceName: PACING_SURFACE_NAME,
+            cockpitClient, drawnCardIds: () => this.drawnCardIds,
+            drawCard: (cardId, draw) => this._drawTile(cardId, draw), errorLog, surfaceName: PACING_SURFACE_NAME,
         });
         this._cockpitListenerId = null;
         this._snapshotListenerId = null;
@@ -501,19 +503,23 @@ class CockpitLayer extends St.Widget {
     /**
      * Draws one tile from what the clients hold now, guarded (_guardPartDraw): a tile of the sampler's snapshot from
      * the pulse client's latest, a data tile from the cockpit client's sources (cockpitSourceDrawing.js
-     * drawCockpitDataCard). A frozen tile only records it.
+     * drawCockpitDataCard), told whether the pacing held them while the cockpit was unseen. A frozen tile only records
+     * it.
      *
      * @param {string} cardId - A drawn tile's card id.
+     * @param {{wasHeld: boolean}} [draw] - The pacing held its sources while the cockpit was unseen; false, the
+     *     default, for any other draw.
      * @returns {void}
      */
-    _drawTile(cardId) {
+    _drawTile(cardId, {wasHeld = false} = {}) {
         const tile = this._partsById.get(cardId);
         const drawSnapshotTile = SNAPSHOT_TILE_DRAWERS_BY_ID[cardId];
         if (drawSnapshotTile) {
             this._guardPartDraw(() =>
                 drawSnapshotTile(tile, this._pulseClient.latestSnapshot, this._pulseClient.lastGoodClockLabel));
         } else {
-            this._guardPartDraw(() => drawCockpitDataCard({cardId, card: tile, cockpitClient: this._cockpitClient}));
+            this._guardPartDraw(() =>
+                drawCockpitDataCard({cardId, card: tile, cockpitClient: this._cockpitClient, wasHeld}));
         }
     }
 

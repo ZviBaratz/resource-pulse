@@ -24,9 +24,11 @@
 //   in a live draw of a list with a session waiting, where the tile's last draw listed none (a list with none waiting,
 //   or one of its lines), once it has drawn a state of the source since it was built: a list, or the source's own
 //   line (herdr not running, no session). The drawing's "no data" is none, so the first list after an enable shows
-//   at once, though the enable drew "no data" before the service first answered. Each waiting row shown fades its
-//   amber edge and its amber age cell, as St can fade only what a widget's theme node paints; its lift, its words and
-//   its mark show at once. A row joining a bay already drawn shows at once, as anything going dark does.
+//   at once, though the enable drew "no data" before the service first answered. A source the cockpit's pacing held
+//   while the cockpit was unseen (the overview open) is drawn as it is seen again, never live (update's wasHeld), so
+//   its bay shows at once, as the plates' "Waiting on you" does. Each waiting row shown fades its amber edge and its
+//   amber age cell, as St can fade only what a widget's theme node paints; its lift, its words and its mark show at
+//   once. A row joining a bay already drawn shows at once, as anything going dark does.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -258,18 +260,22 @@ class SessionsTile extends CockpitTileBase {
 
     /**
      * Draws a sessions source: its sessions in their groups, or the one line that says why there are none. First
-     * builds the rows it lists past those built (_buildRowsListedBy); frozen, it is then only recorded. After destroy
-     * it does nothing. drawCockpitDataCard calls it.
+     * builds the rows it lists past those built (_buildRowsListedBy); frozen, it is then only recorded. A source the
+     * cockpit's pacing held while the cockpit was unseen is never drawn live: nobody saw it change, so its waiting bay
+     * shows at once. After destroy it does nothing. drawCockpitDataCard calls it.
      *
      * @param {object|null} sessions - A sessions source (lib/cockpitProtocol.js parseSessionsSource).
+     * @param {{wasHeld: boolean}} [draw] - The pacing held it while the cockpit was unseen; false, the default, for a
+     *     source drawn as it comes.
      * @returns {void}
      */
-    update(sessions) {
+    update(sessions, {wasHeld = false} = {}) {
         if (this._isDestroyed)
             return;
         this._drawnSessions = sessions;
         this._buildRowsListedBy(sessions);
-        this._renderUnlessFrozen(({isLiveDraw}) => this._renderSessions(sessions, {isLiveDraw}));
+        this._renderUnlessFrozen(({isLiveDraw}) =>
+            this._renderSessions(sessions, {isLiveDraw: isLiveDraw && !wasHeld}));
     }
 
     /**

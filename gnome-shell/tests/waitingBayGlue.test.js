@@ -1,9 +1,14 @@
 // The Sessions tile's waiting bay in the shell's modules: it fades in as it appears in a live draw, once the tile has
 // drawn a state of the source, and shows at once otherwise; each waiting row it shows takes its before-fade look, is
 // shown, then fades. The shell modules import St, which plain gjs cannot load, so their methods are read as text and
-// compiled onto stand-ins, with the pure modules they call and the real render gate imported for real.
+// compiled onto stand-ins, with the pure modules they call, the real render gate and the real pacing imported for
+// real.
 import {test, assertEqual} from './harness.js';
 import {compiledMethodOf, methodBody, moduleConstantOf, readExtensionFile} from './shellSourceReading.js';
+// Read through the namespace, so a missing export fails its row rather than the whole run.
+import * as sourceDrawingModule from '../extensions/resource-pulse@zvibaratz.github.io/cockpitSourceDrawing.js';
+import {CockpitClientState} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import {RateLimitedLogger} from '../extensions/resource-pulse@zvibaratz.github.io/lib/errorLog.js';
 import {
     FadeLighting, WAITING_BEFORE_FADE_STYLE_CLASS, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/fadeIn.js';
@@ -25,6 +30,11 @@ const Drawn = Object.freeze({
 const STALE_LINE_TEXT = 'no data since 10:02';
 /** The line the cockpit hands a tile whose source has no stamp yet: an enable's, before the service first answers. */
 const NO_DATA_LINE_TEXT = 'no data';
+const LAYER_SOURCE_FILE = 'cockpitLayer.js';
+const SESSIONS_CARD_ID = 'sessions';
+/** The cockpit client's sources events for the sessions, as it tells them: a read's, and a Changed's. */
+const SESSIONS_READ = Object.freeze({type: 'sources', names: [SESSIONS_CARD_ID], cause: 'read'});
+const SESSIONS_CHANGED = Object.freeze({type: 'sources', names: [SESSIONS_CARD_ID], cause: 'changed'});
 /** A placed tile's placement, as far as its draws read it. */
 const PLACEMENT = Object.freeze({columnCount: 1});
 /** A row's amber edge and age cell, as the row draws them in each look. */
@@ -100,7 +110,7 @@ function tileDrawingMethods() {
         _recordRender: baseMethod('_recordRender(render, {isUpdate}) {', ['render', '{isUpdate}']),
         _redrawLatestRender: baseMethod('_redrawLatestRender() {', []),
         _onMappedChanged: baseMethod('_onMappedChanged() {', []),
-        update: tileMethod('update(sessions) {', ['sessions']),
+        update: tileMethod('update(sessions, {wasHeld = false} = {}) {', ['sessions', '{wasHeld = false} = {}']),
         showNoData: tileMethod('showNoData(text) {', ['text']),
         _renderSessions: tileMethod('_renderSessions(sessions, {isLiveDraw}) {', ['sessions', '{isLiveDraw}']),
         _bayLightingOf: tileMethod('_bayLightingOf({isBayDrawn, isLiveDraw}) {', ['{isBayDrawn, isLiveDraw}']),
@@ -285,6 +295,87 @@ test('sessionsTile.js: the waiting bay shows at once in the first list after the
         afterTheEnablesNoDataLine: [Drawn.LINE, Drawn.LINE, Drawn.BAY_AT_ONCE],
         afterAStaleLineBeforeAnyList: [Drawn.LINE, Drawn.LINE, Drawn.BAY_AT_ONCE],
     }));
+
+/**
+ * A cockpit client stand-in, as the data-card drawing reads it: live, its sessions source fresh and the one it holds
+ * now, which a row sets.
+ *
+ * @param {object} sessions - The sessions source it holds first.
+ * @returns {object} The stand-in.
+ */
+function cockpitClientHolding(sessions) {
+    return {
+        state: CockpitClientState.LIVE, sessions,
+        get sourcesByName() {
+            return {sessions: this.sessions};
+        },
+        sourceFreshness: () => ({isStale: false, shouldPull: false, ageSeconds: 0}),
+        pullIfSuspicious: () => Promise.resolve({pulled: false}),
+    };
+}
+
+/**
+ * A stand-in for the cockpit layer drawing one Sessions tile: its _drawTile is the layer's own, its pacing the real
+ * one, wired as the layer wires it (a card drawn through _drawTile, told how the pacing draws it).
+ *
+ * @param {object} tile - The Sessions tile's stand-in.
+ * @param {object} cockpitClient - The client's stand-in.
+ * @returns {{pacing: object}} The layer's pacing.
+ */
+function cockpitLayerStandIn(tile, cockpitClient) {
+    const layer = {
+        _partsById: new Map([[SESSIONS_CARD_ID, tile]]), _cockpitClient: cockpitClient, _pulseClient: null,
+        _guardPartDraw: draw => draw(),
+        _drawTile: compiledMethodOf(LAYER_SOURCE_FILE, '_drawTile(cardId, {wasHeld = false} = {}) {',
+            ['cardId', '{wasHeld = false} = {}'], {
+            SNAPSHOT_TILE_DRAWERS_BY_ID: {}, drawCockpitDataCard: sourceDrawingModule.drawCockpitDataCard,
+        }),
+    };
+    const pacing = new sourceDrawingModule.CockpitSourcePacing({
+        cockpitClient, drawnCardIds: () => [SESSIONS_CARD_ID],
+        drawCard: (cardId, draw) => layer._drawTile(cardId, draw),
+        errorLog: new RateLimitedLogger({nowUsec: () => 0, write: () => {}}), surfaceName: 'the cockpit layer',
+        timeouts: {addSeconds: () => 1, remove: () => {}},
+    });
+    return {pacing};
+}
+
+test('cockpitSourceDrawing.js, cockpitLayer.js and sessionsTile.js: what the pacing held while the cockpit was ' +
+    'unseen (the overview open) draws the waiting bay at once as the cockpit is seen again, the tile mapped first ' +
+    'as the shell shows the window group; a Changed drawn at a Sample while seen still fades it in; and the layer ' +
+    'hands its pacing\'s draw on to _drawTile', () => {
+    const cockpitClient = cockpitClientHolding(NONE_WAITING);
+    const {tile, draws} = sessionsTileStandIn();
+    setTileMapped(tile, true);
+    const {pacing} = cockpitLayerStandIn(tile, cockpitClient);
+    pacing.onCockpitEvent(SESSIONS_READ);
+    const beforeTheOverview = [...draws];
+    // The overview opens: the cockpit is unseen and the window group, the layer with it, hidden.
+    pacing.setSeen(false);
+    setTileMapped(tile, false);
+    cockpitClient.sessions = ONE_WAITING;
+    pacing.onCockpitEvent(SESSIONS_CHANGED);
+    // It closes: the window group is shown first, then the cockpit is seen.
+    setTileMapped(tile, true);
+    pacing.setSeen(true);
+    const atTheOverviewsEnd = draws.slice(beforeTheOverview.length);
+    cockpitClient.sessions = NONE_WAITING;
+    pacing.onCockpitEvent(SESSIONS_READ);
+    cockpitClient.sessions = ONE_WAITING;
+    pacing.onCockpitEvent(SESSIONS_CHANGED);
+    pacing.onSample();
+    const layerInit = methodBody(readExtensionFile(LAYER_SOURCE_FILE), '_init(');
+    assertEqual({
+        beforeTheOverview, atTheOverviewsEnd,
+        seenAfterIt: draws.slice(beforeTheOverview.length + atTheOverviewsEnd.length),
+        isTheDrawHandedOn: layerInit.includes('drawCard: (cardId, draw) => this._drawTile(cardId, draw)'),
+    }, {
+        beforeTheOverview: [Drawn.LINE, Drawn.NO_BAY],
+        atTheOverviewsEnd: [Drawn.BAY_AT_ONCE],
+        seenAfterIt: [Drawn.NO_BAY, Drawn.BAY_FADES_IN],
+        isTheDrawHandedOn: true,
+    });
+});
 
 /**
  * A stand-in for one row, built as the row builds itself (its amber edge and its age cell in their own classes),

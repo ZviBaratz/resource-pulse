@@ -13,8 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   top bar's mark does: on its caption plate, in the waiting bay of the cockpit's Sessions tile and of the dropdown's,
   and on the dropdown's line while the menu is open. Each fades its amber ground, edge or border in behind words that
   show at once. Everything else shows at once, as before: a new count, a session joining a bay already shown,
-  anything going dark, what a covered tile or plate draws as it is revealed, and what was already waiting when the
-  extension starts, at login or at an unlock.
+  anything going dark, what a covered tile or plate draws as it is revealed, what came while the overview was open,
+  as it closes, and what was already waiting when the extension starts, at login or at an unlock.
 - `perf` counts the caption plates' and the waiting bay's fades beside the mark's: each kind against its own changes
   that fade, each fade in at most 13 frames, and none started while its plate or tile is frozen. `check cockpit` has
   a step more, `waiting-fades-in`, which puts "Waiting on you" out and lights it again with the cockpit seen and holds

@@ -61,11 +61,15 @@ const BUILDER_CALLING_FUNCTION_PATTERN =
     /^(?:_init|constructor|_build\w*|_add(?:Row|Slot)|new\w+|setLayout|ensure(?:ColumnSlots|Rows)For)$/;
 /** The one record step that builds rows: an update, as it records a render that lists more than there are rows. */
 const ROW_GROWING_RECORD_STEP = 'update';
-/** That step's statements: the rows built for the sessions, then its render recorded, told whether its draw is live. */
+/**
+ * That step's statements: the rows built for the sessions, then its render recorded, told whether its draw is live,
+ * which it never is for a source the cockpit's pacing held while the cockpit was unseen.
+ */
 const ROW_GROWING_RECORD_STATEMENTS = [
     'this._drawnSessions = sessions;',
     'this._buildRowsListedBy(sessions);',
-    'this._renderUnlessFrozen(({isLiveDraw}) => this._renderSessions(sessions, {isLiveDraw}));',
+    'this._renderUnlessFrozen(({isLiveDraw}) =>',
+    'this._renderSessions(sessions, {isLiveDraw: isLiveDraw && !wasHeld}));',
 ];
 /** A placement's last statements: the rows its latest sessions list built, then the latest render recorded again. */
 const PLACEMENT_RECORD_STATEMENTS = ['this._buildRowsListedBy(this._drawnSessions);', 'this._redrawLatestRender();'];
@@ -472,11 +476,11 @@ test('the Sessions tile: rows are hover rows of the tile, built non-reactive wit
 test('sessionsTile.js: an update, a stale line and a placement go through the base\'s recorded render, so a covered ' +
     'tile only records them; an update and a stale line first record what the tile draws (its sessions, or none), ' +
     'whose counts a caller that sizes the tile to its list reads, and an update builds the rows it lists before it ' +
-    'records its render; an update\'s render is told whether its draw is live; and a stale line or "no data" is no ' +
-    'state of the source', () => {
+    'records its render; an update\'s render is told whether its draw is live, never where the cockpit\'s pacing ' +
+    'held its source while the cockpit was unseen; and a stale line or "no data" is no state of the source', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     assertEqual({
-        update: statementsOf(methodBody(tileSource, 'update(sessions) {')).slice(3, -1),
+        update: statementsOf(methodBody(tileSource, 'update(sessions, {wasHeld = false} = {}) {')).slice(3, -1),
         showNoData: statementsOf(methodBody(tileSource, 'showNoData(text) {')).slice(3, -1),
         placementRecorded: occurrenceCount(methodBody(tileSource, 'setLayout({'), 'this._redrawLatestRender();'),
     }, {
