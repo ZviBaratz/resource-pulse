@@ -231,8 +231,10 @@
 #       nothing of the cockpit is seen), then edited and put back, the layer it
 #       finds rebuilt each time; the dropdown (its "Waiting on you" too: its
 #       tooltip, and its click to the session waiting longest), and with its
-#       text size the composition, composed again for it; the lock path (disable, enable, and
-#       the cockpit where it stood);
+#       text size the composition, composed again for it; "Waiting on you" put
+#       out in the fixture and lit again with the cockpit seen, faded in; the
+#       lock path (disable, enable, the cockpit where it stood, "Waiting on you"
+#       lit at once);
 #       shots/cockpit-<pass>.png, once window effects are over and the pointer rests
 #       4 px in from the stage's left edge at half its height, off the cockpit at any size; the log;
 #       and the count budgets through perf (about nine minutes more). It may run
@@ -725,6 +727,12 @@ readonly BLOCK_ONE_MORE_SESSION_JQ='(.state.sources.sessions.rows | to_entries
     | if $index == null then . else
         .state.sources.sessions.rows[$index] |= (.state = "blocked" | .idleSeconds = 0)
         | .state.sources.sessions.counts.blocked += 1 | .state.sources.sessions.counts.idle -= 1 end'
+# The waiting-fades-in step's rewrite: every blocked session made idle, so nothing waits on you and "Waiting on you"
+# goes out on the plates, in the Sessions tile and on the mark, until the fixture is put back.
+readonly NO_SESSION_WAITING_JQ='.state.sources.sessions.rows
+        |= map(if .state == "blocked" then .state = "idle" else . end)
+    | .state.sources.sessions.counts.idle += (.state.sources.sessions.counts.blocked // 0)
+    | .state.sources.sessions.counts.blocked = 0'
 # The sessions' count of blocked sessions, as the extension reads it (lib/cockpitCaptions.js); null when not a count.
 # What the lock path says when the run's fixture holds no count of blocked sessions to expect on the disc.
 readonly CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE="the run's fixture holds no count of blocked sessions: the second \
@@ -6088,12 +6096,49 @@ check_dropdown_placed_in_room() {
 }
 
 #######################################
+# Step 8b: "Waiting on you" fades in as it lights with the cockpit seen
+# (waiting-fades-in). The check's windows are minimized, so every tile and
+# plate is seen and live. The run's fixture is rewritten with no session
+# blocked, until no caption plate's cell is filled and the layer's Sessions
+# tile shows no waiting row; then put back as start wrote it, until they
+# light again: the plate's cell and each shown waiting row's wait edge and age
+# then carry their fading class, the top bar's mark's disc its own, and the
+# dropdown's waiting cell, its menu closed, none (waiting-lights). A cockpit
+# that is not seen, or a fixture that could not be rewritten, could not be
+# judged; the fixture is put back on every path that rewrote it.
+#######################################
+check_cockpit_waiting_fades_step() {
+    if [[ -n "$CHECK_LAYER_NOT_BACK_NOTE" ]]; then
+        print_unjudged_steps "$CHECK_LAYER_NOT_BACK_NOTE" waiting-fades-in
+        return 0
+    fi
+    begin_check_step
+    minimize_check_windows
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "visible"}'
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] && rewrite_check_fixture "$NO_SESSION_WAITING_JQ"; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check waiting-lights '{"expect": "dark"}'
+        note_setup_answer
+        restore_check_fixture
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check waiting-lights '{"expect": "faded"}'
+            note_answer
+        fi
+    fi
+    end_check_step waiting-fades-in "with the cockpit seen, no session blocked put \"Waiting on you\" out; the\
+ fixture put back lit it again faded in, on the plate, the waiting rows' edges and ages and the mark's disc, and\
+ at once in the closed dropdown"
+}
+
+#######################################
 # Steps 9 and 10: the lock path (disable, then enable again, the cockpit back
 # where it stood with the count of the Sessions tile's columns it held; the
 # layer and the composition then judged as at the start; then the second
 # enable's mark, the disc with the run's fixture's count of blocked sessions,
 # lit at once as it is first drawn after an enable, asked again while bad as
-# the halves first report; then the dropdown opened, its Sessions tile built
+# the halves first report, and "Waiting on you" lit at once on the plate and
+# in the layer's Sessions tile, with no fading class, the same way; then the
+# dropdown opened, its Sessions tile built
 # again at the cockpit's first answer and drawn at its own lengths measurer's
 # first read, and closed), then, with the check's windows closed and the
 # pointer off the cockpit, a screenshot of the stage. A fixture with no count of
@@ -6120,6 +6165,8 @@ check_cockpit_lock_and_screenshot_steps() {
                 mark_options="$(jq -cn --arg count "$blocked_count" '{countText: $count, isLitAtOnce: true}')"
                 poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check top-bar-mark "$mark_options"
                 note_answer
+                poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check waiting-lights '{"expect": "at-once"}'
+                note_answer
             else
                 note_unjudged "$CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE"
             fi
@@ -6132,7 +6179,8 @@ check_cockpit_lock_and_screenshot_steps() {
             close_dropdown_in_step
         fi
         lock_path_detail+="; the layer and the composition judged again as at the start"
-        lock_path_detail+="; the second enable's mark lit at once, and its dropdown drew its tile as the first did"
+        lock_path_detail+="; the second enable's mark and \"Waiting on you\" lit at once, and its dropdown drew its"
+        lock_path_detail+=" tile as the first did"
         end_check_step lock-path "$lock_path_detail"
     fi
     close_check_windows
@@ -6382,6 +6430,7 @@ check_cockpit_subcommand() {
     check_cockpit_layer_readd_step
     check_cockpit_layer_rebuild_step
     check_cockpit_dropdown_steps
+    check_cockpit_waiting_fades_step
     check_cockpit_lock_and_screenshot_steps
     check_cockpit_log_step
     check_cockpit_count_budgets_step
