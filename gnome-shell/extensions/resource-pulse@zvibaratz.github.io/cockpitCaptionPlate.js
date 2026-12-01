@@ -22,8 +22,9 @@
 //   given its filled shape and the fading class in one assignment, so St cross-fades its amber ground and border
 //   from the unlit cell, which paints neither, behind its dark words; the fading class stays while it is lit. A
 //   reveal, a mapping, a frozen repaint and a layout draw what they draw at once, and so does a plate built at a
-//   layout change, which is given its lights before it is mapped. In the short form the cell takes its room before
-//   its classes, so the lit cells beside it move at once.
+//   layout change, which is given its lights before it is mapped. In the short form a cell lighting takes its room
+//   before its classes, so the lit cells beside it move at once, and a cell going dark gives up its classes before its
+//   room, so its room never changes with the fading class on, where St would start a transition.
 // - Its cells alone take the pointer, while the cockpit does (setInteractive): each is hover-tracked, with no :hover
 //   rule, so an enter changes no pixel and starts no fade. A hovered cell shows its caption's tooltip in the layer's
 //   shared tooltip (lib/hoveredCaptionTooltip.js), its lines asked of the provider it is handed
@@ -390,8 +391,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
     }
 
     /**
-     * Draws what the plate shows now: the group caption's words, and each cell's words, room and shape, the room
-     * first, so a cell faded in takes its room at once; and keeps the lights drawn, which a click reads.
+     * Draws what the plate shows now: the group caption's words, and each cell's words, room and shape
+     * (_placeAndShapeCell); and keeps the lights drawn, which a click reads.
      *
      * @param {PlateDraw} draw - How the draw came.
      * @returns {void}
@@ -402,13 +403,34 @@ class CockpitCaptionPlate extends St.BoxLayout {
             plateCaptions: this._plateCaptions, lights: this._lights, layout: this._layout,
         });
         setLabelText(this._groupCaptionLabel, groupCaptionText);
-        cells.forEach(({text, shape, shapeStyleClass, isShown, cellLengthsPx}, cellIndex) => {
+        cells.forEach((plateCell, cellIndex) => {
             const cellActors = this._cells[cellIndex];
-            setLabelText(cellActors.label, text);
-            setActorStyle(cellActors.cell, cellLengthsStyle(cellLengthsPx));
-            this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);
-            setActorOpaque(cellActors.label, isShown);
+            setLabelText(cellActors.label, plateCell.text);
+            this._placeAndShapeCell(cellActors, plateCell, draw);
+            setActorOpaque(cellActors.label, plateCell.isShown);
         });
+    }
+
+    /**
+     * Gives a cell its room and its shape. A cell drawn unlit gives up its classes first, then its room: in the short
+     * form an unlit cell takes no room, and a change of its border with the fading class still on would start an St
+     * transition as it goes dark. Any other cell takes its room first, so a cell faded in takes its room at once.
+     *
+     * @param {PlateCellActors} cellActors - The cell.
+     * @param {{shape: string, shapeStyleClass: string, cellLengthsPx: Object<string, number>}} plateCell - Its next
+     *     shape, that shape's class and its room (lib/plateCells.js plateCellsOf).
+     * @param {PlateDraw} draw - How the draw came.
+     * @returns {void}
+     */
+    _placeAndShapeCell(cellActors, {shape, shapeStyleClass, cellLengthsPx}, draw) {
+        const roomStyle = cellLengthsStyle(cellLengthsPx);
+        if (shape === CellShape.UNLIT) {
+            this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);
+            setActorStyle(cellActors.cell, roomStyle);
+            return;
+        }
+        setActorStyle(cellActors.cell, roomStyle);
+        this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);
     }
 
     /**

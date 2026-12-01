@@ -7642,12 +7642,14 @@ test('cockpitCaptionPlate.js: built once: every actor is made and put in the tre
     }));
 
 test('cockpitCaptionPlate.js: a draw keeps the lights it drew, for a click, and sets each cell\'s words, room and ' +
-    'opacity through the base\'s helpers, its room before its shape, and its shape in one assignment of its ' +
-    'classes, each only when it changed; and never a visibility (the tooltip\'s own hide aside), an allocation or a ' +
-    'pixel literal', () => {
+    'opacity through the base\'s helpers, its room before its shape where it is drawn lit and its shape before its ' +
+    'room where it is drawn unlit, and its shape in one assignment of its classes, each only when it changed; and ' +
+    'never a visibility (the tooltip\'s own hide aside), an allocation or a pixel literal', () => {
     const plateCode = codeOf(PLATE_SOURCE_FILE);
     assertEqual({
         drawCells: plateMethodStatements('_drawCells(draw) {'),
+        placeAndShapeCell: plateMethodStatements(
+            '_placeAndShapeCell(cellActors, {shape, shapeStyleClass, cellLengthsPx}, draw) {'),
         shapeCell: plateMethodStatements('_shapeCell(cellActors, {shape, shapeStyleClass}, {mayFade, isLiveDraw}) {'),
         cellClasses: statementsOf(methodBody(plateCode, 'function cellStyleClassName(')),
         visibility: /\.visible\b|setActorVisible|(?<!_tooltip|_captionHover)\.(?:show|hide)\(/.test(plateCode),
@@ -7662,13 +7664,24 @@ test('cockpitCaptionPlate.js: a draw keeps the lights it drew, for a click, and 
             'plateCaptions: this._plateCaptions, lights: this._lights, layout: this._layout,',
             '});',
             'setLabelText(this._groupCaptionLabel, groupCaptionText);',
-            'cells.forEach(({text, shape, shapeStyleClass, isShown, cellLengthsPx}, cellIndex) => {',
+            'cells.forEach((plateCell, cellIndex) => {',
             'const cellActors = this._cells[cellIndex];',
-            'setLabelText(cellActors.label, text);',
-            'setActorStyle(cellActors.cell, cellLengthsStyle(cellLengthsPx));',
-            'this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);',
-            'setActorOpaque(cellActors.label, isShown);',
+            'setLabelText(cellActors.label, plateCell.text);',
+            'this._placeAndShapeCell(cellActors, plateCell, draw);',
+            'setActorOpaque(cellActors.label, plateCell.isShown);',
             '});', '}',
+        ],
+        placeAndShapeCell: [
+            '_placeAndShapeCell(cellActors, {shape, shapeStyleClass, cellLengthsPx}, draw) {',
+            'const roomStyle = cellLengthsStyle(cellLengthsPx);',
+            'if (shape === CellShape.UNLIT) {',
+            'this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);',
+            'setActorStyle(cellActors.cell, roomStyle);',
+            'return;',
+            '}',
+            'setActorStyle(cellActors.cell, roomStyle);',
+            'this._shapeCell(cellActors, {shape, shapeStyleClass}, draw);',
+            '}',
         ],
         shapeCell: [
             '_shapeCell(cellActors, {shape, shapeStyleClass}, {mayFade, isLiveDraw}) {',
