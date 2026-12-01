@@ -8,13 +8,25 @@
 //
 // Requests (options in braces):
 //   extension-active                    the extension is ACTIVE
-//   layer-interactive                   the layer takes the pointer, no DESKTOP window, the session rows reactive
+//   layer-interactive                   the layer takes the pointer, no DESKTOP window, the session rows reactive,
+//                                       and so are the plates' caption cells, the monitor tile's lanes and each
+//                                       "+N more" line shown
 //   session-row-point {surface}         the middle of the first session row of the layer's Sessions tile (the first
 //                                       of its first column) or the dropdown's, in stage pixels, with its session
 //                                       id, name and tooltip text
 //   tooltip-shown {surface,             that surface's tooltip shown with that text, on screen, drawn above the tile
 //     tooltipText}                      (the layer) or the open menu (the dropdown)
 //   tooltip-hidden {surface}            that surface's tooltip not shown
+//   pointer-part {surface, part}        the middle of a part a pointer step hovers or clicks, recorded with its look
+//                                       before the hover: on the layer a plate's 'waiting' or 'cpu-wait' cell, the
+//                                       monitor tile's 'cpu-lane', the Sessions tile's first shown 'more' line; on the
+//                                       open dropdown its 'waiting' cell. Answers x, y, isShown and sessionId, the
+//                                       session a click on "Waiting on you" goes to (the waiting bay's first). No
+//                                       "+N more" line shown is isShown false: ok while the tile lists every session
+//   part-tooltip {surface, part}        the tooltip of the part pointed at last shows the extension's own words for
+//                                       it now (lib/cockpitTooltipLines.js), on screen, above the part or the open
+//                                       menu, and the hover changed none of the part's look; 'session-row', with no
+//                                       point first, judges the first session row's tooltip by its words alone
 //   window-count                        how many normal windows the nested session has
 //   window-shown {pid}                  a normal window of that pid exists
 //   place-window-clear {pid, cardId}    moves that window to the first corner of the work area where it does not
@@ -26,7 +38,8 @@
 //   minimize-all, maximize-window {pid}, minimize-window {pid}   (maximize as Mutter 50.1 declares it: no argument)
 //   remember-windows, windows-unchanged the focus and the minimized windows now, then judged unchanged since
 //   focus-calls-arm, focus-calls-read   counts the extension's FocusSession calls between the two (the client's
-//     {expectedCount}                   method wrapped on its object, then put back)
+//     {expectedCount,                   method wrapped on its object, then put back), each for expectedSessionId
+//     expectedSessionId?}               where one is given
 //   cover-state {expect, visible,       'covered': no part visible, every drawn tile and caption plate frozen, the
 //     visiblePlates, followedPids}      cockpit unseen, its watch dropped and its subscription held; 'visible':
 //                                       every drawn tile and plate visible, none frozen, the watch and the
@@ -106,6 +119,28 @@ function resourcePulseCockpitCheck(request, options = {}) {
     /** top-bar-mark's fault for a part of the mark that carries that class where it must have been lit at once. */
     const FADED_IN_AFTER_AN_ENABLE_WORDS = 'was faded in, not lit at once, as the mark was first drawn after an enable';
     const TOOLTIP_LINE_SEPARATOR = '\n';
+    /** The parts pointer-part points at; part-tooltip judges theirs, and a session row's (SESSION_ROW_PART). */
+    const WAITING_PART = 'waiting';
+    const CPU_WAIT_PART = 'cpu-wait';
+    const CPU_LANE_PART = 'cpu-lane';
+    const MORE_LINE_PART = 'more';
+    const SESSION_ROW_PART = 'session-row';
+    const LAYER_POINTER_PARTS = Object.freeze([WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, MORE_LINE_PART]);
+    /** lib/cockpitCaptions.js CockpitCaption.WAITING: the caption a click takes to the session waiting longest. */
+    const WAITING_CAPTION = 'Waiting on you';
+    /** lib/machineCaptions.js MachineCaption.CPU_WAIT. */
+    const CPU_WAIT_CAPTION = 'CPU wait';
+    /** The caption a plate's cell shows, by the part pointed at. */
+    const CAPTION_OF_PART = Object.freeze({[WAITING_PART]: WAITING_CAPTION, [CPU_WAIT_PART]: CPU_WAIT_CAPTION});
+    /** lib/constants.js COCKPIT_SYSTEM_CARD_ID: the monitor tile's card. */
+    const SYSTEM_CARD_ID = 'system';
+    /** monitorTile.js _laneHoverRows: the tracks' lanes first, the CPU trace's the first of them. */
+    const CPU_LANE_INDEX = 0;
+    const TOOLTIP_LINES_MODULE_PATH_PARTS = ['lib', 'cockpitTooltipLines.js'];
+    const CAPTION_READINGS_MODULE_PATH_PARTS = ['lib', 'captionTooltipReadings.js'];
+    const SOURCE_DRAWING_MODULE_PATH_PARTS = ['cockpitSourceDrawing.js'];
+    const SESSION_ORDER_MODULE_PATH_PARTS = ['lib', 'sessionOrder.js'];
+    const SESSIONS_CONTENT_MODULE_PATH_PARTS = ['lib', 'sessionsTileContent.js'];
     /**
      * lib/constants.js COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS: a surface's pacing arms its one-shot fallback at a
      * cockpit event that finds none armed, and the fallback draws what is pending when no Sample came within it.
@@ -222,11 +257,40 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
+     * What else of the layer takes the pointer while it is interactive: each plate's caption cells, the monitor
+     * tile's lanes (where the layer draws that tile), and each "+N more" line the Sessions tile shows.
+     *
+     * @param {object} layer - The cockpit layer.
+     * @returns {string[]} A fault for each kind of part that does not take the pointer.
+     * @throws {CouldNotJudgeError} When a plate's cells, the lanes or the "+N more" lines cannot be read.
+     */
+    function pointerPartFaults(layer) {
+        const faults = [];
+        const partsById = layerParts(layer);
+        for (const {plateId} of listField(layer, '_plates', "the layer's plates")) {
+            const cells = listField(partsById.get(plateId), '_cells', `the cells of ${plateId}`);
+            if (!cells.every(({cell}) => cell.reactive))
+                faults.push(`a caption cell of ${plateId} does not take the pointer`);
+        }
+        const monitorTile = partsById.get(SYSTEM_CARD_ID);
+        const lanes = monitorTile ? listField(monitorTile, '_laneHoverRows', "the monitor tile's lanes") : [];
+        if (!lanes.every(lane => lane.actor.reactive))
+            faults.push('a lane of the monitor tile does not take the pointer');
+        const columns = readField(layerTile(layer, SESSIONS_CARD_ID), '_columns', "the Sessions tile's columns");
+        const moreLines = readField(columns, '_moreSlotByState', 'the Sessions tile\'s "+N more" lines');
+        const shownMoreLines = Object.values(moreLines).filter(moreLine => moreLine.actor.visible);
+        if (!shownMoreLines.every(moreLine => moreLine.hoverRow?.actor?.reactive === true))
+            faults.push('a shown "+N more" line does not take the pointer');
+        return faults;
+    }
+
+    /**
      * The layer takes the pointer, no DESKTOP window shows, and the Sessions tile's shown rows are reactive, each row
      * it built given a session. A tile builds a row only as it records a render that lists more sessions than it has
      * rows, and the draw that follows gives the row its session; a hidden row keeps its session's id. So a layer seen
      * from its first render has a session in every row it built, where one built ahead of its sessions has some
-     * with none.
+     * with none. The plates' caption cells, the monitor tile's lanes and each "+N more" line shown take the pointer
+     * too (pointerPartFaults).
      *
      * @returns {object} layer-interactive's answer.
      */
@@ -249,8 +313,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const unusedRowCount = rows.filter(row => row.sessionId === null).length;
         if (unusedRowCount > 0)
             faults.push(`${unusedRowCount} row(s) built that no draw gave a session`);
+        faults.push(...pointerPartFaults(layer));
         return judged(faults, 'the layer takes the pointer; no DESKTOP window; the session rows are reactive, each ' +
-            'built for a session');
+            'built for a session; so are the caption cells, the lanes and the "+N more" lines shown');
     }
 
     /**
@@ -304,6 +369,307 @@ function resourcePulseCockpitCheck(request, options = {}) {
     function judgeTooltipHidden({surface}) {
         const isShown = readField(surfaceTooltip(extensionObject(), surface), '_isShown', "the tooltip's shown mark");
         return judged(isShown ? [`the ${surface}'s tooltip is still shown`] : [], `the ${surface}'s tooltip is hidden`);
+    }
+
+    /**
+     * Loads what the pointer requests judge by from the extension's own modules: the tooltips' words
+     * (lib/cockpitTooltipLines.js), what a caption's tooltip reads (lib/captionTooltipReadings.js) and the clock label
+     * it writes a stamp with (cockpitSourceDrawing.js), the waiting bay's order (lib/sessionOrder.js) and the Sessions
+     * tile's groups (lib/sessionsTileContent.js).
+     *
+     * @returns {Promise<object>} The exports the pointer requests use, by name.
+     */
+    async function importPointerModules() {
+        const modulePathParts = [
+            TOOLTIP_LINES_MODULE_PATH_PARTS, CAPTION_READINGS_MODULE_PATH_PARTS, SOURCE_DRAWING_MODULE_PATH_PARTS,
+            SESSION_ORDER_MODULE_PATH_PARTS, SESSIONS_CONTENT_MODULE_PATH_PARTS,
+        ];
+        const [tooltipLines, captionReadings, sourceDrawing, sessionOrder, sessionsContent] =
+            await Promise.all(modulePathParts.map(pathParts => import(extensionModuleUrl(pathParts))));
+        return {
+            captionTooltipLines: tooltipLines.captionTooltipLines, laneTooltipLines: tooltipLines.laneTooltipLines,
+            cpuLane: tooltipLines.MonitorLane.CPU, moreLineTooltipLines: tooltipLines.moreLineTooltipLines,
+            sessionTooltipLines: tooltipLines.sessionTooltipLines,
+            captionTooltipReadingsOf: captionReadings.captionTooltipReadingsOf,
+            formatClockLabel: sourceDrawing.formatClockLabel,
+            longestWaitingSessionOf: sessionOrder.longestWaitingSessionOf,
+            waitingOnYouState: sessionOrder.WAITING_ON_YOU_STATE, sessionsInGroups: sessionsContent.sessionsInGroups,
+        };
+    }
+
+    /**
+     * @param {object} stateObj - The extension's object.
+     * @returns {Array<object>} The rows of the sessions source the cockpit client holds now.
+     * @throws {CouldNotJudgeError} When the client holds no list of sessions.
+     */
+    function clientSessionRows(stateObj) {
+        const cockpitClient = readField(stateObj, '_cockpitClient', "the extension's cockpit client");
+        const sessionRows = cockpitClient?.sourcesByName?.sessions?.rows;
+        if (!Array.isArray(sessionRows))
+            throw new CouldNotJudgeError('the cockpit client holds no list of sessions');
+        return sessionRows;
+    }
+
+    /**
+     * @param {object} stateObj - The extension's object.
+     * @returns {Set<string>} The ids of the sessions the layer's Sessions tile lists: its shown rows'.
+     */
+    function listedSessionIds(stateObj) {
+        const shownRows = sessionRowsOf(stateObj, LAYER_SURFACE).filter(row => row.actor.visible);
+        return new Set(shownRows.map(row => row.sessionId));
+    }
+
+    /**
+     * The cell of the first caption plate whose captions hold a caption.
+     *
+     * @param {object} layer - The cockpit layer.
+     * @param {string} caption - The caption (lib/plateCaptions.js PlateCaption).
+     * @returns {object} The cell.
+     * @throws {MissingPartError|CouldNotJudgeError} When no plate shows it, or a plate's captions or cells cannot be
+     *     read.
+     */
+    function plateCellOf(layer, caption) {
+        const partsById = layerParts(layer);
+        for (const {plateId} of listField(layer, '_plates', "the layer's plates")) {
+            const plate = partsById.get(plateId);
+            const plateCaptions = readField(plate, '_plateCaptions', `the captions of ${plateId}`);
+            const captionIndex = listField(plateCaptions, 'captions', `the captions of ${plateId}`).indexOf(caption);
+            if (captionIndex >= 0) {
+                const cellParts = listField(plate, '_cells', `the cells of ${plateId}`)[captionIndex];
+                return readField(cellParts, 'cell', `the "${caption}" cell of ${plateId}`);
+            }
+        }
+        throw new MissingPartError(`no caption plate shows "${caption}"`);
+    }
+
+    /**
+     * Requires "Waiting on you" lit: the step points at it, and only a lit one takes a click to a session.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @param {Array<object>} sessionRows - The sessions the client holds.
+     * @param {string} waitingOnYouState - The state of a session waiting on you.
+     * @returns {string[]} The captions lit, in their order.
+     * @throws {CouldNotJudgeError|MissingPartError} With no session waiting, or the caption not lit.
+     */
+    function requireWaitingLit(stateObj, sessionRows, waitingOnYouState) {
+        const waitingCount = sessionRows.filter(row => row.state === waitingOnYouState).length;
+        if (waitingCount === 0)
+            throw new CouldNotJudgeError(`no session waits, so "${WAITING_CAPTION}" has nothing to show`);
+        const litCaptions = readField(topBarIndicator(stateObj), 'litCaptions', 'what the top bar lights');
+        const litCaptionIds = litCaptions?.captions ?? [];
+        if (!litCaptionIds.includes(WAITING_CAPTION))
+            throw new MissingPartError(`"${WAITING_CAPTION}" is not lit, with ${waitingCount} sessions waiting`);
+        return litCaptionIds;
+    }
+
+    /**
+     * The dropdown's "Waiting on you" cell: the open menu's caption line holds a cell per lit caption, in their order.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @param {object} modules - From importPointerModules.
+     * @returns {{actor: object, partWords: string, sessionId: string}} The cell, and the session a click on it goes to.
+     * @throws {CouldNotJudgeError|MissingPartError} With the menu closed, or no such cell.
+     */
+    function dropdownWaitingTarget(stateObj, modules) {
+        const indicator = topBarIndicator(stateObj);
+        if (!readField(indicator, 'menu', "the dropdown's menu").isOpen)
+            throw new CouldNotJudgeError("the dropdown's menu is not open");
+        const sessionRows = clientSessionRows(stateObj);
+        const litCaptionIds = requireWaitingLit(stateObj, sessionRows, modules.waitingOnYouState);
+        const captionsRow = readField(indicator, '_captionsRow', "the dropdown's caption line");
+        const cell = captionsRow.get_children()[litCaptionIds.indexOf(WAITING_CAPTION)] ?? null;
+        if (cell === null)
+            throw new MissingPartError(`the dropdown's caption line has no "${WAITING_CAPTION}" cell`);
+        const sessionId = modules.longestWaitingSessionOf(sessionRows).id;
+        return {actor: cell, partWords: `the dropdown's "${WAITING_CAPTION}" cell`, sessionId};
+    }
+
+    /**
+     * The layer's part pointer-part points at: a plate's caption cell, the monitor tile's CPU lane, or the first
+     * "+N more" line the Sessions tile shows (null with none, and how many sessions the tile does not list).
+     *
+     * @param {object} stateObj - The extension's object.
+     * @param {string} part - WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART or MORE_LINE_PART.
+     * @param {object} modules - From importPointerModules.
+     * @returns {{actor: object|null, partWords?: string, sessionId?: string|null, moreLineState?: string,
+     *     unlistedCount?: number}} The part.
+     * @throws {CouldNotJudgeError|MissingPartError} For an unknown part, or one that is not there.
+     */
+    function layerPartTarget(stateObj, part, modules) {
+        const layer = cockpitLayer(stateObj);
+        switch (part) {
+        case WAITING_PART: {
+            const sessionRows = clientSessionRows(stateObj);
+            requireWaitingLit(stateObj, sessionRows, modules.waitingOnYouState);
+            const sessionId = modules.longestWaitingSessionOf(sessionRows).id;
+            const partWords = `the plate's "${WAITING_CAPTION}" cell`;
+            return {actor: plateCellOf(layer, WAITING_CAPTION), partWords, sessionId};
+        }
+        case CPU_WAIT_PART:
+            return {actor: plateCellOf(layer, CPU_WAIT_CAPTION), partWords: `the plate's "${CPU_WAIT_CAPTION}" cell`,
+                sessionId: null};
+        case CPU_LANE_PART: {
+            const lanes = listField(layerTile(layer, SYSTEM_CARD_ID), '_laneHoverRows', "the monitor tile's lanes");
+            const laneActor = lanes[CPU_LANE_INDEX]?.actor;
+            if (!laneActor)
+                throw new MissingPartError('the monitor tile has no CPU lane');
+            return {actor: laneActor, partWords: "the monitor tile's CPU lane", sessionId: null};
+        }
+        case MORE_LINE_PART: {
+            const columns = readField(layerTile(layer, SESSIONS_CARD_ID), '_columns', "the Sessions tile's columns");
+            const moreLines = readField(columns, '_moreSlotByState', 'the Sessions tile\'s "+N more" lines');
+            const [moreLineState, moreLine] =
+                Object.entries(moreLines).find(([, slot]) => slot.actor.visible) ?? [null, null];
+            if (moreLine === null) {
+                const listedIds = listedSessionIds(stateObj);
+                const unlistedCount = clientSessionRows(stateObj).filter(row => !listedIds.has(row.id)).length;
+                return {actor: null, unlistedCount};
+            }
+            const hoverRow = readField(moreLine, 'hoverRow', 'a "+N more" line\'s hover row');
+            return {actor: hoverRow.actor, partWords: 'the "+N more" line', sessionId: null, moreLineState};
+        }
+        default:
+            throw new CouldNotJudgeError(`unknown part '${part}' of the layer: ${LAYER_POINTER_PARTS.join(', ')}`);
+        }
+    }
+
+    /**
+     * Gives the middle of a part a pointer step hovers or clicks, and records it, with its theme node as it is before
+     * the hover, for part-tooltip. With no "+N more" line shown, says so (isShown false): ok while the Sessions tile
+     * lists every session the client holds, bad while it does not.
+     *
+     * @param {{surface: string, part: string}} target - The surface, and its part.
+     * @returns {Promise<object>} pointer-part's answer, with x, y, isShown and sessionId (the session a click on
+     *     "Waiting on you" goes to, else null).
+     */
+    async function pointAtPart({surface, part}) {
+        checkState.pointedPart = null;
+        const modules = await importPointerModules();
+        const stateObj = extensionObject();
+        if (surface !== LAYER_SURFACE && surface !== DROPDOWN_SURFACE)
+            throw new CouldNotJudgeError(`unknown surface '${surface}': ${LAYER_SURFACE} or ${DROPDOWN_SURFACE}`);
+        if (surface === DROPDOWN_SURFACE && part !== WAITING_PART)
+            throw new CouldNotJudgeError(`unknown part '${part}' of the dropdown: ${WAITING_PART}`);
+        const target = surface === LAYER_SURFACE
+            ? layerPartTarget(stateObj, part, modules) : dropdownWaitingTarget(stateObj, modules);
+        if (target.actor === null) {
+            const unlistedFault =
+                `${target.unlistedCount} session(s) the Sessions tile does not list, and no "+N more" line shows`;
+            return judged(target.unlistedCount > 0 ? [unlistedFault] : [],
+                'no "+N more" line: the Sessions tile lists every session', {isShown: false});
+        }
+        const rect = stageRect(target.actor);
+        if (!target.actor.mapped || rect.width <= 0 || rect.height <= 0)
+            return badAnswer([`${target.partWords} is not on screen`]);
+        checkState.pointedPart = {
+            surface, part, actor: target.actor, partWords: target.partWords,
+            themeNode: target.actor.get_theme_node(), moreLineState: target.moreLineState ?? null,
+        };
+        return okAnswer(`${target.partWords} at ${describeRect(rect)}`, {
+            x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, isShown: true, sessionId: target.sessionId,
+        });
+    }
+
+    /**
+     * The extension's own words for the part pointed at, for what the clients hold now: a caption's as the plate and
+     * the dropdown read them (a plate's caption other than its Stale says what the dropdown's does), the CPU lane's
+     * from the pulse client's history, and a "+N more" line's for the sessions of its group the tile does not list.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @param {object} pointedPart - checkState.pointedPart.
+     * @param {object} modules - From importPointerModules.
+     * @returns {string[]} The lines.
+     */
+    function expectedPartLines(stateObj, pointedPart, modules) {
+        if (pointedPart.part === CPU_LANE_PART) {
+            const pulseClient = readField(stateObj, '_client', "the extension's pulse client");
+            const {isLive, lastGoodClockLabel} = pulseClient;
+            const values = pulseClient.cpuHistory.values();
+            return modules.laneTooltipLines(modules.cpuLane, {values, isLive, lastGoodClockLabel}) ?? [];
+        }
+        if (pointedPart.part === MORE_LINE_PART) {
+            const listedIds = listedSessionIds(stateObj);
+            const {rowsByState} = modules.sessionsInGroups(clientSessionRows(stateObj));
+            const hiddenRows = rowsByState[pointedPart.moreLineState].filter(row => !listedIds.has(row.id));
+            return modules.moreLineTooltipLines(hiddenRows);
+        }
+        const readings = modules.captionTooltipReadingsOf({
+            litCaptions: topBarIndicator(stateObj).litCaptions ?? null, pulseClient: stateObj._client ?? null,
+            cockpitClient: stateObj._cockpitClient ?? null, formatClockLabel: modules.formatClockLabel,
+        });
+        return modules.captionTooltipLines(CAPTION_OF_PART[pointedPart.part], readings) ?? [];
+    }
+
+    /**
+     * Judges a session row's tooltip by its words alone (a row lights on hover, so its look is not judged): the
+     * surface's tooltip shows the extension's words for the session of its first shown row, as the client holds it.
+     *
+     * @param {object} stateObj - The extension's object.
+     * @param {string} surface - LAYER_SURFACE or DROPDOWN_SURFACE.
+     * @param {object} modules - From importPointerModules.
+     * @returns {object} part-tooltip's answer for a session row.
+     */
+    function judgeSessionRowTooltip(stateObj, surface, modules) {
+        const row = firstShownSessionRow(sessionRowsOf(stateObj, surface));
+        if (row === null)
+            return badAnswer([`the ${surface} shows no session row`]);
+        const sessionRow = clientSessionRows(stateObj).find(candidate => candidate.id === row.sessionId) ?? null;
+        if (sessionRow === null)
+            return badAnswer([`the ${surface}'s first row is for ${row.sessionId}, which the client does not hold`]);
+        const tooltip = surfaceTooltip(stateObj, surface);
+        const label = readField(tooltip, '_label', "the tooltip's label");
+        if (readField(tooltip, '_isShown', "the tooltip's shown mark") !== true || label === null)
+            return badAnswer([`the ${surface}'s tooltip is not shown`]);
+        const expectedText = modules.sessionTooltipLines(sessionRow).join(TOOLTIP_LINE_SEPARATOR);
+        const wordsFault = `the ${surface}'s tooltip reads '${label.text}', not the words for ${row.sessionId}, ` +
+            `'${expectedText}'`;
+        return judged(label.text === expectedText ? [] : [wordsFault],
+            `the ${surface}'s tooltip shows the extension's words for its first session row`);
+    }
+
+    /**
+     * Judges the tooltip of the part pointer-part last pointed at, after the pointer's move onto it: shown with the
+     * extension's own words for the part now (expectedPartLines), on screen, drawn above the part (the layer's) or the
+     * open menu (the dropdown's), and the part's look unchanged by the hover: its theme node paints as the one
+     * recorded before it (St.ThemeNode.paint_equal), so the enter changed no pixel. A session row is judged by its
+     * words alone (judgeSessionRowTooltip), with no point first.
+     *
+     * @param {{surface: string, part: string}} target - The surface, and its part.
+     * @returns {Promise<object>} part-tooltip's answer.
+     */
+    async function judgePartTooltip({surface, part}) {
+        const modules = await importPointerModules();
+        const stateObj = extensionObject();
+        if (part === SESSION_ROW_PART)
+            return judgeSessionRowTooltip(stateObj, surface, modules);
+        const pointedPart = checkState.pointedPart ?? null;
+        if (pointedPart?.surface !== surface || pointedPart?.part !== part)
+            throw new CouldNotJudgeError(`the ${surface}'s ${part} was not pointed at last: pointer-part comes first`);
+        const {actor, partWords} = pointedPart;
+        const expectedText = expectedPartLines(stateObj, pointedPart, modules).join(TOOLTIP_LINE_SEPARATOR);
+        const indicator = surface === DROPDOWN_SURFACE ? topBarIndicator(stateObj) : null;
+        const tooltip = surface === LAYER_SURFACE
+            ? surfaceTooltip(stateObj, LAYER_SURFACE)
+            : readField(indicator, '_captionsTooltip', "the dropdown's captions' tooltip");
+        const label = readField(tooltip, '_label', "the tooltip's label");
+        if (readField(tooltip, '_isShown', "the tooltip's shown mark") !== true || label === null)
+            return badAnswer([`${partWords}'s tooltip is not shown`]);
+        const faults = [];
+        if (!label.visible || !label.mapped)
+            faults.push(`${partWords}'s tooltip is marked shown but not on screen`);
+        if (label.text !== expectedText)
+            faults.push(`${partWords}'s tooltip reads '${label.text}', not '${expectedText}'`);
+        const coveredActor = surface === LAYER_SURFACE
+            ? actor : readField(indicator.menu, 'actor', "the dropdown's menu actor");
+        const isAbove = isPaintedAbove(label, coveredActor);
+        if (isAbove === null)
+            throw new CouldNotJudgeError(`cannot tell the stacking of ${partWords}'s tooltip: no shared ancestor`);
+        if (!isAbove)
+            faults.push(`${partWords}'s tooltip is drawn under it`);
+        if (!actor.get_theme_node().paint_equal(pointedPart.themeNode))
+            faults.push(`the hover restyled ${partWords}`);
+        return judged(faults, `${partWords}'s tooltip shows the extension's words for it, above it; the hover ` +
+            'restyled nothing');
     }
 
     /**
@@ -417,16 +783,20 @@ function resourcePulseCockpitCheck(request, options = {}) {
         return judged(faults, 'no window was activated');
     }
 
-    /** @returns {object} focus-calls-arm's answer: the cockpit client's focusSession wrapped to count its calls. */
+    /**
+     * @returns {object} focus-calls-arm's answer: the cockpit client's focusSession wrapped to count its calls and
+     *     keep the session each was for.
+     */
     function armFocusCount() {
         const cockpitClient = readField(extensionObject(), '_cockpitClient', "the extension's cockpit client");
         if (typeof cockpitClient?.focusSession !== 'function')
             throw new CouldNotJudgeError('the cockpit client has no focusSession');
         disarmFocusCount();
-        const focusCount = {cockpitClient, callCount: 0};
+        const focusCount = {cockpitClient, callCount: 0, sessionIds: []};
         const originalFocusSession = cockpitClient.focusSession;
         cockpitClient.focusSession = function (...focusArguments) {
             focusCount.callCount++;
+            focusCount.sessionIds.push(focusArguments[0]);
             return originalFocusSession.apply(this, focusArguments);
         };
         checkState.focusCount = focusCount;
@@ -442,10 +812,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * @param {{expectedCount: number}} expectation - How many calls there must have been.
+     * @param {{expectedCount: number, expectedSessionId?: string}} expectation - How many calls there must have been,
+     *     and, where given, the session each must have been for.
      * @returns {object} focus-calls-read's answer.
      */
-    function readFocusCount({expectedCount}) {
+    function readFocusCount({expectedCount, expectedSessionId}) {
         const focusCount = checkState.focusCount;
         if (focusCount === null)
             throw new CouldNotJudgeError('nothing is counted: focus-calls-arm comes first');
@@ -453,8 +824,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
         disarmFocusCount();
         if (!isSameClient)
             throw new CouldNotJudgeError('the cockpit client changed while counting: disabled or enabled meanwhile');
-        const fault = `${focusCount.callCount} FocusSession calls, not ${expectedCount}`;
-        return judged(focusCount.callCount === expectedCount ? [] : [fault], `${expectedCount} FocusSession call(s)`);
+        const faults = focusCount.callCount === expectedCount
+            ? [] : [`${focusCount.callCount} FocusSession calls, not ${expectedCount}`];
+        if (expectedSessionId !== undefined) {
+            for (const sessionId of focusCount.sessionIds.filter(calledId => calledId !== expectedSessionId))
+                faults.push(`FocusSession for ${sessionId}, not ${expectedSessionId}`);
+        }
+        const forClause = expectedSessionId === undefined ? '' : `, for ${expectedSessionId}`;
+        return judged(faults, `${expectedCount} FocusSession call(s)${forClause}`);
     }
 
     /**
@@ -1093,6 +1470,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'session-row-point': sessionRowPoint,
         'tooltip-shown': judgeTooltipShown,
         'tooltip-hidden': judgeTooltipHidden,
+        'pointer-part': pointAtPart,
+        'part-tooltip': judgePartTooltip,
         'window-count': () => okAnswer(`${normalWindows().length} normal windows`, {count: normalWindows().length}),
         'window-shown': judgeWindowShown,
         'place-window-clear': placeWindowClear,

@@ -216,17 +216,22 @@
 #       count of the Sessions tile's columns held; Heaviest's rows against the
 #       replay's rankings; that composition kept, the layer placed by it, and no
 #       count decided, across a session renamed in the fixture (a Changed, which
-#       changes no input of a placement) and three Samples; hover; two
-#       windows of its own (a decoy holding the focus, then herdr-probe, the
-#       fixture's one candidate); the clicks (from the decoy's focus, from every
-#       window minimized, a reply naming no window, one not focused, two quick
-#       clicks); cover and reveal; two windows tiled side by side with their
+#       changes no input of a placement) and three Samples; hover (a session
+#       row's tooltip in the extension's own words); the tooltips of a plate's
+#       "Waiting on you" and CPU wait, the monitor tile's CPU lane and a "+N
+#       more" line where one shows, each in the extension's own words, above it,
+#       with no change to its look; two windows of its own (a decoy holding the
+#       focus, then herdr-probe, the fixture's one candidate); the clicks (from
+#       the decoy's focus, from every window minimized, a reply naming no window,
+#       one not focused, two quick clicks, and a plate's "Waiting on you", which
+#       focuses the session waiting longest); cover and reveal; two windows tiled side by side with their
 #       seam across a tile, then a one-pixel column opened at the seam and
 #       closed again; a source made stale and put back; the layout
 #       taken away and given back (read once the dropdown opens: with no layer
 #       nothing of the cockpit is seen), then edited and put back, the layer it
-#       finds rebuilt each time; the dropdown, and with its text size the
-#       composition, composed again for it; the lock path (disable, enable, and
+#       finds rebuilt each time; the dropdown (its "Waiting on you" too: its
+#       tooltip, and its click to the session waiting longest), and with its
+#       text size the composition, composed again for it; the lock path (disable, enable, and
 #       the cockpit where it stood);
 #       shots/cockpit-<pass>.png, once window effects are over and the pointer rests
 #       4 px in from the stage's left edge at half its height, off the cockpit at any size; the log;
@@ -953,6 +958,11 @@ CHECK_VERDICT=""
 CHECK_DETAIL=""
 OPENED_WINDOW_PID=""
 CHECK_ROW_TOOLTIP_TEXT=""
+# The part point_at_part pointed at last: "true" while it shows; the session a click on it goes to; and whether
+# click_waiting_and_expect_probe_focused made its click (1, else empty).
+CHECK_PART_IS_SHOWN=""
+CHECK_PART_SESSION_ID=""
+CHECK_WAITING_CLICK_MADE=""
 CHECK_PROBE_PID=""
 CHECK_DECOY_PID=""
 # The card the cover-by-two steps' seam crosses (tile_check_windows_at_card), empty while none.
@@ -4564,6 +4574,96 @@ point_at_session_row() {
 }
 
 #######################################
+# Print the options naming a part of a surface: {surface, part}.
+# Arguments:
+#   $1 - LAYER_SURFACE or DROPDOWN_SURFACE
+#   $2 - the part (tests/nested/cockpit-check.js pointer-part)
+#######################################
+part_options_json() {
+    jq -cn --arg surface "$1" --arg part "$2" '{surface: $surface, part: $part}'
+}
+
+#######################################
+# Point at, and click a number of times on, a part of a surface (pointer-part,
+# asked again while bad: a draw may still be on its way). Keeps the last
+# answer; whether the part shows in CHECK_PART_IS_SHOWN ("true", else empty:
+# no "+N more" line shows, and none is then pointed at); and the session a
+# click on it goes to in CHECK_PART_SESSION_ID (empty for none).
+# Arguments:
+#   $1 - LAYER_SURFACE or DROPDOWN_SURFACE
+#   $2 - the part
+#   $3 - click count (0 to point only)
+#######################################
+point_at_part() {
+    local surface="$1" part="$2" click_count="$3"
+    CHECK_PART_IS_SHOWN=""
+    CHECK_PART_SESSION_ID=""
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check pointer-part "$(part_options_json "$surface" "$part")"
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    CHECK_PART_IS_SHOWN="$(check_answer_field isShown)"
+    CHECK_PART_SESSION_ID="$(check_answer_field sessionId)"
+    [[ "$CHECK_PART_IS_SHOWN" == true ]] || return 0
+    drive_nested_pointer "$(check_answer_field x)" "$(check_answer_field y)" "$click_count"
+}
+
+#######################################
+# One step of a part's tooltip: point at the part, then wait for its tooltip to
+# show the extension's own words for it, above it, the part's look unchanged
+# (part-tooltip). A part that does not show (no "+N more" line, the tile
+# listing every session) has no tooltip: pointer-part's answer is the step's.
+# Arguments:
+#   $1 - step name
+#   $2 - LAYER_SURFACE or DROPDOWN_SURFACE
+#   $3 - the part
+#   $4 - what an ok line says
+#######################################
+check_part_tooltip_step() {
+    local step_name="$1" surface="$2" part="$3" ok_detail="$4"
+    begin_check_step
+    point_at_part "$surface" "$part" 0
+    note_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" && "$CHECK_PART_IS_SHOWN" != true ]]; then
+        end_check_step "$step_name" "$CHECK_DETAIL"
+        return 0
+    fi
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        poll_nested "$TOOLTIP_APPEAR_ATTEMPTS" ask_check part-tooltip "$(part_options_json "$surface" "$part")"
+        note_answer
+    fi
+    end_check_step "$step_name" "$ok_detail"
+}
+
+#######################################
+# Click a surface's "Waiting on you" once (the dropdown's closes its menu
+# first), wait until the probe window has the focus, then read the FocusSession
+# count armed before it: one call, for the session pointer-part named as the
+# one waiting longest. Each answer is noted; the count is read even when the
+# click was not made, so its wrap is always taken off. Sets
+# CHECK_WAITING_CLICK_MADE to 1 once the click was made, else empty.
+# Arguments:
+#   $1 - LAYER_SURFACE or DROPDOWN_SURFACE
+#######################################
+click_waiting_and_expect_probe_focused() {
+    local surface="$1" read_options
+    CHECK_WAITING_CLICK_MADE=""
+    point_at_part "$surface" waiting 1
+    note_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        CHECK_WAITING_CLICK_MADE=1
+        if [[ "$surface" == "$DROPDOWN_SURFACE" ]]; then
+            poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check dropdown-closed
+            note_answer
+        fi
+        poll_nested "$FOCUS_ANSWER_ATTEMPTS" ask_check focused-window "$(pid_options_json "$CHECK_PROBE_PID")"
+        note_answer
+    fi
+    read_options="$(jq -cn --arg session_id "$CHECK_PART_SESSION_ID" \
+        '{expectedCount: 1, expectedSessionId: $session_id}')"
+    ask_check focus-calls-read "$read_options"
+    note_answer
+}
+
+#######################################
 # Print the options naming one window: {pid}.
 # Arguments:
 #   $1 - pid
@@ -4836,8 +4936,10 @@ check_cockpit_apps_rows_step() {
 }
 
 #######################################
-# Step 4: the layer takes the pointer, and a pointer over the first session row
-# shows its tooltip after the hover delay, above the tile.
+# Step 4: the layer takes the pointer (its rows, its plates' caption cells, the
+# monitor tile's lanes, each "+N more" line shown), and a pointer over the
+# first session row shows its tooltip after the hover delay, above the tile,
+# in the extension's own words for its session.
 #######################################
 check_cockpit_hover_steps() {
     check_step_of_request interactive 1 layer-interactive
@@ -4848,8 +4950,29 @@ check_cockpit_hover_steps() {
         poll_nested "$TOOLTIP_APPEAR_ATTEMPTS" ask_check tooltip-shown \
             "$(jq -cn --arg text "$CHECK_ROW_TOOLTIP_TEXT" '{surface: "layer", tooltipText: $text}')"
         note_answer
+        poll_nested "$TOOLTIP_APPEAR_ATTEMPTS" ask_check part-tooltip "$(part_options_json "$LAYER_SURFACE" session-row)"
+        note_answer
     fi
-    end_check_step hover "the tooltip shows the row's text after the hover delay, above the tile"
+    end_check_step hover "the tooltip shows the row's text after the hover delay, above the tile, in the extension's \
+own words for its session"
+}
+
+#######################################
+# Step 4b: a pointer over each kind of part whose tooltip explains it shows the
+# extension's own words for it after the hover delay, above it, and changes
+# none of its look: the agents plate's "Waiting on you", the machine plate's
+# CPU wait, the monitor tile's CPU lane, and a "+N more" line where the
+# Sessions tile shows one (none is ok only while the tile lists every session).
+#######################################
+check_cockpit_part_tooltip_steps() {
+    check_part_tooltip_step plate-waiting-tooltip "$LAYER_SURFACE" waiting \
+        "the plate's \"Waiting on you\" named the sessions waiting, above it, its look unchanged"
+    check_part_tooltip_step plate-caption-tooltip "$LAYER_SURFACE" cpu-wait \
+        "the plate's \"CPU wait\" gave its reading, above it, its look unchanged"
+    check_part_tooltip_step lane-tooltip "$LAYER_SURFACE" cpu-lane \
+        "the CPU lane gave its five-minute peak, above it, its look unchanged"
+    check_part_tooltip_step more-tooltip "$LAYER_SURFACE" more \
+        "the \"+N more\" line named the sessions it stands for, above it, its look unchanged"
 }
 
 #######################################
@@ -4962,13 +5085,14 @@ click_and_expect_nothing_activated() {
 # another window's focus, and from every window minimized), with no Mutter
 # warning from the activation; a reply naming no window, or not focused,
 # activates nothing and logs one line per reason; two quick clicks make one
-# FocusSession.
+# FocusSession; a click on a plate's "Waiting on you" makes one, for the
+# session waiting longest.
 #######################################
 check_cockpit_click_steps() {
     local log_offset is_no_window_clicked=""
     if ! open_check_windows; then
         print_unjudged_steps "the check's windows could not be set up (see the windows step)" click click-log \
-            click-show-desktop click-no-window click-no-window-again click-not-focused click-twice
+            click-show-desktop click-no-window click-no-window-again click-not-focused click-twice plate-waiting-click
         return 0
     fi
     begin_check_step
@@ -5012,6 +5136,15 @@ check_cockpit_click_steps() {
         note_answer
     fi
     end_check_step click-twice "two quick clicks made one FocusSession, and the probe came forward"
+    begin_check_step
+    if rewrite_check_fixture "$WINDOW_FOCUS_REPLY_JQ" --argjson pid "$CHECK_PROBE_PID"; then
+        minimize_check_windows
+        ask_check focus-calls-arm
+        note_answer
+        click_waiting_and_expect_probe_focused "$LAYER_SURFACE"
+    fi
+    end_check_step plate-waiting-click "a click on the plate's \"Waiting on you\" made one FocusSession, for the \
+session waiting longest, and the probe came forward"
 }
 
 #######################################
@@ -5547,7 +5680,8 @@ judge_layout_given_back() {
 # tooltip above the menu and gone when it closes, a header too wide to show
 # whole, a short list giving a tile as tall as the list, a text size changed
 # while it is closed, the lit captions' line, a change drawn on the next Sample
-# while open, and a row's click closing the menu and focusing the probe.
+# while open, a row's click closing the menu and focusing the probe, and
+# "Waiting on you"'s tooltip and click (check_dropdown_caption_click_step).
 #######################################
 check_cockpit_dropdown_steps() {
     local groups_json groups_options first_name dropdown_name
@@ -5615,6 +5749,39 @@ card's width and the room the menu leaves"
         note_answer
     fi
     end_check_step dropdown-click "a row's click inside the menu's grab closed the menu and focused the probe"
+    check_dropdown_caption_click_step
+}
+
+#######################################
+# The dropdown-caption-click step: in the open menu, a pointer over "Waiting on
+# you" shows its tooltip in the extension's own words, above the menu, its look
+# unchanged; its click closes the menu and makes one FocusSession, for the
+# session waiting longest, which brings the probe forward.
+#######################################
+check_dropdown_caption_click_step() {
+    begin_check_step
+    if [[ -z "$CHECK_PROBE_PID" ]] ||
+        ! rewrite_check_fixture "$WINDOW_FOCUS_REPLY_JQ" --argjson pid "$CHECK_PROBE_PID"; then
+        note_unjudged 'no probe window to focus'
+    else
+        minimize_check_windows
+        ask_check dropdown-open
+        note_answer
+        point_at_part "$DROPDOWN_SURFACE" waiting 0
+        note_answer
+        if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+            poll_nested "$TOOLTIP_APPEAR_ATTEMPTS" ask_check part-tooltip \
+                "$(part_options_json "$DROPDOWN_SURFACE" waiting)"
+            note_answer
+        fi
+        ask_check focus-calls-arm
+        note_answer
+        click_waiting_and_expect_probe_focused "$DROPDOWN_SURFACE"
+        # A click not made leaves the menu open; one made closed it, or dropdown-closed said it did not.
+        [[ -n "$CHECK_WAITING_CLICK_MADE" ]] || close_dropdown_in_step
+    fi
+    end_check_step dropdown-caption-click "\"Waiting on you\" showed its tooltip above the open menu; its click \
+closed the menu and made one FocusSession, for the session waiting longest, and the probe came forward"
 }
 
 #######################################
@@ -6110,6 +6277,7 @@ check_cockpit_subcommand() {
     begin_check_pass
     check_cockpit_layout_steps
     check_cockpit_hover_steps
+    check_cockpit_part_tooltip_steps
     check_cockpit_click_steps
     check_cockpit_cover_steps
     check_cockpit_cover_by_two_steps

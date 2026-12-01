@@ -1355,10 +1355,15 @@ refuses the run before either service starts.
   composition kept, the same object, the layer still placed by it and no count of the Sessions tile's columns
   decided, across a session renamed in the fixture and three Samples (a Sample asks for no composition by itself;
   the rename is a `Changed`, and every event of the cockpit client asks for the cockpit's placement, here with no
-  input of one changed); hover; the clicks, with two windows
-  of its own (from another
-  window's focus, from every window minimized, a reply naming no window, one not focused, two quick
-  clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
+  input of one changed); hover (the layer taking the pointer on its rows, its plates' caption cells, the monitor
+  tile's lanes and any "+N more" line shown, and a session row's tooltip in the extension's own words for its
+  session); the tooltips of a plate's "Waiting on you" and CPU wait, the monitor tile's CPU lane and a "+N more"
+  line, each in the extension's own words for what the clients hold (`lib/cockpitTooltipLines.js`), above its part,
+  and with no change to the part's look (its theme node paints as before the hover); no "+N more" line is right only
+  while the Sessions tile lists every session; the clicks, with two windows of its own (from another window's focus,
+  from every window minimized, a reply naming no window, one not focused, two quick clicks, and a plate's "Waiting on
+  you", one `FocusSession` for the session waiting longest); cover and reveal, and between them one session more
+  blocked in the fixture, which the top bar's disc
   must count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is judged
   by its own cover, as a tile is); its two windows tiled side by side with their seam
   across a tile, which together freeze every tile, then that seam opened by one pixel, which shows the tiles
@@ -1399,7 +1404,10 @@ refuses the run before either service starts.
   second row: the tile judged after the next Sample, the line's rows and the tile's height both changed from
   before (a line that kept its rows, or a tile left the same room, cannot be judged), and again once the fixture
   is put back and Offline has gone out; closed, the tile frozen,
-  handed nothing, and its tooltip gone); the lock path (disable, leaving no actor of the extension's on the stage,
+  handed nothing, and its tooltip gone; a row's click closing the menu and focusing the probe; and its "Waiting on
+  you", its tooltip in the extension's own words above the menu, and its click closing the menu and making one
+  `FocusSession`, for the session waiting longest); the lock path (disable, leaving no actor of the extension's on
+  the stage,
   no tile's, no plate's and no hidden parent of the lengths measurer's among them, no measurer held, the one it held
   destroyed and its anchor gone from the shell's uiGroup; then enable, with a new anchor, the cockpit back at once
   from the kept layout, every tile and plate where it stood and the same count of the Sessions tile's columns held
@@ -1943,7 +1951,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1717 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1719 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

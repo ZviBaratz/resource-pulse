@@ -1100,21 +1100,6 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * Where one of the extension's own modules is, as a module URL: the URL the extension loaded it from, so the
-     * module is the one it runs.
-     *
-     * @param {string[]} pathParts - The module's path under the extension's directory.
-     * @returns {string} The URL.
-     * @throws {CouldNotJudgeError} When the shell does not know the extension's directory.
-     */
-    function extensionModuleUrl(pathParts) {
-        const extensionPath = Main.extensionManager.lookup(EXTENSION_UUID)?.path;
-        if (typeof extensionPath !== 'string')
-            throw new CouldNotJudgeError(`the shell knows no directory of ${EXTENSION_UUID}`);
-        return GLib.filename_to_uri(GLib.build_filenamev([extensionPath, ...pathParts]), null);
-    }
-
-    /**
      * Loads what dropdown-tile judges by from the extension's own modules: the dropdown's placement
      * (lib/dropdownSessionsLayout.js), the flow's list height (lib/sessionsFlow.js), the header's rule
      * (lib/sessionsTileGeometry.js) and the gaps it counts (lib/drawingConstants.js).

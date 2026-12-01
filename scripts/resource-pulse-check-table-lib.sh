@@ -192,6 +192,8 @@ check_window_stand_in_source() {
 }
 # The nested shell's monotonic clock, as the stand-in answers it: it never moves.
 CHECK_CLOCK_USEC=1800000000000
+# The session the stand-in's pointer-part names as the one a waiting click goes to (the waiting bay's first).
+CHECK_LONGEST_WAIT_SESSION_ID='w1:p2'
 # The text size every text-scaling says it replaced, as the stand-in answers it: not the nested shell's first, so a row
 # tells the factor put back from the harness's own fallback.
 CHECK_PREVIOUS_TEXT_SCALING_FACTOR=1.5
@@ -330,6 +332,9 @@ write_healthy_check_answers() {
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.monotonic-time"
   printf '%s\n' '{"verdict":"ok","detail":"the first session row","x":1480,"y":132,"sessionId":"w1:p1","name":"alpha-sync","tooltipText":"alpha-sync"}' \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.session-row-point"
+  # Every part a pointer step points at shows, and names the session a waiting click goes to.
+  printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the part\",\"x\":1500,\"y\":100,\"isShown\":true,\"sessionId\":\"$CHECK_LONGEST_WAIT_SESSION_ID\"}" \
+    >"$CHECK_ANSWERS/resourcePulseCockpitCheck.pointer-part"
   printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the text size\",\"previousFactor\":$CHECK_PREVIOUS_TEXT_SCALING_FACTOR}" \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.text-scaling"
   printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the open tile\",\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX,\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT}" \
