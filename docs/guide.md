@@ -849,9 +849,9 @@ for 300 ms, and so do each lane of the monitor and a "+N more" line of Sessions.
     its wait on an amber chip. An idle or done session idle 30 minutes or more is dimmed.
   - As the first session starts waiting on you with the tile seen, its group appears with the amber edges and chips
     of its rows fading in over 200 ms, as the mark does; the rows' ground, names, marks and the heading show at
-    once. A session joining a group already shown, the first list the tile draws, and a tile drawn as it is
-    revealed show theirs at once. The dropdown's tile is drawn as its menu opens, so it fades only for a session
-    that starts waiting while the menu is open.
+    once. A session joining a group already shown, the first list the tile draws (even after the "no data" it shows
+    until the service first answers), and a tile drawn as it is revealed show theirs at once. The dropdown's tile is
+    drawn as its menu opens, so it fades only for a session that starts waiting while the menu is open.
   - A column wide enough has a strip for each row, under "1 h" and "now": the session's last hour, a minute a cell,
     a low teal band for a minute of work and a full-height cell for a minute it waited on you. A waiting row has
     none, since its age says what the strip's last cells would, nor a row with no working or waiting minute in its
@@ -1976,7 +1976,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1742 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1743 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

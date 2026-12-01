@@ -22,10 +22,11 @@
 //   sessionsHeaderPartsShown), judged at each render from the widths St gives the parts' texts.
 // - The waiting bay (the sessions waiting on you, first) fades in as it appears (lib/fadeIn.js waitingLightingOf):
 //   in a live draw of a list with a session waiting, where the tile's last draw listed none (a list with none waiting,
-//   or one of its lines), once it has drawn a state of the source since it was built, so the first after an enable
-//   shows at once. Each waiting row shown fades its amber edge and its amber age cell, as St can fade only what a
-//   widget's theme node paints; its lift, its words and its mark show at once. A row joining a bay already drawn
-//   shows at once, as anything going dark does.
+//   or one of its lines), once it has drawn a state of the source since it was built: a list, or the source's own
+//   line (herdr not running, no session). The drawing's "no data" is none, so the first list after an enable shows
+//   at once, though the enable drew "no data" before the service first answered. Each waiting row shown fades its
+//   amber edge and its amber age cell, as St can fade only what a widget's theme node paints; its lift, its words and
+//   its mark show at once. A row joining a bay already drawn shows at once, as anything going dark does.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -167,7 +168,10 @@ class SessionsTile extends CockpitTileBase {
         this._drawnSessions = null;
         /** Whether the last draw drew the waiting bay. */
         this._isBayDrawn = false;
-        /** Whether a draw since the build drew a state of the source (a list or one of its lines), not none. */
+        /**
+         * Whether a draw since the build drew a state of the source: a list, or the source's own line (herdr not
+         * running, no session); not "no source", nor the drawing's "no data".
+         */
         this._hasDrawnSourceState = false;
         this.update(null);
     }
@@ -307,8 +311,10 @@ class SessionsTile extends CockpitTileBase {
     }
 
     /**
-     * Shows one line in place of the sessions, under the title alone: a stale source's "no data since HH:MM". After
-     * destroy it does nothing.
+     * Shows one line in place of the sessions, under the title alone: a stale source's "no data since HH:MM", or "no
+     * data" for a source with no stamp. The line is the drawing's, not a state of the source: an enable draws "no
+     * data" before the service first answers, so the first list after it shows the waiting bay at once. After destroy
+     * it does nothing.
      *
      * @param {string} text - The line.
      * @returns {void}
@@ -318,7 +324,7 @@ class SessionsTile extends CockpitTileBase {
             return;
         this._drawnSessions = null;
         this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false},
-            {isSourceState: true}));
+            {isSourceState: false}));
     }
 
     /**
@@ -366,8 +372,8 @@ class SessionsTile extends CockpitTileBase {
      * service lists no session. The waiting bay is not drawn.
      *
      * @param {{lineText: string, isCountShown: boolean}} shortState - The line, and whether the count shows.
-     * @param {{isSourceState: boolean}} source - Whether the line is a state of the source ("no data since", herdr not
-     *     running, no session), not "no source".
+     * @param {{isSourceState: boolean}} source - Whether the line is a state of the source (herdr not running, no
+     *     session), not "no source" nor the drawing's "no data" (showNoData).
      * @returns {void}
      */
     _renderShortState({lineText, isCountShown}, {isSourceState}) {

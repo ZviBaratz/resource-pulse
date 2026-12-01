@@ -472,8 +472,8 @@ test('the Sessions tile: rows are hover rows of the tile, built non-reactive wit
 test('sessionsTile.js: an update, a stale line and a placement go through the base\'s recorded render, so a covered ' +
     'tile only records them; an update and a stale line first record what the tile draws (its sessions, or none), ' +
     'whose counts a caller that sizes the tile to its list reads, and an update builds the rows it lists before it ' +
-    'records its render; an update\'s render is told whether its draw is live, and a stale line is a state of the ' +
-    'source', () => {
+    'records its render; an update\'s render is told whether its draw is live; and a stale line or "no data" is no ' +
+    'state of the source', () => {
     const tileSource = readExtensionFile(TILE_SOURCE_FILE);
     assertEqual({
         update: statementsOf(methodBody(tileSource, 'update(sessions) {')).slice(3, -1),
@@ -484,7 +484,7 @@ test('sessionsTile.js: an update, a stale line and a placement go through the ba
         showNoData: [
             'this._drawnSessions = null;',
             'this._renderUnlessFrozen(() => this._renderShortState({lineText: text, isCountShown: false},',
-            '{isSourceState: true}));',
+            '{isSourceState: false}));',
         ],
         placementRecorded: 1,
     });

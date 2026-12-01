@@ -23,6 +23,8 @@ const Drawn = Object.freeze({
 });
 /** A stale source's line, as the cockpit hands it to the tile. */
 const STALE_LINE_TEXT = 'no data since 10:02';
+/** The line the cockpit hands a tile whose source has no stamp yet: an enable's, before the service first answers. */
+const NO_DATA_LINE_TEXT = 'no data';
 /** A placed tile's placement, as far as its draws read it. */
 const PLACEMENT = Object.freeze({columnCount: 1});
 /** A row's amber edge and age cell, as the row draws them in each look. */
@@ -266,6 +268,23 @@ test('sessionsTile.js: the waiting bay shows at once where its draw is not live:
         ],
     });
 });
+
+test('sessionsTile.js: the waiting bay shows at once in the first list after the "no data" line an enable draws ' +
+    'before the service first answers, as in the first state the tile draws: that line, or a stale line drawn ' +
+    'before any list, is the drawing\'s, not a state of the source', () =>
+    assertEqual({
+        afterTheEnablesNoDataLine: drawsOfMappedTile(tile => {
+            tile.showNoData(NO_DATA_LINE_TEXT);
+            tile.update(ONE_WAITING);
+        }),
+        afterAStaleLineBeforeAnyList: drawsOfMappedTile(tile => {
+            tile.showNoData(STALE_LINE_TEXT);
+            tile.update(ONE_WAITING);
+        }),
+    }, {
+        afterTheEnablesNoDataLine: [Drawn.LINE, Drawn.LINE, Drawn.BAY_AT_ONCE],
+        afterAStaleLineBeforeAnyList: [Drawn.LINE, Drawn.LINE, Drawn.BAY_AT_ONCE],
+    }));
 
 /**
  * A stand-in for one row, built as the row builds itself (its amber edge and its age cell in their own classes),
