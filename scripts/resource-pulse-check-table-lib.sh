@@ -86,6 +86,10 @@ printf '%s %s\n' "$function_name" "$request" >>"$CHECK_STUB_CALLS"
 call_options="${call_line#*\', }"
 call_options="${call_options%);}"
 printf '%s %s %s\n' "$function_name" "$request" "$call_options" >>"$CHECK_STUB_CALLS.options"
+# A request of check cockpit sent without the in-shell file whose handler table holds it: "<request>" a line.
+if [[ "$function_name" == resourcePulseCockpitCheck ]] && ! grep -q -F "        '$request':" <<<"$eval_code"; then
+  printf '%s\n' "$request" >>"$CHECK_STUB_CALLS.unhandled"
+fi
 if [[ "$function_name" == resourcePulseNestedPointer && "$request" == click ]]; then
   click_number="$(grep -c -x -F 'resourcePulseNestedPointer click' "$CHECK_STUB_CALLS")"
   if [[ -f "$CHECK_STUB_ANSWERS/click-$click_number.log" ]]; then
@@ -227,6 +231,7 @@ check_stub_sourced() {
   shift
   : >"$CHECK_CALLS"
   : >"$CHECK_CALL_OPTIONS"
+  : >"$CHECK_UNHANDLED_CALLS"
   # shellcheck disable=SC2016  # Expanded by the child bash.
   CHECK_STUB_OUTPUT="$(env "${LIVE_SETTINGS_BARRIER[@]}" RESOURCE_PULSE_NESTED_DIR="$CHECK_STUB_RUN_DIR" \
     PATH="$CHECK_STUB_BIN:$PATH" CHECK_STUB_ANSWERS="$answers_dir" CHECK_STUB_CALLS="$CHECK_CALLS" \
@@ -262,6 +267,7 @@ check_stub_run() {
   shift
   : >"$CHECK_CALLS"
   : >"$CHECK_CALL_OPTIONS"
+  : >"$CHECK_UNHANDLED_CALLS"
   CHECK_STUB_OUTPUT="$(env -u RESOURCE_PULSE_NESTED_DIR "${LIVE_SETTINGS_BARRIER[@]}" "${CHECK_STUB_CALLER_DECOYS[@]}" \
     ${CHECK_STUB_RUN_DIR:+RESOURCE_PULSE_NESTED_DIR="$CHECK_STUB_RUN_DIR"} PATH="$CHECK_STUB_BIN:$PATH" \
     CHECK_STUB_ANSWERS="$answers_dir" CHECK_STUB_CALLS="$CHECK_CALLS" CHECK_STUB_SHELL_LOG="$CHECK_RUN/log/shell.log" \
@@ -277,6 +283,7 @@ check_cockpit_stubbed() {
   [[ "${2:-}" == again ]] || make_check_run yes gc-log=1 replay=1
   : >"$CHECK_CALLS"
   : >"$CHECK_CALL_OPTIONS"
+  : >"$CHECK_UNHANDLED_CALLS"
   # shellcheck disable=SC2016  # Expanded by the child bash.
   CHECK_STUB_OUTPUT="$(env "${LIVE_SETTINGS_BARRIER[@]}" RESOURCE_PULSE_NESTED_DIR="$CHECK_RUN" \
     PATH="$CHECK_STUB_BIN:$PATH" CHECK_STUB_ANSWERS="$1" CHECK_STUB_CALLS="$CHECK_CALLS" \
@@ -327,10 +334,13 @@ write_healthy_check_answers() {
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.text-scaling"
   printf '%s\n' "{\"verdict\":\"ok\",\"detail\":\"the open tile\",\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX,\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT}" \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.dropdown-tile"
-  # tile-at-card's seam across the system card's tile, as the default size's first tile gives it, and the two tiles
-  # stacked below it, which an open column there also crosses.
-  printf '%s\n' '{"verdict":"ok","detail":"tiled","cardId":"system","seamX":972,"placements":[{"pid":1,"rect":{"x":0,"y":32,"width":972,"height":1888}},{"pid":2,"rect":{"x":972,"y":32,"width":2100,"height":1888}}],"openCardIds":["system","apps","connections"]}' \
+  # tile-at-card's seam across the system card's tile, as the default size's first tile gives it, the two tiles
+  # stacked below it and the caption plate above them, which an open column there also crosses.
+  printf '%s\n' '{"verdict":"ok","detail":"tiled","cardId":"system","seamX":972,"placements":[{"pid":1,"rect":{"x":0,"y":32,"width":972,"height":1888}},{"pid":2,"rect":{"x":972,"y":32,"width":2100,"height":1888}}],"openCardIds":["system","apps","connections"],"openPlateIds":["plate:0"]}' \
     >"$CHECK_ANSWERS/resourcePulseCockpitCheck.tile-at-card"
+  # plates-peek's two windows over every tile, the seam between the two groups, both plates open above them.
+  printf '%s\n' '{"verdict":"ok","detail":"peeked","seamX":1536,"placements":[{"pid":1,"rect":{"x":0,"y":96,"width":1536,"height":1824}},{"pid":2,"rect":{"x":1536,"y":96,"width":1536,"height":1824}}],"plateIds":["plate:0","plate:1"],"openPlateIds":["plate:0","plate:1"]}' \
+    >"$CHECK_ANSWERS/resourcePulseCockpitCheck.plates-peek"
   # The focus lines the third click (candidates matching no window) and the fifth (not focused) provoke.
   printf '%s\n' '(gnome-shell:7): Gjs-Console-WARNING **: 10:00:02.000: resource-pulse: cockpit: focus: no window for pids [4194305]' \
     >"$CHECK_ANSWERS/click-3.log"
@@ -357,6 +367,8 @@ start_check_stand_ins() {
   # Each in-shell request with its options as one JSON object, one per line: "<function> <request> <options>". The
   # stand-in writes it beside CHECK_CALLS, whose path it is given.
   CHECK_CALL_OPTIONS="$CHECK_CALLS.options"
+  # Each request of check cockpit sent without the file that handles it, one per line (none in a right pass).
+  CHECK_UNHANDLED_CALLS="$CHECK_CALLS.unhandled"
   CHECK_WINDOW_BLOCK="$WIRING_TMP/check-window-block"
   CHECK_WINDOW_LAUNCHES="$WIRING_TMP/check-window-launches"
   CHECK_WINDOW_ENV_NAMES="$WIRING_TMP/check-window-env-names"

@@ -208,7 +208,8 @@
 #       judge the cockpit of a live run started with --gc-log --replay whose cockpit
 #       serves the run's fixture and whose session has no window yet (refused
 #       otherwise, before it acts), one line per step (ok, bad, or could not judge:
-#       never ok), each in-shell step a request of tests/nested/cockpit-check.js:
+#       never ok), each in-shell step a request of tests/nested/cockpit-check.js or
+#       cockpit-layout-check.js, each sent after cockpit-check-tools.js:
 #       the extension ACTIVE, and the log so far free of its errors; the layer, and
 #       every tile and caption plate at its rectangle of the composition the
 #       extension keeps, each tile in the form it gives and, the sessions known, a
@@ -403,8 +404,9 @@ readonly PERF_ENABLED_RECORD_WORD_COUNT=8
 # guide's "What it costs" has the runs).
 readonly PERF_FADE_FRAMES_ALLOWANCE=13
 readonly PERF_HIDDEN_TOPBAR_FADES_ALLOWED=0
-# The fields of the two facts a read answers about how an enabled state was set up (the extension's _isCardVisible,
-# the indicator's mapped), and what jq prints for a fact: check_perf_state_setup compares them with each state's name.
+# The fields of the two facts a read answers about how an enabled state was set up (the extension's
+# _isAnyPartVisible, the indicator's mapped), and what jq prints for a fact: check_perf_state_setup compares them with
+# each state's name.
 readonly PERF_CARD_VISIBLE_FIELD='isCardVisible'
 readonly PERF_INDICATOR_MAPPED_FIELD='isIndicatorMapped'
 readonly PERF_FACT_PATTERN='^(true|false)$'
@@ -588,7 +590,15 @@ readonly TIME_USEC_PATTERN='^[1-9][0-9]{15}$'
 # The in-shell halves of window, pointer and check cockpit, each a file the harness sends through Eval followed by one
 # call of the function it declares (gnome-shell/tests/cockpitCheck.test.js runs the same texts under plain gjs against
 # a fake shell), and the Gtk 4 window `window` opens, which refuses outside a nested run.
+# check cockpit's requests are in two files, each sent after the file both use (COCKPIT_CHECK_TOOLS_PATH), so that
+# one Eval carries the code: the layout file holds COCKPIT_LAYOUT_CHECK_REQUESTS, and cockpit-check.js every other.
+# Each declares the same function.
+readonly COCKPIT_CHECK_TOOLS_PATH="$NESTED_FILES_DIR/cockpit-check-tools.js"
 readonly COCKPIT_CHECK_PATH="$NESTED_FILES_DIR/cockpit-check.js"
+readonly COCKPIT_LAYOUT_CHECK_PATH="$NESTED_FILES_DIR/cockpit-layout-check.js"
+readonly COCKPIT_LAYOUT_CHECK_REQUESTS='layer-placement composition-geometry layer-note composition-kept-arm
+composition-kept-read apps-rows layer-removed dropdown-order dropdown-open dropdown-close dropdown-tile dropdown-closed
+text-scaling dropdown-spacer captions-room lock-path'
 readonly COCKPIT_CHECK_FUNCTION_NAME='resourcePulseCockpitCheck'
 readonly POINTER_SCRIPT_PATH="$NESTED_FILES_DIR/pointer.js"
 readonly POINTER_FUNCTION_NAME='resourcePulseNestedPointer'
@@ -637,6 +647,18 @@ readonly KEPT_WATCH_ATTEMPTS=60       # 15 s: the kept composition's watch waits
 # the Changed its own rename of a session makes the cockpit service tell.
 readonly KEPT_WATCH_SAMPLES=3
 readonly KEPT_WATCH_EVENTS=1
+# The theme's changed the plate-closed step emits with every part of the cockpit covered: a burst, as the stylesheets
+# loaded at an unlock give, that must read nothing.
+readonly PLATE_CLOSED_THEME_CHANGE_COUNT=5
+# The text size plate-return sets with every part of the cockpit covered: smaller than the run's first, so a work area
+# that holds the cockpit at the first size holds it at this one, and the lengths move.
+readonly PLATE_COVERED_TEXT_SCALING_FACTOR=0.9
+# extension.js SessionsColumnCountMoment.LAID_OUT: the moment plate-return's count is decided at, both times. The
+# smaller size shrinks the top bar, so the work area moves under cover and the cockpit is laid out there once, from
+# the last read; the lengths read again at the return lay it out anew.
+readonly LAID_OUT_MOMENT_NAME='laid-out'
+readonly PLATE_COVERED_DECISION_COUNT=1
+readonly PLATE_RETURN_DECISION_COUNT=2
 # Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
 # activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
 readonly FIXTURE_RELOAD_WAIT_SECONDS=2
@@ -937,6 +959,10 @@ CHECK_DECOY_PID=""
 CHECK_SEAM_CARD_ID=""
 # The cards the column open at that seam crosses, a JSON array (tile_check_windows_at_card), empty while none.
 CHECK_SEAM_OPEN_CARD_IDS_JSON=""
+# The caption plates that column crosses, a JSON array (tile_check_windows_at_card), empty while none.
+CHECK_SEAM_OPEN_PLATE_IDS_JSON=""
+# The caption plates the plate steps' windows leave open, a JSON array (peek_check_windows), empty while not placed.
+CHECK_PEEK_OPEN_PLATE_IDS_JSON=""
 CHECK_OK_STEP_COUNT=0
 CHECK_BAD_STEP_COUNT=0
 CHECK_UNJUDGED_STEP_COUNT=0
@@ -4040,22 +4066,29 @@ check_shell_log_offset() {
 
 #######################################
 # Run one request of an in-shell file in the nested shell and print its JSON
-# answer: the file's code, then one call of its function with the request and
-# its options, through Eval. The code is sent without its whole-line comments
-# (WHOLE_LINE_COMMENTS_STRIPPER_AWK), so the check's file, mostly its own
-# documentation, stays well inside what one Eval carries (EVAL_CODE_MAX_BYTES).
+# answer: the shared file's code where one is given, the file's code, then one
+# call of its function with the request and its options, through Eval. The code
+# is sent without its whole-line comments (WHOLE_LINE_COMMENTS_STRIPPER_AWK), so
+# the check's files, mostly their own documentation, stay well inside what one
+# Eval carries (EVAL_CODE_MAX_BYTES).
 # Arguments:
 #   $1 - verified private bus address
-#   $2 - the file (COCKPIT_CHECK_PATH or POINTER_SCRIPT_PATH)
+#   $2 - the file (COCKPIT_CHECK_PATH, COCKPIT_LAYOUT_CHECK_PATH or POINTER_SCRIPT_PATH)
 #   $3 - the function it declares
 #   $4 - request
 #   $5 - options, as one JSON object
+#   $6 - a file sent before it (COCKPIT_CHECK_TOOLS_PATH), or empty for none
 #######################################
 run_nested_request() {
-    local address="$1" script_path="$2" function_name="$3" request="$4" options_json="$5" script_code
+    local address="$1" script_path="$2" function_name="$3" request="$4" options_json="$5" shared_path="${6:-}"
+    local script_code shared_code=""
+    if [[ -n "$shared_path" ]]; then
+        shared_code="$(awk "$WHOLE_LINE_COMMENTS_STRIPPER_AWK" "$shared_path")"$'\n' \
+            || { note "cannot read $shared_path"; return "$EXIT_REFUSED"; }
+    fi
     script_code="$(awk "$WHOLE_LINE_COMMENTS_STRIPPER_AWK" "$script_path")" \
         || { note "cannot read $script_path"; return "$EXIT_REFUSED"; }
-    eval_in_nested_shell "$address" "$script_code"$'\n'"$function_name('$request', $options_json);"
+    eval_in_nested_shell "$address" "$shared_code$script_code"$'\n'"$function_name('$request', $options_json);"
 }
 
 #######################################
@@ -4068,12 +4101,13 @@ run_nested_request() {
 #   $2 - the function it declares
 #   $3 - request
 #   $4 - options, as one JSON object (default {})
+#   $5 - a file sent before it (COCKPIT_CHECK_TOOLS_PATH), or empty for none
 #######################################
 ask_nested() {
-    local script_path="$1" function_name="$2" request="$3" options_json="${4:-}"
+    local script_path="$1" function_name="$2" request="$3" options_json="${4:-}" shared_path="${5:-}"
     [[ -n "$options_json" ]] || options_json='{}'
     if ! CHECK_ANSWER="$(run_nested_request "$CHECK_ADDRESS" "$script_path" "$function_name" "$request" \
-        "$options_json")"; then
+        "$options_json" "$shared_path")"; then
         CHECK_VERDICT="$CHECK_COULD_NOT_JUDGE_VERDICT"
         CHECK_DETAIL="the nested shell did not answer $request (see above)"
         return 0
@@ -4089,13 +4123,29 @@ ask_nested() {
 }
 
 #######################################
-# Ask a request of cockpit-check.js (ask_nested).
+# Succeed when a request of check cockpit is one the layout file holds
+# (COCKPIT_LAYOUT_CHECK_REQUESTS).
+# Arguments:
+#   $1 - request
+#######################################
+is_layout_check_request() {
+    local layout_requests=" ${COCKPIT_LAYOUT_CHECK_REQUESTS//$'\n'/ } "
+    [[ -n "$1" && "$layout_requests" == *" $1 "* ]]
+}
+
+#######################################
+# Ask a request of check cockpit (ask_nested): of the layout file where it holds
+# the request, else of cockpit-check.js, each after the file both use.
 # Arguments:
 #   $1 - request
 #   $2 - options, as one JSON object (default {})
 #######################################
 ask_check() {
-    ask_nested "$COCKPIT_CHECK_PATH" "$COCKPIT_CHECK_FUNCTION_NAME" "$@"
+    if is_layout_check_request "$1"; then
+        ask_nested "$COCKPIT_LAYOUT_CHECK_PATH" "$COCKPIT_CHECK_FUNCTION_NAME" "$1" "${2:-}" "$COCKPIT_CHECK_TOOLS_PATH"
+    else
+        ask_nested "$COCKPIT_CHECK_PATH" "$COCKPIT_CHECK_FUNCTION_NAME" "$1" "${2:-}" "$COCKPIT_CHECK_TOOLS_PATH"
+    fi
 }
 
 #######################################
@@ -5022,7 +5072,8 @@ check_cockpit_cover_steps() {
 # plate frozen, the watch dropped and both windows followed. Then the right
 # window one pixel right (cover-by-two-sliver): the tiles that column crosses
 # (that one, and any stacked above or below it, as tile-at-card names them by
-# their cards) alone visible and drawn, the cockpit seen. Then the seam closed
+# their cards) and the caption plates it crosses, each judged by its own
+# cover, alone visible and drawn, the cockpit seen. Then the seam closed
 # again (cover-by-two-closed): every tile and plate frozen again; both windows
 # minimized, so the steps after see every tile. A layer with no tile to tile
 # across could not be judged, and nor could windows that never landed where
@@ -5051,11 +5102,14 @@ check_cockpit_cover_by_two_steps() {
     tile_check_windows_at_card 1
     if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
         poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
-            "$(jq -cn --argjson open_ids "$CHECK_SEAM_OPEN_CARD_IDS_JSON" '{expect: "cards", visible: $open_ids}')"
+            "$(jq -cn --argjson open_ids "$CHECK_SEAM_OPEN_CARD_IDS_JSON" \
+                --argjson open_plate_ids "$CHECK_SEAM_OPEN_PLATE_IDS_JSON" \
+                '{expect: "cards", visible: $open_ids, visiblePlates: $open_plate_ids}')"
         note_answer
     fi
     end_check_step cover-by-two-sliver "a one-pixel column opened at the seam showed the cards it crosses\
- ($(jq -r 'join(", ")' <<<"${CHECK_SEAM_OPEN_CARD_IDS_JSON:-[]}")) alone, drawn, and took the watch"
+ ($(jq -r 'join(", ")' <<<"${CHECK_SEAM_OPEN_CARD_IDS_JSON:-[]}")) and the plates\
+ ($(jq -r 'join(", ")' <<<"${CHECK_SEAM_OPEN_PLATE_IDS_JSON:-[]}")) alone, drawn, and took the watch"
     begin_check_step
     tile_check_windows_at_card 0
     if [[ -n "$CHECK_SEAM_CARD_ID" ]]; then
@@ -5072,6 +5126,176 @@ check_cockpit_cover_by_two_steps() {
 }
 
 #######################################
+# Step 6c, the plates: the check's two windows tiled side by side over every
+# tile, the seam in a gap between two groups, their tops on the tiles' top
+# line, so the band of caption plates above stays open (plate-peeks): every
+# tile frozen, every plate seen and live, the watch held, both windows
+# followed. The left window raised over its group's plate (plate-peeks-one):
+# that plate frozen, the other still seen, the watch still held. Both raised
+# (plate-closed): every part frozen, the watch dropped, a plate's frozen
+# freeze stamped, and the layer's decision no reader of the text measurer, so
+# a burst of the theme's changed reads nothing and leaves the read stale. Then
+# (plate-return) the text size made smaller while still covered, which reads
+# nothing either: the smaller top bar moves the work area, so the cockpit is
+# laid out under cover from the last read, the count decided once. Then the
+# left window lowered again: its plate seen, the measurer read once and the
+# layer reading again, the cockpit composed at the new size by the time the
+# check that revealed it is answered (asked once, not again while it is
+# wrong), and the count of the Sessions tile's columns decided once more, as
+# laid out anew, and not again for that one return. The windows leave a few
+# pixels' room (plates-peek), so a placement at the return judges the read and
+# the decision, not where the windows stand. The count is stopped on every
+# path, the text size put back and the cockpit judged at it again, and both
+# windows minimized, so the steps after see every tile at the first size. A
+# layer with no gap between groups, or windows that never landed where they
+# were placed, could not be judged: the harness's own setup.
+#######################################
+check_cockpit_plate_steps() {
+    if [[ -z "$CHECK_PROBE_PID" || -z "$CHECK_DECOY_PID" ]]; then
+        print_unjudged_steps 'no two windows to tile over the cockpit' plate-peeks plate-peeks-one plate-closed \
+            plate-return
+        return 0
+    fi
+    local followed_pids_json reads_json
+    followed_pids_json="$(jq -cn --argjson decoy "$CHECK_DECOY_PID" --argjson probe "$CHECK_PROBE_PID" \
+        '[$decoy, $probe]')"
+    begin_check_step
+    peek_check_windows false false
+    ask_peeked_cover_state "$followed_pids_json"
+    end_check_step plate-peeks "two windows over every tile, the band of plates open: every tile frozen, the plates\
+ ($(jq -r 'join(", ")' <<<"${CHECK_PEEK_OPEN_PLATE_IDS_JSON:-[]}")) seen and live, the watch held, both followed"
+    begin_check_step
+    peek_check_windows true false
+    ask_peeked_cover_state "$followed_pids_json"
+    end_check_step plate-peeks-one "the left window raised over its plate froze it; the plates left open\
+ ($(jq -r 'join(", ")' <<<"${CHECK_PEEK_OPEN_PLATE_IDS_JSON:-[]}")) still seen, the watch still held"
+    begin_check_step
+    ask_check reads-arm
+    note_setup_answer
+    peek_check_windows true true
+    if [[ -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+            "$(jq -cn --argjson pids "$followed_pids_json" '{expect: "covered", followedPids: $pids}')"
+        note_answer
+        ask_check theme-changed "$(jq -cn --argjson count "$PLATE_CLOSED_THEME_CHANGE_COUNT" '{count: $count}')"
+        note_setup_answer
+        ask_check reads-read '{"readCount": 0, "isLayerReading": false, "isStale": true, "isPlateStamped": true}'
+        note_answer
+    fi
+    end_check_step plate-closed "both windows raised over the plates froze every part and dropped the watch;\
+ $PLATE_CLOSED_THEME_CHANGE_COUNT theme changes read nothing and left the read stale"
+    begin_check_step
+    check_cockpit_plate_return_in_step
+    ask_check minimize-window "$(pid_options_json "$CHECK_DECOY_PID")"
+    note_setup_answer
+    ask_check minimize-window "$(pid_options_json "$CHECK_PROBE_PID")"
+    note_setup_answer
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state '{"expect": "visible"}'
+    note_setup_answer
+    end_check_step plate-return "the text size changed under cover read nothing and laid the cockpit out once from\
+ the last read; the left window lowered showed its plate again: one read of the text sizes, the layer reading again,\
+ the cockpit composed at the new size and the count decided once more, as laid out anew; the size put back and both\
+ windows minimized"
+}
+
+#######################################
+# Within plate-return: the text size made smaller with every part covered,
+# which must read nothing and lay the cockpit out once (polled: that
+# placement is queued); the left window lowered, then the cover, the
+# composition at the new size, asked once, and the reads and the count's
+# decision. The count of reads stopped on every path, then the text size put
+# back and the cockpit judged at it again (polled: that placement is queued).
+# Nothing of the return is asked where the size did not change or the windows
+# were not placed.
+#######################################
+check_cockpit_plate_return_in_step() {
+    local text_scaling_options previous_factor="" composition_options covered_reads_json reads_json
+    text_scaling_options="$(jq -cn --argjson factor "$PLATE_COVERED_TEXT_SCALING_FACTOR" '{factor: $factor}')"
+    ask_check text-scaling "$text_scaling_options"
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        previous_factor="$(check_answer_field previousFactor)"
+        covered_reads_json="$(jq -cn --arg moment "$LAID_OUT_MOMENT_NAME" \
+            --argjson decisions "$PLATE_COVERED_DECISION_COUNT" '{readCount: 0, isLayerReading: false, isStale: true,
+            decisionCount: $decisions, lastMomentName: $moment}')"
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check reads-read "$covered_reads_json"
+        note_answer
+        peek_check_windows false true
+    fi
+    if [[ -n "$previous_factor" && -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+            "$(jq -cn --argjson open_plate_ids "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" \
+                '{expect: "cards", visible: [], visiblePlates: $open_plate_ids}')"
+        note_answer
+        if composition_options="$(composition_options_of_run)"; then
+            ask_check composition-geometry "$composition_options"
+            note_answer
+        else
+            note_unjudged "cannot read the layout of the run's fixture"
+        fi
+        reads_json="$(jq -cn --arg moment "$LAID_OUT_MOMENT_NAME" --argjson decisions "$PLATE_RETURN_DECISION_COUNT" \
+            '{readCount: 1, isLayerReading: true, isStale: false, decisionCount: $decisions, lastMomentName: $moment}')"
+        ask_check reads-read "$reads_json"
+        note_answer
+    fi
+    ask_check reads-disarm
+    note_setup_answer
+    text_scaling_options="$(jq -cn --argjson factor "${previous_factor:-$NESTED_FIRST_TEXT_SCALING_FACTOR}" \
+        '{factor: $factor}')"
+    ask_check text-scaling "$text_scaling_options"
+    note_setup_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        judge_composition_in_step
+    fi
+}
+
+#######################################
+# Ask the cover after the plate steps' windows are placed: exactly the plates
+# they leave open visible, every tile and every other plate frozen, the given
+# windows followed. Nothing is asked where the windows were not placed.
+# Globals:
+#   CHECK_PEEK_OPEN_PLATE_IDS_JSON - the plates left open, or empty
+# Arguments:
+#   $1 - the pids whose windows must be the ones followed, a JSON array
+#######################################
+ask_peeked_cover_state() {
+    [[ -n "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" ]] || return 0
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check cover-state \
+        "$(jq -cn --argjson open_plate_ids "$CHECK_PEEK_OPEN_PLATE_IDS_JSON" --argjson pids "$1" \
+            '{expect: "cards", visible: [], visiblePlates: $open_plate_ids, followedPids: $pids}')"
+    note_answer
+}
+
+#######################################
+# Place the check's two windows for the plate steps (plates-peek), the decoy
+# on the left and the probe on the right, each over the plates above it or
+# not, and wait until both frames are where they were placed
+# (windows-placed). The harness's own setup: anything but ok is a part of the
+# step under way that could not be judged, and leaves
+# CHECK_PEEK_OPEN_PLATE_IDS_JSON empty.
+# Globals:
+#   CHECK_PEEK_OPEN_PLATE_IDS_JSON - set to the plates left open, a JSON array, or emptied
+# Arguments:
+#   $1 - true where the left window covers the plates above it, else false
+#   $2 - the same for the right window
+#######################################
+peek_check_windows() {
+    local placements_json open_plate_ids_json
+    CHECK_PEEK_OPEN_PLATE_IDS_JSON=""
+    ask_check plates-peek "$(jq -cn --argjson left "$CHECK_DECOY_PID" --argjson right "$CHECK_PROBE_PID" \
+        --argjson is_left_covered "$1" --argjson is_right_covered "$2" '{leftPid: $left, rightPid: $right,
+        isLeftPlateCovered: $is_left_covered, isRightPlateCovered: $is_right_covered}')"
+    note_setup_answer
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    placements_json="$(jq -c '{placements: (.placements // [])}' <<<"$CHECK_ANSWER")"
+    open_plate_ids_json="$(jq -c '[.openPlateIds // [] | .[] | strings]' <<<"$CHECK_ANSWER")"
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check windows-placed "$placements_json"
+    note_setup_answer
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
+    CHECK_PEEK_OPEN_PLATE_IDS_JSON="$open_plate_ids_json"
+}
+
+#######################################
 # Tile the check's two windows at the seam card (tile-at-card), the decoy on
 # the left and the probe on the right, with a column of the given width open,
 # and wait until both frames are where they were placed (windows-placed). The
@@ -5081,13 +5305,15 @@ check_cockpit_cover_by_two_steps() {
 # Globals:
 #   CHECK_SEAM_CARD_ID - set to the card the seam crosses, or emptied
 #   CHECK_SEAM_OPEN_CARD_IDS_JSON - set to the cards the open column crosses, a JSON array
+#   CHECK_SEAM_OPEN_PLATE_IDS_JSON - set to the caption plates it crosses, a JSON array
 # Arguments:
 #   $1 - the open column's width, in stage pixels
 #######################################
 tile_check_windows_at_card() {
-    local placements_json seam_card_id open_card_ids_json
+    local placements_json seam_card_id open_card_ids_json open_plate_ids_json
     CHECK_SEAM_CARD_ID=""
     CHECK_SEAM_OPEN_CARD_IDS_JSON=""
+    CHECK_SEAM_OPEN_PLATE_IDS_JSON=""
     ask_check tile-at-card "$(jq -cn --argjson left "$CHECK_DECOY_PID" --argjson right "$CHECK_PROBE_PID" \
         --argjson sliver "$1" '{leftPid: $left, rightPid: $right, sliverPx: $sliver}')"
     note_setup_answer
@@ -5095,6 +5321,7 @@ tile_check_windows_at_card() {
     seam_card_id="$(check_answer_field cardId)"
     placements_json="$(jq -c '{placements: (.placements // [])}' <<<"$CHECK_ANSWER")"
     open_card_ids_json="$(jq -c '[.openCardIds // [] | .[] | strings]' <<<"$CHECK_ANSWER")"
+    open_plate_ids_json="$(jq -c '[.openPlateIds // [] | .[] | strings]' <<<"$CHECK_ANSWER")"
     if [[ -z "$seam_card_id" ]]; then
         note_unjudged "tile-at-card named no card"
         return 0
@@ -5108,6 +5335,7 @@ tile_check_windows_at_card() {
     [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
     CHECK_SEAM_CARD_ID="$seam_card_id"
     CHECK_SEAM_OPEN_CARD_IDS_JSON="$open_card_ids_json"
+    CHECK_SEAM_OPEN_PLATE_IDS_JSON="$open_plate_ids_json"
 }
 
 #######################################
@@ -5885,6 +6113,7 @@ check_cockpit_subcommand() {
     check_cockpit_click_steps
     check_cockpit_cover_steps
     check_cockpit_cover_by_two_steps
+    check_cockpit_plate_steps
     check_cockpit_stale_steps
     check_cockpit_layer_readd_step
     check_cockpit_layer_rebuild_step

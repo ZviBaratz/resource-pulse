@@ -22,11 +22,13 @@
 //
 // Only a card can show apps, so the pulse client asks the service for its detail watch (the faster app scan) only while
 // a card that draws the sampler's snapshot can be seen (lib/wiring.js isDetailWatchWanted: the v2 card, the monitor
-// tile or Heaviest), and the cockpit client holds the cockpit's watch only while a tile of the cockpit can be seen
-// (lib/cockpitInteraction.js isCockpitWatchWanted); the overview hides them all, and so does a window covering them,
-// which is most of the day. Its Changed subscription is held from enable to disable, so the top bar follows the cockpit
-// unseen, at the service's unwatched pace, while the layer holds what it hears until a card is seen. Each drawn card is
-// checked on its own (lib/visibility.js cardsCover); while the windows over it together hide all of it, whether one
+// tile or Heaviest), and the cockpit client holds the cockpit's watch only while a part of the cockpit can be seen, a
+// tile or a caption plate, whose lit captions are on screen (lib/cockpitInteraction.js isCockpitWatchWanted); the
+// overview hides them all, and so does a window covering them, which is most of the day. Its Changed subscription is
+// held from enable to disable, so the top bar follows the cockpit unseen, at the service's unwatched pace, while the
+// layer holds what it hears until a part of it is seen. Each drawn card is checked on its own, and so is each caption
+// plate, by its own rectangle and never with its group's tiles (lib/visibility.js cardsCover; below, a card is any of
+// them); while the windows over it together hide all of it, whether one
 // window does or several between them, it is frozen: dimmed, told nothing new and repainting nothing until the reveal,
 // which draws it at once from the latest, except once every FROZEN_REPAINT_INTERVAL_SECONDS, still dimmed, so a card
 // misjudged as covered never shows stale numbers as live. The cover is checked on the window-manager and display
@@ -45,9 +47,15 @@
 // the indicator, which draws the dropdown's Sessions tile at its lengths; the cockpit is composed and its tiles laid
 // out with the same lengths, one read to a placement. Making it reads nothing: its first read is its first reader's
 // asking, the layer's decision once a layout is to be drawn, or the dropdown's tile at its build. Then a theme's
-// `changed` or a monitors change is read at once while a reader shows (a layout to draw, or the menu open), and the
-// cockpit is placed again and the indicator told when what it gives has changed; with none it only marks the read
-// stale. Its hidden labels are built under an anchor of the extension's, a 1 px actor that is never painted and is
+// `changed` or a monitors change is read at once while a reader shows, and the cockpit is placed again and the
+// indicator told when what it gives has changed; with none it only marks the read stale. The layer's decision reads
+// while a layout is to be drawn and a part of the cockpit is seen outside the overview, or while the cockpit is held
+// back by its work area, which a smaller text size may let it fit (lib/cockpitWiring.js isCockpitLayerReaderShowing);
+// the dropdown's tile while the menu is open. While the cockpit is covered, a change of text size is read when it is
+// next seen: a decision of the layer's meanwhile, at a cockpit client event, takes the last read without reading
+// (lastReadLengths), and the return from wholly unseen reads again first, where the read is stale (readAgainIfStale),
+// and places the cockpit again in the same check where that changed the lengths.
+// Its hidden labels are built under an anchor of the extension's, a 1 px actor that is never painted and is
 // kept on the cockpit monitor, so the text is measured at that monitor's scale; a change of the anchor's scale
 // measures again. A measurer that cannot be made is one journal line, and everything draws at the defaults.
 //
@@ -116,7 +124,8 @@ import {cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled} from './lib/cockp
 import {
     CockpitLayerChange, cockpitConfigErrorLine, cockpitHeldBackLineStep, cockpitLayerChangeForComposition,
     cockpitLayoutToKeep, cockpitReturnsFromWhollyUnseen, cockpitSurfacesSeen, frozenCardsDueRepaint,
-    isCockpitHeldBack, isCockpitLayoutToDraw, isPulseCardHeldHidden, sessionsFirstAnswerStep,
+    isCockpitHeldBack, isCockpitLayerReaderShowing, isCockpitLayoutToDraw, isPulseCardHeldHidden,
+    sessionsFirstAnswerStep,
 } from './lib/cockpitWiring.js';
 import {RateLimitedLogger, describeErrorWithStack} from './lib/errorLog.js';
 import {isSameAsJson} from './lib/jsonFields.js';
@@ -135,10 +144,10 @@ import {isDetailWatchWanted} from './lib/wiring.js';
 const PANEL_BOX = 'right';
 /** Where the indicator goes when the system menu cannot be found. */
 const FALLBACK_PANEL_INDEX = 0;
-/** The drawn cards count as visible until the first covered check, which runs as soon as they are placed. */
-const IS_CARD_VISIBLE_BEFORE_COVER_CHECK = true;
-/** Which cards count as visible until then: the v2 card, which is checked under the system card's id. */
-const VISIBLE_CARD_IDS_BEFORE_COVER_CHECK = Object.freeze([COCKPIT_SYSTEM_CARD_ID]);
+/** The drawn parts count as visible until the first cover check, which runs as soon as they are placed. */
+const IS_ANY_PART_VISIBLE_BEFORE_COVER_CHECK = true;
+/** Which parts count as visible until then: the v2 card, which is checked under the system card's id. */
+const VISIBLE_PART_IDS_BEFORE_COVER_CHECK = Object.freeze([COCKPIT_SYSTEM_CARD_ID]);
 /**
  * The window types that can cover a card: ordinary windows and dialogs. Never ding's desktop window, which spans the
  * whole screen, a dock or a popup.
@@ -191,6 +200,9 @@ const LENGTHS_MEASURER_FAILURE_CONSEQUENCE = 'so the cockpit and the dropdown dr
 const LENGTHS_REMEASURE_FAILURE_CONSEQUENCE = 'so the cockpit and the dropdown keep the lengths they last read';
 /** What a read that throws as the cockpit is placed leaves: the journal line's consequence. */
 const LENGTHS_READ_FAILURE_CONSEQUENCE = 'so the cockpit is placed at the default lengths';
+/** What a read again at the cockpit's return leaves when it throws, in the journal line's words. */
+const LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE =
+    'so the cockpit is placed with one more read, and at the default lengths if that fails too';
 
 /**
  * The index in its panel box of the system menu (quick settings), so an indicator inserted there sits just left
@@ -268,6 +280,10 @@ export default class ResourcePulseExtension extends Extension {
         this._lengthsAnchor = null;
         // The layout's groups the measurer was last told (its legends are measured for them), or null.
         this._measuredGroups = null;
+        // A layout is to be drawn: placed since the layout last became one not to be drawn (_cockpitLengthsFor,
+        // _forgetCockpitPlacement); and whether the measurer was last told the layer's decision reads it.
+        this._isCockpitLayoutToDraw = false;
+        this._isLayerReaderShowing = false;
         this._card = null;
         this._layer = null;
         this._displayConfigReader = null;
@@ -293,14 +309,14 @@ export default class ResourcePulseExtension extends Extension {
         // History notifications since the cover was last checked, for the backstop (lib/visibility.js
         // isCoverBackstopDue).
         this._ticksSinceCoverCheck = 0;
-        // Monotonic µs of each frozen card's last paint, by card id: its freeze's own, then each frozen repaint's.
-        this._frozenCardPaintedAtUsecByCardId = {};
+        // Monotonic µs of each frozen part's last paint, by its id: its freeze's own, then each frozen repaint's.
+        this._frozenPaintedAtUsecByPartId = {};
         this._isOverviewVisible = false;
-        // True while some drawn card can be seen right now (the backstop and the fallback timeout count a
-        // cockpit with any card visible as visible, and the performance probe reads it, so false means nothing drawn
-        // can be seen); then the drawn cards visible at the last check, by card id.
-        this._isCardVisible = IS_CARD_VISIBLE_BEFORE_COVER_CHECK;
-        this._visibleCardIds = VISIBLE_CARD_IDS_BEFORE_COVER_CHECK;
+        // True while some drawn part can be seen right now (the backstop and the fallback timeout count a
+        // cockpit with any tile or plate visible as visible, and the performance probe reads it, so false means
+        // nothing drawn can be seen); then the drawn parts visible at the last check, by id: card ids and plate ids.
+        this._isAnyPartVisible = IS_ANY_PART_VISIBLE_BEFORE_COVER_CHECK;
+        this._visiblePartIds = VISIBLE_PART_IDS_BEFORE_COVER_CHECK;
         // Whether something of the cockpit was seen at the last check, the answer the watch was last given
         // (lib/cockpitInteraction.js isCockpitWatchWanted). The Changed subscription is held whatever it says.
         this._isCockpitSeen = false;
@@ -548,15 +564,18 @@ export default class ResourcePulseExtension extends Extension {
 
     /**
      * One read of the cockpit's lengths, for one placement of a layout: the sizes the composition is computed with
-     * and every length a tile or a plate is then handed, all from the measurer's one stored read. First tells the
-     * measurer the layout's groups where they changed (it measures their plates' legends) and that the layer's
-     * decision now reads it, so a change of text size is read at once and the cockpit placed again. With no measurer,
+     * and every length a tile or a plate is then handed, all from the measurer's one stored read. Records that a
+     * layout is to be drawn; first tells the measurer the layout's groups where they changed (it measures their
+     * plates' legends), and whether the layer's decision reads it now (_syncLayerReader). While it does not and a
+     * layer is shown (every part covered, or under the overview), the same groups take the last read as it stands,
+     * read or not (lastReadLengths), so a stale read stays stale for the return from wholly unseen. With no measurer,
      * or where a read throws (one journal line), the lengths are the defaults.
      *
      * @param {Array<object>} groups - The layout's groups.
      * @returns {import('./lib/cockpitLayerParts.js').CockpitLengths} The read.
      */
     _cockpitLengthsFor(groups) {
+        this._isCockpitLayoutToDraw = true;
         const lengthsMeasurer = this._lengthsMeasurer;
         if (lengthsMeasurer === null)
             return DEFAULT_COCKPIT_LENGTHS;
@@ -566,7 +585,11 @@ export default class ResourcePulseExtension extends Extension {
             if (!areGroupsMeasured)
                 lengthsMeasurer.setGroups(groups);
             this._measuredGroups = groups;
-            lengthsMeasurer.setReaderShowing(COCKPIT_LAYER_READER_NAME, true);
+            this._syncLayerReader();
+            const isLastReadTaken = areGroupsMeasured && this._layer !== null && !this._isLayerReaderShowing;
+            const lastReadLengths = isLastReadTaken ? lengthsMeasurer.lastReadLengths() : null;
+            if (lastReadLengths !== null)
+                return lastReadLengths;
             return {
                 sheet: lengthsMeasurer.sheet, plateLegendWidthsPx: lengthsMeasurer.plateLegendWidthsPx,
                 sessionsLengths: lengthsMeasurer.sessionsLengths, textWidthsPx: lengthsMeasurer.textWidthsPx,
@@ -650,13 +673,13 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Which surfaces the last cover check left seen (lib/cockpitWiring.js cockpitSurfacesSeen): a card of the cockpit,
-     * and a card that draws the sampler's snapshot.
+     * Which surfaces the last cover check left seen (lib/cockpitWiring.js cockpitSurfacesSeen): a part of the cockpit,
+     * a tile or a caption plate, and a card that draws the sampler's snapshot.
      *
-     * @returns {{isAnyCockpitCardVisible: boolean, isSnapshotCardVisible: boolean}} The two answers.
+     * @returns {{isAnyCockpitPartSeen: boolean, isSnapshotCardVisible: boolean}} The two answers.
      */
     _surfacesSeen() {
-        return cockpitSurfacesSeen({isCockpitLayerShown: this._layer !== null, visibleCardIds: this._visibleCardIds});
+        return cockpitSurfacesSeen({isCockpitLayerShown: this._layer !== null, visiblePartIds: this._visiblePartIds});
     }
 
     /**
@@ -677,23 +700,25 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Records whether something of the cockpit is seen (lib/cockpitInteraction.js isCockpitWatchWanted): a card of it
-     * outside the overview, or the dropdown open. Tells the cockpit client whether its watch is wanted, the same
-     * answer, and the layer, whose pacing holds what the service sends while nothing is seen. Kept for the frozen
-     * repaint. The client sends only a change; the Changed subscription is held whatever this says (enable).
+     * Records whether something of the cockpit is seen (lib/cockpitInteraction.js isCockpitWatchWanted): a part of it,
+     * a tile or a caption plate, outside the overview, or the dropdown open. Tells the cockpit client whether its watch
+     * is wanted, the same answer, and the layer, whose pacing holds what the service sends while nothing is seen. Kept
+     * for the frozen repaint. The client sends only a change; the Changed subscription is held whatever this says
+     * (enable).
      *
      * @returns {void}
      */
     _syncCockpitWatch() {
-        const {isAnyCockpitCardVisible} = this._surfacesSeen();
+        const {isAnyCockpitPartSeen} = this._surfacesSeen();
         const isSeen = isCockpitWatchWanted({
-            isAnyCockpitCardVisible,
+            isAnyCockpitPartSeen,
             isDropdownOpen: this._isDropdownOpen,
             isOverviewVisible: this._isOverviewVisible,
         });
         this._isCockpitSeen = isSeen;
         this._cockpitClient?.setWatchWanted(isSeen);
         this._layer?.setSeen(isSeen);
+        this._syncLayerReader();
     }
 
     /**
@@ -873,7 +898,7 @@ export default class ResourcePulseExtension extends Extension {
      */
     _onCardCoverTick() {
         this._ticksSinceCoverCheck += 1;
-        const isCovered = !this._isCardVisible;
+        const isCovered = !this._isAnyPartVisible;
         if (isCoverBackstopDue({isCovered, ticksSinceCoverCheck: this._ticksSinceCoverCheck}))
             this._syncCardCover();
         else
@@ -920,22 +945,26 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Freezes each drawn card a window covers and unfreezes each one none does (a revealed card draws the latest at
-     * once), and stamps each new freeze's paint, which the frozen repaint counts from (lib/visibility.js
-     * frozenPaintStamps); records whether any card can be seen, and which; restarts the backstop's count; lets the
-     * cockpit's cards take the pointer only while no DESKTOP window shows on their monitor; starts or removes the
-     * fallback timeout; updates both watches, wanted only while a card that needs them can be seen; and only then
-     * follows the windows that cover a card, so a failure connecting or disconnecting one can never skip a freeze, a
-     * reveal, or a watch a revealed card needs. The cockpit's watch is updated, and the layer told whether it is seen,
-     * after the freezes and before the reveals: what the layer held while nothing was seen is then drawn into cards
-     * still frozen, which only record it, and each revealed card renders once, from the latest. Does nothing without
-     * a card.
+     * Freezes each drawn part a window covers, a tile or a caption plate alike, and unfreezes each one none does (a
+     * revealed part draws the latest at once), and stamps each new freeze's paint, which the frozen repaint counts from
+     * (lib/visibility.js frozenPaintStamps); records whether any card can be seen, and which; restarts the backstop's
+     * count; lets the cockpit's cards take the pointer only while no DESKTOP window shows on their monitor; starts or
+     * removes the fallback timeout; updates both watches, wanted only while a card that needs them can be seen; and
+     * only then follows the windows that cover a card, so a failure connecting or disconnecting one can never skip a
+     * freeze, a reveal, or a watch a revealed card needs. The cockpit's watch is updated, and the layer told whether it
+     * is seen, after the freezes and before the reveals: what the layer held while nothing was seen is then drawn into
+     * cards still frozen, which only record it, and each revealed card renders once, from the latest. Does nothing
+     * without a card.
      *
-     * Before any of that, a check that finds the cockpit back from being wholly unseen (_noteCockpitSeen) is a moment
-     * the count of the Sessions tile's columns may change at: it is decided once, and where it changed the layer is
-     * placed by the new composition and the cover read again for the new rectangles
-     * (_placeForNewColumnCountAndReadCover), so the tiles are revealed where they now stand. That second read
-     * decides nothing.
+     * Before any of that, a check that finds the cockpit back from being wholly unseen (_noteCockpitSeen) first has
+     * the measurer read a change of text size made while nothing was seen (_readLengthsAgainAtReturn); the return is
+     * then a moment the count of the Sessions tile's columns may change at: it is decided once. Where the lengths
+     * moved or the count changed, the layer is placed by the new composition and the cover read again for the new
+     * rectangles (_placeAgainAtReturnAndReadCover), in this same check, so the parts are revealed where they now
+     * stand and at the sizes they are drawn at. That second read decides nothing, and where it finds every part
+     * covered (the new placement moved them under the windows) it records nothing either: the return stands, so a
+     * part seen at the next check is not a second return, and only an ordinary check that finds the cockpit wholly
+     * unseen starts a new one.
      *
      * @returns {void}
      */
@@ -944,21 +973,25 @@ export default class ResourcePulseExtension extends Extension {
             return;
         let cardCover = this._readCardCover();
         const isReturnFromWhollyUnseen = this._noteCockpitSeen(cardCover.visibleCardIds);
-        if (isReturnFromWhollyUnseen &&
-            this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN))
-            cardCover = this._placeForNewColumnCountAndReadCover();
+        if (isReturnFromWhollyUnseen) {
+            const isLengthsChangeTold = this._readLengthsAgainAtReturn(cardCover.visibleCardIds);
+            const isColumnCountChanged =
+                this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN);
+            if (isLengthsChangeTold || isColumnCountChanged)
+                cardCover = this._placeAgainAtReturnAndReadCover();
+        }
         const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;
         this._ticksSinceCoverCheck = 0;
-        this._frozenCardPaintedAtUsecByCardId = frozenPaintStamps({
-            stampsByCardId: this._frozenCardPaintedAtUsecByCardId, coveredCardIds, nowUsec: GLib.get_monotonic_time(),
+        this._frozenPaintedAtUsecByPartId = frozenPaintStamps({
+            stampsByCardId: this._frozenPaintedAtUsecByPartId, coveredCardIds, nowUsec: GLib.get_monotonic_time(),
         });
-        for (const cardId of coveredCardIds)
-            this._setCardFrozen(cardId, true);
-        this._isCardVisible = !isCovered;
-        this._visibleCardIds = visibleCardIds;
+        for (const partId of coveredCardIds)
+            this._setPartFrozen(partId, true);
+        this._isAnyPartVisible = !isCovered;
+        this._visiblePartIds = visibleCardIds;
         this._syncCockpitWatch();
-        for (const cardId of visibleCardIds)
-            this._setCardFrozen(cardId, false);
+        for (const partId of visibleCardIds)
+            this._setPartFrozen(partId, false);
         this._layer?.setInteractive(isCockpitInteractive);
         this._syncCoverFallbackTimer();
         this._syncDetailWatch();
@@ -966,10 +999,11 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Records what a cover check knows of the cockpit (whether a layer is shown, which of its tiles are visible, and
+     * Records what a cover check knows of the cockpit (whether a layer is shown, which of its parts are visible, and
      * the overview), and says whether the cockpit has come back from being wholly unseen since the last record
-     * (lib/cockpitWiring.js cockpitReturnsFromWhollyUnseen): a tile found visible where none was, or the overview
-     * closed over a visible one. The ids are the tiles' alone: the cover check judges no plate.
+     * (lib/cockpitWiring.js cockpitReturnsFromWhollyUnseen): a part found visible where none was, or the overview
+     * closed over a visible one. The ids are every part's, the caption plates' with the tiles', so a plate seen
+     * alone where nothing was is a return.
      *
      * @param {string[]} visiblePartIds - The layer's parts the check found visible.
      * @returns {boolean} True at a return from wholly unseen.
@@ -984,14 +1018,17 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * After the count of the Sessions tile's columns changed at a return from wholly unseen: places the layer by the
-     * new composition, inside the placement's own guard (a placement that throws falls back to the v2 card top
-     * right, as at any other time), then reads the cover again, for the rectangles as they now are, and records it.
+     * After the lengths moved or the count of the Sessions tile's columns changed at a return from wholly unseen:
+     * places the layer by the new composition, inside the placement's own guard (a placement that throws falls back
+     * to the v2 card top right, as at any other time), then reads the cover again, for the rectangles as they now
+     * are, and records it unless it finds every part covered. Then the new placement alone moved the parts under the
+     * windows, in the check that found the return, and recording it would make the next part seen a second return
+     * the user never made: the return's own record stands instead, and the check still freezes what is covered.
      * This second read never decides the count.
      *
      * @returns {object} The cover (_readCardCover) of what is drawn now.
      */
-    _placeForNewColumnCountAndReadCover() {
+    _placeAgainAtReturnAndReadCover() {
         try {
             this._placeCockpitLayer();
         } catch (error) {
@@ -999,23 +1036,25 @@ export default class ResourcePulseExtension extends Extension {
             this._card.placeOnPrimaryMonitor();
         }
         const cardCover = this._readCardCover();
-        this._noteCockpitSeen(cardCover.visibleCardIds);
+        const isFoundWhollyUnseen = cardCover.visibleCardIds.length === 0;
+        if (!isFoundWhollyUnseen)
+            this._noteCockpitSeen(cardCover.visibleCardIds);
         return cardCover;
     }
 
     /**
-     * Freezes or unfreezes one drawn card: the v2 card top right with no layer (checked under the system card's id),
-     * else the layer's tile (its plate follows its group's tiles: cockpitLayer.js setPartFrozen).
+     * Freezes or unfreezes one drawn part: the v2 card top right with no layer (checked under the system card's id),
+     * else the layer's tile or caption plate, by its own id alone (cockpitLayer.js setPartFrozen).
      *
-     * @param {string} cardId - The card's id.
+     * @param {string} partId - The part's id: a card id, or a plate id.
      * @param {boolean} isFrozen - True while covered.
      * @returns {void}
      */
-    _setCardFrozen(cardId, isFrozen) {
+    _setPartFrozen(partId, isFrozen) {
         if (this._layer === null)
             this._card.setFrozen(isFrozen);
         else
-            this._layer.setPartFrozen(cardId, isFrozen);
+            this._layer.setPartFrozen(partId, isFrozen);
     }
 
     /**
@@ -1028,7 +1067,7 @@ export default class ResourcePulseExtension extends Extension {
      */
     _syncCoverFallbackTimer() {
         const timerChange = coverFallbackTimerChange({
-            isCovered: !this._isCardVisible,
+            isCovered: !this._isAnyPartVisible,
             isServiceLive: this._client?.isLive === true,
             isTimerRunning: this._coverFallbackSourceId !== null,
         });
@@ -1062,7 +1101,7 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Repaints, dimmed, each covered card whose frozen repaint is due (lib/cockpitWiring.js frozenCardsDueRepaint:
+     * Repaints, dimmed, each covered part whose frozen repaint is due (lib/cockpitWiring.js frozenCardsDueRepaint:
      * FROZEN_REPAINT_INTERVAL_SECONDS since its last paint; a card that draws cockpit sources only while something of
      * the cockpit is seen), so a card misjudged as covered updates, dimmed, rather than showing stale
      * numbers. Asked on every tick and by the fallback timeout. Only covered cards hold a stamp: a revealed card is
@@ -1074,28 +1113,29 @@ export default class ResourcePulseExtension extends Extension {
         if (this._card === null)
             return;
         const nowUsec = GLib.get_monotonic_time();
-        const dueCardIds = frozenCardsDueRepaint({
-            frozenPaintedAtUsecByCardId: this._frozenCardPaintedAtUsecByCardId,
+        const duePartIds = frozenCardsDueRepaint({
+            frozenPaintedAtUsecByCardId: this._frozenPaintedAtUsecByPartId,
             nowUsec,
             isCockpitSeen: this._isCockpitSeen,
         });
-        for (const cardId of dueCardIds) {
-            this._frozenCardPaintedAtUsecByCardId[cardId] = nowUsec;
-            this._repaintFrozenCard(cardId);
+        for (const partId of duePartIds) {
+            this._frozenPaintedAtUsecByPartId[partId] = nowUsec;
+            this._repaintFrozenPart(partId);
         }
     }
 
     /**
-     * Repaints one frozen card, dimmed: with no layer the v2 card top right, given the client's latest snapshot here
+     * Repaints one frozen part, dimmed: with no layer the v2 card top right, given the client's latest snapshot here
      * because the client tells a covered card none while the detail watch is released (unless the dropdown is open);
-     * else the layer's tile, which the layer draws from what the clients hold.
+     * else the layer's tile or caption plate, which the layer draws from what the clients hold, a plate from what is
+     * lit.
      *
-     * @param {string} cardId - The card's id.
+     * @param {string} partId - The part's id: a card id, or a plate id.
      * @returns {void}
      */
-    _repaintFrozenCard(cardId) {
+    _repaintFrozenPart(partId) {
         if (this._layer !== null) {
-            this._layer.repaintFrozenPart(cardId);
+            this._layer.repaintFrozenPart(partId);
             return;
         }
         const client = this._client;
@@ -1118,11 +1158,11 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Reads the cover of every drawn card on its monitor (lib/visibility.js cardsCover: a card is covered when its
-     * monitor is fullscreen or the windows that can cover it together hide its whole rectangle), the windows over a
-     * covered card, which _followCoveringWindows follows, and whether the cockpit's cards may take the pointer
-     * (lib/cockpitInteraction.js isDesktopInteractive: no DESKTOP window shows on that monitor). With no monitor at all
-     * every card counts as visible, with no covering window.
+     * Reads the cover of every drawn part on its monitor, each tile and caption plate of the layer, or the v2 card
+     * (lib/visibility.js cardsCover: a part is covered when its monitor is fullscreen or the windows that can cover it
+     * together hide its whole rectangle), the windows over a covered part, which _followCoveringWindows follows, and
+     * whether the cockpit's cards may take the pointer (lib/cockpitInteraction.js isDesktopInteractive: no DESKTOP
+     * window shows on that monitor). With no monitor at all every card counts as visible, with no covering window.
      *
      * @returns {{isCovered: boolean, coveredCardIds: string[], visibleCardIds: string[],
      *     coveringWindows: Meta.Window[], isCockpitInteractive: boolean}} The cover: isCovered when every drawn card
@@ -1130,7 +1170,7 @@ export default class ResourcePulseExtension extends Extension {
      */
     _readCardCover() {
         const monitor = this._coverMonitor();
-        const cards = this._drawnCardRects();
+        const cards = this._drawnPartRects();
         const {metaWindows, frameRects: windowRects, desktopWindows} =
             monitor ? this._readWindowsOnMonitor(monitor) : NO_WINDOWS_ON_MONITOR;
         const {isEveryCardCovered, coveredCardIds, visibleCardIds, coveringWindowIndexes} = cardsCover({
@@ -1157,15 +1197,17 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Each drawn card's rectangle on the stage: the layer's tiles' (the tiles alone: no plate is judged by the cover
-     * check), or with no layer the v2 card, under the system card's id.
+     * Each drawn part's rectangle on the stage: the layer's tiles' and caption plates', a plate under its plate id
+     * (cardsCover judges any rectangle by the id it is handed), or with no layer the v2 card, under the system card's
+     * id.
      *
-     * @returns {Array<{cardId: string, rect: {x: number, y: number, width: number, height: number}}>} One per card.
+     * @returns {Array<{cardId: string, rect: {x: number, y: number, width: number, height: number}}>} One per part.
      */
-    _drawnCardRects() {
-        if (this._layer !== null)
-            return this._layer.tileRects();
-        return [{cardId: COCKPIT_SYSTEM_CARD_ID, rect: this._cardRectOnStage()}];
+    _drawnPartRects() {
+        if (this._layer === null)
+            return [{cardId: COCKPIT_SYSTEM_CARD_ID, rect: this._cardRectOnStage()}];
+        const plateRects = this._layer.plateRects().map(({plateId, rect}) => ({cardId: plateId, rect}));
+        return [...this._layer.tileRects(), ...plateRects];
     }
 
     /**
@@ -1540,15 +1582,72 @@ export default class ResourcePulseExtension extends Extension {
     /**
      * Forgets what was kept for a layout that is no longer to be drawn: the composition, so the next layout is
      * composed afresh; the count of the Sessions tile's columns held beside that layout, so the next layout's is
-     * decided afresh too, as after a teardown that keeps no layout; and the layer's decision as the measurer's
-     * reader, so a change of text size reads nothing for a cockpit nobody draws.
+     * decided afresh too, as after a teardown that keeps no layout; and that a layout is to be drawn, so the layer's
+     * decision is no reader of the measurer and a change of text size reads nothing for a cockpit nobody draws.
      *
      * @returns {void}
      */
     _forgetCockpitPlacement() {
         this._keptCockpitComposition.drop();
         this._heldSessionsColumnCount = null;
-        this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, false);
+        this._isCockpitLayoutToDraw = false;
+        this._syncLayerReader();
+    }
+
+    /**
+     * Tells the measurer whether the layer's decision reads it now (lib/cockpitWiring.js isCockpitLayerReaderShowing):
+     * while a layout is to be drawn, and either no layer is shown (held back) or a part of it is seen outside the
+     * overview, by the last cover check's record. Only a change is told.
+     *
+     * @returns {void}
+     */
+    _syncLayerReader() {
+        const {isAnyCockpitPartSeen} = this._surfacesSeen();
+        this._setLayerReaderShowing(isCockpitLayerReaderShowing({
+            isLayoutToDraw: this._isCockpitLayoutToDraw, isLayerShown: this._layer !== null, isAnyCockpitPartSeen,
+            isOverviewVisible: this._isOverviewVisible,
+        }));
+    }
+
+    /**
+     * Records whether the layer's decision reads the measurer, and tells the measurer, if there is one, where that
+     * changed.
+     *
+     * @param {boolean} isShowing - The layer's decision reads it now.
+     * @returns {void}
+     */
+    _setLayerReaderShowing(isShowing) {
+        if (isShowing === this._isLayerReaderShowing)
+            return;
+        this._isLayerReaderShowing = isShowing;
+        this._lengthsMeasurer?.setReaderShowing(COCKPIT_LAYER_READER_NAME, isShowing);
+    }
+
+    /**
+     * At the cockpit's return from wholly unseen: the parts the check found visible are recorded, so the layer's
+     * decision reads the measurer again by its rule (_syncLayerReader: a part seen outside the overview) and every
+     * decision of the return finds it so; then the measurer reads again where a change while nothing was seen left
+     * its read stale, or tells a move a read since gave its asker alone (readAgainIfStale). A change it tells goes the
+     * way of any change of text size (_onCockpitLengthsChanged: the indicator told, a placement queued), and the
+     * return's decision of the count, right after, reads the moved lengths and is the laid-out moment. A read that
+     * throws is one journal line, and nothing is told.
+     *
+     * @param {string[]} visiblePartIds - The layer's parts the check found visible.
+     * @returns {boolean} True where a change of the lengths was told.
+     */
+    _readLengthsAgainAtReturn(visiblePartIds) {
+        this._visiblePartIds = visiblePartIds;
+        this._syncLayerReader();
+        const lengthsMeasurer = this._lengthsMeasurer;
+        if (lengthsMeasurer === null)
+            return false;
+        // Building the labels throws to its caller (cockpitLengthsMeasurer.js).
+        try {
+            return lengthsMeasurer.readAgainIfStale();
+        } catch (error) {
+            this._logLengthsFailure(error, LENGTHS_READ_AGAIN_FAILURE_CONSEQUENCE);
+            return false;
+        }
     }
 
     /**
@@ -1968,6 +2067,8 @@ export default class ResourcePulseExtension extends Extension {
         this._lengthsMeasurer = null;
         this._lengthsAnchor = null;
         this._measuredGroups = null;
+        this._isCockpitLayoutToDraw = false;
+        this._isLayerReaderShowing = false;
         this._keptCockpitComposition.drop();
         this._isSessionsFirstAnswerAwaited = false;
         this._placementsOwedAfterStartup = 0;
@@ -1985,9 +2086,9 @@ export default class ResourcePulseExtension extends Extension {
         this._dropdownMenu = null;
         this._isDropdownOpen = false;
         this._isOverviewVisible = false;
-        this._isCardVisible = IS_CARD_VISIBLE_BEFORE_COVER_CHECK;
-        this._visibleCardIds = VISIBLE_CARD_IDS_BEFORE_COVER_CHECK;
-        this._frozenCardPaintedAtUsecByCardId = {};
+        this._isAnyPartVisible = IS_ANY_PART_VISIBLE_BEFORE_COVER_CHECK;
+        this._visiblePartIds = VISIBLE_PART_IDS_BEFORE_COVER_CHECK;
+        this._frozenPaintedAtUsecByPartId = {};
         this._isCockpitSeen = false;
         this._ticksSinceCoverCheck = 0;
         this._isActivationInFlight = false;

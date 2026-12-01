@@ -256,8 +256,9 @@ function makeFakeShell(parts, {extensionDirectory = EXTENSION_DIRECTORY} = {}) {
         _indicator: parts?.indicator ?? null,
         _card: parts?.card ?? null,
         _client: parts?.client ?? null,
-        // The extension's own until its first cover check (IS_CARD_VISIBLE_BEFORE_COVER_CHECK), kept while disabled.
-        _isCardVisible: true,
+        // The extension's own until its first cover check
+        // (IS_ANY_PART_VISIBLE_BEFORE_COVER_CHECK), kept while disabled.
+        _isAnyPartVisible: true,
     };
     let doesLookupFindExtension = true;
     const extensionEntry = {stateObj: extension, dir: extensionDirectory};
@@ -347,7 +348,7 @@ test('perf probe: attach-enabled refuses, naming each missing part, and connects
     const removals = {
         'no-extension': shell => shell.setLookupAnswersNothing(),
         'extension-without-card-visibility': shell => {
-            delete shell.extension._isCardVisible;
+            delete shell.extension._isAnyPartVisible;
         },
         'no-indicator': shell => {
             shell.extension._indicator = null;
@@ -530,12 +531,12 @@ test('perf probe: a read answers whether the card counts as visible and whether 
     const shell = makeFakeShell(parts);
     await attachEnabledWithRule(shell);
     // Covered and hidden after the attach, as topbar-hidden-covered is: the read answers them as they are now.
-    shell.extension._isCardVisible = false;
+    shell.extension._isAnyPartVisible = false;
     parts.indicator.mapped = false;
     const coveredAndHiddenRead = runProbe(shell.scope, 'read');
-    delete shell.extension._isCardVisible;
+    delete shell.extension._isAnyPartVisible;
     const noCardVisibilityRead = runProbe(shell.scope, 'read');
-    shell.extension._isCardVisible = false;
+    shell.extension._isAnyPartVisible = false;
     delete parts.indicator.mapped;
     const noMappedRead = runProbe(shell.scope, 'read');
     parts.indicator.mapped = true;
@@ -837,34 +838,38 @@ function makeFakeLayer(cardIds) {
 }
 
 /**
- * Gives a fake shell's extension the cockpit fields read-cockpit reads: a layer (or none), the visible card ids, no
- * cover fallback armed, and a dropdown pacing with no fallback armed.
+ * Gives a fake shell's extension the cockpit fields read-cockpit reads: a layer (or none), the visible part ids (tiles'
+ * and plates'), no cover fallback armed, and a dropdown pacing with no fallback armed.
  *
  * @param {object} shell - From makeFakeShell.
  * @param {object} parts - Its parts.
  * @param {object|null} layer - From makeFakeLayer, or null for no layer.
- * @param {string[]} visibleCardIds - The extension's _visibleCardIds.
+ * @param {string[]} visiblePartIds - The extension's _visiblePartIds.
  * @returns {void}
  */
-function addFakeCockpit(shell, parts, layer, visibleCardIds) {
+function addFakeCockpit(shell, parts, layer, visiblePartIds) {
     shell.extension._layer = layer;
-    shell.extension._visibleCardIds = visibleCardIds;
+    shell.extension._visiblePartIds = visiblePartIds;
     shell.extension._coverFallbackSourceId = null;
     parts.indicator._dropdownSessions = {_sessionsPacing: {_fallbackSourceId: null}};
 }
 
-test('perf probe: read-cockpit answers the cockpit\'s visible and drawn card ids sorted, each part\'s redirect (the ' +
-    'layer\'s own, every tile\'s, the monitor\'s among them, and every caption plate\'s under one plain word) and ' +
-    'no armed fallback, as they are at the end of the window', () => {
+test('perf probe: read-cockpit answers the cockpit\'s visible tiles\' and drawn card ids sorted (the visible ' +
+    'caption plates left out, as perf judges the tiles), each part\'s redirect (the layer\'s own, every tile\'s, ' +
+    'the monitor\'s among them, and every caption plate\'s under one plain word) and no armed fallback, as they are ' +
+    'at the end of the window', () => {
     const parts = makeExtensionParts();
     const shell = makeFakeShell(parts);
     const {layer} = makeFakeLayer(COCKPIT_CARD_IDS);
-    addFakeCockpit(shell, parts, layer, ['sessions', 'apps', 'system', 'connections']);
+    addFakeCockpit(shell, parts, layer, ['sessions', 'plate:1', 'apps', 'system', 'plate:0', 'connections']);
     runProbe(shell.scope, 'attach-enabled');
     const visibleAnswer = runProbe(shell.scope, 'read-cockpit');
     // Covered after the attach, as the covered states are: the answer reads the ids as they are now.
-    shell.extension._visibleCardIds = [];
+    shell.extension._visiblePartIds = [];
     const coveredAnswer = runProbe(shell.scope, 'read-cockpit');
+    // Every tile covered and a plate peeking above them.
+    shell.extension._visiblePartIds = ['plate:0'];
+    const onlyAPlateAnswer = runProbe(shell.scope, 'read-cockpit');
     const expectedRedirects = {
         layer: 'NONE', system: 'ALWAYS', apps: 'ALWAYS', connections: 'ALWAYS', sessions: 'ALWAYS',
         'plate-0': 'ALWAYS', 'plate-1': 'ALWAYS',
@@ -875,12 +880,13 @@ test('perf probe: read-cockpit answers the cockpit\'s visible and drawn card ids
         cockpitRedirects: expectedRedirects, armedCockpitTimers: [],
     });
     assertEqual({
-        visibleAnswer, coveredAnswer,
+        visibleAnswer, coveredAnswer, onlyAPlateAnswer,
         partsInOrder: Object.keys(visibleAnswer.cockpitRedirects),
         isEveryPartAPlainWord: Object.keys(visibleAnswer.cockpitRedirects).every(part => plainWordPattern.test(part)),
     }, {
         visibleAnswer: expectedAnswer(['apps', 'connections', 'sessions', 'system']),
         coveredAnswer: expectedAnswer([]),
+        onlyAPlateAnswer: expectedAnswer([]),
         partsInOrder: ['layer', 'system', 'apps', 'connections', 'sessions', 'plate-0', 'plate-1'],
         isEveryPartAPlainWord: true,
     });
@@ -957,8 +963,8 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
         extensionLayer: shell => {
             delete shell.extension._layer;
         },
-        extensionVisibleCardIds: shell => {
-            shell.extension._visibleCardIds = 'apps';
+        extensionVisiblePartIds: shell => {
+            shell.extension._visiblePartIds = 'apps';
         },
         extensionCoverFallback: shell => {
             delete shell.extension._coverFallbackSourceId;
@@ -1008,7 +1014,7 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
     const missingField = fieldKey => ({refused: 'string', missing: [fieldKey]});
     assertEqual(outcomes, {
         extensionLayer: missingField('extensionLayer'),
-        extensionVisibleCardIds: missingField('extensionVisibleCardIds'),
+        extensionVisiblePartIds: missingField('extensionVisiblePartIds'),
         extensionCoverFallback: missingField('extensionCoverFallback'),
         layerParts: missingField('layerParts'),
         layerPlates: missingField('layerParts'),

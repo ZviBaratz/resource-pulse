@@ -30,9 +30,9 @@
 //                  after each call. A fade with no such change is a fade the rule does not make.
 // and a read with the extension enabled also answers the card's offscreen redirect ('ALWAYS', or the number), the
 // mark's face at the end of the window ('none', 'ring' or 'disc'), and two facts as they are at the end of the window,
-// so that `perf` can tell each state was set up as it is named: whether the card counts as visible (the extension's
-// _isCardVisible) and whether the top bar indicator is mapped. A read refuses while the mark's rule is not loaded, or
-// when a change of the mark's face came before it was, since its fading changes are then not known.
+// so that `perf` can tell each state was set up as it is named: whether a drawn part counts as visible (the
+// extension's _isAnyPartVisible) and whether the top bar indicator is mapped. A read refuses while the mark's rule is
+// not loaded, or when a change of the mark's face came before it was, since its fading changes are then not known.
 //
 // It never attaches to nothing and counts zero, which would read as a clean run: every count of zero means it looked
 // and saw none. attach-enabled refuses, naming each missing part, and connects nothing; attach-disabled refuses while
@@ -45,7 +45,8 @@
 //
 // The cockpit (cockpitLayer.js) is drawn in every nested run whose monitor holds it (the default size does), so
 // a read-cockpit after an enabled read answers, as they are at the end of the window, what `perf` needs to tell the
-// cockpit's states apart and to hold its budgets: the card ids that can be seen (the extension's _visibleCardIds), the
+// cockpit's states apart and to hold its budgets: the tiles' card ids that can be seen (the extension's
+// _visiblePartIds less the caption plates' ids, since perf judges the tiles), the
 // card ids the layer draws (null with no layer), each part's offscreen redirect (the layer's own, each drawn card's
 // tile's, and each group's caption plate's; the cockpit wants ALWAYS on every tile, the monitor's among them, and on
 // every plate, and none on the layer), and the one-shot fallback timeouts armed now (the cover check's, the layer's
@@ -78,7 +79,7 @@ function resourcePulsePerfProbe(request) {
     const ENABLED_MODE = 'enabled';
     /** Every part attach-enabled needs, in the order a refusal names them, and how it names each. */
     const PART_DESCRIPTIONS = {
-        extension: "the extension's object, with _isCardVisible (Main.extensionManager.lookup(uuid).stateObj)",
+        extension: "the extension's object, with _isAnyPartVisible (Main.extensionManager.lookup(uuid).stateObj)",
         indicator: 'the top bar indicator, with mapped (_indicator)',
         cpuGraphArea: "the top bar CPU graph's drawing area (_indicator._cpuGraph.drawingArea)",
         memoryGraphArea: "the top bar memory graph's drawing area (_indicator._memoryGraph.drawingArea)",
@@ -112,7 +113,7 @@ function resourcePulsePerfProbe(request) {
      */
     const COCKPIT_FIELD_DESCRIPTIONS = {
         extensionLayer: "the extension's cockpit layer field (_layer: the layer, or null with none)",
-        extensionVisibleCardIds: "the extension's visible card ids (_visibleCardIds, an array)",
+        extensionVisiblePartIds: "the extension's visible part ids (_visiblePartIds, an array)",
         extensionCoverFallback: "the extension's cover fallback timeout (_coverFallbackSourceId)",
         layerParts: "the layer's drawn card ids, its plates and its parts (drawnCardIds, _plates, _partsById)",
         layerRedirect: "the layer's offscreen redirect (get_offscreen_redirect)",
@@ -184,7 +185,7 @@ function resourcePulsePerfProbe(request) {
         if (part === null || part === undefined)
             return false;
         if (partName === 'extension')
-            return typeof part._isCardVisible === 'boolean';
+            return typeof part._isAnyPartVisible === 'boolean';
         if (partName === 'indicator')
             return typeof part.mapped === 'boolean';
         if (partName === 'cpuGraphArea' || partName === 'memoryGraphArea')
@@ -477,7 +478,7 @@ function resourcePulsePerfProbe(request) {
             markFades: probe.counters.markFades,
             markFadingChanges: probe.counters.markFadingChanges,
             markMostFadeFrames: mostFadeFrames(),
-            isCardVisible: parts.extension._isCardVisible,
+            isCardVisible: parts.extension._isAnyPartVisible,
             isIndicatorMapped: parts.indicator.mapped,
         };
     }
@@ -524,8 +525,8 @@ function resourcePulsePerfProbe(request) {
         const missing = [];
         if (layer === undefined)
             missing.push('extensionLayer');
-        if (!Array.isArray(extension._visibleCardIds))
-            missing.push('extensionVisibleCardIds');
+        if (!Array.isArray(extension._visiblePartIds))
+            missing.push('extensionVisiblePartIds');
         if (extension._coverFallbackSourceId === undefined)
             missing.push('extensionCoverFallback');
         if (layer !== undefined && layer !== null) {
@@ -559,6 +560,19 @@ function resourcePulsePerfProbe(request) {
         for (const {plateId, groupIndex} of layer._plates)
             redirectsByPart[`${PLATE_REDIRECT_KEY_PREFIX}${groupIndex}`] = redirectOfPart(plateId);
         return redirectsByPart;
+    }
+
+    /**
+     * The tiles among the parts the extension found visible, sorted: its visible part ids less the layer's caption
+     * plates' (none with no layer).
+     *
+     * @param {string[]} visiblePartIds - The extension's _visiblePartIds.
+     * @param {object|null} layer - The cockpit layer, or null.
+     * @returns {string[]} The visible tiles' card ids.
+     */
+    function visibleTileIds(visiblePartIds, layer) {
+        const plateIds = new Set(layer === null ? [] : layer._plates.map(({plateId}) => plateId));
+        return visiblePartIds.filter(partId => !plateIds.has(partId)).sort();
     }
 
     /**
@@ -605,7 +619,7 @@ function resourcePulsePerfProbe(request) {
         const dropdownPacing = parts.indicator._dropdownSessions._sessionsPacing;
         return {
             mode: ENABLED_MODE,
-            visibleCardIds: [...parts.extension._visibleCardIds].sort(),
+            visibleCardIds: visibleTileIds(parts.extension._visiblePartIds, layer),
             layerCardIds: layer === null ? null : [...layer.drawnCardIds].sort(),
             cockpitRedirects: layer === null ? null : cockpitRedirects(layer),
             armedCockpitTimers: armedCockpitTimers(parts.extension, layer, dropdownPacing),

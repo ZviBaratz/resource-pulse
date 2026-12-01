@@ -13,18 +13,18 @@ const NOT_FOCUSED_REASON = 'not focused';
 const NO_WINDOW_REASON = 'no window';
 
 /**
- * Whether the shell should hold the WatchCockpit watch: while a cockpit card is visible outside the overview, or
- * while the dropdown is open, which is when something of the cockpit is seen. The Changed subscription follows no
- * rule: it is held while the extension is enabled.
+ * Whether the shell should hold the WatchCockpit watch: while a part of the cockpit (a tile, or a caption plate) is
+ * seen outside the overview, or while the dropdown is open, which is when something of the cockpit is seen. The
+ * Changed subscription follows no rule: it is held while the extension is enabled.
  *
  * @param {object} input
- * @param {boolean} input.isAnyCockpitCardVisible Some cockpit card is on screen.
+ * @param {boolean} input.isAnyCockpitPartSeen Some part of the cockpit is on screen.
  * @param {boolean} input.isDropdownOpen The panel dropdown is open.
  * @param {boolean} input.isOverviewVisible The overview is showing (it hides the desktop layer).
  * @returns {boolean} True if the watch is wanted.
  */
-export function isCockpitWatchWanted({isAnyCockpitCardVisible, isDropdownOpen, isOverviewVisible}) {
-    return (isAnyCockpitCardVisible && !isOverviewVisible) || isDropdownOpen;
+export function isCockpitWatchWanted({isAnyCockpitPartSeen, isDropdownOpen, isOverviewVisible}) {
+    return (isAnyCockpitPartSeen && !isOverviewVisible) || isDropdownOpen;
 }
 
 /**

@@ -15,9 +15,8 @@
 //   placement it has already made is not made again, so asking twice lays the tiles out once.
 // - Its parts are kept in one map by id, a tile under its card id and a plate under its plate id
 //   (lib/cockpitWiring.js cockpitPlateId), with one set of the ids frozen. The extension's cover check reads the
-//   tiles' rectangles (tileRects) and freezes each tile on its own (setPartFrozen); a plate is frozen with its group
-//   (isPlateFrozenWithItsGroup), so it is never the only part of its group seen or dimmed. plateRects gives the
-//   plates' rectangles, which the extension reads nowhere: the nested check judges them (`check cockpit`).
+//   tiles' rectangles (tileRects) and the plates' (plateRects), and freezes each part on its own (setPartFrozen): a
+//   plate by its own cover, never with its group's tiles, so a plate left showing between windows stays live.
 // - What the tiles draw: the monitor and Heaviest the pulse client's snapshots (a snapshot listener), the monitor
 //   its agents track from the recorder it is handed and the count the layer is told (showAgentsWorkingCount);
 //   Connections and Sessions the cockpit client's sources, paced by the CockpitSourcePacing the layer shares with
@@ -56,7 +55,7 @@ import {
     cockpitLayerPartsOf, cockpitPartLayoutFailureContext, cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout,
     isSameCockpitPlacement,
 } from './lib/cockpitLayerParts.js';
-import {cockpitPlateId, isPlateFrozenWithItsGroup} from './lib/cockpitWiring.js';
+import {cockpitPlateId} from './lib/cockpitWiring.js';
 import {describeErrorWithStack, runLoggingFailure} from './lib/errorLog.js';
 import {runEveryStep} from './lib/teardown.js';
 import {MonitorTile} from './monitorTile.js';
@@ -275,7 +274,8 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Each plate's rectangle from the same placement, in stage pixels, under its plate id.
+     * Each plate's rectangle from the same placement, in stage pixels, under its plate id, for the extension's cover
+     * check, which judges each plate as it judges a tile.
      *
      * @returns {Array<{plateId: string, rect: {x: number, y: number, width: number, height: number}}>} One per plate;
      *     none before the first placement of a layout.
@@ -301,12 +301,11 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Freezes one part while a window covers it, or unfreezes it on its reveal. A tile revealed is first drawn from
-     * what the clients hold now (still frozen, so only recorded), so the reveal draws the latest at once rather than
-     * what it knew when it was covered; and after a tile's freeze or reveal its group's plate is frozen or shown with
-     * the group (_freezePlateOfTile). A plate is frozen or shown as told: it records what is lit and draws it
-     * at its reveal. An id the layer holds no part for is ignored. The frozen state is recorded first and each draw
-     * is guarded (_guardPartDraw), so this never throws for a part's draw.
+     * Freezes one part while a window covers it, or unfreezes it on its reveal, and only that part. A tile revealed is
+     * first drawn from what the clients hold now (still frozen, so only recorded), so the reveal draws the latest at
+     * once rather than what it knew when it was covered. A plate is frozen or shown as told, by its own cover: it
+     * records what is lit and draws it at its reveal. An id the layer holds no part for is ignored. The frozen state is
+     * recorded first and each draw is guarded (_guardPartDraw), so this never throws for a part's draw.
      *
      * @param {string} partId - A tile's card id, or a plate's id.
      * @param {boolean} isFrozen - True while covered.
@@ -325,8 +324,6 @@ class CockpitLayer extends St.Widget {
         if (isRevealed && isTile)
             this._drawTile(partId);
         this._guardPartDraw(() => part.setFrozen(isFrozen));
-        if (isTile)
-            this._freezePlateOfTile(partId);
     }
 
     /**
@@ -350,7 +347,8 @@ class CockpitLayer extends St.Widget {
      * Says whether something of the cockpit can be seen, handed to the pacing: unseen, it holds what the service
      * sends; seen again, it draws what it holds at once.
      *
-     * @param {boolean} isSeen - A tile of the cockpit can be seen outside the overview, or the dropdown is open.
+     * @param {boolean} isSeen - A part of the cockpit, a tile or a caption plate, can be seen outside the overview,
+     *     or the dropdown is open.
      * @returns {void}
      */
     setSeen(isSeen) {
@@ -440,9 +438,9 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Destroys the plates held and builds a layout's: each takes its frozen state from its group's tiles, which keep
-     * their own, before it is added, so a plate built under a covering window is never drawn live for a frame; and
-     * each is told what is lit.
+     * Destroys the plates held and builds a layout's: each is told what is lit before it is added. None is frozen
+     * here: the cover check every layout change ends with (extension.js _placeAfterLayerChange) runs in the same turn,
+     * so before any frame, and freezes each plate a window covers by its own rectangle.
      *
      * @param {import('./lib/cockpitLayerParts.js').CockpitLayerPlate[]} plates - The layout's plates.
      * @returns {void}
@@ -453,37 +451,9 @@ class CockpitLayer extends St.Widget {
             const plate = new CockpitCaptionPlate({plateCaptions: layerPlate.plateCaptions});
             this._partsById.set(layerPlate.plateId, plate);
             this._plates.push(layerPlate);
-            this._freezePlateWithItsGroup(layerPlate);
             plate.setLights(this._lights);
             this.add_child(plate);
         }
-    }
-
-    /**
-     * Freezes or shows the plate of a tile's group with the group, after that tile was frozen or revealed. A card in
-     * no plate's group touches nothing.
-     *
-     * @param {string} cardId - The tile's card id.
-     * @returns {void}
-     */
-    _freezePlateOfTile(cardId) {
-        const groupPlate = this._plates.find(plate => plate.plateCaptions.drawnCardIds.includes(cardId));
-        if (groupPlate !== undefined)
-            this._freezePlateWithItsGroup(groupPlate);
-    }
-
-    /**
-     * Freezes or shows a plate with its group (lib/cockpitWiring.js isPlateFrozenWithItsGroup: frozen while every
-     * tile of the group is), through setPartFrozen, as any part.
-     *
-     * @param {import('./lib/cockpitLayerParts.js').CockpitLayerPlate} layerPlate - The plate.
-     * @returns {void}
-     */
-    _freezePlateWithItsGroup({plateId, plateCaptions}) {
-        const isPlateFrozen = isPlateFrozenWithItsGroup({
-            groupCardIds: plateCaptions.drawnCardIds, frozenCardIds: this._frozenPartIds,
-        });
-        this.setPartFrozen(plateId, isPlateFrozen);
     }
 
     /**

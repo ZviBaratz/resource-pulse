@@ -1,9 +1,10 @@
-// Rows for the in-shell halves of the nested harness's `check cockpit`, `window` and `pointer`
-// (nested/cockpit-check.js and nested/pointer.js). The harness sends each file's text through the nested shell's Eval;
-// here the same text is evaluated under plain gjs, in strict mode, with the shell's free names (Main, global, imports,
-// globalThis, Meta, GLib, ExtensionUtils) bound to a fake shell that draws the cockpit as the nested fixture lays it
-// out. For each request: the healthy shell answers ok; each fault the step exists to catch answers bad, naming it; and
-// a part the request cannot read, or a precondition that does not hold, answers could-not-judge, never ok or bad.
+// Rows for the in-shell halves of the nested harness's `check cockpit`, `window` and `pointer` (nested/cockpit-check.js
+// and nested/cockpit-layout-check.js, each after nested/cockpit-check-tools.js, which both use; and nested/pointer.js).
+// The harness sends each file's text through the nested shell's Eval; here the same text is evaluated under plain gjs,
+// in strict mode, with the shell's free names (Main, global, imports, globalThis, Meta, GLib, ExtensionUtils) bound to
+// a fake shell that draws the cockpit as the nested fixture lays it out. For each request: the healthy shell answers
+// ok; each fault the step exists to catch answers bad, naming it; and a part the request cannot read, or a precondition
+// that does not hold, answers could-not-judge, never ok or bad.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
@@ -61,10 +62,12 @@ const TILE_RECTS_BY_CARD_ID = Object.freeze(Object.fromEntries(COMPOSITION.tiles
     ({cardId, x, y, width, height}) => [cardId, Object.freeze({x, y, width, height})])));
 const PLATE_RECTS_BY_PLATE_ID = Object.freeze(Object.fromEntries(COMPOSITION.plates.map(
     ({groupIndex, x, y, width, height}) => [`plate:${groupIndex}`, Object.freeze({x, y, width, height})])));
-/** The cards each group of the layout draws, by its plate's id: a plate is frozen with these tiles. */
+/** The cards each group of the layout draws, by its plate's id. */
 const GROUP_CARD_IDS_BY_PLATE_ID = Object.freeze({
     'plate:0': ['system', 'apps', 'connections'], 'plate:1': ['sessions'],
 });
+/** The ids of the layout's caption plates, in its order. */
+const PLATE_IDS = Object.freeze(Object.keys(PLATE_RECTS_BY_PLATE_ID));
 const COMPOSITION_OPTIONS = Object.freeze({
     expectedCaptions: CAPTIONS, expectedCardIds: KNOWN_CARD_IDS, unknownCardIds: UNKNOWN_CARD_IDS,
 });
@@ -218,6 +221,26 @@ function readNestedFile(fileName) {
     const [filePath] = GLib.filename_from_uri(GLib.uri_resolve_relative(NESTED_DIR_URI, fileName, GLib.UriFlags.NONE));
     const [, contentBytes] = Gio.File.new_for_path(filePath).load_contents(null);
     return new TextDecoder().decode(contentBytes);
+}
+
+/** check cockpit's shared file, which the harness sends before the file that holds a request. */
+const CHECK_TOOLS_FILE_NAME = 'cockpit-check-tools.js';
+/** check cockpit's two files of requests (scripts/resource-pulse-nested.sh COCKPIT_LAYOUT_CHECK_REQUESTS routes). */
+const CHECK_FILE_NAMES = Object.freeze(['cockpit-check.js', 'cockpit-layout-check.js']);
+/** How an entry of a file's handler table begins: its request, quoted, at the table's indent. */
+const HANDLER_ENTRY_INDENT = '\n        ';
+
+/**
+ * The file of check cockpit's that holds a request: the one whose handler table has its entry, else cockpit-check.js,
+ * which answers a request it does not hold as unknown.
+ *
+ * @param {string} request - The request.
+ * @returns {string} The file's name.
+ */
+function checkFileOfRequest(request) {
+    const handlerEntryStart = `${HANDLER_ENTRY_INDENT}'${request}':`;
+    const holdingFileName = CHECK_FILE_NAMES.find(fileName => readNestedFile(fileName).includes(handlerEntryStart));
+    return holdingFileName ?? CHECK_FILE_NAMES[0];
 }
 
 /** A Clutter actor as the checks read it: a tree, style classes, a stage rectangle, signals, a text. */
@@ -948,19 +971,6 @@ function setPartFrozen(shell, partId, isFrozen) {
 }
 
 /**
- * Freezes or shows every plate with its group, as the layer does after a tile's freeze or reveal: frozen exactly
- * while every tile of its group is.
- *
- * @param {object} shell - From makeHealthyShell.
- * @returns {void}
- */
-function freezePlatesWithTheirGroups(shell) {
-    const partsById = shell.stateObj._layer._partsById;
-    for (const [plateId, groupCardIds] of Object.entries(GROUP_CARD_IDS_BY_PLATE_ID))
-        setPartFrozen(shell, plateId, groupCardIds.every(cardId => partsById.get(cardId)._renderGate.isFrozen));
-}
-
-/**
  * Takes the layer away as the extension does when the layout can no longer be read (a REMOVE): the layer out of the
  * background group and forgotten, the v2 card put back top right in the background group.
  *
@@ -1117,7 +1127,8 @@ function buildExtensionParts(shell) {
     layer._placedComposition = kept.composition;
     return {
         _layer: layer, _card: v2Card, _client: pulseClient, _cockpitClient: new FakeCockpitClient(),
-        _indicator: indicator, _isCardVisible: true, _visibleCardIds: [...KNOWN_CARD_IDS], _lengthsMeasurer: null,
+        _indicator: indicator, _isAnyPartVisible: true, _visiblePartIds: [...KNOWN_CARD_IDS, ...PLATE_IDS],
+        _lengthsMeasurer: null,
         // The actor the measurer builds its labels under, in the uiGroup; it carries no class.
         _lengthsAnchor: shell.uiGroup.add_child(new FakeActor()),
         _keptCockpitComposition: {_kept: kept},
@@ -1433,18 +1444,22 @@ function makeHealthyShell() {
 }
 
 /**
- * Runs one of nested/'s files with one request, as the harness sends it: the text, then a call of its function,
+ * Runs one of nested/'s files with one request, as the harness sends it: the shared file's text where it has one,
+ * the file's text, then a call of its function,
  * evaluated in strict mode with the shell's free names bound to the fake's.
  *
- * @param {string} fileName - 'cockpit-check.js' or 'pointer.js'.
+ * @param {string} fileName - One of check cockpit's two files, or 'pointer.js'.
  * @param {string} functionName - The function the file declares.
  * @param {object} scope - The fake shell's names.
  * @param {string} request - The request.
  * @param {object} [options] - Its options.
+ * @param {string|null} [sharedFileName] - A file sent before it, as check cockpit's shared file is; null for none.
  * @returns {object|Promise<object>} The answer.
  */
-function runNestedFile(fileName, functionName, scope, request, options = {}) {
-    const code = `${readNestedFile(fileName)}\n${functionName}(${JSON.stringify(request)}, ${JSON.stringify(options)});`;
+function runNestedFile(fileName, functionName, scope, request, options = {}, sharedFileName = null) {
+    const sharedCode = sharedFileName === null ? '' : `${readNestedFile(sharedFileName)}\n`;
+    const callCode = `${functionName}(${JSON.stringify(request)}, ${JSON.stringify(options)});`;
+    const code = `${sharedCode}${readNestedFile(fileName)}\n${callCode}`;
     // A script for the shell's Eval, run the way Eval runs it: a direct eval of this repository's own file, in a fixed
     // function body (nothing is interpolated into it) that binds the names.
     // eslint-disable-next-line no-new-func
@@ -1461,7 +1476,8 @@ function runNestedFile(fileName, functionName, scope, request, options = {}) {
  * @returns {object|Promise<object>} The answer.
  */
 function check(shell, request, options) {
-    return runNestedFile('cockpit-check.js', CHECK_FUNCTION_NAME, shell.scope, request, options);
+    return runNestedFile(checkFileOfRequest(request), CHECK_FUNCTION_NAME, shell.scope, request, options,
+        CHECK_TOOLS_FILE_NAME);
 }
 
 /**
@@ -2441,24 +2457,22 @@ test('cockpit check: focus-calls counts the extension\'s FocusSession calls betw
 });
 
 /**
- * Covers every card, as a maximized window does: none visible, each frozen, the cockpit unseen and its watch dropped,
- * the subscription held.
+ * Covers every part, as a maximized window does: none visible, each tile and plate frozen, the cockpit unseen and its
+ * watch dropped, the subscription held.
  *
  * @param {object} shell - From makeHealthyShell.
  * @returns {void}
  */
 function coverEveryCard(shell) {
-    Object.assign(shell.stateObj, {_isCardVisible: false, _visibleCardIds: [], _isCockpitSeen: false});
+    Object.assign(shell.stateObj, {_isAnyPartVisible: false, _visiblePartIds: [], _isCockpitSeen: false});
     shell.stateObj._cockpitClient._isWatchWanted = false;
-    KNOWN_CARD_IDS.forEach(cardId => setPartFrozen(shell, cardId, true));
-    freezePlatesWithTheirGroups(shell);
+    [...KNOWN_CARD_IDS, ...PLATE_IDS].forEach(partId => setPartFrozen(shell, partId, true));
 }
 
-test('cockpit check: cover-state is ok covered (nothing visible, every tile frozen by its own render gate, each ' +
-    'plate with its group, the cockpit unseen and its watch dropped, the subscription held) and visible (every ' +
-    'tile visible, none frozen, the cockpit seen, its watch and the subscription held); bad for each part that does ' +
-    'not match, a plate not frozen with its group or frozen without it among them; could-not-judge for a part with ' +
-    'no render gate', async () => {
+test('cockpit check: cover-state is ok covered (nothing visible, every tile and plate frozen by its own render ' +
+    'gate, the cockpit unseen and its watch dropped, the subscription held) and visible (every tile and plate ' +
+    'visible, none frozen, the cockpit seen, its watch and the subscription held); bad for each part that does not ' +
+    'match, a plate judged by its own cover as a tile is; could-not-judge for a part with no render gate', async () => {
     const covered = {expect: 'covered'};
     const visible = {expect: 'visible'};
     assertEqual(await verdictsOfCases('cover-state', {
@@ -2466,20 +2480,26 @@ test('cockpit check: cover-state is ok covered (nothing visible, every tile froz
         visible: {options: visible},
         'covered-but-marked-visible': {breakShell: shell => {
             coverEveryCard(shell);
-            shell.stateObj._isCardVisible = true;
-        }, options: covered, needle: '_isCardVisible is true'},
+            shell.stateObj._isAnyPartVisible = true;
+        }, options: covered, needle: '_isAnyPartVisible is true'},
         'covered-one-not-frozen': {breakShell: shell => {
             coverEveryCard(shell);
             setPartFrozen(shell, 'apps', false);
-            freezePlatesWithTheirGroups(shell);
         }, options: covered, needle: 'apps not frozen'},
         'covered-plate-not-frozen': {breakShell: shell => {
             coverEveryCard(shell);
             setPartFrozen(shell, 'plate:1', false);
-        }, options: covered, needle: "plate:1 is not frozen with its group's tiles"},
+        }, options: covered, needle: 'plate:1 not frozen'},
+        'covered-plate-seen': {breakShell: shell => {
+            coverEveryCard(shell);
+            shell.stateObj._visiblePartIds = ['plate:1'];
+        }, options: covered, needle: 'the visible parts are [plate:1], not []'},
         'visible-plate-frozen': {breakShell: shell => {
             setPartFrozen(shell, 'plate:0', true);
-        }, options: visible, needle: "plate:0 is frozen without its group's tiles"},
+        }, options: visible, needle: 'plate:0 still frozen'},
+        'visible-plate-not-seen': {breakShell: shell => {
+            shell.stateObj._visiblePartIds = [...KNOWN_CARD_IDS, 'plate:1'];
+        }, options: visible, needle: 'the visible parts are [apps, connections, plate:1, sessions, system], not'},
         'no-render-gate': {breakShell: shell => {
             delete layerTileOf(shell, 'apps')._renderGate;
         }, options: visible},
@@ -2503,16 +2523,17 @@ test('cockpit check: cover-state is ok covered (nothing visible, every tile froz
         }, options: visible, needle: 'the cockpit is not seen, its watch dropped'},
         'visible-one-frozen': {breakShell: shell => {
             setPartFrozen(shell, 'sessions', true);
-            freezePlatesWithTheirGroups(shell);
         }, options: visible, needle: 'sessions still frozen'},
         'visible-one-not-seen': {breakShell: shell => {
-            shell.stateObj._visibleCardIds = ['system', 'apps', 'connections'];
-        }, options: visible, needle: 'the visible cards are [apps, connections, system]'},
+            shell.stateObj._visiblePartIds = ['system', 'apps', 'connections', ...PLATE_IDS];
+        }, options: visible, needle: 'the visible parts are [apps, connections, plate:0, plate:1, system], not'},
         'unknown-expectation': {options: {expect: 'dim'}},
     }), {
         covered: OK, visible: OK, 'covered-but-marked-visible': `${BAD}+needle`,
         'covered-one-not-frozen': `${BAD}+needle`, 'covered-plate-not-frozen': `${BAD}+needle`,
-        'visible-plate-frozen': `${BAD}+needle`, 'no-render-gate': COULD_NOT_JUDGE, 'no-plates-field': COULD_NOT_JUDGE,
+        'covered-plate-seen': `${BAD}+needle`, 'visible-plate-frozen': `${BAD}+needle`,
+        'visible-plate-not-seen': `${BAD}+needle`, 'no-render-gate': COULD_NOT_JUDGE,
+        'no-plates-field': COULD_NOT_JUDGE,
         'covered-watch-held': `${BAD}+needle`,
         'covered-still-seen': `${BAD}+needle`, 'covered-subscription-dropped': `${BAD}+needle`,
         'visible-watch-dropped': `${BAD}+needle`,
@@ -2522,25 +2543,36 @@ test('cockpit check: cover-state is ok covered (nothing visible, every tile froz
 });
 
 /**
- * The cover two tiled windows leave with a one-pixel column open across the system card: the system card alone
- * visible and unfrozen, every other card frozen, the cockpit seen.
+ * Leaves exactly these parts visible and unfrozen, every other tile and plate frozen, and the cockpit seen.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {string[]} partIds - The tiles' card ids and the plates' ids to open.
+ * @returns {void}
+ */
+function openOnly(shell, partIds) {
+    coverEveryCard(shell);
+    Object.assign(shell.stateObj, {_isAnyPartVisible: true, _visiblePartIds: [...partIds], _isCockpitSeen: true});
+    shell.stateObj._cockpitClient._isWatchWanted = true;
+    partIds.forEach(partId => setPartFrozen(shell, partId, false));
+}
+
+/**
+ * The cover two tiled windows leave with a one-pixel column open across the system card: the system card and the
+ * plate above it alone visible and unfrozen, every other part frozen, the cockpit seen.
  *
  * @param {object} shell - From makeHealthyShell.
  * @returns {void}
  */
 function openOnlyTheSystemCard(shell) {
-    coverEveryCard(shell);
-    Object.assign(shell.stateObj, {_isCardVisible: true, _visibleCardIds: ['system'], _isCockpitSeen: true});
-    shell.stateObj._cockpitClient._isWatchWanted = true;
-    setPartFrozen(shell, 'system', false);
-    freezePlatesWithTheirGroups(shell);
+    openOnly(shell, ['system', 'plate:0']);
 }
 
-test('cockpit check: cover-state cards is ok with exactly the named cards visible and unfrozen, every other tile ' +
-    'frozen, the plate of a group with a tile revealed shown and the other frozen, and the cockpit seen; bad for a ' +
-    'tile left frozen, another visible, or the watch dropped; with followedPids it is bad unless the windows ' +
-    'followed are exactly those', async () => {
-    const onlySystem = {expect: 'cards', visible: ['system']};
+test('cockpit check: cover-state cards is ok with exactly the named tiles and plates visible and unfrozen, every ' +
+    'other tile and plate frozen, and the cockpit seen, a plate seen alone among them; bad for a part left frozen, ' +
+    'another visible, a plate seen that is not named, or the watch dropped; with followedPids it is bad unless the ' +
+    'windows followed are exactly those', async () => {
+    const onlySystem = {expect: 'cards', visible: ['system'], visiblePlates: ['plate:0']};
+    const onlyThePlates = {expect: 'cards', visible: [], visiblePlates: [...PLATE_IDS]};
     const coveredFollowingBoth = {expect: 'covered', followedPids: [PROBE_PID, DECOY_PID]};
     const followBoth = shell => {
         coverEveryCard(shell);
@@ -2551,18 +2583,28 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
         'system-still-frozen': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
             setPartFrozen(shell, 'system', true);
-            freezePlatesWithTheirGroups(shell);
         }, options: onlySystem, needle: 'system still frozen'},
+        'its-plate-frozen': {breakShell: shell => {
+            openOnlyTheSystemCard(shell);
+            setPartFrozen(shell, 'plate:0', true);
+        }, options: onlySystem, needle: 'plate:0 still frozen'},
+        'its-plate-not-named': {breakShell: openOnlyTheSystemCard, options: {expect: 'cards', visible: ['system']},
+            needle: 'the visible parts are [plate:0, system], not [system]'},
+        onlyThePlates: {breakShell: shell => openOnly(shell, [...PLATE_IDS]), options: onlyThePlates},
+        'only-the-plates-one-frozen': {breakShell: shell => {
+            openOnly(shell, [...PLATE_IDS]);
+            setPartFrozen(shell, 'plate:1', true);
+        }, options: onlyThePlates, needle: 'plate:1 still frozen'},
         'apps-visible-too': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
-            shell.stateObj._visibleCardIds = ['system', 'apps'];
+            shell.stateObj._visiblePartIds = ['system', 'apps'];
             setPartFrozen(shell, 'apps', false);
         }, options: onlySystem, needle: 'apps not frozen'},
         'watch-dropped': {breakShell: shell => {
             openOnlyTheSystemCard(shell);
             shell.stateObj._cockpitClient._isWatchWanted = false;
         }, options: onlySystem, needle: 'the cockpit is not seen, its watch dropped'},
-        'every-card-covered': {breakShell: coverEveryCard, options: onlySystem, needle: '_isCardVisible is false'},
+        'every-card-covered': {breakShell: coverEveryCard, options: onlySystem, needle: '_isAnyPartVisible is false'},
         followingBoth: {breakShell: followBoth, options: coveredFollowingBoth},
         'following-one': {breakShell: shell => {
             followBoth(shell);
@@ -2570,7 +2612,9 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
         }, options: coveredFollowingBoth, needle: `the windows followed are pids [${PROBE_PID}], not`},
         'no-followed-field': {breakShell: coverEveryCard, options: coveredFollowingBoth},
     }), {
-        onlySystem: OK, 'system-still-frozen': `${BAD}+needle`, 'apps-visible-too': `${BAD}+needle`,
+        onlySystem: OK, 'system-still-frozen': `${BAD}+needle`, 'its-plate-frozen': `${BAD}+needle`,
+        'its-plate-not-named': `${BAD}+needle`, onlyThePlates: OK, 'only-the-plates-one-frozen': `${BAD}+needle`,
+        'apps-visible-too': `${BAD}+needle`,
         'watch-dropped': `${BAD}+needle`, 'every-card-covered': `${BAD}+needle`, followingBoth: OK,
         'following-one': `${BAD}+needle`, 'no-followed-field': COULD_NOT_JUDGE,
     });
@@ -2579,7 +2623,8 @@ test('cockpit check: cover-state cards is ok with exactly the named cards visibl
 test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and tiles them over the work area, the ' +
     'seam at the middle of the layer\'s first tile wide enough and the right window the sliver right of it, and ' +
     'names the cards the open column crosses (none while closed, every tile of the column the seam runs down, not ' +
-    'one that only touches it); with no tile, or none wide enough, it could not judge', () => {
+    'one that only touches it) and, apart, the caption plates it crosses; with no tile, or none wide enough, it ' +
+    'could not judge', () => {
     const tiling = sliverPx => ({leftPid: DECOY_PID, rightPid: PROBE_PID, sliverPx});
     const systemRect = TILE_RECTS_BY_CARD_ID.system;
     const seamX = Math.round(systemRect.x + systemRect.width / 2);
@@ -2607,6 +2652,10 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         {cardId: 'apps', rect: {x: seamX + 1, y: 1000, width: 600, height: 300}},
         {cardId: 'connections', rect: {x: seamX - 40, y: 1000, width: 40, height: 300}},
     ];
+    // The plates moved right of the seam, each one pixel clear of the open column.
+    const noPlateOverTheSeamShell = makeHealthyShell();
+    noPlateOverTheSeamShell.stateObj._layer.plateRects = () => PLATE_IDS.map(plateId =>
+        ({plateId, rect: {...PLATE_RECTS_BY_PLATE_ID[plateId], x: seamX + 2, width: 100}}));
     const noCardShell = makeHealthyShell();
     noCardShell.stateObj._layer.tileRects = () => [];
     const tooNarrowShell = makeHealthyShell();
@@ -2616,6 +2665,8 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         closedFrames, unmaximizeArgumentLists, shownAgain, sliverFrames,
         openCardIds: [closedAnswer.openCardIds, sliverAnswer.openCardIds,
             check(touchingShell, 'tile-at-card', tiling(1)).openCardIds],
+        openPlateIds: [closedAnswer.openPlateIds, sliverAnswer.openPlateIds,
+            check(noPlateOverTheSeamShell, 'tile-at-card', tiling(1)).openPlateIds],
         skipsANarrowCard: check(narrowShell, 'tile-at-card', tiling(0)).cardId,
         noCard: Object.values(check(noCardShell, 'tile-at-card', tiling(0))),
         tooNarrow: check(tooNarrowShell, 'tile-at-card', tiling(0)).verdict,
@@ -2629,9 +2680,144 @@ test('cockpit check: tile-at-card unminimizes and unmaximizes both windows and t
         shownAgain: true,
         sliverFrames: [leftFrame, rightFrameFrom(seamX + 1)],
         openCardIds: [[], ['system', 'apps', 'connections'], ['system']],
+        openPlateIds: [[], ['plate:0'], []],
         skipsANarrowCard: 'sessions',
         noCard: [COULD_NOT_JUDGE, 'the layer draws no card to tile the windows across'],
         tooNarrow: COULD_NOT_JUDGE,
+    });
+});
+
+/** extension.js COCKPIT_LAYER_READER_NAME: the name the layer's decision reads the text measurer under. */
+const LAYER_READER_NAME = 'the cockpit layer';
+/** extension.js SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN. */
+const RETURN_MOMENT_NAME = 'return-from-wholly-unseen';
+/** The theme changes a row of theme-changed emits. */
+const THEME_CHANGE_COUNT = 5;
+
+/** A text measurer as reads-arm and reads-read see it: its read on its class, its readers and its stale mark. */
+class FakeReadingMeasurer {
+    constructor() {
+        this._showingReaderNames = new Set([LAYER_READER_NAME]);
+        this._isStale = false;
+        this.readsMade = 0;
+    }
+
+    /** @returns {object} A read, counted. */
+    _read() {
+        this.readsMade++;
+        return {};
+    }
+}
+
+test('cockpit check: plates-peek unmaximizes and tiles both windows side by side, the seam halfway across the gap ' +
+    'between the two groups that no tile or plate spans, each window down to the work area\'s bottom from halfway ' +
+    'up the gap between the plates and the tiles, or from the work area\'s top where its plates are covered (so a ' +
+    'placement a few pixels off at a return leaves the same parts open), and names the plates no window holds ' +
+    'whole; with no plate, or a plate across every gap, it could not judge', () => {
+    const peek = (isLeftPlateCovered, isRightPlateCovered) =>
+        ({leftPid: DECOY_PID, rightPid: PROBE_PID, isLeftPlateCovered, isRightPlateCovered});
+    const rectsOfGroup = plateId => [
+        PLATE_RECTS_BY_PLATE_ID[plateId],
+        ...GROUP_CARD_IDS_BY_PLATE_ID[plateId].map(cardId => TILE_RECTS_BY_CARD_ID[cardId]),
+    ];
+    const firstGroupRightX = Math.max(...rectsOfGroup('plate:0').map(rect => rect.x + rect.width));
+    const secondGroupLeftX = Math.min(...rectsOfGroup('plate:1').map(rect => rect.x));
+    const seamX = Math.round((firstGroupRightX + secondGroupLeftX) / 2);
+    const tilesTopY = Math.min(...Object.values(TILE_RECTS_BY_CARD_ID).map(rect => rect.y));
+    const platesTopY = Math.min(...Object.values(PLATE_RECTS_BY_PLATE_ID).map(rect => rect.y));
+    const platesBottomY = Math.max(...Object.values(PLATE_RECTS_BY_PLATE_ID).map(rect => rect.y + rect.height));
+    const openTopY = tilesTopY - Math.floor((tilesTopY - platesBottomY) / 2);
+    const workAreaRight = WORK_AREA.x + WORK_AREA.width;
+    const workAreaBottom = WORK_AREA.y + WORK_AREA.height;
+    const frameOf = (x, rightX, y) => ({x, y, width: rightX - x, height: workAreaBottom - y});
+    const framesOf = (leftY, rightY) => [frameOf(WORK_AREA.x, seamX, leftY), frameOf(seamX, workAreaRight, rightY)];
+    const shell = makeHealthyShell();
+    shell.probeWindow.isMaximized = true;
+    const peeked = coveredSides => {
+        const answer = check(shell, 'plates-peek', peek(...coveredSides));
+        const frames = [shell.decoyWindow.get_frame_rect(), shell.probeWindow.get_frame_rect()];
+        return {verdict: answer.verdict, seamX: answer.seamX, openPlateIds: answer.openPlateIds, frames};
+    };
+    const platesOpen = peeked([false, false]);
+    const isUnmaximized = !shell.probeWindow.isMaximized;
+    const noPlateShell = makeHealthyShell();
+    noPlateShell.stateObj._layer.plateRects = () => [];
+    const spannedShell = makeHealthyShell();
+    spannedShell.stateObj._layer.plateRects = () => [
+        {plateId: 'plate:0', rect: {x: WORK_AREA.x, y: platesTopY, width: WORK_AREA.width, height: 26}},
+    ];
+    assertEqual({
+        platesOpen, isUnmaximized, leftCovered: peeked([true, false]), bothCovered: peeked([true, true]),
+        rightCovered: peeked([false, true]),
+        noPlate: Object.values(check(noPlateShell, 'plates-peek', peek(false, false))),
+        spanned: Object.values(check(spannedShell, 'plates-peek', peek(false, false))),
+    }, {
+        platesOpen: {verdict: OK, seamX, openPlateIds: ['plate:0', 'plate:1'], frames: framesOf(openTopY, openTopY)},
+        isUnmaximized: true,
+        leftCovered: {verdict: OK, seamX, openPlateIds: ['plate:1'], frames: framesOf(WORK_AREA.y, openTopY)},
+        bothCovered: {verdict: OK, seamX, openPlateIds: [], frames: framesOf(WORK_AREA.y, WORK_AREA.y)},
+        rightCovered: {verdict: OK, seamX, openPlateIds: ['plate:0'], frames: framesOf(openTopY, WORK_AREA.y)},
+        noPlate: [COULD_NOT_JUDGE, 'the layer draws no tile or no caption plate to peek at'],
+        spanned: [COULD_NOT_JUDGE, 'no gap between two groups of the layer that no tile or plate spans'],
+    });
+});
+
+test('cockpit check: reads-arm counts the text measurer\'s reads from its arm; theme-changed emits the stage\'s ' +
+    'theme context\'s changed the times asked; reads-read judges, each only where asked, the reads counted, the ' +
+    'layer\'s decision among the measurer\'s readers, the read stale, the count\'s decisions since the arm and its ' +
+    'last moment, and a plate\'s freeze stamped, and puts the measurer\'s own read back at the last read, as ' +
+    'reads-disarm does on any path, armed or not; with no measurer to count, nothing armed, or the measurer changed ' +
+    'meanwhile, it could not judge', () => {
+    const shell = makeHealthyShell();
+    const measurer = new FakeReadingMeasurer();
+    shell.stateObj._lengthsMeasurer = measurer;
+    shell.stateObj._frozenPaintedAtUsecByPartId = {'plate:1': FAKE_CLOCK_START_USEC, sessions: FAKE_CLOCK_START_USEC};
+    let themeChangeCount = 0;
+    shell.themeContext.connect('changed', () => themeChangeCount++);
+    const notArmed = check(shell, 'reads-read', {readCount: 0}).verdict;
+    const armed = check(shell, 'reads-arm').verdict;
+    measurer._read();
+    measurer._read();
+    shell.stateObj._sessionsColumnCountDecisions = {count: 2, lastMomentName: RETURN_MOMENT_NAME};
+    measurer._isStale = true;
+    const emitted = check(shell, 'theme-changed', {count: THEME_CHANGE_COUNT}).verdict;
+    const asSeen = check(shell, 'reads-read', {
+        readCount: 2, isLayerReading: true, isStale: true, decisionCount: 1, lastMomentName: RETURN_MOMENT_NAME,
+        isPlateStamped: true,
+    }).verdict;
+    const offWhatIsSeen = check(shell, 'reads-read', {
+        readCount: 0, isLayerReading: false, isStale: false, decisionCount: 0, lastMomentName: 'laid-out',
+        isPlateStamped: false,
+    });
+    const lastRead = check(shell, 'reads-read', {readCount: 2, isLastRead: true}).verdict;
+    const isOwnReadBack = !Object.hasOwn(measurer, '_read');
+    const changedShell = makeHealthyShell();
+    changedShell.stateObj._lengthsMeasurer = new FakeReadingMeasurer();
+    check(changedShell, 'reads-arm');
+    changedShell.stateObj._lengthsMeasurer = new FakeReadingMeasurer();
+    const disarmedShell = makeHealthyShell();
+    const disarmedMeasurer = new FakeReadingMeasurer();
+    disarmedShell.stateObj._lengthsMeasurer = disarmedMeasurer;
+    check(disarmedShell, 'reads-arm');
+    const disarmed = [
+        check(disarmedShell, 'reads-disarm').verdict, !Object.hasOwn(disarmedMeasurer, '_read'),
+        check(disarmedShell, 'reads-read', {readCount: 0}).verdict, check(disarmedShell, 'reads-disarm').verdict,
+    ];
+    assertEqual({
+        notArmed, armed, emitted, themeChangeCount, asSeen, readsMade: measurer.readsMade,
+        offWhatIsSeen: [offWhatIsSeen.verdict, offWhatIsSeen.detail], lastRead, isOwnReadBack,
+        afterTheLastRead: check(shell, 'reads-read', {readCount: 2}).verdict,
+        measurerChanged: check(changedShell, 'reads-read', {readCount: 0}).verdict,
+        noMeasurer: check(makeHealthyShell(), 'reads-arm').verdict, disarmed,
+    }, {
+        notArmed: COULD_NOT_JUDGE, armed: OK, emitted: OK, themeChangeCount: THEME_CHANGE_COUNT, asSeen: OK,
+        readsMade: 2,
+        offWhatIsSeen: [BAD, 'the text measurer\'s reads: 2, not 0; the layer\'s decision reading the text measurer: ' +
+            'true, not false; the measurer\'s read stale: true, not false; the column count\'s decisions: 1, not 0; ' +
+            `the column count's last moment: ${RETURN_MOMENT_NAME}, not laid-out; a plate's freeze stamped: ` +
+            'true, not false'],
+        lastRead: OK, isOwnReadBack: true, afterTheLastRead: COULD_NOT_JUDGE, measurerChanged: COULD_NOT_JUDGE,
+        noMeasurer: COULD_NOT_JUDGE, disarmed: [OK, true, COULD_NOT_JUDGE, OK],
     });
 });
 

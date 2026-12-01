@@ -753,6 +753,40 @@ test('visibility: every drawn card is checked on its own (cardsCover): a card on
     });
 });
 
+test('visibility: a caption plate is judged by cardsCover as any part, by its own rectangle under its plate id: ' +
+    'windows over a group\'s tiles alone leave the plate above them visible and the parts not all covered; one ' +
+    'window over the plate as well covers every part, and both windows are followed', () => {
+    const tileTopPx = 300;
+    const tileWidthPx = 400;
+    const tileHeightPx = 200;
+    const plateHeightPx = 26;
+    const plateGapPx = 8;
+    const tileRect = index => ({x: index * tileWidthPx, y: tileTopPx, width: tileWidthPx, height: tileHeightPx});
+    const plateRect = {
+        x: 0, y: tileTopPx - plateGapPx - plateHeightPx, width: 3 * tileWidthPx, height: plateHeightPx,
+    };
+    const cards = [
+        {cardId: 'system', rect: tileRect(0)}, {cardId: 'apps', rect: tileRect(1)},
+        {cardId: 'connections', rect: tileRect(2)}, {cardId: 'plate:0', rect: plateRect},
+    ];
+    const overTheTilesRect = {x: 0, y: tileTopPx, width: 3 * tileWidthPx, height: tileHeightPx};
+    const overThePlateRect = {...plateRect};
+    const cover = windowRects => visibilityModule.cardsCover({cards, isMonitorInFullscreen: false, windowRects});
+    assertEqual({
+        overTheTilesAlone: cover([overTheTilesRect]),
+        overThePlateToo: cover([overTheTilesRect, overThePlateRect]),
+    }, {
+        overTheTilesAlone: {
+            isEveryCardCovered: false, coveredCardIds: ['system', 'apps', 'connections'], visibleCardIds: ['plate:0'],
+            coveringWindowIndexes: [0],
+        },
+        overThePlateToo: {
+            isEveryCardCovered: true, coveredCardIds: ['system', 'apps', 'connections', 'plate:0'], visibleCardIds: [],
+            coveringWindowIndexes: [0, 1],
+        },
+    });
+});
+
 test('visibility: the windows followed (cardsCover) are every window over a covered card: both halves over a card ' +
     'they cover together, one that contains a card, and one over two covered cards, each once; never one over a ' +
     'visible card only', () => {
@@ -1501,26 +1535,26 @@ test('extension.js: while a card is frozen every tick, whether or not the backst
     const tickLines = declarationBody(extensionSource, '_onCardCoverTick() {').split('\n');
     const timeoutLines = trimmedLines(declarationBody(extensionSource, '_onCoverFallbackTimeout() {'));
     const repaintBody = declarationBody(extensionSource, '_repaintFrozenCardsIfDue() {');
-    const repaintOneLines = trimmedLines(declarationBody(extensionSource, '_repaintFrozenCard(cardId) {'));
+    const repaintOneLines = trimmedLines(declarationBody(extensionSource, '_repaintFrozenPart(partId) {'));
     const syncLines = trimmedLines(declarationBody(extensionSource, '_syncCardCover() {'));
     const lineAfter = (lines, line) => (lines.includes(line) ? lines[lines.indexOf(line) + 1] : null);
-    const stampStatement = 'this._frozenCardPaintedAtUsecByCardId = frozenPaintStamps({';
+    const stampStatement = 'this._frozenPaintedAtUsecByPartId = frozenPaintStamps({';
     const stampIndex = syncLines.indexOf(stampStatement);
     assertEqual({
         everyTickAsksOutsideTheBackstop: tickLines
             .filter(line => line === `${METHOD_STATEMENT_INDENT}this._repaintFrozenCardsIfDue();`).length,
         afterTheFallbackCheck: lineAfter(timeoutLines, 'this._syncCardCover();'),
-        decides: repaintBody.includes('const dueCardIds = frozenCardsDueRepaint({'),
+        decides: repaintBody.includes('const duePartIds = frozenCardsDueRepaint({'),
         // Only the due cards: iterating every stamp would repaint every frozen card on every tick.
-        iteratesTheDueCards: statementCount(repaintBody, 'for (const cardId of dueCardIds) {'),
+        iteratesTheDueCards: statementCount(repaintBody, 'for (const partId of duePartIds) {'),
         readsTheFrozenStamps: statementCount(repaintBody,
-            'frozenPaintedAtUsecByCardId: this._frozenCardPaintedAtUsecByCardId,'),
-        recordsEachRepaint: statementCount(repaintBody, 'this._frozenCardPaintedAtUsecByCardId[cardId] = nowUsec;'),
-        repaintsEachDueCard: statementCount(repaintBody, 'this._repaintFrozenCard(cardId);'),
+            'frozenPaintedAtUsecByCardId: this._frozenPaintedAtUsecByPartId,'),
+        recordsEachRepaint: statementCount(repaintBody, 'this._frozenPaintedAtUsecByPartId[partId] = nowUsec;'),
+        repaintsEachDueCard: statementCount(repaintBody, 'this._repaintFrozenPart(partId);'),
         repaintsOne: repaintOneLines.slice(1, -1),
         timesFromTheFreeze: lineAfter(syncLines, stampStatement),
         stampsBeforeRecordingTheCover: stampIndex >= 0 &&
-            stampIndex < syncLines.indexOf('this._isCardVisible = !isCovered;'),
+            stampIndex < syncLines.indexOf('this._isAnyPartVisible = !isCovered;'),
     }, {
         everyTickAsksOutsideTheBackstop: 1,
         afterTheFallbackCheck: 'this._repaintFrozenCardsIfDue();',
@@ -1530,11 +1564,11 @@ test('extension.js: while a card is frozen every tick, whether or not the backst
         recordsEachRepaint: 1,
         repaintsEachDueCard: 1,
         repaintsOne: [
-            'if (this._layer !== null) {', 'this._layer.repaintFrozenPart(cardId);', 'return;', '}',
+            'if (this._layer !== null) {', 'this._layer.repaintFrozenPart(partId);', 'return;', '}',
             'const client = this._client;', 'this._card.update(client.latestSnapshot, client.lastGoodClockLabel);',
             'this._card.repaintFrozen();',
         ],
-        timesFromTheFreeze: 'stampsByCardId: this._frozenCardPaintedAtUsecByCardId, coveredCardIds, ' +
+        timesFromTheFreeze: 'stampsByCardId: this._frozenPaintedAtUsecByPartId, coveredCardIds, ' +
             'nowUsec: GLib.get_monotonic_time(),',
         stampsBeforeRecordingTheCover: true,
     });
@@ -1629,8 +1663,9 @@ test('extension.js: _placeCard() places the v2 card top right only while no cock
         'this._syncCardCover();',
     ]));
 
-test('extension.js: _syncCardCover() reads the cover once (again only where a return from wholly unseen changed ' +
-    'the layer\'s place), freezes each covered card and unfreezes each visible one, records whether any ' +
+test('extension.js: _syncCardCover() reads the cover once (again only where a return from wholly unseen moved ' +
+    'the lengths or changed the count, and placed the layer; the return reads the lengths again before it ' +
+    'decides), freezes each covered card and unfreezes each visible one, records whether any ' +
     'can be seen and which, restarts the backstop\'s count, sets the layer\'s interactivity, follows the covering ' +
     'windows, and updates the fallback timeout, the detail watch and the cockpit\'s watch; each loop freezes the ' +
     'cards it names as its pair says (the covered frozen, the visible unfrozen); the cockpit\'s watch is updated ' +
@@ -1641,36 +1676,43 @@ test('extension.js: _syncCardCover() reads the cover once (again only where a re
     const lineAfter = (lines, line) => (lines.includes(line) ? lines[lines.indexOf(line) + 1] : null);
     const statements = [
         'let cardCover = this._readCardCover();',
+        'if (isReturnFromWhollyUnseen) {',
+        'const isLengthsChangeTold = this._readLengthsAgainAtReturn(cardCover.visibleCardIds);',
+        'if (isLengthsChangeTold || isColumnCountChanged)',
+        'cardCover = this._placeAgainAtReturnAndReadCover();',
         'const {isCovered, coveredCardIds, visibleCardIds, coveringWindows, isCockpitInteractive} = cardCover;',
         'this._ticksSinceCoverCheck = 0;',
         'this._followCoveringWindows(coveringWindows);',
-        'for (const cardId of coveredCardIds)',
-        'this._setCardFrozen(cardId, true);',
-        'for (const cardId of visibleCardIds)',
-        'this._setCardFrozen(cardId, false);',
-        'this._isCardVisible = !isCovered;',
-        'this._visibleCardIds = visibleCardIds;',
+        'for (const partId of coveredCardIds)',
+        'this._setPartFrozen(partId, true);',
+        'for (const partId of visibleCardIds)',
+        'this._setPartFrozen(partId, false);',
+        'this._isAnyPartVisible = !isCovered;',
+        'this._visiblePartIds = visibleCardIds;',
         'this._layer?.setInteractive(isCockpitInteractive);',
         'this._syncCoverFallbackTimer();',
         'this._syncDetailWatch();',
         'this._syncCockpitWatch();',
     ];
-    // The lines the reveal's order rests on, in the order they must come.
+    // The lines the reveal's order rests on, in the order they must come: the return reads again before it decides.
     const revealOrderLines = [
-        'this._setCardFrozen(cardId, true);', 'this._visibleCardIds = visibleCardIds;', 'this._syncCockpitWatch();',
-        'for (const cardId of visibleCardIds)',
+        'const isLengthsChangeTold = this._readLengthsAgainAtReturn(cardCover.visibleCardIds);',
+        'this._decideColumnCountOfShownLayer(SessionsColumnCountMoment.RETURN_FROM_WHOLLY_UNSEEN);',
+        'if (isLengthsChangeTold || isColumnCountChanged)',
+        'this._setPartFrozen(partId, true);', 'this._visiblePartIds = visibleCardIds;', 'this._syncCockpitWatch();',
+        'for (const partId of visibleCardIds)',
     ];
     const revealOrderIndices = revealOrderLines.map(line => syncLines.indexOf(line));
     assertEqual({
         counts: statements.map(statement => statementCount(syncBody, statement)),
-        coveredLoopFreezes: lineAfter(syncLines, 'for (const cardId of coveredCardIds)'),
-        visibleLoopUnfreezes: lineAfter(syncLines, 'for (const cardId of visibleCardIds)'),
+        coveredLoopFreezes: lineAfter(syncLines, 'for (const partId of coveredCardIds)'),
+        visibleLoopUnfreezes: lineAfter(syncLines, 'for (const partId of visibleCardIds)'),
         isInRevealOrder: revealOrderIndices.every((lineIndex, i) => lineIndex >= 0 &&
             (i === 0 || lineIndex > revealOrderIndices[i - 1])),
     }, {
         counts: statements.map(() => 1),
-        coveredLoopFreezes: 'this._setCardFrozen(cardId, true);',
-        visibleLoopUnfreezes: 'this._setCardFrozen(cardId, false);',
+        coveredLoopFreezes: 'this._setPartFrozen(partId, true);',
+        visibleLoopUnfreezes: 'this._setPartFrozen(partId, false);',
         isInRevealOrder: true,
     });
 });
@@ -1844,7 +1886,7 @@ test('extension.js: the fallback timeout runs exactly while coverFallbackTimerCh
     }, {
         decides: [
             'const timerChange = coverFallbackTimerChange({',
-            'isCovered: !this._isCardVisible,',
+            'isCovered: !this._isAnyPartVisible,',
             'isServiceLive: this._client?.isLive === true,',
             'isTimerRunning: this._coverFallbackSourceId !== null,',
         ],

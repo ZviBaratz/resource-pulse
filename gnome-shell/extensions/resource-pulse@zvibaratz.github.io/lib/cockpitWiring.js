@@ -263,21 +263,6 @@ export function cockpitPlateId(groupIndex) {
 }
 
 /**
- * Says whether a caption plate is frozen with its group: the group draws a tile, and every tile of it is frozen.
- * A plate stands above its group's first tile, and the cover check judges the tiles alone, so a plate is dimmed
- * with its whole group and shown as soon as one of its tiles is.
- *
- * @param {object} group - The plate's group and the layer's frozen parts.
- * @param {readonly string[]} group.groupCardIds - The cards the plate's group draws.
- * @param {Set<string>|readonly string[]} group.frozenCardIds - The ids of the tiles frozen now.
- * @returns {boolean} True while the plate is frozen.
- */
-export function isPlateFrozenWithItsGroup({groupCardIds, frozenCardIds}) {
-    const frozenIds = new Set(frozenCardIds);
-    return groupCardIds.length > 0 && groupCardIds.every(cardId => frozenIds.has(cardId));
-}
-
-/**
  * Whether the sessions' first answer after a decision made without them is a moment now, and whether it is still
  * awaited (lib/keptCockpitComposition.js SessionsColumnCountMoment.UNLOCK). An enable that draws the layer from the
  * layout kept across enables lays it out before any answer of the service, with the count of Sessions' columns it
@@ -299,20 +284,21 @@ export function sessionsFirstAnswerStep({isFirstAnswerAwaited, isCockpitLayerSho
 }
 
 /**
- * Which surfaces the cover leaves seen: a cockpit card (the layer shown, a card of it visible), which the cockpit's
- * watch and the layer's seen mark follow (the subscription is held whatever is seen); and a card that draws the
- * sampler's snapshot (the system or apps cell, or with no layer the v2 card top right, checked under the system
- * card's id), which the detail watch follows.
+ * Which surfaces the cover leaves seen: something of the cockpit (the layer shown, a part of it visible: a tile, or
+ * a caption plate, whose lit captions are on screen), which the cockpit's watch and the layer's seen mark follow
+ * (the subscription is held whatever is seen); and a card that draws the sampler's snapshot (the system or apps
+ * tile, or with no layer the v2 card top right, checked under the system card's id), which the detail watch follows.
+ * A plate draws no snapshot, so it never holds the detail watch: its machine captions come from every Sample.
  *
  * @param {object} cover - The layer and the cover.
  * @param {boolean} cover.isCockpitLayerShown - The layer exists now.
- * @param {string[]} cover.visibleCardIds - The drawn cards the cover check found visible.
- * @returns {{isAnyCockpitCardVisible: boolean, isSnapshotCardVisible: boolean}} The two answers.
+ * @param {string[]} cover.visiblePartIds - The drawn parts the cover check found visible: card ids and plate ids.
+ * @returns {{isAnyCockpitPartSeen: boolean, isSnapshotCardVisible: boolean}} The two answers.
  */
-export function cockpitSurfacesSeen({isCockpitLayerShown, visibleCardIds}) {
+export function cockpitSurfacesSeen({isCockpitLayerShown, visiblePartIds}) {
     return {
-        isAnyCockpitCardVisible: isCockpitLayerShown && visibleCardIds.length > 0,
-        isSnapshotCardVisible: visibleCardIds.some(cardId => COCKPIT_SNAPSHOT_CARD_IDS.includes(cardId)),
+        isAnyCockpitPartSeen: isCockpitLayerShown && visiblePartIds.length > 0,
+        isSnapshotCardVisible: visiblePartIds.some(partId => COCKPIT_SNAPSHOT_CARD_IDS.includes(partId)),
     };
 }
 
@@ -436,10 +422,34 @@ export function cockpitSourceNamesToPull({drawnCardIds}) {
 }
 
 /**
- * The frozen cards whose dimmed repaint is due: FROZEN_REPAINT_INTERVAL_SECONDS after each one's last
+ * Whether the cockpit layer's decision is a reader of the text measurer (cockpitLengthsMeasurer.js
+ * setReaderShowing), which reads a change of text size at once and has the cockpit placed again: while a layout is to
+ * be drawn, and either no layer is shown, since the cockpit is held back by its work area and a smaller text size may
+ * let it fit, or a part of the layer, a tile or a caption plate, is seen outside the overview. While every part is
+ * covered, or the overview hides them, a change only marks the read stale, the layer's decisions meanwhile take the
+ * last read without reading, and the cockpit's return from wholly unseen reads it again. The dropdown's Sessions tile
+ * is a reader of its own, so the dropdown is no part of this.
+ *
+ * @param {object} situation - The layout and what is seen of the cockpit.
+ * @param {boolean} situation.isLayoutToDraw - A layout is to be drawn: placed since the layout last became one that
+ *     is not.
+ * @param {boolean} situation.isLayerShown - The layer exists now.
+ * @param {boolean} situation.isAnyCockpitPartSeen - A part of the layer is seen (cockpitSurfacesSeen).
+ * @param {boolean} situation.isOverviewVisible - The overview is showing.
+ * @returns {boolean} True while the layer's decision reads at once.
+ */
+export function isCockpitLayerReaderShowing({isLayoutToDraw, isLayerShown, isAnyCockpitPartSeen, isOverviewVisible}) {
+    const isLayerSeen = isAnyCockpitPartSeen && !isOverviewVisible;
+    return isLayoutToDraw && (!isLayerShown || isLayerSeen);
+}
+
+/**
+ * The frozen parts whose dimmed repaint is due: FROZEN_REPAINT_INTERVAL_SECONDS after each one's last
  * paint (lib/visibility.js isFrozenRepaintDue). A card that draws the sampler's snapshot is repainted from the pulse
  * client's latest; a card that draws cockpit sources only while something of the cockpit is seen, since while nothing
- * is the layer holds what the service sends, so nothing it draws changed since the freeze.
+ * is the layer holds what the service sends, so nothing it draws changed since the freeze. A caption plate draws no
+ * source of its own: its lights are the indicator's answer, which follows the cockpit while covered too, so it is
+ * repainted whatever is seen.
  *
  * @param {object} situation - The frozen cards, the clock and whether the cockpit is seen.
  * @param {Object<string, number>} situation.frozenPaintedAtUsecByCardId - Each frozen card's last paint, monotonic µs.

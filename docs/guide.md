@@ -219,8 +219,8 @@ sends whatever is seen, and at a Sample only where the clock alone moved a sourc
 back). So each lights at its source's next sample, seen or not, and while nothing of the cockpit is seen the
 sources keep their unwatched pace: **Offline** within seconds, since the network source samples at once on
 NetworkManager's change of connectivity; **Mount** at the mounts' next sample, at once when a mount comes or goes,
-else up to 120 s later; the waiting count at the sessions' next sample, up to 60 s later (10 s while a tile is
-seen). On battery the unwatched paces are three times as long. A source that never answered lights nothing. A
+else up to 120 s later; the waiting count at the sessions' next sample, up to 60 s later (10 s while a tile or a
+plate is seen). On battery the unwatched paces are three times as long. A source that never answered lights nothing. A
 source's own caption goes out while it is stale, and with the service gone only the two Stale captions are lit,
 since what the sources last said is no longer known.
 
@@ -760,7 +760,8 @@ as the group beside it.
   That is the room, not the count held: the nested run's 42 sessions hold two on a work area 3072 px wide, where there
   is room for five. The count is held, and changes only at three moments, never as a session comes or goes under the
   eye: as the cockpit is laid out (its layout, its work area or its text's lengths changed), as it comes back from
-  being wholly unseen (a covering window gone, or the overview closed), and at the sessions' first answer after it was
+  being wholly unseen (every tile and plate covered until a window went, or the overview closed; a plate left showing
+  between windows keeps it from ever being wholly unseen), and at the sessions' first answer after it was
   decided without them (an unlock, which draws the cockpit before the service answers; a login whose first state came
   before herdr was read). Only the second is always out of view: a text size, a dock or a layout changed with the
   cockpit in view lays it out in view, and the sessions' first answer comes just after an unlock has drawn it. It
@@ -770,8 +771,9 @@ as the group beside it.
   yet, a stale source, the service gone) it keeps the count it holds; where it holds none, the tile stands at one
   column and nothing is held, so that their first answer decides afresh. Nor is a count first held while no Sessions
   tile is drawn (a layout with no sessions card, a cockpit its work area holds back), so the first laying out that
-  draws the tile decides afresh too. While the tile is seen, sessions that no longer fit are counted on a "+N more"
-  line.
+  draws the tile decides afresh too. Sessions that no longer fit are counted on a "+N more" line, so a Sessions tile
+  that comes back from under a window while a plate stayed in view gains no column for the sessions that came
+  meanwhile: they go on that line until the next moment.
 - **The sizes follow the text size.** Every length that holds text is measured in its own style
   (`cockpitLengthsMeasurer.js`), under an actor the extension keeps on the cockpit monitor, and measured again when
   the text size, the font or that monitor's scale changes, which places the cockpit again with no new login. So the
@@ -975,15 +977,16 @@ pane is focused and nothing comes forward. A terminal that runs all its windows 
 forward another of its windows. Each reason nothing came forward is one line in the shell's journal, at
 most once in 10 minutes for each reason ([Checking that it runs](#checking-that-it-runs)).
 
-**Freshness.** Each tile is judged covered on its own, as the desktop card is, on the cockpit monitor. A plate is
-not judged: it is frozen while every tile of its group is, so it is never the only part of its group seen or
-dimmed. A covered tile is frozen and dimmed, and repainted, still dimmed, at most every 30 seconds; a revealed tile
-(`Super+D` reveals them all) draws at once the latest the extension holds. Only while a tile of the cockpit
-can be seen outside the overview, or while the dropdown is open, does the extension hold the cockpit
+**Freshness.** Each tile and each caption plate is judged covered on its own, as the desktop card is, on the
+cockpit monitor. So a plate left showing between windows stays live, its captions lit by what is heard now, while
+the tiles beside it are frozen, and a covered plate is frozen and dimmed whatever its group's tiles are. A covered
+tile is frozen and dimmed, and repainted, still dimmed, at most every 30 seconds; a revealed tile
+(`Super+D` reveals them all) draws at once the latest the extension holds. Only while a tile or a plate of the
+cockpit can be seen outside the overview, or while the dropdown is open, does the extension hold the cockpit
 service's watch (which samples every source at once, then the sessions every 10 s rather than 60: the
 sessions a reveal draws at once give way to those sampled at the reveal from the next sample on). It follows the
 service's `Changed` whatever is seen, at the unwatched pace while nothing is: the cockpit then holds what it hears
-and draws none of it, and the first tile seen again draws the latest at once. While a tile is seen, a change is
+and draws none of it, and the first part seen again draws the latest at once. While a tile is seen, a change is
 drawn on the next sample, about 2 seconds later, or, by a one-shot timeout, after 3 seconds if the sampler is
 silent. A source the service stopped refreshing makes its whole tile give way to `no data since HH:MM`, the oldest
 last sample of the tile's sources: a stale mounts source hides the uplink, the VPN and the SSH masters too. A
@@ -1016,9 +1019,10 @@ from that read as the cockpit service first answers. With no layout to draw, the
 with the menu closed. The build also hands the tile the sessions and lays it out, frozen and with the menu closed, so it
 draws nothing but builds the rows its list shows; before the first open the menu has no max-height, so they are the rows
 the tile's cap lists. Each open lays it out again to the room the menu leaves then, and draws it. A text size changed
-while the menu is closed is read for the layer before the next frame, or only marked stale where no layout is to be
-drawn ([What it costs](#what-it-costs)); either way the tile takes the new lengths at the next open, before it is laid
-out. Should the measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
+while the menu is closed is read for the layer before the next frame while a part of the cockpit is seen, or while the
+cockpit is held back by its work area; while every part is covered, or no layout is to be drawn, it is only marked stale
+([What it costs](#what-it-costs)). Either way the tile takes the new lengths at the next open, before it is laid out.
+Should the measurer fail, one line in the shell's journal says so and the tile draws at its default lengths.
 
 **Hover, clicks and ding.** The tiles take the pointer only while no desktop-icons window (ding's) shows on
 the cockpit monitor, since that window would take the clicks. With ding on they are display-only: no
@@ -1303,8 +1307,11 @@ refuses the run before either service starts.
   when asked, clicks the primary button there. A pointer that never arrives is exit 2.
 - `window`, `pointer` and `check cockpit` ask the nested shell through its Eval, each request sending its in-shell
   file's code without the file's whole-line comments: busctl carries the code as one argument, which Linux caps at
-  131071 bytes, and the check's file is mostly its own documentation. Code longer than that is refused with a line
-  giving its size, and nothing is asked. A line is stripped by its first characters alone, so no in-shell file may
+  131071 bytes, and the check's files are mostly their own documentation. `check cockpit`'s requests are in two
+  files, `cockpit-check.js` and `cockpit-layout-check.js` (the layer, the composition, the dropdown, text scaling
+  and the lock path), and a request sends only the file that holds it, after `cockpit-check-tools.js`, which both
+  use; a table row holds each pair to at least 16 KiB of room. Code longer than that is refused with a line giving
+  its size, and nothing is asked. A line is stripped by its first characters alone, so no in-shell file may
   hold a string over several lines (a template literal, or a string continued with a backslash); a table row holds
   each to that.
 - `check cockpit` judges the cockpit, in a run started with `--gc-log --replay` whose session has no window
@@ -1327,11 +1334,18 @@ refuses the run before either service starts.
   of its own (from another
   window's focus, from every window minimized, a reply naming no window, one not focused, two quick
   clicks); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc
-  must count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is frozen
-  exactly while every tile of its group is); its two windows tiled side by side with their seam
+  must count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is judged
+  by its own cover, as a tile is); its two windows tiled side by side with their seam
   across a tile, which together freeze every tile, then that seam opened by one pixel, which shows the tiles
-  that column crosses and no other, and closed again; a source made stale and put back (the tile's line standing in
-  place of its data, then the data again); the layout taken away (an
+  and plates that column crosses and no other, and closed again; the two windows over every tile with the band of
+  plates above them open, which leaves every plate seen and live and the watch held, then one window raised over
+  its plate, which freezes that plate alone, then both, where five `changed` signals of the theme read nothing,
+  and a smaller text size, set while every part is covered, reads nothing either and lays the cockpit out once
+  from the last read, as the smaller top bar moves the work area; then the first lowered again, which reads the
+  text sizes once, finds the cockpit composed at the new size and decides the count of the Sessions tile's columns
+  once more, as laid out anew, before the size is put back (the windows leave a few pixels' room, so the
+  placement at the return leaves the same parts covered and open); a source made stale and put back (the tile's
+  line standing in place of its data, then the data again); the layout taken away (an
   unreadable `cockpit.json`, so the card goes back top right, drawn again and not frozen) and given back (every tile
   and plate at its rectangle
   again, heard with
@@ -1429,12 +1443,27 @@ frozen and is handed no update, so it draws nothing until the menu opens.
 (`cockpitLengthsMeasurer.js`). A read builds a hidden label for each kind of line, each caption and each sample
 text, styles it and asks its size.
 
-- **With a layout to draw** (the cockpit drawn or held back, seen or covered) the layer's decision reads the
-  measurer: once inside `enable()`, and once before the next frame after a `changed` of the stage's theme. A change
+- **With a layout to draw, while a part of the cockpit is seen outside the overview or the cockpit is held back**
+  by its work area (where a smaller text size may let it fit), the layer's decision reads the measurer: once inside
+  `enable()`, and once before the next frame after a `changed` of the stage's theme. A change
   of text size or of the interface font fires that signal, and so does any stylesheet loaded or unloaded, so every
   other extension enabled or disabled after this one. However many of those signals come before a frame, they cost
   one read: the first marks the lengths stale and queues one call before the next frame, and none is queued while
   one is. With the dropdown's menu open, a signal is read at once.
+- **With every part of the cockpit covered, or under the overview,** a signal reads nothing and queues nothing: it
+  only marks the lengths stale. Nor does the cockpit service's next word read them (a Changed, a state, the sessions'
+  first answer after an unlock): the layer's decision then takes the last read as it stands. The cockpit's return
+  from wholly unseen reads them again first: once however many signals came, and only where they left the read
+  stale; where a read since (the dropdown's tile at its build) moved the lengths while nothing of the cockpit was
+  seen, it reads nothing and only tells the change. A change it finds places the cockpit again in the same check
+  that reveals it, so it is revealed where it now stands, and the count of the Sessions tile's columns is then
+  decided as it is laid out anew: once for that return, even where the new placement itself leaves every part under
+  the windows (the next part seen is no second return; only a check that finds the cockpit wholly unseen again
+  starts one). A reveal after the text size or the theme changed under cover costs that one read: 24.5 ms in a
+  nested run, after twenty stylesheet loads and unloads under cover that had read 40 times (249 ms in all) when each
+  was read as it came. A change of the work area while every part is covered (a smaller text size shrinks the top
+  bar) lays the cockpit out under cover, from the last read, and decides the count there; the return then reads
+  and lays it out anew.
 - **With no layout to draw** nothing is read at `enable()`: the dropdown's tile reads once at its build, as the
   cockpit service first answers, usually with the menu closed, and a change after that only marks the lengths stale
   until the menu next opens. An install with no cockpit service never builds the tile, so its measurer never reads.
@@ -1707,7 +1736,7 @@ At resource scale 2:
 
 **Every state these two tables give a budget is within it at both scales,** by 0.3.0's median. The state under a
 window redrawing 60 times a second, which the first table budgets at 0.3, is not among them: `perf` does not measure
-it, and its figure is not resolved (below). Visible with busy input at scale 1, 0.3.0 reads 0.264 % of one core
+it, and it is read apart, at the budget (below). Visible with busy input at scale 1, 0.3.0 reads 0.264 % of one core
 against `main`'s 0.196, and 4.07 ms a tick against 3.32. It draws more there: four tiles and two caption plates where
 `main` drew four cards, the Sessions tile listing each of the fixture's 42 sessions where the card listed six. At
 scale 2 the two read alike, 0.212 against 0.229. Covered, 0.3.0's median is under `main`'s, or above it by less than
@@ -1800,23 +1829,22 @@ So where several extensions' stylesheets load in one frame at an unlock, the coc
 with the cockpit covered or held back, as long as a layout is to be drawn. How many frames an unlock's signals
 spread over on a desk with other extensions was not measured.
 
-**The state under a window redrawing 60 times a second is not resolved.** It was read by hand in the nested shell:
-a window that repaints on every frame over every tile, and the shell's CPU under it with the extension disabled and
-then enabled, 60 s each, the cost taken by the painted frame. The readings do not settle it: that day's noise was
-about twice the 0.3 budget, and nothing told 0.3.0 from `main`.
+**Under a window redrawing 60 times a second, 0.3.2 reads 0.32 % of one core and 0.3.1 reads 0.31 %:** 0.054
+and 0.052 ms a painted frame at the median. Both sit 0.01 to 0.02 over the 0.3 budget, and the caption plates that
+0.3.2 keeps live under such a window, where 0.3.1 froze them, add nothing measurable. The state was read in the
+nested shell at 1920 × 1080, with the machine otherwise idle: the same window on both versions, 1920 × 910 with its
+top on the tiles' line, so every tile is covered and the plates above stay open, repainting its whole area every
+frame. Each run reads the extension disabled, then enabled, then disabled again, each state settled 30 s and then
+read for 60 s, and takes the cost by the painted frame: the enabled state's ms a frame less the mean of the two
+disabled ones. A run whose two disabled readings differ by more than 0.05 ms a frame says nothing; none did (0.006 to
+0.034). Three runs a side, alternated:
 
-- **What was read.** In one round of three runs a side, the extension's cost read 0.29, 1.63 and 1.88 % of one core on
-  0.3.0, and 0.51 and 0.46 on `main` (its first run was spoiled by other work). The same state, with nothing changed,
-  then read 0.835 and 0.951 ms a painted frame four minutes apart, which is 0.7 % of one core at 60 frames a second:
-  the readings drift upward through a run, and the disabled state had always been read first. With the disabled state
-  read before and after the enabled one, one pair read 0.3.0 at 0.35 % and `main` at 1.18 %, the two disabled readings
-  of one run 0.4 and 0.75 % apart.
-- **What the runs do show.** With the whole cockpit layer hidden, a frame costs the same: 0.829 ms against 0.835. So
-  what the compositor paints of the covered tiles is not where a frame's cost goes; each tile and plate is one
-  cached texture. The extension connects nothing that runs by the frame, and every tile and plate was frozen in
-  every run.
-- **What is owed.** The state is to be measured with the next change to the cover check, on a machine with nothing
-  else running, the disabled state read before and after the enabled one.
+- **0.3.2:** 0.054, 0.048 and 0.092 ms a painted frame (the last ended with the load average at 3.6), median 0.054.
+- **0.3.1:** 0.052, 0.049 and 0.066 ms, median 0.052. 0.3.2's median is 0.002 above it, inside 0.3.1's own range.
+
+With the whole cockpit layer hidden, a frame costs the same, so what the compositor paints of the covered tiles is
+not where a frame's cost goes: each tile and plate is one cached texture, and the extension connects nothing that
+runs by the frame.
 
 **The composition, and memory.** One composition of the template takes 0.03 to 0.04 ms at the median in the shell,
 and one decision of the Sessions tile's column count 0.06 to 0.15 ms; neither runs on a Sample, since the
@@ -1890,7 +1918,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1635 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1646 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -1906,7 +1934,7 @@ CI's steps, to every table.
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (48 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (50 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
