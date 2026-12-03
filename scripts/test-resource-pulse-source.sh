@@ -861,7 +861,7 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# ninety-five modules and the cockpit service's twenty-one (below), five of them
+# ninety-eight modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
 # The shell's eight cockpit modules are its client
 # (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
@@ -870,43 +870,49 @@ sorted_closure() {
 # and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
 # (dropdownSessions.js, which indicator.js imports) imports three of them, for
 # its Sessions tile (cockpitSourceDrawing.js, cockpitTooltip.js and
-# lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share.
+# lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share;
+# indicator.js imports cockpitTooltip.js itself too, for its caption line's tooltip.
 # indicator.js also reaches lib/cockpitCaptions.js, and through it
 # lib/mountFaults.js, for the captions it judges from the cockpit client. The
 # mark reaches lib/markFace.js, and the caption line wrappedRowsLayout.js and
-# through it lib/wrappedRows.js. The dropdown's Sessions tile brings its six
+# through it lib/wrappedRows.js, and lib/hoveredCaptionTooltip.js. The dropdown's Sessions tile brings its six
 # shell modules (sessionsTile.js, its cells, columns, row and strip, and the
 # base, cockpitTileBase.js) and ten of lib/ (cockpitCompositionGroups,
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
 # sessionsTileContent, sessionsTileGeometry, sessionsTileSlots, tileLineBoxes,
-# tileRenderGate), with lib/dropdownSessionsLayout.js; the extension's
+# tileRenderGate), with lib/dropdownSessionsLayout.js, and through
+# sessionsTileContent lib/cockpitTooltipLines.js, the words of every tooltip;
+# the extension's
 # cockpitLengthsMeasurer.js brings five more of lib/ (connectionsFit,
 # heaviestRankings, measuredMonitorHeights, measuredTextWidths and
 # monitorGeometry, whose widths and height need it measures the monitor with).
 # The layer brings the other three tiles and the caption plate: monitorTile.js
 # with monitorLayout.js, monitorGraph.js and lib/monitorText.js, heaviestTile.js,
 # connectionsTile.js with lib/connectionsLinks.js, and cockpitCaptionPlate.js
-# with lib/plateCells.js; and lib/cockpitLayerParts.js, which says what each is
+# with lib/plateCells.js and lib/hoveredCaptionTooltip.js; and lib/cockpitLayerParts.js, which says what each is
 # handed. The extension brings what composes the cockpit: lib/cockpitComposition.js
 # with its arrangements and column modules, lib/keptCockpitComposition.js with
 # lib/sessionsColumnCount.js, and lib/cockpitHeldBackLine.js with
-# lib/cockpitLeastWorkAreas.js.
+# lib/cockpitLeastWorkAreas.js; and lib/captionTooltipReadings.js, what a caption's
+# tooltip reads from the two clients.
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
 EXPECTED_SHELL_CLOSURE='card.js cockpitCaptionPlate.js cockpitClient.js cockpitLayer.js '
 EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
 EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
 EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js heaviestTile.js indicator.js '
-EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/cardRepaint.js lib/cockpitCaptions.js '
+EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/captionTooltipReadings.js lib/cardRepaint.js lib/cockpitCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionGroups.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitHeldBackLine.js lib/cockpitInteraction.js lib/cockpitLayerParts.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitLeastWorkAreas.js lib/cockpitMonitor.js lib/cockpitProtocol.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitWiring.js lib/compactCardGeometry.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitStaleness.js lib/cockpitTooltipLines.js lib/cockpitWiring.js '
+EXPECTED_SHELL_CLOSURE+='lib/compactCardGeometry.js '
 EXPECTED_SHELL_CLOSURE+='lib/connectionsFit.js lib/connectionsLinks.js lib/constants.js '
 EXPECTED_SHELL_CLOSURE+='lib/drawingConstants.js lib/dropdownSessionsLayout.js lib/errorLog.js lib/format.js '
-EXPECTED_SHELL_CLOSURE+='lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js lib/jsonFields.js '
+EXPECTED_SHELL_CLOSURE+='lib/halfResolutionTrace.js lib/heaviestRankings.js lib/history.js '
+EXPECTED_SHELL_CLOSURE+='lib/hoveredCaptionTooltip.js lib/jsonFields.js '
 EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machineCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
 EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '

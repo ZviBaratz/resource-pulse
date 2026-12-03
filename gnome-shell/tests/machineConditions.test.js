@@ -142,3 +142,17 @@ test('machine conditions: a snapshot under strain lights each wait it has and Sw
     assertEqual(machineConditions(strainedSnapshot, swappingWindow.isSwapping),
         {waits: {cpu: true, memory: false, io: true}, isSwapping: true});
 });
+
+test('machine conditions: the window\'s growth is the newest Sample\'s swap on disk less the oldest\'s once it holds ' +
+    'the span, a shrink as a negative; none before that, and none once a missing reading empties it', () => {
+    const grownBytes = 12 * 1024 * 1024;
+    const emptiedWindow = windowTold(grownOverSpan(SWAP_GROWTH_THRESHOLD_BYTES));
+    emptiedWindow.record(null);
+    assertEqual({
+        grown: windowTold(grownOverSpan(grownBytes)).growthBytes,
+        steady: windowTold(grownOverSpan(0)).growthBytes,
+        shrunk: windowTold(grownOverSpan(-SWAP_GROWTH_THRESHOLD_BYTES)).growthBytes,
+        overFourSamples: windowTold(grownOverSpan(SWAP_GROWTH_THRESHOLD_BYTES).slice(1)).growthBytes,
+        emptied: emptiedWindow.growthBytes,
+    }, {grown: grownBytes, steady: 0, shrunk: -SWAP_GROWTH_THRESHOLD_BYTES, overFourSamples: null, emptied: null});
+});

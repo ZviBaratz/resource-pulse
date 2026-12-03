@@ -22,18 +22,19 @@
 // it cannot place clear of the card, or minimize) is could-not-judge too: it is no fault of the extension.
 //
 // GNOME 50.1's Eval awaits the value its code evaluates to (shellDBus.js EvalAsync), so lock-path, text-scaling and
-// dropdown-open's isJudgedAtFirstFrame answer with a Promise and wait inside the shell (composition-geometry's and
-// dropdown-tile's Promises only load the extension's modules). Every other request answers at once; the harness does
-// the waiting between requests. Its state outlives each Eval in globalThis.__resourcePulseCockpitCheck (a remembered
-// window snapshot, a FocusSession count, a draw watch and its final answer, the kept composition's watch and its
-// final answer, the dropdown's tile watched while closed, the text measurer's reads counted), and each handler it
-// connects is removed when its answer is final; the tile's methods it wraps stay wrapped until lock-path disables
-// the extension, or a new tile is watched.
+// dropdown-open's isJudgedAtFirstFrame answer with a Promise and wait inside the shell (composition-geometry's,
+// dropdown-tile's, pointer-part's and part-tooltip's Promises only load the extension's modules). Every other request
+// answers at once; the harness does the waiting between requests. Its state outlives each Eval in
+// globalThis.__resourcePulseCockpitCheck (a remembered window snapshot, a FocusSession count, a draw watch and its
+// final answer, the kept composition's watch and its final answer, the dropdown's tile watched while closed, the text
+// measurer's reads counted, the part a pointer step pointed at), and each handler it connects is removed when its
+// answer is final; the tile's methods it wraps stay wrapped until lock-path disables the extension, or a new tile is
+// watched.
 //
 // What is here: the verdicts and the answers' builders, the two errors a step throws, the state kept across Evals,
-// the readers of the extension's parts both files' steps read, a rectangle's geometry, and answerRequest, which each
-// file's resourcePulseCockpitCheck ends in. It is all declared at the top level of the Eval's code, so the file sent
-// after it sees it; neither file of requests declares a name this one does.
+// where the extension's own modules are, the readers of the extension's parts both files' steps read, a rectangle's
+// geometry, and answerRequest, which each file's resourcePulseCockpitCheck ends in. It is all declared at the top
+// level of the Eval's code, so the file sent after it sees it; neither file of requests declares a name this one does.
 
 const EXTENSION_UUID = 'resource-pulse@zvibaratz.github.io';
 const CHECK_STATE_KEY = '__resourcePulseCockpitCheck';
@@ -54,7 +55,7 @@ class MissingPartError extends Error {}
 // A state made by an earlier version of this file (a pass of the same run before a fix) may lack a newer field:
 // each such field is read with `?? null`.
 globalThis[CHECK_STATE_KEY] ??= {rememberedWindows: null, focusCount: null, drawWatch: null, drawWatchAnswer: null,
-    closedTileCalls: null, dropdownSpacer: null, layerReads: null};
+    closedTileCalls: null, dropdownSpacer: null, layerReads: null, pointedPart: null};
 const checkState = globalThis[CHECK_STATE_KEY];
 
 const okAnswer = (detail, data = {}) => ({verdict: OK_VERDICT, detail, ...data});
@@ -87,6 +88,21 @@ function extensionObject() {
     if (!extension?.stateObj)
         throw new CouldNotJudgeError(`the shell knows no object of ${EXTENSION_UUID}`);
     return extension.stateObj;
+}
+
+/**
+ * Where one of the extension's own modules is, as a module URL: the URL the extension loaded it from, so the module is
+ * the one it runs. A request that judges by the extension's own words or rules imports it from there.
+ *
+ * @param {string[]} pathParts - The module's path under the extension's directory.
+ * @returns {string} The URL.
+ * @throws {CouldNotJudgeError} When the shell does not know the extension's directory.
+ */
+function extensionModuleUrl(pathParts) {
+    const extensionPath = Main.extensionManager.lookup(EXTENSION_UUID)?.path;
+    if (typeof extensionPath !== 'string')
+        throw new CouldNotJudgeError(`the shell knows no directory of ${EXTENSION_UUID}`);
+    return GLib.filename_to_uri(GLib.build_filenamev([extensionPath, ...pathParts]), null);
 }
 
 /**

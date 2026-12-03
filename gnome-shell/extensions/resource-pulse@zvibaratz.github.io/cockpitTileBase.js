@@ -17,10 +17,16 @@
 //   as the tile is mapped. A tile that never drew draws, frozen or not, as soon as it is mapped with a render
 //   recorded, whichever comes first, so it need not record one before it is first mapped.
 // - Interactive (setInteractive) only while nothing covers the desktop: its hover rows then take the pointer, light on
-//   hover (their :hover rule) and show their tooltip; a row given an id takes a primary-button click, which calls the
-//   tile's onRowActivated with that id. A row may join after construction (at a later placement or update): it takes
-//   the tile's interactive state as it joins, and leaves the tile's rows as it is destroyed. No leave-event is promised
-//   for a row hidden, or moved from under the pointer: a tile hides one through _hideHoverRow; calls
+//   hover (their :hover rule, where they have one) and show their tooltip; a row given an id takes a primary-button
+//   click, which calls the tile's onRowActivated with that id. A row whose lines would cost a tick to keep (a lane of
+//   the monitor) is given a builder instead (_setTooltipLinesWhenHovered): it is called at the enter, and by
+//   _refreshHoveredRow, which a render calls, only while the row is hovered, so nothing is built for a row nobody
+//   hovers. Frozen, an enter shows no tooltip, since a recorded render is not drawn and its lines could be old; a
+//   tile that freezes hides the tooltip of a row hovered then, and the reveal shows the hovered row's again, as an
+//   enter would. A row may join after construction (at a later placement or update): it takes the tile's
+//   interactive state as it joins, and leaves the tile's rows as it is destroyed. No leave-event is promised for a
+//   row unmapped (the overview hides the cockpit), hidden, or moved from under the pointer: a tile unmapped hides a
+//   hovered row's tooltip; a tile hides a row through _hideHoverRow; calls
 //   _hideTooltipIfHovered for a row it moves or hides with the box that holds it, after any _showHoverRow of that
 //   row in the same render; and calls _hideTooltipIfAnyRowHovered for a layout that moves its rows.
 // - A render shows or hides whole rows by visibility, and a leaf inside one (a bar, a drawing area, a label) by
@@ -43,6 +49,7 @@ import St from 'gi://St';
 import {
     FROZEN_CONTENT_OPACITY, TILE_PADDING_BLOCK_PX, TILE_PADDING_INLINE_PX,
 } from './lib/drawingConstants.js';
+import {areSameLines} from './lib/cockpitTooltipLines.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
 import {TileRenderGate} from './lib/tileRenderGate.js';
 
@@ -175,21 +182,12 @@ export function pixelLengthStyle(property, lengthPx) {
 }
 
 /**
- * Whether two lists of tooltip lines are the same.
- *
- * @param {string[]} lines - One list.
- * @param {string[]} otherLines - The other.
- * @returns {boolean} True when they hold the same lines in the same order.
- */
-function areSameLines(lines, otherLines) {
-    return lines.length === otherLines.length && lines.every((line, lineIndex) => line === otherLines[lineIndex]);
-}
-
-/**
  * @typedef {object} HoverRow An actor of a tile that lights on hover and shows a tooltip.
  * @property {St.Widget} actor - The row.
  * @property {string[]} tooltipLines - Its tooltip's lines; none shows no tooltip.
  * @property {string|null} rowId - What a click on it activates; null for a row that takes no click.
+ * @property {(function(): string[])|null} tooltipLinesWhenHovered - Builds its lines, called only while it is hovered
+ *     (_setTooltipLinesWhenHovered); null for a row whose lines are given at each render.
  */
 
 /**
@@ -278,8 +276,10 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
-     * Freezes the tile while a window covers it, or unfreezes it on the reveal. Freezing only dims its content;
-     * unfreezing undims it and draws an update recorded meanwhile. Setting the state it has does nothing.
+     * Freezes the tile while a window covers it, or unfreezes it on the reveal. Freezing dims its content and hides
+     * the tooltip of a row hovered then; unfreezing undims it, draws an update recorded meanwhile, and shows the
+     * tooltip of a row hovered now, as an enter would, since no enter-event comes for a pointer that rested there
+     * while it was covered. Setting the state it has does nothing.
      *
      * @param {boolean} isFrozen - True while covered.
      * @returns {void}
@@ -287,9 +287,13 @@ class CockpitTileBase extends St.BoxLayout {
     setFrozen(isFrozen) {
         if (this._isDestroyed || isFrozen === this._renderGate.isFrozen)
             return;
+        if (isFrozen)
+            this._hideTooltipIfAnyRowHovered();
         this._contentBox.opacity = isFrozen ? FROZEN_CONTENT_OPACITY : OPAQUE_OPACITY;
         if (this._renderGate.frozenChanged(isFrozen, {isMapped: this.mapped}))
             this._latestRender();
+        if (!isFrozen)
+            this._showHoveredRowTooltip();
     }
 
     /**
@@ -371,12 +375,18 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
-     * Draws the latest render as the tile is mapped, if the gate says: one that waited for the mapping.
+     * Draws the latest render as the tile is mapped, if the gate says: one that waited for the mapping. Unmapped
+     * (the overview opening over the cockpit), it hides the tooltip of a row hovered, since no leave-event is
+     * promised for an actor unmapped under the pointer.
      *
      * @returns {void}
      */
     _onMappedChanged() {
-        if (!this._isDestroyed && this._renderGate.mapped({isMapped: this.mapped}))
+        if (this._isDestroyed)
+            return;
+        if (!this.mapped)
+            this._hideTooltipIfAnyRowHovered();
+        if (this._renderGate.mapped({isMapped: this.mapped}))
             this._latestRender();
     }
 
@@ -425,7 +435,7 @@ class CockpitTileBase extends St.BoxLayout {
      * @returns {HoverRow} The row, with no tooltip lines and no id yet.
      */
     _addHoverRow(actor) {
-        const hoverRow = {actor, tooltipLines: [], rowId: null};
+        const hoverRow = {actor, tooltipLines: [], rowId: null, tooltipLinesWhenHovered: null};
         actor.reactive = this._isInteractive;
         actor.connectObject(
             'enter-event', () => this._onHoverRowEntered(hoverRow),
@@ -456,6 +466,33 @@ class CockpitTileBase extends St.BoxLayout {
         }
         hoverRow.tooltipLines = tooltipLines;
         hoverRow.rowId = rowId;
+    }
+
+    /**
+     * Gives a hover row a builder for its lines, in place of lines given at each render: it is called at the enter
+     * and by _refreshHoveredRow, only while the row is hovered.
+     *
+     * @param {HoverRow} hoverRow - The row.
+     * @param {function(): string[]} tooltipLinesWhenHovered - Builds its lines from what the tile holds now.
+     * @returns {void}
+     */
+    _setTooltipLinesWhenHovered(hoverRow, tooltipLinesWhenHovered) {
+        hoverRow.tooltipLinesWhenHovered = tooltipLinesWhenHovered;
+    }
+
+    /**
+     * Builds a hovered row's lines again, at a render, and shows them where they changed (_showHoverRow). A row not
+     * hovered, hidden, or on a tile frozen or not interactive builds nothing.
+     *
+     * @param {HoverRow} hoverRow - A row given a builder (_setTooltipLinesWhenHovered).
+     * @returns {void}
+     */
+    _refreshHoveredRow(hoverRow) {
+        const isRefreshed = !this._isDestroyed && this._isInteractive && !this._renderGate.isFrozen &&
+            hoverRow.actor.visible && hoverRow.actor.hover && hoverRow.tooltipLinesWhenHovered !== null;
+        if (!isRefreshed)
+            return;
+        this._showHoverRow(hoverRow, hoverRow.tooltipLinesWhenHovered(), hoverRow.rowId);
     }
 
     /**
@@ -506,15 +543,45 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
-     * Shows the row's tooltip after the shared tooltip's delay.
+     * Shows the row's tooltip after the shared tooltip's delay, its lines built now for a row given a builder. A frozen
+     * tile shows none.
      *
      * @param {HoverRow} hoverRow - The row the pointer entered.
      * @returns {boolean} Clutter.EVENT_PROPAGATE.
      */
     _onHoverRowEntered(hoverRow) {
+        this._showRowTooltip(hoverRow);
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    /**
+     * Shows a row's tooltip after the shared tooltip's delay, its lines built now for a row given a builder. A frozen
+     * tile shows none.
+     *
+     * @param {HoverRow} hoverRow - The row under the pointer.
+     * @returns {void}
+     */
+    _showRowTooltip(hoverRow) {
+        if (this._renderGate.isFrozen)
+            return;
+        if (hoverRow.tooltipLinesWhenHovered !== null)
+            hoverRow.tooltipLines = hoverRow.tooltipLinesWhenHovered();
         if (hoverRow.tooltipLines.length > 0)
             this._tooltip.showFor(hoverRow.actor, hoverRow.tooltipLines);
-        return Clutter.EVENT_PROPAGATE;
+    }
+
+    /**
+     * Shows the tooltip of the shown row St holds hovered, if any, while the tile takes the pointer: the reveal's
+     * stand-in for the enter-event a still pointer does not send.
+     *
+     * @returns {void}
+     */
+    _showHoveredRowTooltip() {
+        if (!this._isInteractive)
+            return;
+        const hoveredRow = this._hoverRows.find(hoverRow => hoverRow.actor.visible && hoverRow.actor.hover);
+        if (hoveredRow !== undefined)
+            this._showRowTooltip(hoveredRow);
     }
 
     /**

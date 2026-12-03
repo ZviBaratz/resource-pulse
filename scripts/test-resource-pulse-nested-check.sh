@@ -284,14 +284,16 @@ check "nested: pointer moves (and clicks) through pointer.js, then waits until t
 # opened ended and the run's fixture put back. Then one bad answer (exit 1,
 # naming the step, every other step still run), one that could not be judged
 # (exit 2), both (exit 1), and a log without the provoked focus lines.
-CHECK_STEP_NAMES="extension early-log layer composition apps-rows composition-kept interactive hover windows click click-log"
+CHECK_STEP_NAMES="extension early-log layer composition apps-rows composition-kept interactive hover"
+CHECK_STEP_NAMES+=" plate-waiting-tooltip plate-caption-tooltip lane-tooltip more-tooltip windows click click-log"
 CHECK_STEP_NAMES+=" click-show-desktop"
-CHECK_STEP_NAMES+=" click-no-window click-no-window-again click-not-focused click-twice cover cover-holds-changes"
+CHECK_STEP_NAMES+=" click-no-window click-no-window-again click-not-focused click-twice plate-waiting-click cover"
+CHECK_STEP_NAMES+=" cover-holds-changes"
 CHECK_STEP_NAMES+=" covered-follows reveal visible-change cover-by-two cover-by-two-sliver cover-by-two-closed"
 CHECK_STEP_NAMES+=" plate-peeks plate-peeks-one plate-closed plate-return stale"
 CHECK_STEP_NAMES+=" stale-recovers layer-readd layer-rebuild dropdown-order dropdown-open dropdown-tooltip"
 CHECK_STEP_NAMES+=" dropdown-closed dropdown-header dropdown-short-list dropdown-text-size dropdown-captions"
-CHECK_STEP_NAMES+=" dropdown-change dropdown-click"
+CHECK_STEP_NAMES+=" dropdown-change dropdown-click dropdown-caption-click"
 CHECK_STEP_NAMES+=" lock-path screenshot log count-budgets"
 # check_steps_seen prints the step names of the output's step lines, in order.
 check_steps_seen() {
@@ -300,7 +302,7 @@ check_steps_seen() {
 check_cockpit_stubbed "$CHECK_ANSWERS"
 healthy_check_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
 healthy_check_summary+=" ok=$(grep -c '^ok ' <<<"$CHECK_STUB_OUTPUT")"
-healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 46 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+healthy_check_summary+=" summary=$(grep -c -x -F 'check cockpit: 52 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 # Each text-scaling's factor, in order: the step's, then the one the shell said it replaced, put back.
 healthy_check_summary+=" text-sizes=[$(sed -n -E 's/^resourcePulseCockpitCheck text-scaling \{"factor":([0-9.]+)\}$/\1/p' \
   "$CHECK_CALL_OPTIONS" | tr '\n' ' ')]"
@@ -318,9 +320,28 @@ healthy_check_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state
 healthy_check_summary+=" perf=$(grep -c -x -F 'perf: cockpit: PASS: as the stand-in judges' <<<"$CHECK_STUB_OUTPUT")"
 healthy_check_summary+=" lock-path=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
 healthy_check_summary+=" clicks=$(check_stub_call_count '^resourcePulseNestedPointer click$')"
+# The pointer steps' requests, in order: each part pointed at, its tooltip judged, and each FocusSession count read
+# with the session the stand-in's pointer-part names as the one a waiting click goes to.
+healthy_check_summary+=" pointer=[$(grep -E '^resourcePulseCockpitCheck (pointer-part|part-tooltip|focus-calls-read) ' \
+  "$CHECK_CALL_OPTIONS" | sed 's/^resourcePulseCockpitCheck //' | tr '\n' ' ')]"
+# The healthy pass's pointer requests, in order (pointer=[...]): the hover's words for the first session row; each
+# part's point and tooltip (the agents plate's waiting caption, the machine plate's CPU wait, the CPU lane, the
+# "+N more" line); click-twice's count; the plate's waiting click, its count read for the session the stand-in's
+# pointer-part names; then the dropdown's waiting caption pointed at, its tooltip judged, and clicked.
+CHECK_FOCUS_READ_OF_THE_WAIT="focus-calls-read {\"expectedCount\":1,\"expectedSessionId\":\"$CHECK_LONGEST_WAIT_SESSION_ID\"}"
+CHECK_POINTER_REQUESTS='part-tooltip {"surface":"layer","part":"session-row"}'
+for pointed_part in waiting cpu-wait cpu-lane more; do
+  CHECK_POINTER_REQUESTS+=" pointer-part {\"surface\":\"layer\",\"part\":\"$pointed_part\"}"
+  CHECK_POINTER_REQUESTS+=" part-tooltip {\"surface\":\"layer\",\"part\":\"$pointed_part\"}"
+done
+CHECK_POINTER_REQUESTS+=' focus-calls-read {"expectedCount": 1} pointer-part {"surface":"layer","part":"waiting"}'
+CHECK_POINTER_REQUESTS+=" $CHECK_FOCUS_READ_OF_THE_WAIT"
+CHECK_POINTER_REQUESTS+=' pointer-part {"surface":"dropdown","part":"waiting"} part-tooltip {"surface":"dropdown","part":"waiting"}'
+CHECK_POINTER_REQUESTS+=' pointer-part {"surface":"dropdown","part":"waiting"}'
+CHECK_POINTER_REQUESTS+=" $CHECK_FOCUS_READ_OF_THE_WAIT"
 check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
-  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=46 summary=1 text-sizes=[0.9 1.5 1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=7"
+  "exit=0 steps=[$CHECK_STEP_NAMES ] ok=52 summary=1 text-sizes=[0.9 1.5 1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=9 pointer=[$CHECK_POINTER_REQUESTS ]"
 # The room one Eval keeps: every request of check cockpit sends the shared file and the file that holds it
 # (cockpit-check.js or cockpit-layout-check.js) whole, then its call, in one argument of at most EVAL_CODE_MAX_BYTES.
 # Each pair's code and the longest call of that healthy pass to that file (its options are the checkout's fixture's
@@ -380,7 +401,7 @@ request_routing_summary+=" shared-handlers=$(grep -c 'HANDLERS_BY_REQUEST = {' "
 request_routing_summary+=" sent-without-their-file=[$(sort -u "$CHECK_UNHANDLED_CALLS" | tr '\n' ' ')]"
 check "nested: each request of check cockpit goes to the one file that holds it: the layout file's handler table holds exactly the requests the script routes to it, cockpit-check.js none of those, the shared file no handler table, and in a healthy pass every request is sent with the file that holds it" \
   "$request_routing_summary" \
-  "layout-table-is-routed=1 in-both=0 check-file-requests=32 shared-handlers=0 sent-without-their-file=[]"
+  "layout-table-is-routed=1 in-both=0 check-file-requests=34 shared-handlers=0 sent-without-their-file=[]"
 
 # In that same pass, where the check asks of the composition past its own step (the row is at the table's end, with
 # its faulted passes): the kept composition's watch armed and read, for KEPT_WATCH_SAMPLES Samples and one event of
@@ -754,12 +775,12 @@ both_answers="$(answers_with both "${first_pass_bad_composition_pairs[@]}" resou
   "{\"verdict\":\"could-not-judge\",\"detail\":\"$UNJUDGED_STALE_DETAIL\"}")"
 check_cockpit_stubbed "$bad_composition_answers"
 faulted_check_summary="bad-composition=$CHECK_STUB_EXIT/$(grep -c -x -F "bad composition: $BAD_COMPOSITION_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 45 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+faulted_check_summary+="/$(grep -c -x -F 'check cockpit: 51 ok, 1 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$unjudged_stale_answers"
 faulted_check_summary+=" unjudged-stale=$CHECK_STUB_EXIT/$(grep -c -x -F "could not judge stale: $UNJUDGED_STALE_DETAIL" \
-  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 44 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+  <<<"$CHECK_STUB_OUTPUT")/$(grep -c -x -F 'check cockpit: 50 ok, 0 bad, 2 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$both_answers"
-faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 43 ok, 1 bad, 2 could not judge' \
+faulted_check_summary+=" both=$CHECK_STUB_EXIT/$(grep -c -x -F 'check cockpit: 49 ok, 1 bad, 2 could not judge' \
   <<<"$CHECK_STUB_OUTPUT")"
 silent_log_answers="$(answers_with silent-log)"
 rm -f "$silent_log_answers"/click-*.log
@@ -868,20 +889,21 @@ check "nested: check cockpit's rename changes exactly one session row, the card'
   "$rename_summary" \
   "committed=[\"w5:p5=RENAMED\"] no-ids=[\"$first_by_urgency_place=RENAMED\"] no-sessions={\"unchanged\":true}"
 # minimize-all is the harness's own setup at every place check cockpit asks
-# it (before click-show-desktop, click-no-window and click-twice, the cover,
-# the dropdown's click): a window that did not minimize makes that step could
-# not judge, never ok. The stand-in answers the fourth call (the cover step's)
-# so; every call goes through the same function, minimize_check_windows.
+# it (before click-show-desktop, click-no-window, click-twice and
+# plate-waiting-click, the cover, the dropdown's two clicks): a window that did
+# not minimize makes that step could not judge, never ok. The stand-in answers
+# the fifth call (the cover step's) so; every call goes through the same
+# function, minimize_check_windows.
 UNMINIMIZED_DETAIL='1 windows did not minimize'
-unminimized_answers="$(answers_with unminimized resourcePulseCockpitCheck.minimize-all.4 \
+unminimized_answers="$(answers_with unminimized resourcePulseCockpitCheck.minimize-all.5 \
   "{\"verdict\":\"could-not-judge\",\"detail\":\"$UNMINIMIZED_DETAIL\"}")"
 check_cockpit_stubbed "$unminimized_answers"
 unminimized_summary="exit=$CHECK_STUB_EXIT $(check_step_verdicts cover)"
 unminimized_summary+=" named=$(grep -c -x -F "could not judge cover: $UNMINIMIZED_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
-unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 45 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unminimized_summary+=" summary=$(grep -c -x -F 'check cockpit: 51 ok, 0 bad, 1 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 unminimized_summary+=" asked=$(check_stub_call_count '^resourcePulseCockpitCheck minimize-all$')"
 check "nested: check cockpit takes a minimize-all that could not be judged (a window that did not minimize) for its step's own setup: that step could not be judged, never ok" \
-  "$unminimized_summary" "exit=2 cover:unjudged named=1 summary=1 asked=5"
+  "$unminimized_summary" "exit=2 cover:unjudged named=1 summary=1 asked=7"
 # check cockpit run again in the same run (the one run may need a second pass
 # after a fix to the harness's own files): each pass is numbered, judges the
 # shell log only from where it began (the run's first pass from the run's
@@ -936,7 +958,7 @@ check "nested: a second pass of check cockpit in the same run judges the shell l
   "first=[early-log:bad log:bad] second=[early-log:ok log:ok] third=[early-log:ok click-log:bad log:bad]"
 check "nested: a pass of check cockpit cannot judge click-no-window and click-not-focused while the extension's log limiter (its own interval, by the nested shell's clock) still holds the line an earlier pass of the run had logged, naming how long is left; once it has passed they are judged again; the time is recorded before the click, as the end of the step's wait" \
   "$pass_limiter_summary" \
-  "first=[click-no-window:ok click-not-focused:ok] order=CCTCCTCCC logged-by=$((CHECK_NO_ACTIVATION_WAIT_SECONDS * 1000000)) second=[click-no-window:unjudged click-not-focused:unjudged] waits=2 third=[click-no-window:ok click-not-focused:ok] interval=the-extensions"
+  "first=[click-no-window:ok click-not-focused:ok] order=CCTCCTCCCCC logged-by=$((CHECK_NO_ACTIVATION_WAIT_SECONDS * 1000000)) second=[click-no-window:unjudged click-not-focused:unjudged] waits=2 third=[click-no-window:ok click-not-focused:ok] interval=the-extensions"
 check "nested: each pass of check cockpit in a run is numbered in state/run.values and keeps its own screenshot, shots/cockpit-<pass>.png" \
   "$pass_screenshot_summary" \
   "first=[cockpit-1.png] second=[cockpit-2.png] third=[cockpit-3.png] ok-line=1 passes=3"
@@ -994,7 +1016,7 @@ unreadable_state_summary+=" limiter-times=$(grep -c -E '^check-(no-window|not-fo
 unreadable_state_summary+=" named=$(grep -c -F "cannot read the run's state ($CHECK_RUN/state/run.values)" \
   <<<"$CHECK_STUB_OUTPUT")/$(grep -c -F "the run's state ($CHECK_RUN/state/run.values) cannot be read" \
   <<<"$CHECK_STUB_OUTPUT")"
-unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 41 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+unreadable_state_summary+=" summary=$(grep -c -x -F 'check cockpit: 47 ok, 0 bad, 5 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 STATE_READER_RUN="$WIRING_TMP/state-reader-run"
 mkdir -p "$STATE_READER_RUN/state/run.values" || fatal "cannot lay out $STATE_READER_RUN"
 # state_reader_case prints read_recorded_run_value's status and what it printed, for the check's pass number.
@@ -1052,7 +1074,7 @@ unrecordable_value_summary+=" not-focused=$(unrecordable_value_case check-not-fo
 unrecordable_value_summary+=" log-offset=$(unrecordable_value_case check-log-read-offset)"
 check "nested: check cockpit, unable to record a value of the run's state a later pass needs, says so in the step that needed it and does nothing that would mislead that pass: no screenshot under an unrecorded pass number, no click with an unrecorded limiter time (nor the click counting on it), a log step whose read-to point is unrecorded could not be judged" \
   "$unrecordable_value_summary" \
-  "pass=2/[screenshot ]/7/0 no-window=2/[click-no-window click-no-window-again ]/5/1 not-focused=2/[click-not-focused ]/6/1 log-offset=2/[log ]/7/1"
+  "pass=2/[screenshot ]/9/0 no-window=2/[click-no-window click-no-window-again ]/7/1 not-focused=2/[click-not-focused ]/8/1 log-offset=2/[log ]/9/1"
 
 # A shell log that cannot be read past its offset (a directory stands where it
 # should be: it passes the readable test, and tail fails on it) is could not
@@ -1167,17 +1189,18 @@ check "nested: check cockpit's plate steps place the decoy and the probe over ev
 
 # A step whose precondition is missing prints its own could-not-judge line, so
 # the summary counts every step: with the check's windows never shown, the
-# seven click steps, the four cover steps and the dropdown's click, and the log
-# (no click provoked its focus lines). A part of the windows step that fails
+# eight click steps (plate-waiting-click among them), the four cover steps,
+# the dropdown's two clicks, and the log (no click provoked its focus lines);
+# the four tooltip steps need no window. A part of the windows step that fails
 # (the decoy not focused here) is the harness's own setup: could not judge,
 # never bad.
 never_shown_answers="$(answers_with never-shown resourcePulseCockpitCheck.window-shown \
   '{"verdict":"bad","detail":"no window of pid 1 yet"}')"
 check_cockpit_stubbed "$never_shown_answers"
 skipped_steps_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
-skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 24 ok, 0 bad, 22 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+skipped_steps_summary+=" summary=$(grep -c -x -F 'check cockpit: 28 ok, 0 bad, 24 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" click-lines=$(grep -c -E \
-  "^could not judge click[a-z-]*: the check's windows could not be set up \\(see the windows step\\)$" \
+  "^could not judge (click[a-z-]*|plate-waiting-click): the check's windows could not be set up \\(see the windows step\\)$" \
   <<<"$CHECK_STUB_OUTPUT")"
 skipped_steps_summary+=" cover-lines=$(grep -c -E \
   '^could not judge (cover|cover-holds-changes|covered-follows|reveal|visible-change): no probe window to cover the cockpit with$' \
@@ -1194,7 +1217,7 @@ check_cockpit_stubbed "$unfocused_decoy_answers"
 skipped_steps_summary+=" setup-fault=$(check_step_verdicts windows click)"
 check "nested: check cockpit prints a could-not-judge line for every step whose precondition is missing (the click steps without its windows, the cover steps without its probe, the cover-by-two and the plate steps without its two windows), so the summary counts all of them; its windows' own setup failing could not be judged, never bad" \
   "$skipped_steps_summary" \
-  "exit=2 steps=[$CHECK_STEP_NAMES ] summary=1 click-lines=7 cover-lines=5 cover-by-two-lines=3 plate-lines=4 setup-fault=windows:unjudged click:unjudged"
+  "exit=2 steps=[$CHECK_STEP_NAMES ] summary=1 click-lines=8 cover-lines=5 cover-by-two-lines=3 plate-lines=4 setup-fault=windows:unjudged click:unjudged"
 
 # A window that never takes the focus as it maps makes the windows step could not judge, by the wait for its focus
 # alone: here the stand-in answers focused-window by the window asked about, the probe never focused and the decoy
@@ -1381,7 +1404,7 @@ restore_failed_summary+=" layer-named=$(grep -c -E \
 restore_failed_summary+=" placement-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-placement$')"
 restore_failed_summary+=" lock-path-asked=$(check_stub_call_count '^resourcePulseCockpitCheck lock-path$')"
 restore_failed_summary+=" edits-asked=$(check_stub_call_count '^resourcePulseCockpitCheck layer-note$')"
-restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 34 ok, 0 bad, 12 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+restore_failed_summary+=" summary=$(grep -c -x -F 'check cockpit: 40 ok, 0 bad, 12 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check "nested: check cockpit makes the step that ran on a fixture it could not put back could not judge (the next step, or the one whose own put-back failed); with the layout not put back, layer-readd judges nothing back and the steps that need the layer (layer-rebuild, which edits nothing, dropdown-text-size, lock-path, count-budgets) could not be judged" \
   "$restore_failed_summary" \
   "exit=2 composition-kept:unjudged cover-by-two:unjudged stale:ok stale-recovers:unjudged layer-readd:unjudged layer-rebuild:unjudged dropdown-header:unjudged dropdown-short-list:unjudged dropdown-text-size:unjudged dropdown-captions:unjudged dropdown-click:unjudged lock-path:unjudged count-budgets:unjudged named=8 layer-named=4 placement-asked=1 lock-path-asked=0 edits-asked=0 summary=1"
@@ -1452,7 +1475,7 @@ composition_asks_summary+="/$(grep -c -x -F "bad composition-kept: $KEPT_NONE_DE
 composition_asks_summary+="/$(grep -c -E "^bad dropdown-text-size: $COMPOSITION_BAD_DETAIL$" <<<"$CHECK_STUB_OUTPUT")"
 composition_asks_summary+="/$(grep -c -E "^bad lock-path: $FIRST_PASS_NOT_PLACED_DETAIL$" <<<"$CHECK_STUB_OUTPUT")"
 composition_asks_summary+="/reads=$(check_stub_call_count '^resourcePulseCockpitCheck composition-kept-read$')"
-composition_asks_summary+="/$(grep -c -x -F 'check cockpit: 43 ok, 3 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+composition_asks_summary+="/$(grep -c -x -F 'check cockpit: 49 ok, 3 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
 check_cockpit_stubbed "$(answers_with kept-watch-pending resourcePulseCockpitCheck.composition-kept-read \
   "{\"verdict\":\"pending\",\"detail\":\"$KEPT_PENDING_DETAIL\"}")"
 composition_asks_summary+=" never-sampled=$CHECK_STUB_EXIT/$(check_step_verdicts composition-kept)"

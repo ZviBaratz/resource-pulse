@@ -29,8 +29,6 @@ const APPS_CPU_RANKING = [{groupKey: 'app:firefox.desktop', name: 'Firefox', cpu
 const APPS_MEMORY_RANKING = [{groupKey: 'app:firefox.desktop', name: 'Firefox', memoryBytes: 2_000_000_000}];
 const APPS_WINNERS_ONLY = {topCpu: APPS_CPU_RANKING[0], topMemory: APPS_MEMORY_RANKING[0]};
 
-/** The memory caveat every session tooltip ends with. */
-const MEMORY_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 /** The uplink row's icons, written out rather than imported, so a changed icon fails here instead of moving with it. */
 const WIRED_ICON = 'network-wired-symbolic';
 const WIFI_ICON = 'network-wireless-symbolic';
@@ -87,22 +85,6 @@ test('cockpitFormat: long idle only for idle or done at or past the dim threshol
     assertEqual(isLongIdleOf('unknown', 7200), false);
     assertEqual(isLongIdleOf('idle', null), false);
 });
-
-test('cockpitFormat: tooltip lines with and without account and context', () => {
-    assertEqual(cockpitFormat.sessionTooltip(BASE_ROW, {account: 'account-a', contextPercent: 42, paneId: 'p1'}),
-        ['working', 'pane p1', 'account account-a', 'context 42%', MEMORY_NOTE]);
-    assertEqual(cockpitFormat.sessionTooltip(BASE_ROW, {account: null, contextPercent: null, paneId: 'p1'}),
-        ['working', 'pane p1', MEMORY_NOTE]);
-    assertEqual(cockpitFormat.sessionTooltip(BASE_ROW, {account: 'account-b', contextPercent: null, paneId: 'p3'}),
-        ['working', 'pane p3', 'account account-b', MEMORY_NOTE]);
-});
-
-test('cockpitFormat: a session whose pane is unknown (an id too long, or none) gets no pane line, never "pane null"',
-    () => assertEqual([null, undefined].map(paneId =>
-        cockpitFormat.sessionTooltip(BASE_ROW, {account: 'account-a', contextPercent: 42, paneId})), [
-        ['working', 'account account-a', 'context 42%', MEMORY_NOTE],
-        ['working', 'account account-a', 'context 42%', MEMORY_NOTE],
-    ]));
 
 test('cockpitFormat: apps rows cap at the limit, scale to the first memory entry, and null lists are empty', () => {
     const cpuRanking = Array.from({length: 8}, (_, i) => ({groupKey: `g${i}`, name: `app${i}`, cpuPercent: 150 - i * 20}));
@@ -197,14 +179,6 @@ test('cockpitFormat: uplink kinds, vpn states and ssh counts', () => {
     assertEqual(cockpitFormat.connectionsRows(NETWORK, {...MOUNTS, rows: []}).rows.length, 3);
 });
 
-
-test('cockpitFormat: a session row\'s tooltip opens with its state\'s word: "waiting on you" for blocked, herdr\'s ' +
-    'own word for the others', () => {
-    const firstTooltipLineOf = state => cockpitFormat.sessionTooltip({...BASE_ROW, state},
-        {account: null, contextPercent: null, paneId: null})[0];
-    assertEqual(['working', 'blocked', 'idle', 'done', 'unknown'].map(firstTooltipLineOf),
-        ['working', 'waiting on you', 'idle', 'done', 'unknown']);
-});
 
 test('cockpitFormat: a mount with no filesystem type has no tooltip line for it, never an empty one', () => {
     const mountOf = mount => cockpitFormat.connectionsRows(NETWORK, {...MOUNTS, rows: [mount]}).rows[3];

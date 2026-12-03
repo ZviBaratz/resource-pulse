@@ -3,7 +3,8 @@
 import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as sessionsTileContent from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
-import {noDataText, sessionTooltip} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitFormat.js';
+import {noDataText} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitFormat.js';
+import {sessionTooltipLines} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 import {
     SECONDS_PER_DAY, SESSION_IDLE_DIM_SECONDS,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
@@ -76,7 +77,7 @@ test('sessionsTileContent: a row in each state shows its mark, its name, its age
         state === 'blocked']));
     const row = {...BASE_ROW, state: 'blocked'};
     assertEqual(sessionsTileContent.sessionRowContent(row, {hasStripColumn: true}).tooltipLines,
-        sessionTooltip(row, row));
+        sessionTooltipLines(row));
 });
 
 test('sessionsTileContent: each listed row shows its own session\'s name, mark and tooltip lines, whatever order ' +
@@ -89,9 +90,9 @@ test('sessionsTileContent: each listed row shows its own session\'s name, mark a
         .map(row => sessionsTileContent.sessionRowContent(row, {hasStripColumn: false}))
         .map(content => [content.id, content.name, content.iconName, content.tooltipLines]);
     const waitingDetails = ['w2:p3', '—', ICON_NAME_BY_STATE.blocked,
-        ['waiting on you', 'pane p3', 'account account-b', 'context 8%', MEMORY_NOTE]];
+        ['— · pane p3', 'waiting on you, 12s', 'account account-b', 'context 8%', MEMORY_NOTE]];
     const workingDetails = ['w1:p1', 'home-sync', ICON_NAME_BY_STATE.working,
-        ['working', 'pane p1', 'account account-a', 'context 42%', MEMORY_NOTE]];
+        ['home-sync · pane p1', 'working, idle 12s', 'account account-a', 'context 42%', MEMORY_NOTE]];
     assertEqual({asPublished: ownDetailsOf([BASE_ROW, waiting]), reversed: ownDetailsOf([waiting, BASE_ROW])},
         {asPublished: [waitingDetails, workingDetails], reversed: [waitingDetails, workingDetails]});
 });

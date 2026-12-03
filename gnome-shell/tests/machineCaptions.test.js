@@ -5,6 +5,7 @@ import {
     CAPTION_HOLD_SAMPLES, MachineCaption, MachineCaptionTracker,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
 import {MICROSECONDS_PER_SECOND, SAMPLE_INTERVAL_SECONDS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import {SWAP_GROWTH_SPAN_SAMPLES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineConditions.js';
 
 const SAMPLE_INTERVAL_USEC = SAMPLE_INTERVAL_SECONDS * MICROSECONDS_PER_SECOND;
 /** The first Sample's time in the rows below: any monotonic time. */
@@ -202,3 +203,15 @@ test('machine captions: the lit captions are named in one order, and the same li
 
 test('machine captions: their words, as the hover label and the dropdown name them', () =>
     assertEqual(Object.values(MachineCaption), ['CPU wait', 'Mem wait', 'IO wait', 'Swapping', 'Machine stale']));
+
+test('machine captions: the tracker gives its swap window\'s growth: none before the span is told, the growth over ' +
+    'it once it is, and none again once the sampler is silent', () => {
+    const tracker = new MachineCaptionTracker();
+    const beforeAnySample = tracker.swapGrowthBytes;
+    for (let sampleIndex = 0; sampleIndex <= SWAP_GROWTH_SPAN_SAMPLES; sampleIndex++)
+        tracker.recordSample(readingsAt(sampleIndex, {diskBytes: BASE_DISK_BYTES + sampleIndex * ONE_MEBIBYTE}));
+    const overTheSpan = tracker.swapGrowthBytes;
+    tracker.recordNoData();
+    assertEqual({beforeAnySample, overTheSpan, silent: tracker.swapGrowthBytes},
+        {beforeAnySample: null, overTheSpan: SWAP_GROWTH_SPAN_SAMPLES * ONE_MEBIBYTE, silent: null});
+});

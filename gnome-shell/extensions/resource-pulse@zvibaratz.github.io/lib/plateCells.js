@@ -101,6 +101,19 @@ export function sourceNamesOfCard(cardId) {
 }
 
 /**
+ * The sources a plate's Stale stands for: those its group's cards draw from (sourceNamesOfCard), each once. Its
+ * tooltip names these alone.
+ *
+ * @param {*} drawnCardIds - The cards the plate's group draws; anything but a list names none.
+ * @returns {string[]} Their CaptionSource ids, in the cards' order.
+ */
+export function plateSourceIdsOf(drawnCardIds) {
+    if (!Array.isArray(drawnCardIds))
+        return [];
+    return [...new Set(drawnCardIds.flatMap(cardId => sourceNamesOfCard(cardId)))];
+}
+
+/**
  * The count "Waiting on you" says: a whole number from 1, held to MOST_WAITING_COUNT_SHOWN.
  *
  * @param {*} waitingCount - The sessions waiting on you.
@@ -110,6 +123,17 @@ function shownWaitingCount(waitingCount) {
     if (!Number.isInteger(waitingCount) || waitingCount < 1)
         return null;
     return Math.min(waitingCount, MOST_WAITING_COUNT_SHOWN);
+}
+
+/**
+ * Whether a plate's "Waiting on you" is lit by what is lit, as its cell draws it; only then does a click on it go to
+ * the session that has waited longest.
+ *
+ * @param {*} lights - What is lit (lib/cockpitCaptions.js CaptionsLit); anything else lights nothing.
+ * @returns {boolean} True while one session or more waits on you.
+ */
+export function isWaitingOnYouLit(lights) {
+    return shownWaitingCount(lights?.waitingCount) !== null;
 }
 
 /**
@@ -191,7 +215,7 @@ function isPlateStale(drawnCardIds, staleSourceIds) {
  */
 function cellLook(plateCaption, lights, litNamedCaptions, isStale) {
     if (plateCaption === PlateCaption.WAITING_ON_YOU) {
-        const isLit = shownWaitingCount(lights.waitingCount) !== null;
+        const isLit = isWaitingOnYouLit(lights);
         return {text: waitingCaptionText(lights.waitingCount), shape: isLit ? CellShape.FILLED : CellShape.UNLIT};
     }
     const isLit = plateCaption === PlateCaption.STALE ? isStale : litNamedCaptions.has(plateCaption);

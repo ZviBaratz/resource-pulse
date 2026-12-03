@@ -8,8 +8,14 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
+import {CockpitCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCaptions.js';
 import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
 import {DEFAULT_COCKPIT_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
+import {
+    MonitorLane, captionTooltipLines, laneTooltipLines, moreLineTooltipLines, sessionTooltipLines,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
+import {sessionsByUrgency} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 import {
     COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
@@ -151,6 +157,43 @@ const CAPTION_CELL_PADDING_PX = 16;
 const CAPTION_CELL_HEIGHT_PX = 22;
 const CAPTION_CELLS_GAP_PX = 6;
 const CAPTIONS_ROW_PITCH_PX = CAPTION_CELL_HEIGHT_PX + CAPTION_CELLS_GAP_PX;
+/** Each fake plate's captions, in its cells' order (cockpitCaptionPlate.js _cells): the machine's, the agents'. */
+const PLATE_CAPTIONS_BY_PLATE_ID = Object.freeze({
+    'plate:0': [MachineCaption.CPU_WAIT, MachineCaption.MEM_WAIT, MachineCaption.IO_WAIT, 'Stale'],
+    'plate:1': [CockpitCaption.WAITING, 'Stale'],
+});
+/** A fake plate's cells: from 80 px in, past its group's caption, 90 px wide and 6 px apart, its full height. */
+const PLATE_CELLS_LEFT_PX = 80;
+const PLATE_CELL_WIDTH_PX = 90;
+const PLATE_CELLS_GAP_PX = 6;
+/** The monitor tile's six lanes (monitorTile.js _laneHoverRows, the CPU trace's first): 30 px down, 20 px apart. */
+const MONITOR_LANE_COUNT = 6;
+const MONITOR_LANES_TOP_PX = 30;
+const MONITOR_LANE_PITCH_PX = 20;
+const MONITOR_LANE_HEIGHT_PX = 18;
+/** The Sessions tile's groups, each with a "+N more" line of its own (lib/sessionOrder.js SESSION_GROUP_ORDER). */
+const SESSION_GROUP_STATES = Object.freeze(['blocked', 'working', 'done', 'idle', 'unknown']);
+/** Where the layer's Sessions tile shows a "+N more" line, below its first column's rows, in its own pixels. */
+const MORE_LINE_TOP_PX = 110;
+/**
+ * The sessions the pointer rows give the cockpit client: the three the layer's Sessions tile lists, two of them
+ * waiting, beta-docs the longer; then two idle ones the tile does not list, which a "+2 more" line stands for.
+ */
+const LISTED_SESSION_ROWS = Object.freeze([
+    {id: 'w1:p1', name: 'alpha-sync', paneId: 'p1', state: 'blocked', idleSeconds: 300},
+    {id: 'w1:p2', name: 'beta-docs', paneId: 'p2', state: 'blocked', idleSeconds: 900},
+    {id: 'w1:p3', name: SECOND_COLUMN_SESSION_NAME, paneId: 'p3', state: 'idle', idleSeconds: 60},
+]);
+const UNLISTED_SESSION_ROWS = Object.freeze([
+    {id: 'w1:p4', name: 'delta-ops', paneId: 'p4', state: 'idle', idleSeconds: 600},
+    {id: 'w1:p5', name: 'epsilon-web', paneId: 'p5', state: 'idle', idleSeconds: 120},
+]);
+/** The session a click on "N waiting on you" goes to: the waiting bay's first, the longest wait. */
+const LONGEST_WAITING_SESSION_ID = 'w1:p2';
+/** The fake pulse client's latest readings: PSI's avg10 by resource, in percent, and its CPU history's fractions. */
+const PRESSURE_AVG10_PERCENT = Object.freeze({cpu: 12.4, memory: 0, io: 3});
+const CPU_HISTORY_FRACTIONS = Object.freeze([0.1, 0.43, 0.2]);
+const LAST_GOOD_CLOCK_LABEL = '10:00';
 /** A measurer's lengths whose floor (500 + 5 headings of 24) stands above the cap. */
 const TALL_FLOOR_SESSIONS_LENGTHS = Object.freeze({...DEFAULT_SESSIONS_TILE_LENGTHS, aboveColumnsHeightPx: 500});
 const OPAQUE = 255;
@@ -375,6 +418,17 @@ class FakeActor {
 
     get_offscreen_redirect() {
         return this.redirect;
+    }
+
+    /**
+     * St's theme node, as far as the check compares two: they paint alike when the actor's paintKey (none by default)
+     * was the same at both, as a row sets it where a `:hover` rule would restyle the actor.
+     *
+     * @returns {{paintKey: string|null, paint_equal: function(object): boolean}} The node.
+     */
+    get_theme_node() {
+        const paintKey = this.paintKey ?? null;
+        return {paintKey, paint_equal: otherNode => otherNode?.paintKey === paintKey};
     }
 
     connect(signalName, handler) {
@@ -850,13 +904,15 @@ function makeLayerSessionsTile() {
         ...SESSION_NAMES.map((name, rowIndex) =>
             makeTileRow(columns, origin, {name, paneId: `p${rowIndex + 1}`, topPx: 40 + rowIndex * 30})),
     ];
+    columns._moreSlotByState = makeMoreLines(columns, origin);
     tile._columns = columns;
     return tile;
 }
 
 /**
  * A group's caption plate, as cockpitCaptionPlate.js builds it: at its rectangle of the composition, unfrozen, showing
- * its group's caption.
+ * its group's caption, then a cell for each of its captions (PLATE_CAPTIONS_BY_PLATE_ID), each taking the pointer, as
+ * the layer's interactive state makes it.
  *
  * @param {string} plateId - The plate's id.
  * @param {string} groupCaption - Its group's caption.
@@ -872,7 +928,104 @@ function makeLayerPlate(plateId, groupCaption) {
     plate._groupCaptionLabel = plate.add_child(new FakeActor({
         text: groupCaption, rect: {x: x + 8, y, width: 64, height},
     }));
+    const captions = PLATE_CAPTIONS_BY_PLATE_ID[plateId];
+    plate._plateCaptions = {groupCaption, captions};
+    plate._cells = captions.map((caption, cellIndex) => {
+        const cellLeftPx = x + PLATE_CELLS_LEFT_PX + cellIndex * (PLATE_CELL_WIDTH_PX + PLATE_CELLS_GAP_PX);
+        const cell = plate.add_child(new FakeActor({
+            rect: {x: cellLeftPx, y, width: PLATE_CELL_WIDTH_PX, height}, reactive: true,
+        }));
+        return {cell, label: cell.add_child(new FakeActor({text: caption.toUpperCase()}))};
+    });
     return plate;
+}
+
+/**
+ * @param {string} plateId - A fake plate's id.
+ * @param {string} caption - One of its captions.
+ * @returns {{x: number, y: number}} The middle of that caption's cell, in stage pixels.
+ */
+function plateCellMiddle(plateId, caption) {
+    const {x, y, height} = PLATE_RECTS_BY_PLATE_ID[plateId];
+    const cellIndex = PLATE_CAPTIONS_BY_PLATE_ID[plateId].indexOf(caption);
+    const cellLeftPx = x + PLATE_CELLS_LEFT_PX + cellIndex * (PLATE_CELL_WIDTH_PX + PLATE_CELLS_GAP_PX);
+    return {x: cellLeftPx + PLATE_CELL_WIDTH_PX / 2, y: y + height / 2};
+}
+
+/**
+ * The cell a fake plate shows a caption in.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {string} plateId - The plate's id.
+ * @param {string} caption - One of its captions.
+ * @returns {FakeActor} The cell.
+ */
+function plateCellOf(shell, plateId, caption) {
+    const plate = shell.stateObj._layer._partsById.get(plateId);
+    return plate._cells[plate._plateCaptions.captions.indexOf(caption)].cell;
+}
+
+/**
+ * The monitor tile's lanes as monitorTile.js lays them over its tracks, meters and agents strip: a hover row each, in
+ * its data box, taking the pointer as the layer's interactive state makes it.
+ *
+ * @param {FakeActor} tile - The fake monitor tile.
+ * @returns {Array<{actor: FakeActor}>} The lanes' hover rows, the CPU trace's first.
+ */
+function makeMonitorLanes(tile) {
+    const {x, y, width} = tile.rect;
+    return Array.from({length: MONITOR_LANE_COUNT}, (_, laneIndex) => ({
+        actor: tile._dataBox.add_child(new FakeActor({
+            rect: {x: x + 10, y: y + MONITOR_LANES_TOP_PX + laneIndex * MONITOR_LANE_PITCH_PX, width: width - 20,
+                height: MONITOR_LANE_HEIGHT_PX},
+            reactive: true,
+        })),
+    }));
+}
+
+/**
+ * The layer's Sessions tile's "+N more" lines (sessionsTileColumns.js _moreSlotByState), one a group, each hidden,
+ * below the first column's rows: its actor, a hover row taking the pointer, and its label.
+ *
+ * @param {FakeActor} columns - The tile's columns.
+ * @param {{x: number, y: number}} origin - The tile's top left, in stage pixels.
+ * @returns {Object<string, {actor: FakeActor, label: FakeActor, hoverRow: {actor: FakeActor}}>} The lines, by state.
+ */
+function makeMoreLines(columns, origin) {
+    return Object.fromEntries(SESSION_GROUP_STATES.map(state => {
+        const actor = columns.add_child(new FakeActor({
+            rect: {x: origin.x + 10, y: origin.y + MORE_LINE_TOP_PX, width: 300, height: 24}, reactive: true,
+        }));
+        actor.visible = false;
+        return [state, {actor, label: actor.add_child(new FakeActor({text: ''})), hoverRow: {actor}}];
+    }));
+}
+
+/**
+ * Shows one group's "+N more" line on the fake layer's Sessions tile, as a draw that lists fewer of its sessions than
+ * it has does.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {string} state - The group's state.
+ * @param {number} hiddenCount - How many sessions it stands for.
+ * @returns {FakeActor} The line's actor.
+ */
+function showMoreLine(shell, state, hiddenCount) {
+    const moreLine = layerTileOf(shell, 'sessions')._columns._moreSlotByState[state];
+    moreLine.actor.visible = true;
+    moreLine.label.text = `+${hiddenCount} more`;
+    return moreLine.actor;
+}
+
+/**
+ * Gives the fake cockpit client a sessions source with these rows (each a copy), as the fixture's sessions arrive.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {Array<object>} [sessionRows] - The rows; the three the tile lists by default.
+ * @returns {void}
+ */
+function giveClientSessions(shell, sessionRows = LISTED_SESSION_ROWS) {
+    shell.stateObj._cockpitClient.sessionsSource = {herdrRunning: true, rows: sessionRows.map(row => ({...row}))};
 }
 
 /**
@@ -1015,6 +1168,8 @@ function buildExtensionParts(shell) {
             tile._cpuColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.cpuNames);
             tile._memoryColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.memoryNames);
         }
+        if (cardId === 'system')
+            tile._laneHoverRows = makeMonitorLanes(tile);
         partsById.set(cardId, layer.add_child(tile));
     }
     const plates = LAYOUT.groups.map((group, groupIndex) => {
@@ -1097,6 +1252,11 @@ function buildExtensionParts(shell) {
     const pulseListeners = new FakeListeners();
     const pulseClient = {
         historyListeners: pulseListeners,
+        // Live, with a latest Sample's pressure and a CPU history, as a lane's and a wait's tooltips read them.
+        isLive: true,
+        lastGoodClockLabel: LAST_GOOD_CLOCK_LABEL,
+        latestSnapshot: {pressureAvg10: {...PRESSURE_AVG10_PERCENT}},
+        cpuHistory: {values: () => [...CPU_HISTORY_FRACTIONS]},
         // Whether a Sample comes right after the next listener is added, and a frame after it; a row turns it on.
         isNextSampleComing: false,
         addHistoryListener: callback => {
@@ -1116,6 +1276,11 @@ function buildExtensionParts(shell) {
         menu, _dropdownSessions: dropdownSessions, _dropdownCard: dropdownCard, _openResourcesItem: openResourcesItem,
         // The top bar's client (the extension's), and the captions it last handed out, as its line shows them.
         _client: pulseClient, _litCaptions: {captions: [WAITING_CAPTION_ID, OFFLINE_CAPTION_ID]},
+        get litCaptions() {
+            return this._litCaptions;
+        },
+        // The tooltip its captions' line shows a hovered caption's lines in (indicator.js _captionsTooltip).
+        _captionsTooltip: makeTooltip(shell.uiGroup),
         // The top bar's own hover label, in the top chrome as indicator.js adds it.
         _hoverLabel: shell.uiGroup.add_child(new FakeActor({styleClasses: ['resource-pulse-hover-label']})),
         // The mark with the fixture's waiting count on its disc, and the dropdown's line led by its cell.
@@ -1485,14 +1650,16 @@ function check(shell, request, options) {
  * and whether the answer's detail holds the case's needle.
  *
  * @param {string} request - The request.
- * @param {Object<string, {breakShell?: function(object): void, options?: object, needle?: string}>} cases - By name.
+ * @param {Object<string, {breakShell?: function(object): (void|Promise<void>), options?: object, needle?: string}>}
+ *     cases - By name; a case's breakShell may ask the shell first, and is awaited.
  * @returns {Promise<Object<string, string>>} "<verdict>" per case, plus "+needle" when its needle is in the detail.
  */
 async function verdictsOfCases(request, cases) {
     const verdicts = {};
     for (const [caseName, {breakShell = () => {}, options, needle}] of Object.entries(cases)) {
         const shell = makeHealthyShell();
-        breakShell(shell);
+        // eslint-disable-next-line no-await-in-loop
+        await breakShell(shell);
         // eslint-disable-next-line no-await-in-loop
         const answer = await check(shell, request, typeof options === 'function' ? options(shell) : options);
         const needleMark = needle !== undefined && answer.detail?.includes(needle) ? '+needle' : '';
@@ -2176,11 +2343,29 @@ test('cockpit check: layer-note notes the layer, and composition-geometry with i
     });
 });
 
-test('cockpit check: layer-interactive is ok while the layer takes the pointer with no DESKTOP window and reactive ' +
-    'rows, each row built for a session; bad for each of those; could-not-judge without the interactive mark',
-async () => {
+test('cockpit check: layer-interactive is ok while the layer takes the pointer with no DESKTOP window, reactive ' +
+    'rows, each row built for a session, and reactive caption cells, monitor lanes and shown "+N more" lines; bad ' +
+    'for each of those; could-not-judge without the interactive mark, or cells or lanes it cannot read', async () => {
     assertEqual(await verdictsOfCases('layer-interactive', {
         healthy: {},
+        'more-line-shown': {breakShell: shell => {
+            showMoreLine(shell, 'idle', 2);
+        }},
+        'cell-not-reactive': {breakShell: shell => {
+            plateCellOf(shell, 'plate:1', CockpitCaption.WAITING).reactive = false;
+        }, needle: 'a caption cell of plate:1 does not take the pointer'},
+        'lane-not-reactive': {breakShell: shell => {
+            layerTileOf(shell, 'system')._laneHoverRows[2].actor.reactive = false;
+        }, needle: 'a lane of the monitor tile does not take the pointer'},
+        'more-line-not-reactive': {breakShell: shell => {
+            showMoreLine(shell, 'idle', 2).reactive = false;
+        }, needle: 'a shown "+N more" line does not take the pointer'},
+        'cells-unreadable': {breakShell: shell => {
+            delete shell.stateObj._layer._partsById.get('plate:0')._cells;
+        }},
+        'lanes-unreadable': {breakShell: shell => {
+            delete layerTileOf(shell, 'system')._laneHoverRows;
+        }},
         'not-interactive': {breakShell: shell => {
             shell.stateObj._layer._isInteractive = false;
         }, needle: 'does not take the pointer'},
@@ -2204,7 +2389,9 @@ async () => {
             delete shell.stateObj._layer._isInteractive;
         }},
     }), {
-        healthy: OK, 'not-interactive': `${BAD}+needle`, 'desktop-window': `${BAD}+needle`,
+        healthy: OK, 'more-line-shown': OK, 'cell-not-reactive': `${BAD}+needle`, 'lane-not-reactive': `${BAD}+needle`,
+        'more-line-not-reactive': `${BAD}+needle`, 'cells-unreadable': COULD_NOT_JUDGE,
+        'lanes-unreadable': COULD_NOT_JUDGE, 'not-interactive': `${BAD}+needle`, 'desktop-window': `${BAD}+needle`,
         'row-not-reactive': `${BAD}+needle`, 'no-row': `${BAD}+needle`, 'row-with-no-session': `${BAD}+needle`,
         'no-mark': COULD_NOT_JUDGE,
     });
@@ -2335,6 +2522,184 @@ test('cockpit check: tooltip-shown is ok for the row\'s text drawn above the til
     }), {hidden: OK, shown: `${BAD}+needle`, unreadable: COULD_NOT_JUDGE});
 });
 
+test('cockpit check: pointer-part gives the middle of a part a pointer step hovers: a plate\'s "Waiting on you", ' +
+    'with the session a click on it goes to (the waiting bay\'s first, lib/sessionOrder.js); a plate\'s CPU wait; ' +
+    'the monitor tile\'s CPU lane; the Sessions tile\'s shown "+N more" line; the open dropdown\'s "Waiting on ' +
+    'you". No "+N more" line is ok while the tile lists every session, bad while it does not; bad for an unlit ' +
+    'waiting caption, a part off screen or a caption no plate shows; could-not-judge for an unknown part or ' +
+    'surface, the dropdown closed, or cells it cannot read', async () => {
+    const shell = makeHealthyShell();
+    giveClientSessions(shell);
+    const pointedPart = async (surface, part) => {
+        const {verdict, x, y, isShown, sessionId} = await check(shell, 'pointer-part', {surface, part});
+        return {verdict, x, y, isShown, sessionId};
+    };
+    const waiting = await pointedPart('layer', 'waiting');
+    const cpuWait = await pointedPart('layer', 'cpu-wait');
+    const cpuLane = await pointedPart('layer', 'cpu-lane');
+    const noMoreLine = await pointedPart('layer', 'more');
+    giveClientSessions(shell, [...LISTED_SESSION_ROWS, ...UNLISTED_SESSION_ROWS]);
+    showMoreLine(shell, 'idle', UNLISTED_SESSION_ROWS.length);
+    const moreLine = await pointedPart('layer', 'more');
+    openDropdown(shell);
+    const dropdownWaiting = await pointedPart('dropdown', 'waiting');
+    const systemRect = TILE_RECTS_BY_CARD_ID.system;
+    const sessionsRect = TILE_RECTS_BY_CARD_ID.sessions;
+    // The fake captions' line leads with the waiting caption's cell, at the line's top left.
+    const waitingWords = `${FIXTURE_WAITING_COUNT_TEXT} WAITING ON YOU`;
+    const waitingCellWidthPx = waitingWords.length * CAPTION_CELL_CHARACTER_WIDTH_PX + CAPTION_CELL_PADDING_PX;
+    assertEqual({waiting, cpuWait, cpuLane, noMoreLine, moreLine, dropdownWaiting}, {
+        waiting: {verdict: OK, ...plateCellMiddle('plate:1', CockpitCaption.WAITING), isShown: true,
+            sessionId: LONGEST_WAITING_SESSION_ID},
+        cpuWait: {verdict: OK, ...plateCellMiddle('plate:0', MachineCaption.CPU_WAIT), isShown: true, sessionId: null},
+        cpuLane: {verdict: OK, x: systemRect.x + systemRect.width / 2,
+            y: systemRect.y + MONITOR_LANES_TOP_PX + MONITOR_LANE_HEIGHT_PX / 2, isShown: true, sessionId: null},
+        noMoreLine: {verdict: OK, isShown: false},
+        moreLine: {verdict: OK, x: sessionsRect.x + 160, y: sessionsRect.y + MORE_LINE_TOP_PX + 12, isShown: true,
+            sessionId: null},
+        dropdownWaiting: {verdict: OK, x: waitingCellWidthPx / 2, y: CAPTION_CELL_HEIGHT_PX / 2, isShown: true,
+            sessionId: LONGEST_WAITING_SESSION_ID},
+    });
+    assertEqual(await verdictsOfCases('pointer-part', {
+        'waiting-unlit': {breakShell: shell_ => {
+            giveClientSessions(shell_);
+            shell_.stateObj._indicator._litCaptions = {captions: [OFFLINE_CAPTION_ID]};
+        }, options: {surface: 'layer', part: 'waiting'},
+        needle: '"Waiting on you" is not lit, with 2 sessions waiting'},
+        'off-screen': {breakShell: shell_ => {
+            plateCellOf(shell_, 'plate:0', MachineCaption.CPU_WAIT).mapped = false;
+        }, options: {surface: 'layer', part: 'cpu-wait'}, needle: 'the plate\'s "CPU wait" cell is not on screen'},
+        'no-plate-shows-it': {breakShell: shell_ => {
+            const plate = shell_.stateObj._layer._partsById.get('plate:0');
+            plate._plateCaptions = {groupCaption: 'MACHINE', captions: []};
+            plate._cells = [];
+        }, options: {surface: 'layer', part: 'cpu-wait'}, needle: 'no caption plate shows "CPU wait"'},
+        'sessions-not-listed': {breakShell: shell_ => {
+            giveClientSessions(shell_, [...LISTED_SESSION_ROWS, ...UNLISTED_SESSION_ROWS]);
+        }, options: {surface: 'layer', part: 'more'},
+        needle: '2 session(s) the Sessions tile does not list, and no "+N more" line shows'},
+        'dropdown-closed': {breakShell: shell_ => giveClientSessions(shell_),
+            options: {surface: 'dropdown', part: 'waiting'}},
+        'unknown-part': {options: {surface: 'layer', part: 'heaviest'}},
+        'unknown-surface': {options: {surface: 'panel', part: 'waiting'}},
+        'cells-unreadable': {breakShell: shell_ => {
+            delete shell_.stateObj._layer._partsById.get('plate:1')._cells;
+        }, options: {surface: 'layer', part: 'waiting'}},
+    }), {
+        'waiting-unlit': `${BAD}+needle`, 'off-screen': `${BAD}+needle`, 'no-plate-shows-it': `${BAD}+needle`,
+        'sessions-not-listed': `${BAD}+needle`, 'dropdown-closed': COULD_NOT_JUDGE, 'unknown-part': COULD_NOT_JUDGE,
+        'unknown-surface': COULD_NOT_JUDGE, 'cells-unreadable': COULD_NOT_JUDGE,
+    });
+});
+
+/**
+ * Shows a tooltip with a text, as its own show does: its label raised above its siblings, shown, its text set.
+ *
+ * @param {{_isShown: boolean, _label: FakeActor}} tooltip - A fake tooltip (makeTooltip).
+ * @param {string} text - Its text.
+ * @returns {void}
+ */
+function showPartTooltip(tooltip, text) {
+    tooltip._isShown = true;
+    tooltip._label.get_parent()?.set_child_above_sibling(tooltip._label, null);
+    tooltip._label.visible = true;
+    tooltip._label.text = text;
+}
+
+/**
+ * A case's set-up for part-tooltip: the client given the tile's three sessions, then what the case prepares, the part
+ * pointed at (pointer-part), what the case does after the point, and the part's tooltip shown with a text.
+ *
+ * @param {{surface: string, part: string}} target - The part.
+ * @param {string} text - The text its tooltip shows.
+ * @param {object} [steps] - The case's own steps.
+ * @param {function(object): void} [steps.prepare] - Before the point.
+ * @param {function(object): void} [steps.afterPoint] - After it.
+ * @param {function(object): object} [steps.tooltipOf] - The part's tooltip; the layer's by default.
+ * @returns {function(object): Promise<void>} The set-up.
+ */
+function pointThenShowTooltip(target, text, {
+    prepare = () => {}, afterPoint = () => {}, tooltipOf = shell => shell.stateObj._layer._tooltip,
+} = {}) {
+    return async shell => {
+        giveClientSessions(shell);
+        prepare(shell);
+        await check(shell, 'pointer-part', target);
+        afterPoint(shell);
+        showPartTooltip(tooltipOf(shell), text);
+    };
+}
+
+test('cockpit check: part-tooltip is ok while the pointed part\'s tooltip shows the extension\'s own words for it ' +
+    'now (lib/cockpitTooltipLines.js, for what the clients hold), above the part, and the hover restyled the part in ' +
+    'nothing; a session row\'s is judged by its words alone, since a row lights on hover; bad when not shown, with ' +
+    'other lines, under the part, or the part restyled; could-not-judge with no part, or another, pointed at first',
+async () => {
+    const readings = {
+        litCaptions: [WAITING_CAPTION_ID, OFFLINE_CAPTION_ID], sessionRows: LISTED_SESSION_ROWS,
+        pressureAvg10: PRESSURE_AVG10_PERCENT, lastSampleClockLabel: LAST_GOOD_CLOCK_LABEL,
+    };
+    const textOf = lines => lines.join('\n');
+    const waitingText = textOf(captionTooltipLines(CockpitCaption.WAITING, readings));
+    const cpuWaitText = textOf(captionTooltipLines(MachineCaption.CPU_WAIT, readings));
+    const cpuLaneText = textOf(laneTooltipLines(MonitorLane.CPU, {
+        values: [...CPU_HISTORY_FRACTIONS], isLive: true, lastGoodClockLabel: LAST_GOOD_CLOCK_LABEL,
+    }));
+    const moreLineText = textOf(moreLineTooltipLines(sessionsByUrgency(UNLISTED_SESSION_ROWS)));
+    const sessionRowText = textOf(sessionTooltipLines(LISTED_SESSION_ROWS[0]));
+    const layerTarget = part => ({surface: 'layer', part});
+    const dropdownWaiting = {surface: 'dropdown', part: 'waiting'};
+    const showMoreLineOverUnlisted = shell => {
+        giveClientSessions(shell, [...LISTED_SESSION_ROWS, ...UNLISTED_SESSION_ROWS]);
+        showMoreLine(shell, 'idle', UNLISTED_SESSION_ROWS.length);
+    };
+    assertEqual(await verdictsOfCases('part-tooltip', {
+        waiting: {breakShell: pointThenShowTooltip(layerTarget('waiting'), waitingText),
+            options: layerTarget('waiting')},
+        'cpu-wait': {breakShell: pointThenShowTooltip(layerTarget('cpu-wait'), cpuWaitText),
+            options: layerTarget('cpu-wait')},
+        'cpu-lane': {breakShell: pointThenShowTooltip(layerTarget('cpu-lane'), cpuLaneText),
+            options: layerTarget('cpu-lane')},
+        more: {breakShell: pointThenShowTooltip(layerTarget('more'), moreLineText,
+            {prepare: showMoreLineOverUnlisted}), options: layerTarget('more')},
+        'dropdown-waiting': {breakShell: pointThenShowTooltip(dropdownWaiting, waitingText, {
+            prepare: openDropdown, tooltipOf: shell => shell.stateObj._indicator._captionsTooltip,
+        }), options: dropdownWaiting},
+        'session-row': {breakShell: shell => {
+            giveClientSessions(shell);
+            showPartTooltip(shell.stateObj._layer._tooltip, sessionRowText);
+        }, options: layerTarget('session-row')},
+        'not-shown': {breakShell: async shell => {
+            giveClientSessions(shell);
+            await check(shell, 'pointer-part', layerTarget('waiting'));
+        }, options: layerTarget('waiting'), needle: 'the plate\'s "Waiting on you" cell\'s tooltip is not shown'},
+        'other-lines': {breakShell: pointThenShowTooltip(layerTarget('cpu-lane'), 'CPU: peak 99%, now'),
+            options: layerTarget('cpu-lane'), needle: "tooltip reads 'CPU: peak 99%, now'"},
+        // The label moved under the layer after its show, which raises it.
+        'under-the-plate': {breakShell: async shell => {
+            await pointThenShowTooltip(layerTarget('cpu-wait'), cpuWaitText)(shell);
+            shell.windowGroup.add_child(shell.stateObj._layer._tooltip._label);
+            shell.windowGroup.remove_child(shell.backgroundGroup);
+            shell.windowGroup.add_child(shell.backgroundGroup);
+        }, options: layerTarget('cpu-wait'), needle: 'tooltip is drawn under it'},
+        restyled: {breakShell: pointThenShowTooltip(layerTarget('waiting'), waitingText, {
+            afterPoint: shell => {
+                plateCellOf(shell, 'plate:1', CockpitCaption.WAITING).paintKey = 'hover';
+            },
+        }), options: layerTarget('waiting'), needle: 'the hover restyled the plate\'s "Waiting on you" cell'},
+        'nothing-pointed': {breakShell: shell => {
+            giveClientSessions(shell);
+            showPartTooltip(shell.stateObj._layer._tooltip, waitingText);
+        }, options: layerTarget('waiting')},
+        'another-pointed': {breakShell: pointThenShowTooltip(layerTarget('cpu-wait'), waitingText),
+            options: layerTarget('waiting')},
+    }), {
+        waiting: OK, 'cpu-wait': OK, 'cpu-lane': OK, more: OK, 'dropdown-waiting': OK, 'session-row': OK,
+        'not-shown': `${BAD}+needle`, 'other-lines': `${BAD}+needle`, 'under-the-plate': `${BAD}+needle`,
+        restyled: `${BAD}+needle`, 'nothing-pointed': COULD_NOT_JUDGE, 'another-pointed': COULD_NOT_JUDGE,
+    });
+});
+
 test('cockpit check: window-count counts normal windows; window-shown is ok for a window of the pid and bad until ' +
     'there is one; place-window-clear moves it to the first corner clear of the card, and window-clear is pending ' +
     'while it overlaps (the move may not have landed); no clear corner could not be judged: the harness\'s own setup',
@@ -2429,11 +2794,13 @@ test('cockpit check: activate-window, minimize-all, maximize-window (with no arg
     });
 });
 
-test('cockpit check: focus-calls counts the extension\'s FocusSession calls between arm and read, ok at the count ' +
-    'expected and bad at another, then gives the client its own method back; could-not-judge unarmed or after the ' +
-    'client changed', () => {
+test('cockpit check: focus-calls counts the extension\'s FocusSession calls between arm and read, and the sessions ' +
+    'they were for, ok at the count expected (each for the session expected, where one is) and bad at another count ' +
+    'or session, then gives the client its own method back; could-not-judge unarmed or after the client changed',
+() => {
     const shell = makeHealthyShell();
     const client = shell.stateObj._cockpitClient;
+    const forTheLongestWait = {expectedCount: 1, expectedSessionId: LONGEST_WAITING_SESSION_ID};
     check(shell, 'focus-calls-arm');
     client.focusSession('w1:p1');
     const once = check(shell, 'focus-calls-read', {expectedCount: 1});
@@ -2442,16 +2809,24 @@ test('cockpit check: focus-calls counts the extension\'s FocusSession calls betw
     client.focusSession('w1:p1');
     client.focusSession('w1:p1');
     const twice = check(shell, 'focus-calls-read', {expectedCount: 1});
+    check(shell, 'focus-calls-arm');
+    client.focusSession(LONGEST_WAITING_SESSION_ID);
+    const forTheSession = check(shell, 'focus-calls-read', forTheLongestWait);
+    check(shell, 'focus-calls-arm');
+    client.focusSession('w1:p1');
+    const forAnother = check(shell, 'focus-calls-read', forTheLongestWait);
     const unarmed = check(shell, 'focus-calls-read', {expectedCount: 1});
     check(shell, 'focus-calls-arm');
     shell.stateObj._cockpitClient = new FakeCockpitClient();
     const clientChanged = check(shell, 'focus-calls-read', {expectedCount: 0});
     assertEqual({
         once: once.verdict, restored, reachedTheClient: client.focusSessionCalls,
-        twice: [twice.verdict, twice.detail], unarmed: unarmed.verdict, clientChanged: clientChanged.verdict,
-        restoredAfterChange: Object.hasOwn(client, 'focusSession'),
+        twice: [twice.verdict, twice.detail], forTheSession: forTheSession.verdict,
+        forAnother: [forAnother.verdict, forAnother.detail], unarmed: unarmed.verdict,
+        clientChanged: clientChanged.verdict, restoredAfterChange: Object.hasOwn(client, 'focusSession'),
     }, {
-        once: OK, restored: false, reachedTheClient: 3, twice: [BAD, '2 FocusSession calls, not 1'],
+        once: OK, restored: false, reachedTheClient: 5, twice: [BAD, '2 FocusSession calls, not 1'],
+        forTheSession: OK, forAnother: [BAD, `FocusSession for w1:p1, not ${LONGEST_WAITING_SESSION_ID}`],
         unarmed: COULD_NOT_JUDGE, clientChanged: COULD_NOT_JUDGE, restoredAfterChange: false,
     });
 });

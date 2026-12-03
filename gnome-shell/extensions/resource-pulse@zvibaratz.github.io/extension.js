@@ -63,7 +63,10 @@
 // one click at a time: it asks the cockpit service to focus the session's herdr pane (FocusSession), and when it
 // answers, activates the window that shows herdr, as a dock click does (Main.activateWindow, the shell's one action).
 // No matching window, no action: one journal line, at most once per 10 minutes for each reason. An answer after
-// disable() does nothing.
+// disable() does nothing. A click on a caption plate's "Waiting on you", lit, takes the same path for the session
+// that has waited longest, resolved from the sessions the client holds at the click (lib/sessionOrder.js
+// longestWaitingSessionOf); with none waiting by then it does nothing. A caption's tooltip is built when it is
+// hovered, from what the indicator lights and both clients hold then (_captionTooltipLinesNow).
 //
 // This runs inside gnome-shell, the Wayland compositor, so a mistake here destabilises the whole desktop. Without
 // the unlock-dialog session mode the shell disables the extension whenever that mode is pushed and enables it
@@ -105,12 +108,14 @@ import {PulseCard} from './card.js';
 import {CockpitClient} from './cockpitClient.js';
 import {CockpitLayer} from './cockpitLayer.js';
 import {CockpitLengthsMeasurer} from './cockpitLengthsMeasurer.js';
+import {formatClockLabel} from './cockpitSourceDrawing.js';
 import {DisplayConfigReader} from './displayConfig.js';
 import {PulseIndicator} from './indicator.js';
 import {PulseClient} from './pulseClient.js';
 import {
     AgentsTrackRecorder, cockpitClientSessionsReading, cockpitClientSessionsSource, presentWorkingCount,
 } from './lib/agentsTrack.js';
+import {captionTooltipReadingsOf} from './lib/captionTooltipReadings.js';
 import {
     COCKPIT_SYSTEM_CARD_ID, COVER_FALLBACK_INTERVAL_SECONDS, CockpitClientEventType,
 } from './lib/constants.js';
@@ -121,6 +126,7 @@ import {DEFAULT_COCKPIT_SIZES} from './lib/cockpitCompositionSizes.js';
 import {cockpitHeldBackLine} from './lib/cockpitHeldBackLine.js';
 import {DEFAULT_COCKPIT_LENGTHS} from './lib/cockpitLayerParts.js';
 import {cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled} from './lib/cockpitMonitor.js';
+import {plateCaptionTooltipLines} from './lib/cockpitTooltipLines.js';
 import {
     CockpitLayerChange, cockpitConfigErrorLine, cockpitHeldBackLineStep, cockpitLayerChangeForComposition,
     cockpitLayoutToKeep, cockpitReturnsFromWhollyUnseen, cockpitSurfacesSeen, frozenCardsDueRepaint,
@@ -132,6 +138,7 @@ import {isSameAsJson} from './lib/jsonFields.js';
 import {
     KeptCockpitComposition, SessionsColumnCountMoment, sessionCountByStateOf, sessionsColumnCountAtMoment,
 } from './lib/keptCockpitComposition.js';
+import {longestWaitingSessionOf} from './lib/sessionOrder.js';
 import {DEFAULT_SESSIONS_TILE_LENGTHS} from './lib/sessionsFlow.js';
 import {runEveryStep} from './lib/teardown.js';
 import {
@@ -192,6 +199,8 @@ const PLACEMENTS_OWED_AFTER_STARTUP = 2;
 const ACTIVATABLE_WINDOW_TYPES = new Set([Meta.WindowType.NORMAL, Meta.WindowType.DIALOG]);
 /** The template key of the journal line for an activation that failed (lib/errorLog.js). */
 const SESSION_ACTIVATION_FAILURE_LOG_KEY = 'could not activate a session';
+/** The template key of the journal line for a caption's tooltip that could not be built (lib/errorLog.js). */
+const CAPTION_TOOLTIP_FAILURE_LOG_KEY = 'could not build the tooltip of a caption';
 /** The template key of the journal line for a cockpit text measurer that could not be made (lib/errorLog.js). */
 const LENGTHS_MEASURER_FAILURE_LOG_KEY = 'could not measure the cockpit\'s text';
 /** What a measurer that could not be made leaves: the journal line's consequence. */
@@ -401,6 +410,8 @@ export default class ResourcePulseExtension extends Extension {
                 onSessionActivated: sessionId => this._activateSession(sessionId),
                 lengthsMeasurer: this._lengthsMeasurer,
                 onLitCaptionsChanged: litCaptions => this._layer?.setLights(litCaptions),
+                onWaitingActivated: () => this._activateLongestWait(),
+                captionTooltipLinesNow: caption => this._captionTooltipLinesNow(caption),
             });
             Main.panel.addToStatusArea(this.uuid, this._indicator, systemMenuPanelIndex(), PANEL_BOX);
             this._followDropdown();
@@ -1898,6 +1909,9 @@ export default class ResourcePulseExtension extends Extension {
         this._layer = new CockpitLayer({
             cockpitClient: this._cockpitClient, pulseClient: this._client, agentsRecorder: this._agentsRecorder,
             errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),
+            onWaitingActivated: () => this._activateLongestWait(),
+            captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
+                this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
             sessionsSidePaddingPx: sheet.sessions.sidePaddingPx,
         });
         this._layer.setSeen(this._isCockpitSeen);
@@ -1951,6 +1965,48 @@ export default class ResourcePulseExtension extends Extension {
             return;
         this._isActivationInFlight = true;
         this._focusSessionThenActivateWindow(sessionId);
+    }
+
+    /**
+     * A click on a lit "Waiting on you": takes the user to the session that has waited longest, as the waiting bay
+     * lists it (lib/sessionOrder.js longestWaitingSessionOf), resolved from the sessions the client holds now, not
+     * from what was drawn, through a row's own path (_activateSession), so one at a time with the rows' clicks. With
+     * none waiting by then (the count fell between the draw and the click), or no sessions, nothing happens and
+     * nothing is logged.
+     *
+     * @returns {void}
+     */
+    _activateLongestWait() {
+        const sessionRows = this._cockpitClient?.sourcesByName?.sessions?.rows;
+        const longestWaitingSession = Array.isArray(sessionRows) ? longestWaitingSessionOf(sessionRows) : null;
+        if (longestWaitingSession !== null)
+            this._activateSession(longestWaitingSession.id);
+    }
+
+    /**
+     * A caption's tooltip lines now, for a caption hovered: read from what the indicator lights and both clients hold
+     * at the call (lib/captionTooltipReadings.js), in the words of lib/cockpitTooltipLines.js. It is called only while
+     * a caption is hovered, never per Sample. Its callers are an enter-event, a plate's refresh and the dropdown's
+     * Sample, so it never throws: lines that cannot be built are none, and one journal line on the error log,
+     * rate-limited by its template key.
+     *
+     * @param {string} caption - The caption: a PlateCaption value, or a caption's id.
+     * @param {string[]} [standsForSourceIds] - The sources a plate's Stale stands for, by CaptionSource id.
+     * @returns {string[]} The lines; none for a caption with no words of its own, or none that could be built.
+     */
+    _captionTooltipLinesNow(caption, standsForSourceIds = []) {
+        try {
+            const readings = captionTooltipReadingsOf({
+                litCaptions: this._indicator?.litCaptions ?? null, pulseClient: this._client,
+                cockpitClient: this._cockpitClient, formatClockLabel,
+            });
+            return plateCaptionTooltipLines(caption, readings, standsForSourceIds) ?? [];
+        } catch (error) {
+            const errorText = describeErrorWithStack(error);
+            this._errorLog.log(`${CAPTION_TOOLTIP_FAILURE_LOG_KEY}, so it shows none: ${errorText}`,
+                CAPTION_TOOLTIP_FAILURE_LOG_KEY);
+            return [];
+        }
     }
 
     /**

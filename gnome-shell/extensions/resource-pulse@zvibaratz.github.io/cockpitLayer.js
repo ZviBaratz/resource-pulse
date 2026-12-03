@@ -26,8 +26,11 @@
 //   stale, draws "no data since HH:MM". A tile revealed is first given what the clients hold now, so the reveal
 //   draws the latest at once; each Sample while the cockpit is seen pulls its suspect sources (pullIfSuspicious).
 //   The plates show what is lit, as the layer is told it (setLights).
-// - A click on the monitor opens the system monitor (resourcesApp.js), while the tiles take the pointer
-//   (setInteractive, which follows ding's DESKTOP window, as the extension reads it).
+// - A click on the monitor opens the system monitor (resourcesApp.js), while the tiles and the plates take the pointer
+//   (setInteractive, which follows ding's DESKTOP window, as the extension reads it). Each plate shares the tiles'
+//   tooltip, asks the extension for a caption's lines (captionTooltipLinesNow) only while a cell is hovered, and
+//   passes a click on "Waiting on you" lit to the extension (onWaitingActivated); each Sample refreshes the tooltip of
+//   a plate whose caption is hovered, and reads one flag of each other plate.
 // - It draws through no texture of its own (each tile and plate draws through its own) and paints nothing itself.
 // - Each part's draw runs under its own guard (_guardPartDraw), its layout at a placement among them, since a
 //   part's setLayout draws its latest render at once: a part that throws is logged, rate-limited, and holds up
@@ -121,11 +124,17 @@ class CockpitLayer extends St.Widget {
      *     the monitor's agents track draws; the extension tells it each Sample and each sessions reading.
      * @param {import('./lib/errorLog.js').RateLimitedLogger} options.errorLog - Where the layer's own failures go.
      * @param {function(string): void} options.onSessionActivated - Called with a session's id when its row is clicked.
+     * @param {function(): void} options.onWaitingActivated - Called at a click on a plate's "Waiting on you" lit.
+     * @param {function(string, string[]): string[]} options.captionTooltipLinesNow - A plate caption's tooltip lines
+     *     now, given its PlateCaption value and the sources its plate's Stale stands for.
      * @param {number} options.sessionsSidePaddingPx - The Sessions tile's side padding, the composition's sizes'
      *     own, so the tile and the composition hold one figure.
      * @returns {void}
      */
-    _init({cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, sessionsSidePaddingPx}) {
+    _init({
+        cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, onWaitingActivated,
+        captionTooltipLinesNow, sessionsSidePaddingPx,
+    }) {
         super._init({style_class: LAYER_STYLE_CLASS, reactive: false});
         // Every field _onDestroy reads is set before anything below can throw.
         this._cockpitClient = cockpitClient;
@@ -133,6 +142,8 @@ class CockpitLayer extends St.Widget {
         this._agentsRecorder = agentsRecorder;
         this._errorLog = errorLog;
         this._onSessionActivated = onSessionActivated;
+        this._onWaitingActivated = onWaitingActivated;
+        this._captionTooltipLinesNow = captionTooltipLinesNow;
         this._sessionsSidePaddingPx = sessionsSidePaddingPx;
         this._tooltip = null;
         /**
@@ -286,8 +297,8 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Lets every tile take the pointer, or not (ding's DESKTOP window over the cockpit monitor takes it). Only a change
-     * reaches the tiles. A plate never takes it.
+     * Lets every tile and every plate take the pointer, or not (ding's DESKTOP window over the cockpit monitor takes
+     * it). Only a change reaches them.
      *
      * @param {boolean} isInteractive - True while no DESKTOP window shows on the cockpit monitor.
      * @returns {void}
@@ -298,6 +309,8 @@ class CockpitLayer extends St.Widget {
         this._isInteractive = isInteractive;
         for (const cardId of this._tileCardIds)
             this._partsById.get(cardId).setInteractive(isInteractive);
+        for (const {plateId} of this._plates)
+            this._partsById.get(plateId).setInteractive(isInteractive);
     }
 
     /**
@@ -357,12 +370,28 @@ class CockpitLayer extends St.Widget {
 
     /**
      * One Sample of the pulse client (the extension's tick), handed to the pacing: while the cockpit is seen, it draws
-     * the sources a Changed or a pull left pending, then pulls on suspicion each source a drawn tile draws.
+     * the sources a Changed or a pull left pending, then pulls on suspicion each source a drawn tile draws. Then a
+     * hovered caption's tooltip follows what it reads.
      *
      * @returns {void}
      */
     onSampleTick() {
         this._pacing.onSample();
+        this._refreshHoveredCaptions();
+    }
+
+    /**
+     * Refreshes the tooltip of each plate whose caption is hovered, each guarded (_guardPartDraw); a plate with none
+     * hovered is read once and asked nothing.
+     *
+     * @returns {void}
+     */
+    _refreshHoveredCaptions() {
+        for (const {plateId} of this._plates) {
+            const plate = this._partsById.get(plateId);
+            if (plate.isCaptionHovered)
+                this._guardPartDraw(() => plate.refreshHoveredCaption());
+        }
     }
 
     /**
@@ -438,9 +467,11 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Destroys the plates held and builds a layout's: each is told what is lit before it is added. None is frozen
-     * here: the cover check every layout change ends with (extension.js _placeAfterLayerChange) runs in the same turn,
-     * so before any frame, and freezes each plate a window covers by its own rectangle.
+     * Destroys the plates held and builds a layout's: each shares the tiles' tooltip, asks the extension for its
+     * captions' lines and passes on the waiting click, and is told what is lit and given the layer's interactivity
+     * before it is added. None is frozen here: the cover check every layout change ends with
+     * (extension.js _placeAfterLayerChange) runs in the same turn, so before any frame, and freezes each plate a window
+     * covers by its own rectangle.
      *
      * @param {import('./lib/cockpitLayerParts.js').CockpitLayerPlate[]} plates - The layout's plates.
      * @returns {void}
@@ -448,10 +479,16 @@ class CockpitLayer extends St.Widget {
     _rebuildPlates(plates) {
         this._destroyPlates();
         for (const layerPlate of plates) {
-            const plate = new CockpitCaptionPlate({plateCaptions: layerPlate.plateCaptions});
+            const plate = new CockpitCaptionPlate({
+                plateCaptions: layerPlate.plateCaptions, tooltip: this._tooltip,
+                captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
+                    this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
+                onWaitingActivated: () => this._onWaitingActivated(),
+            });
             this._partsById.set(layerPlate.plateId, plate);
             this._plates.push(layerPlate);
             plate.setLights(this._lights);
+            plate.setInteractive(this._isInteractive);
             this.add_child(plate);
         }
     }

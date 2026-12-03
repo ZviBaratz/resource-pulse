@@ -5,8 +5,9 @@
 // Every count comes from the rows the reader kept, never from the source's own `counts`: a row the reader dropped is
 // then counted nowhere, so the header, each group's heading and its "+N more" always agree with what is listed.
 import {
-    herdrNotRunningText, idleText, isLongIdleSession, noDataText, sessionTooltip, stateIconName,
+    herdrNotRunningText, idleText, isLongIdleSession, noDataText, stateIconName,
 } from './cockpitFormat.js';
+import {sessionTooltipLines} from './cockpitTooltipLines.js';
 import {SESSION_STATE_HISTORY_CELLS, SESSION_STATE_HISTORY_LETTERS} from './cockpitProtocol.js';
 import {SECONDS_PER_DAY} from './constants.js';
 import {
@@ -233,7 +234,7 @@ export function sessionRowContent(row, {hasStripColumn}) {
         isLongIdle: isLongIdleSession(row),
         contextTag: contextTag(row, hasStripColumn),
         stripHistory: hasStrip ? row.stateHistory : null,
-        tooltipLines: sessionTooltip(row, row),
+        tooltipLines: sessionTooltipLines(row),
     };
 }
 

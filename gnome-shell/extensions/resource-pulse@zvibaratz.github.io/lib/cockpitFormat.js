@@ -1,4 +1,4 @@
-// The words the cockpit's tiles and their tooltips share: a session's age, state word, icon and tooltip, the apps'
+// The words the cockpit's tiles and their tooltips share: a session's age, state word and icon, the apps'
 // and the connections' rows with each row's own tooltip, a caption's text and the no-data lines, decided here as pure
 // functions so the St glue only assigns finished values. Nothing here imports Gio, GLib or Shell. A source is assumed
 // reader-valid (see cockpitProtocol.js); a source never received is the glue's to draw as "no data".
@@ -11,7 +11,6 @@ import {noDataSinceLabel} from './cockpitStaleness.js';
 import {formatGibibytes, formatMemorySize, formatWholePercent, noDataSince} from './format.js';
 
 const NO_VALUE_TEXT = COCKPIT_REDACTED_NAME;
-const MEMORY_TOOLTIP_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 const PROCESS_AGE_MARK = '*';
 const STATES_THAT_DIM_WHEN_LONG_IDLE = ['idle', 'done'];
 /** A session state's word where the card's wording differs from herdr's enum word; any other reads as herdr's. */
@@ -130,28 +129,6 @@ export function canDrawConnections(network, mounts) {
 export function isLongIdleSession(row) {
     return row.idleSeconds !== null && row.idleSeconds >= SESSION_IDLE_DIM_SECONDS &&
         STATES_THAT_DIM_WHEN_LONG_IDLE.includes(row.state);
-}
-
-/**
- * The tooltip of one session row. A detail the source does not know (a pane id too long to publish, say) gets no
- * line, never a "null".
- *
- * @param {{state: string}} row - A session row.
- * @param {{account: string|null, contextPercent: number|null, paneId: string|null}} details - What the source
- *     published.
- * @returns {string[]} The state's word (sessionStateWord), the pane, the account and context when known, and the
- *     memory caveat.
- */
-export function sessionTooltip(row, {account, contextPercent, paneId}) {
-    const lines = [sessionStateWord(row.state)];
-    if (isPresent(paneId))
-        lines.push(`pane ${paneId}`);
-    if (isPresent(account))
-        lines.push(`account ${account}`);
-    if (isPresent(contextPercent))
-        lines.push(`context ${formatWholePercent(contextPercent)}`);
-    lines.push(MEMORY_TOOLTIP_NOTE);
-    return lines;
 }
 
 /**

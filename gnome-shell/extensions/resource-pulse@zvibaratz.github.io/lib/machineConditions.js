@@ -109,16 +109,26 @@ export class SwapGrowthWindow {
     }
 
     /**
+     * How much swap on disk grew over the span: the newest Sample's less the oldest's, once the window holds
+     * SWAP_WINDOW_READING_COUNT neighbouring Samples. A shrink is negative.
+     *
+     * @returns {number|null} The growth in bytes; null until the window holds the span.
+     */
+    get growthBytes() {
+        if (this._readings.length < SWAP_WINDOW_READING_COUNT)
+            return null;
+        return this._readings.at(-1).diskBytes - this._readings[0].diskBytes;
+    }
+
+    /**
      * Whether swap on disk is growing: the window holds SWAP_WINDOW_READING_COUNT neighbouring Samples, and the newest
      * holds SWAP_GROWTH_THRESHOLD_BYTES or more than the oldest.
      *
      * @returns {boolean} True while Swapping.
      */
     get isSwapping() {
-        if (this._readings.length < SWAP_WINDOW_READING_COUNT)
-            return false;
-        const growthBytes = this._readings.at(-1).diskBytes - this._readings[0].diskBytes;
-        return growthBytes >= SWAP_GROWTH_THRESHOLD_BYTES;
+        const growthBytes = this.growthBytes;
+        return growthBytes !== null && growthBytes >= SWAP_GROWTH_THRESHOLD_BYTES;
     }
 
     /**
