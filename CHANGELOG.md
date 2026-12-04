@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-05
+
 ### Changed
 
 - "Waiting on you" also counts a session that asked its question in prose, which herdr calls idle or done: a session
@@ -514,7 +516,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.1...v0.3.2
