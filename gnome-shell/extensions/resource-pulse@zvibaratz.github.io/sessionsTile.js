@@ -46,7 +46,7 @@ import {stateIconName} from './lib/cockpitFormat.js';
 import {DEFAULT_COCKPIT_SIZES, MOST_SESSIONS_COLUMN_COUNT} from './lib/cockpitCompositionSizes.js';
 import {FadeLighting, waitingLightingOf} from './lib/fadeIn.js';
 import {LineKind} from './lib/measuredLengths.js';
-import {SESSION_GROUP_ORDER} from './lib/sessionOrder.js';
+import {SESSION_GROUP_ORDER, WAITING_GROUP_KEY} from './lib/sessionOrder.js';
 import {
     DEFAULT_SESSIONS_TILE_LENGTHS, boundedCount, mostSessionsATileLists, sessionsFlow,
     sessionsTileLengthsInWholePixels, unlistedSessionCount,
@@ -79,8 +79,6 @@ const TITLE_COUNT_AFTER_WORD_STYLE = cellGapStyle(SESSIONS_TITLE_COUNT_GAP_PX);
 const TITLE_COUNT_ALONE_STYLE = cellGapStyle(SESSION_CELL_NO_ROOM_PX);
 /** The title's word while present: its class's own, with no inline length. */
 const TITLE_WORD_PRESENT_STYLE = '';
-/** The waiting bay's sessions' state: waiting on you. */
-const WAITING_ON_YOU_STATE = 'blocked';
 
 /**
  * The tile's padding inside its border at each side: half its side padding, less the border.
@@ -348,7 +346,7 @@ class SessionsTile extends CockpitTileBase {
             return;
         }
         const {rowsByState, sessionCountByState} = sessionsInGroups(sessions.rows);
-        const isBayDrawn = this._placement !== null && sessionCountByState[WAITING_ON_YOU_STATE] > 0;
+        const isBayDrawn = this._placement !== null && sessionCountByState[WAITING_GROUP_KEY] > 0;
         const bayLighting = this._bayLightingOf({isBayDrawn, isLiveDraw});
         this._showHeader(sessionsTileHeader({sessionCountByState, totalMemoryBytes: sessions.totalMemoryBytes}));
         this._setDataShown(true);

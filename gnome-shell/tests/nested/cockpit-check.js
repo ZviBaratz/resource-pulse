@@ -417,7 +417,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             captionTooltipReadingsOf: captionReadings.captionTooltipReadingsOf,
             formatClockLabel: sourceDrawing.formatClockLabel,
             longestWaitingSessionOf: sessionOrder.longestWaitingSessionOf,
-            waitingOnYouState: sessionOrder.WAITING_ON_YOU_STATE, sessionsInGroups: sessionsContent.sessionsInGroups,
+            isWaitingOnYou: sessionOrder.isWaitingOnYou, sessionsInGroups: sessionsContent.sessionsInGroups,
         };
     }
 
@@ -471,12 +471,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
      *
      * @param {object} stateObj - The extension's object.
      * @param {Array<object>} sessionRows - The sessions the client holds.
-     * @param {string} waitingOnYouState - The state of a session waiting on you.
+     * @param {function(object): boolean} isWaitingOnYou - Whether a session row waits on you (lib/sessionOrder.js).
      * @returns {string[]} The captions lit, in their order.
      * @throws {CouldNotJudgeError|MissingPartError} With no session waiting, or the caption not lit.
      */
-    function requireWaitingLit(stateObj, sessionRows, waitingOnYouState) {
-        const waitingCount = sessionRows.filter(row => row.state === waitingOnYouState).length;
+    function requireWaitingLit(stateObj, sessionRows, isWaitingOnYou) {
+        const waitingCount = sessionRows.filter(isWaitingOnYou).length;
         if (waitingCount === 0)
             throw new CouldNotJudgeError(`no session waits, so "${WAITING_CAPTION}" has nothing to show`);
         const litCaptions = readField(topBarIndicator(stateObj), 'litCaptions', 'what the top bar lights');
@@ -499,7 +499,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         if (!readField(indicator, 'menu', "the dropdown's menu").isOpen)
             throw new CouldNotJudgeError("the dropdown's menu is not open");
         const sessionRows = clientSessionRows(stateObj);
-        const litCaptionIds = requireWaitingLit(stateObj, sessionRows, modules.waitingOnYouState);
+        const litCaptionIds = requireWaitingLit(stateObj, sessionRows, modules.isWaitingOnYou);
         const captionsRow = readField(indicator, '_captionsRow', "the dropdown's caption line");
         const cell = captionsRow.get_children()[litCaptionIds.indexOf(WAITING_CAPTION)] ?? null;
         if (cell === null)
@@ -524,7 +524,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         switch (part) {
         case WAITING_PART: {
             const sessionRows = clientSessionRows(stateObj);
-            requireWaitingLit(stateObj, sessionRows, modules.waitingOnYouState);
+            requireWaitingLit(stateObj, sessionRows, modules.isWaitingOnYou);
             const sessionId = modules.longestWaitingSessionOf(sessionRows).id;
             const partWords = `the plate's "${WAITING_CAPTION}" cell`;
             return {actor: plateCellOf(layer, WAITING_CAPTION), partWords, sessionId};

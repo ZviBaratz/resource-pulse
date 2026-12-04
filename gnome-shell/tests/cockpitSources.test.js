@@ -1327,6 +1327,32 @@ test('SessionsSource: each row carries its state history, a cell a minute: a sna
         {first: {p1: 'w', p2: 'w'}, tick: {p1: 'b', p2: 'w'}, nextMinute: {p1: 'bw', p2: 'ww'}});
 });
 
+/**
+ * @param {object} fixture - rememberedProcessFixture's result.
+ * @param {string} paneId - A pane of its snapshot.
+ * @param {Object<string, string>} tokens - The agent's new sidebar tokens.
+ * @returns {void}
+ */
+function setAgentTokens(fixture, paneId, tokens) {
+    const agentIndex = fixture.snapshot.agents.findIndex(agent => agent.pane_id === paneId);
+    fixture.snapshot.agents[agentIndex] = {...fixture.snapshot.agents[agentIndex], tokens};
+}
+
+test('SessionsSource: a minute in which a session idle to herdr waited on you by need_since records the waiting ' +
+    'letter, and the source counts it waiting; once need_since goes, the next minute records idle\'s', async () => {
+    const fixture = rememberedProcessFixture(['p1', 'p2']);
+    const source = rememberingSourceOver(fixture);
+    setAgentStatus(fixture, 'p1', 'idle');
+    const nowSeconds = Math.floor(fixture.clock.nowUsec / MICROSECONDS_PER_SECOND);
+    setAgentTokens(fixture, 'p1', {need_since: String(nowSeconds - 30)});
+    const asked = await source.sample();
+    setAgentTokens(fixture, 'p1', {});
+    moveClocks(fixture, MINUTE_USEC);
+    const answered = await source.sample();
+    assertEqual([asked, answered].map(sessions => [stateHistoriesByPane(sessions), sessions.waitingCount]),
+        [[{p1: 'b', p2: 'w'}, 1], [{p1: 'bi', p2: 'ww'}, 0]]);
+});
+
 test('SessionsSource: a Claude restarted in its pane (a new session id) keeps its row\'s id and starts a new state ' +
     'history', async () => {
     const fixture = rememberedProcessFixture(['p1']);

@@ -4,8 +4,11 @@
 //
 // Names, ids and the mangling of a transcript path follow how Claude Code names its project directories; the sidebar
 // tokens `acct` and `ctx_ok` / `ctx_warn` / `ctx_crit` are the card's own interface, read from a herdr pane's sidebar when the pane publishes them.
-import {guardDisplayName} from './nameGuard.js';
-import {COCKPIT_REDACTED_NAME, MICROSECONDS_PER_SECOND} from './constants.js';
+// So are `need_since` and `ask`: a session waits on you when herdr says it is blocked, or when its pane carries
+// `need_since` (a question in prose waiting for an answer, since that time); `ask` is the question's first line. A
+// pane without them is read by herdr's state alone, as before they were published.
+import {guardDisplayName, guardFreeText} from './nameGuard.js';
+import {COCKPIT_REDACTED_NAME, MICROSECONDS_PER_SECOND, SECONDS_PER_DAY} from './constants.js';
 import {SESSION_STATES} from './cockpitProtocol.js';
 import {isPlainObject, nonNegativeNumberOrNull, stringOrNull} from './jsonFields.js';
 
@@ -15,6 +18,24 @@ const CLAUDE_AGENT_NAME = 'claude';
 const ACCOUNT_TOKEN_NAME = 'acct';
 /** The sidebar tokens carrying the context usage, one per severity band; a session has at most one. */
 const CONTEXT_TOKEN_NAMES = ['ctx_ok', 'ctx_warn', 'ctx_crit'];
+/** The sidebar token whose presence says the session's question waits on you; its value is when it started waiting. */
+const NEED_SINCE_TOKEN_NAME = 'need_since';
+/** The sidebar token carrying the first line of what the session asks. */
+const ASK_TOKEN_NAME = 'ask';
+/** A need_since value read as a time: ten digits of whole seconds since the epoch. */
+const NEED_SINCE_VALUE_PATTERN = /^\d{10}$/;
+/** How far after now a need_since is still read, for a publisher whose clock runs ahead of ours. */
+const NEED_SINCE_FUTURE_SKEW_SECONDS = 120;
+/** How far before now a need_since is still read; an older one is not believed, and the reader takes the idle age. */
+const NEED_SINCE_OLDEST_SECONDS = 7 * SECONDS_PER_DAY;
+/** The marker an ask may open with, stripped before it is published. */
+const ASK_MARKER = '▸ ';
+/** The longest ask published, in characters (code points); a longer one is cut to one less, then ASK_ELLIPSIS. */
+const ASK_MAX_CHARS = 48;
+/** What ends an ask cut at ASK_MAX_CHARS. */
+const ASK_ELLIPSIS = '…';
+/** herdr's state for a session blocked on you; the state history records its letter for any minute waited on you. */
+const BLOCKED_STATE = 'blocked';
 /** The number in a context token's value, as the hook formats it: a bar glyph, a space and "62%". */
 const CONTEXT_PERCENT_PATTERN = /(\d+(?:\.\d+)?)\s*%/;
 /** Matches every `/` and `.` of a cwd, which Claude Code turns into `-` in its project directory name. */
@@ -37,6 +58,84 @@ const BYTES_PER_KIB = 1024;
 export function sessionStateFromAgentStatus(agentStatus) {
     const isKnownState = SESSION_STATES.includes(agentStatus) && agentStatus !== 'unknown';
     return isKnownState ? agentStatus : 'unknown';
+}
+
+/**
+ * Whether a session waits on you: herdr says it is blocked (a dialog to answer), or its pane carries a non-empty
+ * `need_since` (a question in prose, which herdr reads as idle or done).
+ *
+ * @param {object} agent - A claude agent of herdr's snapshot.
+ * @returns {boolean} True when it waits on you by either half.
+ */
+function isAgentWaitingOnYou(agent) {
+    const isBlocked = sessionStateFromAgentStatus(agent.agent_status) === BLOCKED_STATE;
+    return isBlocked || hasNeedSince(agent.tokens);
+}
+
+/**
+ * @param {*} tokens - A snapshot agent's sidebar tokens.
+ * @returns {boolean} Whether they carry a non-empty `need_since`, whether or not its value reads as a time.
+ */
+function hasNeedSince(tokens) {
+    const needSince = tokenText(tokens, NEED_SINCE_TOKEN_NAME);
+    return needSince !== null && needSince !== '';
+}
+
+/**
+ * The state a minute of a session's state history records (lib/sessionStateHistory.js).
+ *
+ * @param {object} agent - A claude agent of herdr's snapshot.
+ * @returns {string} 'blocked', the waiting letter's state, when the session waits on you by either half
+ *     (isAgentWaitingOnYou); otherwise its own state (sessionStateFromAgentStatus).
+ */
+export function historyStateOfAgent(agent) {
+    return isAgentWaitingOnYou(agent) ? BLOCKED_STATE : sessionStateFromAgentStatus(agent.agent_status);
+}
+
+/**
+ * How long a session's question has waited on you, read from its pane's `need_since`.
+ *
+ * @param {*} tokens - A snapshot agent's sidebar tokens.
+ * @param {number} nowUsec - The time the wait counts to, in microseconds since the epoch.
+ * @returns {number|null} Whole seconds from need_since to now, rounded down and at least 0 (need_since may be up to
+ *     NEED_SINCE_FUTURE_SKEW_SECONDS ahead); null without need_since, or when it does not read as a time: not ten
+ *     digits, more than NEED_SINCE_FUTURE_SKEW_SECONDS after now, or more than NEED_SINCE_OLDEST_SECONDS before it.
+ */
+function waitedSecondsFromTokens(tokens, nowUsec) {
+    const needSince = tokenText(tokens, NEED_SINCE_TOKEN_NAME);
+    if (needSince === null || !NEED_SINCE_VALUE_PATTERN.test(needSince))
+        return null;
+    const needSinceSeconds = Number(needSince);
+    const nowSeconds = nowUsec / MICROSECONDS_PER_SECOND;
+    const isTooFarAhead = needSinceSeconds > nowSeconds + NEED_SINCE_FUTURE_SKEW_SECONDS;
+    const isTooOld = needSinceSeconds < nowSeconds - NEED_SINCE_OLDEST_SECONDS;
+    if (isTooFarAhead || isTooOld)
+        return null;
+    // A need_since within the skew ahead of now has waited no time yet, never a negative one.
+    return Math.max(0, Math.floor(nowSeconds - needSinceSeconds));
+}
+
+/**
+ * The first line of a session's question, as it is published: its `ask` token with a leading ASK_MARKER stripped,
+ * through guardFreeText, then cut at ASK_MAX_CHARS characters.
+ *
+ * @param {*} tokens - A snapshot agent's sidebar tokens.
+ * @returns {string|null} The ask; COCKPIT_REDACTED_NAME whole when it carries a control character or a secret shape
+ *     anywhere, past the cut too; null when the token is absent, not text, or empty once its marker is stripped.
+ */
+function askFromTokens(tokens) {
+    const askToken = tokenText(tokens, ASK_TOKEN_NAME);
+    if (askToken === null)
+        return null;
+    const askText = askToken.startsWith(ASK_MARKER) ? askToken.slice(ASK_MARKER.length) : askToken;
+    if (askText === '')
+        return null;
+    const guardedAsk = guardFreeText(askText);
+    const askCharacters = [...guardedAsk];
+    if (askCharacters.length <= ASK_MAX_CHARS)
+        return guardedAsk;
+    const keptCharacters = askCharacters.slice(0, ASK_MAX_CHARS - 1).join('');
+    return `${keptCharacters}${ASK_ELLIPSIS}`;
 }
 
 /**
@@ -160,9 +259,9 @@ export function sessionKeyOf(agent) {
  * @param {number} inputs.sampledAtUsec - Copied into the source (the scheduler overwrites it).
  * @param {number} inputs.intervalSeconds - Copied into the source (the scheduler overwrites it).
  * @param {boolean} inputs.herdrRunning - Whether herdr answered.
- * @returns {object} `{sampledAtUsec, intervalSeconds, herdrRunning, totalMemoryBytes, counts, rows}`: one row per
- *     claude agent, largest memory first (unknown memory last, ties by name); `counts` per SESSION_STATES entry;
- *     `totalMemoryBytes` the sum of the known memory.
+ * @returns {object} `{sampledAtUsec, intervalSeconds, herdrRunning, totalMemoryBytes, counts, waitingCount, rows}`:
+ *     one row per claude agent, largest memory first (unknown memory last, ties by name); `counts` per SESSION_STATES
+ *     entry; `waitingCount` the rows waiting on you, by either half; `totalMemoryBytes` the sum of the known memory.
  */
 export function buildSessionsSource(inputs) {
     const {agents, sampledAtUsec, intervalSeconds, herdrRunning} = inputs;
@@ -177,6 +276,7 @@ export function buildSessionsSource(inputs) {
         herdrRunning,
         totalMemoryBytes: knownMemoryBytes.reduce((sum, memoryBytes) => sum + memoryBytes, 0),
         counts: Object.fromEntries(SESSION_STATES.map(state => [state, rows.filter(row => row.state === state).length])),
+        waitingCount: rows.filter(row => row.isWaitingOnYou).length,
         rows,
     };
 }
@@ -184,7 +284,10 @@ export function buildSessionsSource(inputs) {
 /**
  * @param {object} agent - One claude agent of herdr's snapshot.
  * @param {object} inputs - The inputs of buildSessionsSource.
- * @returns {object} The agent's row.
+ * @returns {object} The agent's row. Its waiting facts: `isWaitingOnYou` (isAgentWaitingOnYou); `waitedSeconds`, the
+ *     wait read from need_since (waitedSecondsFromTokens), null when the session does not wait on you or its
+ *     need_since does not read, so that a reader takes the idle age; and `ask` (askFromTokens), null while the pane
+ *     carries no need_since.
  */
 function buildSessionRow(agent, inputs) {
     const workspaceId = stringOrNull(agent.workspace_id);
@@ -196,6 +299,7 @@ function buildSessionRow(agent, inputs) {
         processStartedAtUsec: isPlainObject(processInfo) ? processInfo.startedAtUsec ?? null : null,
         nowUsec: inputs.nowUsec,
     });
+    const isWaitingOnYou = isAgentWaitingOnYou(agent);
     return {
         id: sessionRowId(workspaceId, paneId, sessionId),
         name: displayNameForSession({
@@ -211,6 +315,10 @@ function buildSessionRow(agent, inputs) {
         account: accountFromTokens(agent.tokens),
         contextPercent: contextPercentFromTokens(agent.tokens),
         stateHistory: inputs.stateHistoryBySessionKey?.get(sessionKeyOf(agent)) ?? null,
+        isWaitingOnYou,
+        waitedSeconds: isWaitingOnYou ? waitedSecondsFromTokens(agent.tokens, inputs.nowUsec) : null,
+        // An ask belongs to the question need_since dates: one left on a pane without it is not published.
+        ask: hasNeedSince(agent.tokens) ? askFromTokens(agent.tokens) : null,
     };
 }
 

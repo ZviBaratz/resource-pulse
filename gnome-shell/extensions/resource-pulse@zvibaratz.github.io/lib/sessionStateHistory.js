@@ -1,6 +1,7 @@
 // An hour of each Claude session's state, a cell a minute, as the sessions source publishes it in each row's
-// `stateHistory`. The cockpit service keeps one SessionStateHistory for its life, so a restart starts every history
-// empty. Pure: no Gio, no GLib and no Shell import, so it runs under plain gjs with minutes given by hand.
+// `stateHistory`; a minute in which the session waited on you records blocked's letter, whatever herdr's state. The
+// cockpit service keeps one SessionStateHistory for its life, so a restart starts every history empty. Pure: no Gio,
+// no GLib and no Shell import, so it runs under plain gjs with minutes given by hand.
 //
 // - A cell is the state at the minute's last sample: a sample in the same minute as a session's last cell overwrites
 //   that cell.

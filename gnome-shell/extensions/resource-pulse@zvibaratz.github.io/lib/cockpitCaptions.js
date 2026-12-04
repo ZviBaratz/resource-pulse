@@ -1,8 +1,9 @@
 // The cockpit's captions, beside the machine's (lib/machineCaptions.js), and the one order every surface names them
 // in: the top bar's mark, its hover label and the dropdown's first line.
 //
-// - "N waiting on you" is lit while the sessions source counts a blocked session, and carries the count; no hold, it
-//   follows the count.
+// - "N waiting on you" is lit while the sessions source counts a session waiting on you, by herdr's blocked state or by
+//   need_since (its `waitingCount`; from a service older than that, its blocked count), and carries the count; no
+//   hold, it follows the count.
 // - Offline is lit while the network source's uplink says no connectivity (`unknown` and no reading light nothing).
 // - Mount is lit while a mount is at fault (lib/mountFaults.js isMountSizeFault: its size query failed or did not
 //   answer, a local disk's too, never an automount point's).
@@ -96,6 +97,20 @@ const NO_CAPTIONS = Object.freeze({
  */
 
 /**
+ * How many sessions wait on you, as "N waiting on you" counts them.
+ *
+ * @param {{counts: object|null, waitingCount?: number|null}|null|undefined} sessions - The sessions source.
+ * @returns {number} Its `waitingCount` (by herdr's blocked state or by need_since) where it is a number; else, from a
+ *     service older than it, its count of blocked sessions; 0 with neither.
+ */
+function sessionsWaitingCountOf(sessions) {
+    const waitingCount = sessions?.waitingCount;
+    if (Number.isFinite(waitingCount))
+        return waitingCount;
+    return sessions?.counts?.blocked ?? 0;
+}
+
+/**
  * Whether a source has answered: it carries a stamp. One that never did lights no Stale caption.
  *
  * @param {{sampledAtUsec?: number|null}|null|undefined} source - The source as the client holds it.
@@ -177,10 +192,10 @@ export function judgeCockpitCaptions({clientState, sourcesByName, isStaleBySourc
     // With the service gone every source that answered is stale, so none is live and no own caption lights.
     let waitingCount = 0;
     const isFresh = sourceName => liveSourceNames.has(sourceName);
-    const blockedCount = sourcesByName.sessions?.counts?.blocked ?? 0;
-    if (isFresh(CaptionSource.SESSIONS) && blockedCount >= 1) {
+    const sessionsWaitingCount = sessionsWaitingCountOf(sourcesByName.sessions);
+    if (isFresh(CaptionSource.SESSIONS) && sessionsWaitingCount >= 1) {
         litCaptionIds.add(CockpitCaption.WAITING);
-        waitingCount = blockedCount;
+        waitingCount = sessionsWaitingCount;
     }
     const connectivity = sourcesByName.network?.uplink?.connectivity ?? null;
     if (isFresh(CaptionSource.NETWORK) && connectivity === OFFLINE_CONNECTIVITY)

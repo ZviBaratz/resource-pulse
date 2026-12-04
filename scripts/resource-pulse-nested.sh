@@ -692,21 +692,30 @@ readonly HERDR_PROBE_WINDOW_TITLE='herdr-probe'
 # A pid above the kernel's largest (2^22): a candidate that matches no window.
 readonly NO_WINDOW_PID=4194305
 readonly HERDR_UNREACHABLE_CODE='herdr-unreachable'
-# lib/sessionOrder.js SESSION_GROUP_ORDER, as JSON: the sessions' groups from the most urgent.
+# lib/sessionOrder.js SESSION_GROUP_ORDER, as JSON: the sessions' groups from the most urgent, the waiting group
+# (WAITING_GROUP_KEY) first.
 readonly SESSION_GROUP_ORDER_JSON='["blocked", "working", "done", "idle", "unknown"]'
 # The fixture's sessions in the order a Sessions tile draws them, as lib/sessionOrder.js orders them: by group (a
-# state no group lists after the last), then within it by idle age (the longest first while waiting, the shortest in
-# done, idle and unknown) or by memory (the largest first, working), a session missing that value last, then by name,
-# then as published. session_entries_by_urgency keeps each row's place in the list as its key.
+# session waiting on you in the first group whatever its state, by its isWaitingOnYou or, without that fact, by
+# herdr's blocked state; any other in its state's group; a state no group lists after the last), then within it by
+# its wait (the longest first while waiting: waitedSeconds, else the idle age), its idle age (the shortest first in
+# done, idle and unknown) or its memory (the largest first, working), a session missing that value last, then by
+# name, then as published. session_entries_by_urgency keeps each row's place in the list as its key.
 # shellcheck disable=SC2016  # A jq program: jq binds the $ names.
 readonly SESSIONS_BY_URGENCY_JQ_DEFS='def known_number: if type == "number" and isinfinite == false and isnan == false
         then . else null end;
+    def waiting_group_key: '"$SESSION_GROUP_ORDER_JSON"'[0];
+    def herdr_blocked_state: "blocked";
+    def is_waiting_on_you: if (.isWaitingOnYou | type) == "boolean" then .isWaitingOnYou
+        else .state == herdr_blocked_state end;
+    def session_group_key: if is_waiting_on_you then waiting_group_key else .state end;
+    def wait_seconds: (.waitedSeconds | known_number) // (.idleSeconds | known_number);
     def session_entries_by_urgency: .state.sources.sessions.rows | to_entries
-    | sort_by(.value.state as $state
-        | ('"$SESSION_GROUP_ORDER_JSON"' as $groups | ($groups | index($state)) // ($groups | length)) as $group
-        | (if $state == "working" then (.value.memoryBytes | known_number | if . == null then null else -. end)
-            else (.value.idleSeconds | known_number
-                | if . == null then null elif $state == "blocked" then -. else . end) end) as $value
+    | sort_by((.value | session_group_key) as $group_key
+        | ('"$SESSION_GROUP_ORDER_JSON"' as $groups | ($groups | index($group_key)) // ($groups | length)) as $group
+        | (if $group_key == waiting_group_key then (.value | wait_seconds | if . == null then null else -. end)
+            elif $group_key == "working" then (.value.memoryBytes | known_number | if . == null then null else -. end)
+            else (.value.idleSeconds | known_number) end) as $value
         | [$group, ($value == null), ($value // 0), (.value.name | tostring), .key]);
     def sessions_by_urgency: [session_entries_by_urgency[].value];'
 # The fixture's rewrites check cockpit makes in the run's copy (never the checkout's).
@@ -717,27 +726,37 @@ readonly NOT_FOCUSED_REPLY_JQ='.focusReply = {focused: false, windowPid: null, e
 # was.
 readonly SESSION_RENAME_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' (first(session_entries_by_urgency[]).key // null) as $index
     | if $index == null then . else .state.sources.sessions.rows[$index].name = $name end'
-# covered-follows' rewrite: one session more waits on you. The fixture's first idle row, by its place in the list,
-# turns blocked with no idle time, so it sorts last of the blocked (the longest idle first): with a session blocked
-# before, the tile's first row stays the one cover-holds-changes renamed. The sessions' counts move with it. With no
-# idle row, the fixture as it was, which covered-follows cannot judge.
+# covered-follows' rewrite: one session more waits on you. The fixture's first idle row not waiting, by its place in
+# the list, turns blocked with no idle time and no wait read from need_since, so it sorts last of the waiting (the
+# longest wait first): with a session waiting before, the tile's first row stays the one cover-holds-changes renamed.
+# The sessions' counts, and the waiting count where the fixture has one, move with it. With no such idle row, the
+# fixture as it was, which covered-follows cannot judge.
 # shellcheck disable=SC2016  # A jq program: jq binds the $ names.
-readonly BLOCK_ONE_MORE_SESSION_JQ='(.state.sources.sessions.rows | to_entries
-        | map(select(.value.state == "idle")) | first | .key // null) as $index
+readonly BLOCK_ONE_MORE_SESSION_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' (.state.sources.sessions.rows | to_entries
+        | map(select(.value.state == "idle" and (.value | is_waiting_on_you | not))) | first | .key // null) as $index
     | if $index == null then . else
-        .state.sources.sessions.rows[$index] |= (.state = "blocked" | .idleSeconds = 0)
-        | .state.sources.sessions.counts.blocked += 1 | .state.sources.sessions.counts.idle -= 1 end'
-# The waiting-fades-in step's rewrite: every blocked session made idle, so nothing waits on you and "Waiting on you"
-# goes out on the plates, in the Sessions tile and on the mark, until the fixture is put back.
+        .state.sources.sessions.rows[$index] |= (.state = herdr_blocked_state | .idleSeconds = 0
+            | if has("isWaitingOnYou") then .isWaitingOnYou = true | .waitedSeconds = null else . end)
+        | .state.sources.sessions.counts.blocked += 1 | .state.sources.sessions.counts.idle -= 1
+        | if (.state.sources.sessions.waitingCount | type) == "number"
+            then .state.sources.sessions.waitingCount += 1 else . end end'
+# The waiting-fades-in step's rewrite: every blocked session made idle, and every session's waiting facts cleared
+# (none waits by need_since, none asks), so nothing waits on you and "Waiting on you" goes out on the plates, in the
+# Sessions tile and on the mark, until the fixture is put back.
 readonly NO_SESSION_WAITING_JQ='.state.sources.sessions.rows
-        |= map(if .state == "blocked" then .state = "idle" else . end)
+        |= map((if .state == "blocked" then .state = "idle" else . end)
+            | if has("isWaitingOnYou") then .isWaitingOnYou = false | .waitedSeconds = null | .ask = null else . end)
     | .state.sources.sessions.counts.idle += (.state.sources.sessions.counts.blocked // 0)
-    | .state.sources.sessions.counts.blocked = 0'
-# The sessions' count of blocked sessions, as the extension reads it (lib/cockpitCaptions.js); null when not a count.
-# What the lock path says when the run's fixture holds no count of blocked sessions to expect on the disc.
-readonly CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE="the run's fixture holds no count of blocked sessions: the second \
+    | .state.sources.sessions.counts.blocked = 0
+    | if (.state.sources.sessions | has("waitingCount")) then .state.sources.sessions.waitingCount = 0 else . end'
+# The sessions' count of sessions waiting on you, as the extension reads it (lib/cockpitCaptions.js): the waiting count
+# where it is a number, else (a fixture older than it) the count of blocked sessions; null when neither is a count.
+# What the lock path says when the run's fixture holds no such count to expect on the disc.
+readonly CHECK_NO_WAITING_COUNT_FOR_THE_MARK_NOTE="the run's fixture holds no count of sessions waiting: the second \
 enable's mark is not judged"
-readonly BLOCKED_COUNT_JQ='.state.sources.sessions.counts.blocked | if type == "number" then . else null end'
+readonly WAITING_COUNT_JQ='.state.sources.sessions
+    | (if (.waitingCount | type) == "number" then .waitingCount else .counts.blocked end)
+    | if type == "number" then . else null end'
 # Where covered-follows keeps the run's fixture as it found it, relative to the run, and the program that puts that
 # copy back (jq's --slurpfile kept).
 readonly COCKPIT_FIXTURE_KEPT_RELATIVE_PATH='state/cockpit-fixture.covered-follows.json'
@@ -787,15 +806,17 @@ readonly COMPOSITION_OPTIONS_JQ='{expectedCaptions: [.state.layout.groups[].capt
 # its sessions' names by urgency, against which dropdown-open judges the tile's headings, rows and "+N more" lines.
 # shellcheck disable=SC2016  # A jq program: jq binds $session.
 readonly DROPDOWN_GROUPS_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' reduce sessions_by_urgency[] as $session ([];
-    if length > 0 and .[-1].state == $session.state then .[-1].names += [$session.name]
-    else . + [{state: $session.state, names: [$session.name]}] end)'
+    ($session | session_group_key) as $group_key
+    | if length > 0 and .[-1].state == $group_key then .[-1].names += [$session.name]
+    else . + [{state: $group_key, names: [$session.name]}] end)'
 readonly FIRST_SESSION_NAME_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' first(sessions_by_urgency[]).name'
 # The dropdown-header step's rewrite: the last session, by urgency, of the fixture's largest group (which the tile cuts
 # short, so it never lists that session) holds memory enough to make the header's total too wide to show with the
 # rest, so the header's rule must leave a part out.
 readonly OVERFULL_HEADER_MEMORY_BYTES=100000000000000000000
 # shellcheck disable=SC2016  # A jq program: jq binds $memory_bytes.
-readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
+readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]]
+    | group_by(.value | session_group_key)
     | max_by(length) | last.key) as $index | .state.sources.sessions.rows[$index].memoryBytes = $memory_bytes
     | .state.sources.sessions.totalMemoryBytes = ([.state.sources.sessions.rows[].memoryBytes | numbers] | add)'
 # The dropdown-short-list step's rewrite: the fixture keeps the first session by urgency of each of three groups (the
@@ -804,11 +825,15 @@ readonly OVERFULL_HEADER_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by
 # leaves it in the isolated nested shell at 1280 x 800.
 readonly SHORT_LIST_STATES_JSON='["blocked","working","idle"]'
 # shellcheck disable=SC2016  # A jq program: jq binds $states and $kept.
-readonly SHORT_LIST_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]] | group_by(.value.state)
-    | map(first | select(.value.state | IN($states[]))) | map(.key)) as $kept
+readonly SHORT_LIST_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' ([session_entries_by_urgency[]]
+    | group_by(.value | session_group_key)
+    | map(first | select(.value | session_group_key | IN($states[]))) | map(.key)) as $kept
     | .state.sources.sessions.rows |= [to_entries[] | select(.key | IN($kept[])) | .value]
     | .state.sources.sessions.counts |= with_entries(.value = 0)
     | reduce .state.sources.sessions.rows[].state as $state (.; .state.sources.sessions.counts[$state] += 1)
+    | if (.state.sources.sessions | has("waitingCount"))
+        then .state.sources.sessions.waitingCount = ([.state.sources.sessions.rows[] | select(is_waiting_on_you)]
+            | length) else . end
     | .state.sources.sessions.totalMemoryBytes = ([.state.sources.sessions.rows[].memoryBytes | numbers] | add)'
 # The text size the dropdown-text-size step sets while the dropdown is closed, and the one it puts back where the
 # shell did not say which it replaced: the nested shell's first, its own dconf's default.
@@ -5579,10 +5604,11 @@ tile_check_windows_at_card() {
 # The cover steps' third, covered-follows: covered, one session more blocked in
 # the run's fixture is heard (the extension holds the Changed subscription
 # whatever is seen) and followed by the top bar's mark, with nothing else seen:
-# the disc's count one more than the fixture's, the dropdown's caption line led
-# by it (top-bar-mark, asked again while bad, as the service reads the file),
-# and still every tile and plate frozen and no watch held (cover-state). A fixture with
-# no count of blocked sessions or no idle session to block, or one that could
+# the disc's count one more than the fixture's count of sessions waiting, the
+# dropdown's caption line led by it (top-bar-mark, asked again while bad, as the
+# service reads the file), and still every tile and plate frozen and no watch
+# held (cover-state). A fixture with no count of sessions waiting or no idle
+# session not waiting to block, or one that could
 # not be kept or rewritten, could not be judged. The fixture is then put back
 # as the step found it, cover-holds-changes' rename kept, so the reveal judges
 # the tile it would have: with no session blocked before, the one blocked here
@@ -5592,22 +5618,22 @@ tile_check_windows_at_card() {
 # after this step's line so that the reveal's line carries it).
 #######################################
 check_cockpit_covered_follows_step() {
-    local blocked_count blocked_count_now mark_options is_fixture_left_changed=0
+    local waiting_count waiting_count_now mark_options is_fixture_left_changed=0
     local kept_fixture_path="$CHECK_RUN_DIR/$COCKPIT_FIXTURE_KEPT_RELATIVE_PATH"
     local put_back_failure="could not put the run's fixture back as the step found it, so the copy it kept stays in"
     put_back_failure+=" the run ($COCKPIT_FIXTURE_KEPT_RELATIVE_PATH)"
     begin_check_step
-    blocked_count="$(jq -r "$BLOCKED_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" 2>/dev/null)"
-    if [[ ! "$blocked_count" =~ $WHOLE_NUMBER_PATTERN ]]; then
-        note_unjudged "the run's fixture holds no count of blocked sessions"
+    waiting_count="$(jq -r "$WAITING_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" 2>/dev/null)"
+    if [[ ! "$waiting_count" =~ $WHOLE_NUMBER_PATTERN ]]; then
+        note_unjudged "the run's fixture holds no count of sessions waiting"
     elif ! cp -- "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_RELATIVE_PATH" "$kept_fixture_path"; then
         note_unjudged "could not keep the run's fixture as the step found it"
     elif rewrite_check_fixture "$BLOCK_ONE_MORE_SESSION_JQ"; then
-        blocked_count_now="$(jq -r "$BLOCKED_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_RELATIVE_PATH" 2>/dev/null)"
-        if [[ "$blocked_count_now" != "$((blocked_count + 1))" ]]; then
+        waiting_count_now="$(jq -r "$WAITING_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_RELATIVE_PATH" 2>/dev/null)"
+        if [[ "$waiting_count_now" != "$((waiting_count + 1))" ]]; then
             note_unjudged "the run's fixture holds no idle session to block"
         else
-            mark_options="$(jq -cn --arg count "$((blocked_count + 1))" '{countText: $count}')"
+            mark_options="$(jq -cn --arg count "$((waiting_count + 1))" '{countText: $count}')"
             poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check top-bar-mark "$mark_options"
             note_answer
             ask_check cover-state '{"expect": "covered"}'
@@ -6125,7 +6151,7 @@ check_cockpit_waiting_fades_step() {
             note_answer
         fi
     fi
-    end_check_step waiting-fades-in "with the cockpit seen, no session blocked put \"Waiting on you\" out; the\
+    end_check_step waiting-fades-in "with the cockpit seen, no session waiting put \"Waiting on you\" out; the\
  fixture put back lit it again faded in, on the plate, the waiting rows' edges and ages and the mark's disc, and\
  at once in the closed dropdown"
 }
@@ -6134,7 +6160,7 @@ check_cockpit_waiting_fades_step() {
 # Steps 9 and 10: the lock path (disable, then enable again, the cockpit back
 # where it stood with the count of the Sessions tile's columns it held; the
 # layer and the composition then judged as at the start; then the second
-# enable's mark, the disc with the run's fixture's count of blocked sessions,
+# enable's mark, the disc with the run's fixture's count of sessions waiting,
 # lit at once as it is first drawn after an enable, asked again while bad as
 # the halves first report, and "Waiting on you" lit at once on the plate and
 # in the layer's Sessions tile, with no fading class, the same way; then the
@@ -6142,10 +6168,10 @@ check_cockpit_waiting_fades_step() {
 # again at the cockpit's first answer and drawn at its own lengths measurer's
 # first read, and closed), then, with the check's windows closed and the
 # pointer off the cockpit, a screenshot of the stage. A fixture with no count of
-# blocked sessions leaves the mark not judged.
+# sessions waiting leaves the mark not judged.
 #######################################
 check_cockpit_lock_and_screenshot_steps() {
-    local shot_path shot_status lock_path_detail blocked_count mark_options
+    local shot_path shot_status lock_path_detail waiting_count mark_options
     if [[ -n "$CHECK_LAYER_NOT_BACK_NOTE" ]]; then
         print_unjudged_steps "$CHECK_LAYER_NOT_BACK_NOTE" lock-path
     else
@@ -6159,16 +6185,16 @@ check_cockpit_lock_and_screenshot_steps() {
             poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check layer-placement
             note_answer
             judge_composition_in_step
-            blocked_count="$(jq -r "$BLOCKED_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" \
+            waiting_count="$(jq -r "$WAITING_COUNT_JQ" "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" \
                 2>/dev/null)"
-            if [[ "$blocked_count" =~ $WHOLE_NUMBER_PATTERN ]]; then
-                mark_options="$(jq -cn --arg count "$blocked_count" '{countText: $count, isLitAtOnce: true}')"
+            if [[ "$waiting_count" =~ $WHOLE_NUMBER_PATTERN ]]; then
+                mark_options="$(jq -cn --arg count "$waiting_count" '{countText: $count, isLitAtOnce: true}')"
                 poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check top-bar-mark "$mark_options"
                 note_answer
                 poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check waiting-lights '{"expect": "at-once"}'
                 note_answer
             else
-                note_unjudged "$CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE"
+                note_unjudged "$CHECK_NO_WAITING_COUNT_FOR_THE_MARK_NOTE"
             fi
             ask_check dropdown-open
             note_answer

@@ -15,7 +15,9 @@ import {
     SESSION_STRIP_WORKING_BAND_HEIGHT_PX,
 } from './drawingConstants.js';
 import {formatMemorySize, formatWholePercent} from './format.js';
-import {SESSION_GROUP_ORDER, sessionsByUrgency} from './sessionOrder.js';
+import {
+    SESSION_GROUP_ORDER, WAITING_GROUP_KEY, isWaitingOnYou, sessionGroupKeyOf, sessionsByUrgency, waitAgeOf,
+} from './sessionOrder.js';
 
 /** The tile's title. */
 export const SESSIONS_TILE_TITLE = 'Sessions';
@@ -26,9 +28,9 @@ export const NO_SESSIONS_TEXT = 'no sessions';
 /** The inks of a strip's rectangles: a minute of work, a wait still going on, and a wait that has ended. */
 export const SessionStripInk = Object.freeze({WORKING: 'working', WAITING: 'waiting', WAITED: 'waited'});
 
-/** Each state's group heading. */
+/** Each group's heading, by its key (lib/sessionOrder.js sessionGroupKeyOf). */
 const GROUP_HEADING_WORDS_BY_STATE = Object.freeze({
-    blocked: 'Waiting on you', working: 'Working', done: 'Done', idle: 'Idle', unknown: 'Unknown',
+    [WAITING_GROUP_KEY]: 'Waiting on you', working: 'Working', done: 'Done', idle: 'Idle', unknown: 'Unknown',
 });
 /** The ink a minute's letter draws in the strip; a letter not here (idle, done, unknown) draws nothing. */
 const STRIP_INK_BY_LETTER = Object.freeze({
@@ -76,18 +78,21 @@ export function hasStateHistories(rows) {
 /**
  * The sessions in their groups, in SESSION_GROUP_ORDER, each group's rows in sessionsByUrgency's order, with the
  * count of each: the count the flow is handed, and the one any rule that holds a column count for the tile must be
- * handed too.
+ * handed too. A session waiting on you is in the waiting group (WAITING_GROUP_KEY) whatever its state, and in no
+ * other; any other session is in its state's group.
  *
- * @param {Array<{state: string}>} rows - The session rows.
+ * @param {Array<{state: string, isWaitingOnYou?: boolean|null}>} rows - The session rows.
  * @returns {{rowsByState: Object<string, Array<object>>, sessionCountByState: Object<string, number>}} The rows and
- *     the count of each group, every group present, an empty one included.
+ *     the count of each group, by its key (lib/sessionOrder.js sessionGroupKeyOf), every group present, an empty one
+ *     included.
  */
 export function sessionsInGroups(rows) {
     const rowsByState = Object.fromEntries(SESSION_GROUP_ORDER.map(state => [state, []]));
     for (const row of sessionsByUrgency(rows)) {
-        // Only a group's own state: a state named like an Object member (`constructor`, `__proto__`) is in no group.
-        if (Object.hasOwn(rowsByState, row.state))
-            rowsByState[row.state].push(row);
+        const groupKey = sessionGroupKeyOf(row);
+        // Only a group's own key: a state named like an Object member (`constructor`, `__proto__`) is in no group.
+        if (Object.hasOwn(rowsByState, groupKey))
+            rowsByState[groupKey].push(row);
     }
     const sessionCountByState = Object.fromEntries(SESSION_GROUP_ORDER.map(state =>
         [state, rowsByState[state].length]));
@@ -179,7 +184,7 @@ function hasStripActivity(stateHistory) {
  * its column has strips, since it helps to choose which session to answer first, and a narrow column keeps the room
  * for the name.
  *
- * @param {{state: string, contextPercent: number|null}} row - A session row.
+ * @param {{state: string, contextPercent: number|null, isWaitingOnYou?: boolean|null}} row - A session row.
  * @param {boolean} hasStripColumn - Whether the row's column has strips.
  * @returns {{text: string, isHigh: boolean}|null} The tag's words and whether it is outlined; null for no tag.
  */
@@ -188,7 +193,7 @@ function contextTag(row, hasStripColumn) {
         return null;
     const drawnPercentText = formatWholePercent(row.contextPercent);
     const isHigh = Math.round(row.contextPercent) >= SESSION_CONTEXT_CAUTION_PERCENT;
-    const isShownOnWaitingRow = row.state === 'blocked' && hasStripColumn;
+    const isShownOnWaitingRow = isWaitingOnYou(row) && hasStripColumn;
     if (!isHigh && !isShownOnWaitingRow)
         return null;
     return {text: `${CONTEXT_TAG_PREFIX} ${drawnPercentText}`, isHigh};
@@ -209,29 +214,36 @@ export function rowAgeText(idleSeconds, isFromProcessAge) {
 }
 
 /**
- * What one session's row shows.
+ * What one session's row shows. A session waiting on you, by herdr's blocked state or by need_since, is drawn as a
+ * waiting row whatever its state: its group's mark, its wait as its age (lib/sessionOrder.js waitAgeOf), never dimmed.
  *
  * @param {object} row - A session row, as parseSessionsSource reads it.
  * @param {{hasStripColumn: boolean}} column - Whether the row's column has strips.
  * @returns {{id: string, state: string, iconName: string, name: string, ageText: string, memoryText: string,
  *     isWaiting: boolean, isLongIdle: boolean, contextTag: ({text: string, isHigh: boolean}|null),
- *     stripHistory: (string|null), tooltipLines: string[]}} `stripHistory` is the history the row's strip draws
- *     (stateStripRectangles), or null for no strip: a waiting row has none (its age says what the strip's last cells
- *     would), nor a row with no working or waiting minute in its hour, nor one in a column without strips.
+ *     stripHistory: (string|null), tooltipLines: string[]}} `state` is the row's group key (sessionGroupKeyOf), which
+ *     names its mark. `stripHistory` is the history the row's strip draws (stateStripRectangles), or null for no
+ *     strip: a waiting row has none (its age says what the strip's last cells would), nor a row with no working or
+ *     waiting minute in its hour, nor one in a column without strips.
  */
 export function sessionRowContent(row, {hasStripColumn}) {
-    const isWaiting = row.state === 'blocked';
+    const isWaiting = isWaitingOnYou(row);
+    const groupKey = sessionGroupKeyOf(row);
     const hasStrip = hasStripColumn && !isWaiting && typeof row.stateHistory === 'string' &&
         hasStripActivity(row.stateHistory);
+    const waitAge = waitAgeOf(row);
+    const ageText = isWaiting
+        ? rowAgeText(waitAge.seconds, waitAge.isFromProcessAge)
+        : rowAgeText(row.idleSeconds, row.idleFromProcessAge);
     return {
         id: row.id,
-        state: row.state,
-        iconName: stateIconName(row.state),
+        state: groupKey,
+        iconName: stateIconName(groupKey),
         name: row.name,
-        ageText: rowAgeText(row.idleSeconds, row.idleFromProcessAge),
+        ageText,
         memoryText: formatMemorySize(row.memoryBytes),
         isWaiting,
-        isLongIdle: isLongIdleSession(row),
+        isLongIdle: !isWaiting && isLongIdleSession(row),
         contextTag: contextTag(row, hasStripColumn),
         stripHistory: hasStrip ? row.stateHistory : null,
         tooltipLines: sessionTooltipLines(row),

@@ -16,6 +16,7 @@ import {LineKind} from '../extensions/resource-pulse@zvibaratz.github.io/lib/mea
 import {
     hasStateHistories, sessionRowContent, sessionsInGroups, sessionsTileHeader, sessionsTileShortState,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
+import {WAITING_GROUP_KEY} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 import {TileRenderGate} from '../extensions/resource-pulse@zvibaratz.github.io/lib/tileRenderGate.js';
 
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
@@ -83,6 +84,25 @@ const TWO_WAITING = sessionsListing(
 const HERDR_NOT_RUNNING = Object.freeze({herdrRunning: false, rows: [], totalMemoryBytes: null});
 
 /**
+ * A session row with its waiting facts, as a service that reads need_since lists it.
+ *
+ * @param {string} id - Its id, and its name.
+ * @param {string} state - Its state.
+ * @param {boolean} isWaitingOnYou - Whether it waits on you, by herdr's blocked state or by need_since.
+ * @returns {object} The row.
+ */
+function sessionRowWithWaitingFacts(id, state, isWaitingOnYou) {
+    return {...sessionRow(id, state), isWaitingOnYou, waitedSeconds: isWaitingOnYou ? 120 : null, ask: null};
+}
+
+const NONE_ASKING = sessionsListing(
+    sessionRow('build', 'working'), sessionRowWithWaitingFacts('review', 'idle', false));
+const ONE_ASKING_IDLE = sessionsListing(
+    sessionRow('build', 'working'), sessionRowWithWaitingFacts('review', 'idle', true));
+const ONE_ASKING_BLOCKED = sessionsListing(
+    sessionRow('build', 'working'), sessionRowWithWaitingFacts('review', 'blocked', true));
+
+/**
  * The tile's own methods that draw a sessions source, and the base's that record and draw its renders, compiled from
  * their files with the pure modules they call. What the header, the counts and the one line show is stood in for.
  *
@@ -92,7 +112,7 @@ function tileDrawingMethods() {
     const noOp = () => {};
     const scope = {
         DRAWN_AT_ONCE: moduleConstantOf(TILE_BASE_SOURCE_FILE, 'DRAWN_AT_ONCE'),
-        WAITING_ON_YOU_STATE: moduleConstantOf(TILE_SOURCE_FILE, 'WAITING_ON_YOU_STATE'),
+        WAITING_GROUP_KEY,
         FROZEN_CONTENT_OPACITY: 128, OPAQUE_OPACITY: 255, HEADER_ITEM_GAP_STYLE: '',
         FadeLighting, waitingLightingOf, hasStateHistories, sessionsInGroups, sessionsTileHeader,
         sessionsTileShortState, setLabelText: noOp, setActorOpaque: noOp, showCell: noOp,
@@ -295,6 +315,22 @@ test('sessionsTile.js: the waiting bay shows at once in the first list after the
         afterTheEnablesNoDataLine: [Drawn.LINE, Drawn.LINE, Drawn.BAY_AT_ONCE],
         afterAStaleLineBeforeAnyList: [Drawn.LINE, Drawn.LINE, Drawn.BAY_AT_ONCE],
     }));
+
+test('sessionsTile.js: the waiting bay fades in, in a live draw, as a session idle to herdr starts waiting on you by ' +
+    'need_since alone, as it does for a blocked one', () =>
+    assertEqual(drawsOfMappedTile(tile => {
+        tile.update(NONE_ASKING);
+        tile.update(ONE_ASKING_IDLE);
+    }), [Drawn.LINE, Drawn.NO_BAY, Drawn.BAY_FADES_IN]));
+
+test('sessionsTile.js: a session already waiting on you that moves from need_since to herdr\'s blocked state, and ' +
+    'back, keeps the waiting bay drawn without fading it again', () =>
+    assertEqual(drawsOfMappedTile(tile => {
+        tile.update(NONE_ASKING);
+        tile.update(ONE_ASKING_IDLE);
+        tile.update(ONE_ASKING_BLOCKED);
+        tile.update(ONE_ASKING_IDLE);
+    }), [Drawn.LINE, Drawn.NO_BAY, Drawn.BAY_FADES_IN, Drawn.BAY_AT_ONCE, Drawn.BAY_AT_ONCE]));
 
 /**
  * A cockpit client stand-in, as the data-card drawing reads it: live, its sessions source fresh and the one it holds

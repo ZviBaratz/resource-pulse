@@ -66,7 +66,9 @@
           "terminal_title_stripped": "claude",
           "tokens": {
             "acct": "account-c",
-            "ctx_crit": "█ 95%"
+            "ask": "▸ Pick A or B?",
+            "ctx_crit": "█ 95%",
+            "need_since": "1796199100"
           },
           "workspace_id": "w_3"
         },

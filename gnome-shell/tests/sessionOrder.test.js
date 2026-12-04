@@ -14,13 +14,17 @@ const SHARED_ORDER_FIXTURE_URI = GLib.uri_resolve_relative(import.meta.url,
 /**
  * @param {string} name - The session's name, which is also its id here.
  * @param {string} state - Its state.
- * @param {object} [cells] - Its idle age and memory; each defaults to a known value.
+ * @param {object} [cells] - Its idle age and memory, each defaulting to a known value, and its waiting facts.
  * @param {number|null} [cells.idleSeconds] - The idle age.
  * @param {number|null} [cells.memoryBytes] - The memory.
+ * @param {boolean} [cells.isWaitingOnYou] - Whether it waits on you; left out, the row carries no waiting facts, as
+ *     from a service older than them.
+ * @param {number|null} [cells.waitedSeconds] - Its wait read from need_since; null when not read.
  * @returns {object} A session row, as parseSessionsSource reads one (only the fields the order reads).
  */
-function row(name, state, {idleSeconds = 60, memoryBytes = 100 * MIB} = {}) {
-    return {id: name, name, state, idleSeconds, memoryBytes};
+function row(name, state, {idleSeconds = 60, memoryBytes = 100 * MIB, isWaitingOnYou, waitedSeconds = null} = {}) {
+    const waitingFacts = isWaitingOnYou === undefined ? {} : {isWaitingOnYou, waitedSeconds};
+    return {id: name, name, state, idleSeconds, memoryBytes, ...waitingFacts};
 }
 
 /**
@@ -109,8 +113,8 @@ test('sessionOrder: SESSION_GROUP_ORDER is the groups from the most urgent, ever
     }, {groupOrder: ['blocked', 'working', 'done', 'idle', 'unknown'], isEveryStateOnce: true});
 });
 
-test('sessionOrder: the shared synthetic rows (every group, 0, values not known, ties, a state no group lists) ' +
-    'come in the ids the nested harness\'s jq twin is held to', () => {
+test('sessionOrder: the shared synthetic rows (every group, 0, values not known, ties, a state no group lists, ' +
+    'sessions waiting by their fact) come in the ids the nested harness\'s jq twin is held to', () => {
     const [, fixtureBytes] = GLib.file_get_contents(GLib.filename_from_uri(SHARED_ORDER_FIXTURE_URI)[0]);
     const {rows, idsByUrgency: expectedIds} = JSON.parse(new TextDecoder().decode(fixtureBytes));
     assertEqual(idsByUrgency(rows), expectedIds);
@@ -163,7 +167,63 @@ test('sessionOrder: the longest wait is the first row the waiting bay lists, ove
     'over rows with no session waiting', () => {
     const [, fixtureBytes] = GLib.file_get_contents(GLib.filename_from_uri(SHARED_ORDER_FIXTURE_URI)[0]);
     const {rows} = JSON.parse(new TextDecoder().decode(fixtureBytes));
-    const noneWaiting = rows.filter(session => session.state !== 'blocked');
+    const noneWaiting = rows.filter(session => !sessionOrder.isWaitingOnYou(session));
     assertEqual([rows, noneWaiting].map(sessions => longestWaitingId(sessions)),
         [rows, noneWaiting].map(sessions => sessionsInGroups(sessions).rowsByState.blocked[0]?.id ?? null));
 });
+
+test('sessionOrder: a session waits on you by its fact whatever herdr\'s state; a row without the fact, from an older ' +
+    'service, waits by herdr\'s blocked state alone', () =>
+    assertEqual([
+        row('i-asked', 'idle', {isWaitingOnYou: true}), row('d-asked', 'done', {isWaitingOnYou: true}),
+        row('w-asked', 'working', {isWaitingOnYou: true}), row('b', 'blocked', {isWaitingOnYou: true}),
+        row('i', 'idle', {isWaitingOnYou: false}), row('b-older', 'blocked'), row('i-older', 'idle'),
+    ].map(session => sessionOrder.isWaitingOnYou(session)), [true, true, true, true, false, true, false]));
+
+test('sessionOrder: the waiting group\'s key is WAITING_GROUP_KEY, the first group; a waiting session is in it ' +
+    'whatever its state, and any other in its state\'s group', () =>
+    assertEqual({
+        key: sessionOrder.WAITING_GROUP_KEY,
+        isFirstGroup: sessionOrder.SESSION_GROUP_ORDER[0] === sessionOrder.WAITING_GROUP_KEY,
+        groups: [
+            row('i-asked', 'idle', {isWaitingOnYou: true}), row('b-older', 'blocked'), row('i', 'idle'),
+            row('d', 'done', {isWaitingOnYou: false}),
+        ].map(session => sessionOrder.sessionGroupKeyOf(session)),
+    }, {key: 'blocked', isFirstGroup: true, groups: ['blocked', 'blocked', 'idle', 'done']}));
+
+test('sessionOrder: an idle or done session waiting on you by need_since is drawn first, among the waiting, and in ' +
+    'no other group', () =>
+    assertEqual(idsByUrgency([
+        row('i', 'idle', {idleSeconds: 5}), row('w', 'working'), row('i-asked', 'idle', {isWaitingOnYou: true,
+            waitedSeconds: 30}), row('d-asked', 'done', {isWaitingOnYou: true, waitedSeconds: 20}),
+    ]), ['i-asked', 'd-asked', 'w', 'i']));
+
+test('sessionOrder: the waiting group puts the longest wait first, read from need_since over the idle age; a ' +
+    'session with none read waits its idle age, and one with neither known goes last', () =>
+    assertEqual(idsByUrgency([
+        row('d-asked', 'done', {idleSeconds: 7200, isWaitingOnYou: true, waitedSeconds: 100}),
+        row('b-dialog', 'blocked', {idleSeconds: 600, isWaitingOnYou: true}),
+        row('b-unknown', 'blocked', {idleSeconds: null, isWaitingOnYou: true}),
+        row('i-asked', 'idle', {idleSeconds: 30, isWaitingOnYou: true, waitedSeconds: 900}),
+    ]), ['i-asked', 'b-dialog', 'd-asked', 'b-unknown']));
+
+test('sessionOrder: a wait is read from need_since where known, unmarked; else it is the idle age, marked when read ' +
+    'from the process; not known for neither', () =>
+    assertEqual([
+        {...row('asked', 'idle', {idleSeconds: 30, isWaitingOnYou: true, waitedSeconds: 900}),
+            idleFromProcessAge: true},
+        {...row('dialog', 'blocked', {idleSeconds: 600, isWaitingOnYou: true}), idleFromProcessAge: true},
+        {...row('older', 'blocked', {idleSeconds: 40}), idleFromProcessAge: false},
+        row('unknown', 'blocked', {idleSeconds: null, isWaitingOnYou: true}),
+    ].map(session => sessionOrder.waitAgeOf(session)), [
+        {seconds: 900, isFromProcessAge: false}, {seconds: 600, isFromProcessAge: true},
+        {seconds: 40, isFromProcessAge: false}, {seconds: null, isFromProcessAge: false},
+    ]));
+
+test('sessionOrder: the longest wait, where a click on "N waiting on you" goes, is the first of the waiting ' +
+    'group\'s order: a session waiting by need_since alone ahead of a blocked one that has waited less', () =>
+    assertEqual(longestWaitingId([
+        row('b-dialog', 'blocked', {idleSeconds: 600, isWaitingOnYou: true}),
+        row('i-asked', 'idle', {idleSeconds: 30, isWaitingOnYou: true, waitedSeconds: 900}),
+        row('i-old', 'idle', {idleSeconds: 9000, isWaitingOnYou: false}),
+    ]), 'i-asked'));

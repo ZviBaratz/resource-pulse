@@ -323,3 +323,26 @@ test('sessionsTileContent: a row writes its idle age as cockpitFormat does up to
         lastInDays: '99d', older: '99d+', olderFromProcess: '99d+', aFewDaysFromProcess: '3d*', notKnown: '\u2014',
         onTheRow: '99d+', mostDays: 99,
     }));
+
+test('sessionsTileContent: a row waiting on you by need_since, idle or done to herdr, is drawn as a waiting row: the ' +
+    'waiting mark, its wait read from need_since as its age, never dimmed, no strip, and its context where its ' +
+    'column has strips', () =>
+    assertEqual(['idle', 'done'].map(state => {
+        const content = contentOf({state, idleSeconds: SESSION_IDLE_DIM_SECONDS + 1, isWaitingOnYou: true,
+            waitedSeconds: 900, contextPercent: 42});
+        return [content.state, content.iconName, content.ageText, content.isWaiting, content.isLongIdle,
+            content.contextTag, content.stripHistory];
+    }), ['idle', 'done'].map(() => [
+        'blocked', ICON_NAME_BY_STATE.blocked, '15m', true, false, {text: 'ctx 42%', isHigh: false}, null,
+    ])));
+
+test('sessionsTileContent: a session waiting on you by need_since is in the waiting group, counted there and not in ' +
+    'its state\'s; one whose fact says it waits on nobody stays in its state\'s group', () => {
+    const {rowsByState, sessionCountByState} = sessionsTileContent.sessionsInGroups([
+        {...BASE_ROW, id: 'asked', state: 'idle', isWaitingOnYou: true, waitedSeconds: 5},
+        {...BASE_ROW, id: 'quiet', state: 'idle', isWaitingOnYou: false, waitedSeconds: null},
+    ]);
+    assertEqual({waiting: rowsByState.blocked.map(row => row.id), idle: rowsByState.idle.map(row => row.id),
+        counts: [sessionCountByState.blocked, sessionCountByState.idle]},
+    {waiting: ['asked'], idle: ['quiet'], counts: [1, 1]});
+});

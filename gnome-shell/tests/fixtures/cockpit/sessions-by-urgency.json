@@ -1,5 +1,5 @@
 {
-  "about": "Synthetic session rows in the service's order, and their ids by urgency: every group, a value of 0, values not known, ties of value and of name, and a state no group lists. sessionOrder.test.js holds lib/sessionOrder.js to them, and test-resource-pulse-nested-check.sh the nested harness's jq twin of the order.",
+  "about": "Synthetic session rows in the service's order, and their ids by urgency: every group, a value of 0, values not known, ties of value and of name, a state no group lists, and sessions waiting on you by their fact whatever their state, their wait read from need_since or not. sessionOrder.test.js holds lib/sessionOrder.js to them, and test-resource-pulse-nested-check.sh the nested harness's jq twin of the order.",
   "rows": [
     {"id": "u-old", "name": "u-old", "state": "unknown", "idleSeconds": 99999, "memoryBytes": 104857600},
     {"id": "i-old", "name": "i-old", "state": "idle", "idleSeconds": 7200, "memoryBytes": 943718400},
@@ -24,12 +24,18 @@
     {"id": "b-no-memory", "name": "b-no-memory", "state": "blocked", "idleSeconds": 900, "memoryBytes": null},
     {"id": "w-no-age", "name": "w-no-age", "state": "working", "idleSeconds": null, "memoryBytes": 2},
     {"id": "y-no-age", "name": "y-no-age", "state": "idle", "idleSeconds": null, "memoryBytes": 104857600},
-    {"id": "x-no-age", "name": "x-no-age", "state": "idle", "idleSeconds": null, "memoryBytes": 104857600}
+    {"id": "x-no-age", "name": "x-no-age", "state": "idle", "idleSeconds": null, "memoryBytes": 104857600},
+    {"id": "d-asked", "name": "d-asked", "state": "done", "idleSeconds": 7000, "memoryBytes": 104857600, "isWaitingOnYou": true, "waitedSeconds": 60},
+    {"id": "i-answered", "name": "i-answered", "state": "idle", "idleSeconds": 15, "memoryBytes": 104857600, "isWaitingOnYou": false, "waitedSeconds": null},
+    {"id": "w-asked", "name": "w-asked", "state": "working", "idleSeconds": 5, "memoryBytes": 999999999999, "isWaitingOnYou": true, "waitedSeconds": 0},
+    {"id": "i-asked", "name": "i-asked", "state": "idle", "idleSeconds": 20, "memoryBytes": 104857600, "isWaitingOnYou": true, "waitedSeconds": 5400},
+    {"id": "i-asked-unread", "name": "i-asked-unread", "state": "idle", "idleSeconds": 400, "memoryBytes": 104857600, "isWaitingOnYou": true, "waitedSeconds": null}
   ],
   "idsByUrgency": [
-    "b-long", "b-no-memory", "b-short", "b-no-age", "w-large", "w-small",
-    "w-no-age", "w-zero", "w-no-memory", "d-new", "d-old", "d-no-age",
-    "i-zero", "alpha", "second", "first", "zeta", "i-old",
-    "i-no-age", "x-no-age", "y-no-age", "u-old", "u-no-age", "s-unlisted"
+    "i-asked", "b-long", "b-no-memory", "i-asked-unread", "d-asked", "b-short",
+    "w-asked", "b-no-age", "w-large", "w-small", "w-no-age", "w-zero",
+    "w-no-memory", "d-new", "d-old", "d-no-age", "i-zero", "alpha",
+    "second", "first", "zeta", "i-answered", "i-old", "i-no-age",
+    "x-no-age", "y-no-age", "u-old", "u-no-age", "s-unlisted"
   ]
 }

@@ -102,10 +102,11 @@ const SESSIONS_SOURCE = {
     herdrRunning: true,
     totalMemoryBytes: 500_000_000,
     counts: {working: 1, blocked: 0, idle: 0, done: 0, unknown: 0},
+    waitingCount: 0,
     rows: [{
         id: FOCUSABLE_SESSION_ID, name: 'home-sync', state: 'working', idleSeconds: 12, idleFromProcessAge: false,
         memoryBytes: 500_000_000, workspaceId: 'wL', paneId: 'p1', account: 'account-a', contextPercent: 21,
-        stateHistory: 'iiiwww',
+        stateHistory: 'iiiwww', isWaitingOnYou: false, waitedSeconds: null, ask: null,
     }],
 };
 const NETWORK_SOURCE = {
