@@ -54,3 +54,15 @@ for (const [shapeName, sample] of Object.entries(SHAPE_SAMPLES)) {
         assertEqual(pattern.test(sample), true);
     });
 }
+
+test('nameGuard: free text (a session\'s ask) passes through whatever its length, the caller capping it', () => {
+    const longQuestion = `Pick A or B? ${'x'.repeat(200)}`;
+    assertEqual(['Pick A or B. (+1)', longQuestion, 'a ▸ b'].map(text => nameGuard.guardFreeText(text)),
+        ['Pick A or B. (+1)', longQuestion, 'a ▸ b']);
+});
+test('nameGuard: free text with a control character, or with any secret shape anywhere in it, and a non-string, are ' +
+    'redacted whole', () => {
+    const shapedTexts = Object.values(SHAPE_SAMPLES).map(sample => `Use ${sample} for ${'x'.repeat(80)}?`);
+    assertEqual([...shapedTexts, 'a\u001bb', 'a\u007fb', null, 42].map(text => nameGuard.guardFreeText(text)),
+        [...shapedTexts.map(() => REDACTED), REDACTED, REDACTED, REDACTED, REDACTED]);
+});
