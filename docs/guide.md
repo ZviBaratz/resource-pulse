@@ -639,8 +639,9 @@ publishes the `configError` `missing`. The sources are served either way.
   or matches one of the common credential shapes in `lib/nameGuard.js` (`SECRET_SHAPE_PATTERNS`). A session's
   `ask` passes a stricter guard for free text (`guardFreeText`), with no length rule: one with a control character
   (C0 or C1), a line or paragraph separator, or a bidirectional embedding, override or isolate, or with a credential
-  shape anywhere in it once its format characters (zero-width spaces and joiners, soft hyphens) are taken out, past
-  where it is cut too, is replaced whole by `—`.
+  shape anywhere in it once its format characters (zero-width spaces and joiners, soft hyphens), its marks (variation
+  selectors, the combining grapheme joiner, accents) and its Hangul fillers are taken out, past where it is cut too,
+  is replaced whole by `—`.
 
 **What the status report says.** `scripts/resource-pulse-status.sh` prints one `cockpit:` line under its
 `service:` line ([Checking that it runs](#checking-that-it-runs)). The two you will usually see:

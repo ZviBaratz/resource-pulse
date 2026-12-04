@@ -3,7 +3,7 @@
 // COCKPIT_NAME_MAX_CHARS characters, that carries a control character, or that has the shape of a credential is drawn
 // as COCKPIT_REDACTED_NAME. Free text the cockpit draws (a session's ask) passes through guardFreeText, which keeps the
 // same two rules, also refuses the controls that can hide or reorder text, looks for the shapes with every format
-// character taken out, and leaves the length to its caller. Pure: no Gio and no Shell import.
+// character, mark and Hangul filler taken out, and leaves the length to its caller. Pure: no Gio and no Shell import.
 //
 // SECRET_SHAPE_PATTERNS lists common credential shapes. Only the shapes are listed, not the by-name rules
 // (`…TOKEN=value`): a name has no `VAR=value` context. A rule that redacts a match inside a longer line would keep the
@@ -19,10 +19,13 @@ const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/u;
  */
 const FREE_TEXT_HIDING_CHARACTER_PATTERN = /[\u0080-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
 /**
- * Matches every format character (Unicode Cf: zero-width spaces and joiners, soft hyphens and the like). A name keeps
- * them, since emoji are joined by one; free text is searched for the credential shapes without them.
+ * Matches what free text is searched for the credential shapes without: every format character (Unicode Cf: zero-width
+ * spaces and joiners, soft hyphens and the like), every nonspacing or enclosing mark (Mn, Me: variation selectors, the
+ * combining grapheme joiner, accents) and the four Hangul fillers. Inside a shape each draws nothing, or only a mark on
+ * the letter before it. The text shown, and every name, keep them: emoji are joined by a joiner and styled by a
+ * selector.
  */
-const FORMAT_CHARACTER_PATTERN = /\p{Cf}/gu;
+const INVISIBLE_IN_SHAPE_PATTERN = /[\p{Cf}\p{Mn}\p{Me}\u115f\u1160\u3164\uffa0]/gu;
 
 /**
  * The credential shapes. A keyed rule (aws-secret, saml-request, vpn-auth-challenge, bearer, private-key,
@@ -71,18 +74,18 @@ export function guardDisplayName(name) {
  *
  * @param {*} text - The candidate text.
  * @returns {string} The text itself when it is a string with no control character (C0 or C1), no line or paragraph
- *     separator, no bidirectional control, and no secret shape anywhere in it once its format characters are taken
- *     out; otherwise COCKPIT_REDACTED_NAME.
+ *     separator, no bidirectional control, and no secret shape anywhere in it once its format characters, marks and
+ *     Hangul fillers are taken out; otherwise COCKPIT_REDACTED_NAME.
  */
 export function guardFreeText(text) {
     if (typeof text !== 'string')
         return COCKPIT_REDACTED_NAME;
     if (CONTROL_CHARACTER_PATTERN.test(text) || FREE_TEXT_HIDING_CHARACTER_PATTERN.test(text))
         return COCKPIT_REDACTED_NAME;
-    // A zero-width character can split a credential's shape while the text still draws as the credential, so the
-    // shapes are looked for in the text as it draws.
-    const textAsDrawn = text.replace(FORMAT_CHARACTER_PATTERN, '');
-    return hasSecretShape(textAsDrawn) ? COCKPIT_REDACTED_NAME : text;
+    // A character that draws nothing there, or only a mark on the letter before it, can split a credential's shape
+    // while the text still reads as the credential, so the shapes are looked for with those characters taken out.
+    const textForShapeTest = text.replace(INVISIBLE_IN_SHAPE_PATTERN, '');
+    return hasSecretShape(textForShapeTest) ? COCKPIT_REDACTED_NAME : text;
 }
 
 /**

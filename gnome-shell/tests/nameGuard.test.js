@@ -75,12 +75,12 @@ test('nameGuard: free text with a bidirectional embedding, override or isolate, 
     assertEqual(bidiControls.map(control => nameGuard.guardFreeText(`Use ${control}drocsid?`)),
         bidiControls.map(() => REDACTED));
 });
-test('nameGuard: free text whose credential shape is split by a format character (a zero-width space, joiner or ' +
-    'soft hyphen) is redacted whole, as the shape draws whole; a format character elsewhere, and an emoji\'s joiner ' +
-    'in a name, are kept', () => {
+test('nameGuard: free text whose credential shape is split by a character that draws nothing there (a zero-width ' +
+    'space, joiner or soft hyphen, a variation selector, the combining grapheme joiner, a Hangul filler) is redacted ' +
+    'whole, as the shape reads whole; a format character elsewhere, and an emoji\'s joiner in a name, are kept', () => {
     const tokenTail = 'A1'.repeat(18);
-    const splitTokens = ['\u200b', '\u200d', '\u00ad', '\ufeff'].map(formatCharacter =>
-        `Use ghp_${formatCharacter}${tokenTail}?`);
+    const splitTokens = ['\u200b', '\u200d', '\u00ad', '\ufeff', '\ufe0f', '\u034f', '\u3164'].map(splitCharacter =>
+        `Use ghp_${splitCharacter}${tokenTail}?`);
     const emojiName = 'dev \u{1f469}\u200d\u{1f4bb}';
     assertEqual({
         splitTokens: splitTokens.map(text => nameGuard.guardFreeText(text)),
