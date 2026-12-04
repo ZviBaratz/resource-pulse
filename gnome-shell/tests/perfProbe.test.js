@@ -179,6 +179,16 @@ class FakeStWidget extends FakeSignalSource {
     }
 
     /**
+     * The node St styled it with, as St.Widget.peek_theme_node answers: unlike get_theme_node, it never styles the
+     * widget, and St answers null where it holds none.
+     *
+     * @returns {object} From makeThemeNode.
+     */
+    peek_theme_node() {
+        return this._themeNode;
+    }
+
+    /**
      * Styles it with a node, telling style-changed as St does.
      *
      * @param {object} themeNode - From makeThemeNode.
@@ -1115,17 +1125,21 @@ test('perf probe: read-cockpit refuses with nothing attached, in the disabled mo
  * A fake shell whose extension has a cockpit layer drawing every card, attached in the enabled mode with its rules
  * loaded.
  *
+ * @param {function({plates: object[], sessionsTile: object}): void} [prepareBeforeAttach] - What the extension does
+ *     to the cockpit before the attach, as it draws before `perf` starts; nothing when not given.
  * @returns {Promise<{shell: object, parts: object, plates: object[], sessionsTile: object, partsById: Map}>} The
  *     shell, its parts, the layer's two plates, its Sessions tile and its parts by id.
  */
-async function attachedCockpitShell() {
+async function attachedCockpitShell(prepareBeforeAttach = () => {}) {
     const parts = makeExtensionParts();
     const shell = makeFakeShell(parts);
     const {layer, partsById} = makeFakeLayer(COCKPIT_CARD_IDS);
     addFakeCockpit(shell, parts, layer, COCKPIT_CARD_IDS);
-    await attachEnabledWithRule(shell);
     const plates = PLATE_GROUP_INDEXES.map(groupIndex => partsById.get(`plate:${groupIndex}`));
-    return {shell, parts, plates, sessionsTile: partsById.get('sessions'), partsById};
+    const sessionsTile = partsById.get('sessions');
+    prepareBeforeAttach({plates, sessionsTile});
+    await attachEnabledWithRule(shell);
+    return {shell, parts, plates, sessionsTile, partsById};
 }
 
 /**
@@ -1188,6 +1202,31 @@ test('perf probe: with a cockpit layer, a caption plate\'s fade and the waiting 
         'bay-row-built-at-a-placement': '0/1/0/0', 'bay-row-built-in-a-draw': '0/1/0/0', 'frozen-plate': '1/0/1/0',
         'frozen-bay': '0/1/1/0',
     });
+});
+
+test('perf probe: a widget followed after its last style change, as a plate\'s cell put dark before the attach, ' +
+    'counts its next fade from the node St styled it with (St.Widget.peek_theme_node), as St starts it; one followed ' +
+    'unmapped starts from none, as after an unmap', async () => {
+    /** @type {Object<string, function(FakeStWidget): void>} How each case leaves a plate's cell before the attach. */
+    const cellStatesBeforeAttach = {
+        'unlit-and-mapped': cell => cell.restyle(BEFORE_FADE_NODE),
+        'lit-and-mapped': cell => cell.restyle(LIT_NODE),
+        'unlit-and-unmapped': cell => {
+            cell.restyle(BEFORE_FADE_NODE);
+            cell.mapped = false;
+        },
+    };
+    const plateFadesByCase = {};
+    for (const [caseName, leaveCellBeforeAttach] of Object.entries(cellStatesBeforeAttach)) {
+        const cockpit = await attachedCockpitShell(({plates}) => leaveCellBeforeAttach(plates[0]._cells[0].cell));
+        const cell = cockpit.plates[0]._cells[0].cell;
+        cockpit.shell.clock.nowUs = FADE_START_US;
+        cell.setMapped(true);
+        // The plate lights a cell in one restyle, from its unlit classes to the filled and fading ones.
+        cell.restyle(FADING_IN_NODE);
+        plateFadesByCase[caseName] = runProbe(cockpit.shell.scope, 'read').plateFades;
+    }
+    assertEqual(plateFadesByCase, {'unlit-and-mapped': 1, 'lit-and-mapped': 0, 'unlit-and-unmapped': 0});
 });
 
 test('perf probe: each kind\'s longest fade is its own: a plate\'s one fade draws twelve frames as the mark\'s ' +
