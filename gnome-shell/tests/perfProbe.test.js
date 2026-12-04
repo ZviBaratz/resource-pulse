@@ -47,6 +47,8 @@ const HALF_RATE_FRAME_INTERVAL_US = 2 * FRAME_INTERVAL_US;
 const FADE_START_US = 1000000;
 /** Long after any fade has ended. */
 const LONG_AFTER_FADE_US = 10 * FADE_START_US;
+/** Half-way through the 200 ms fade of a node St held as the probe attached, at the clock's zero. */
+const WITHIN_HELD_FADE_US = 100000;
 
 /**
  * The probe's source, read when a row runs (a missing file then fails that row, not the whole run).
@@ -180,7 +182,7 @@ class FakeStWidget extends FakeSignalSource {
 
     /**
      * The node St styled it with, as St.Widget.peek_theme_node answers: unlike get_theme_node, it never styles the
-     * widget, and St answers null where it holds none.
+     * widget. The fake always holds one; St answers null where it holds none.
      *
      * @returns {object} From makeThemeNode.
      */
@@ -1206,11 +1208,14 @@ test('perf probe: with a cockpit layer, a caption plate\'s fade and the waiting 
 
 test('perf probe: a widget followed after its last style change, as a plate\'s cell put dark before the attach, ' +
     'counts its next fade from the node St styled it with (St.Widget.peek_theme_node), as St starts it; one followed ' +
-    'unmapped starts from none, as after an unmap', async () => {
+    'unmapped starts from none, as after an unmap, and so counts none where St, its style unchanged while unmapped, ' +
+    'starts one', async () => {
     /** @type {Object<string, function(FakeStWidget): void>} How each case leaves a plate's cell before the attach. */
     const cellStatesBeforeAttach = {
         'unlit-and-mapped': cell => cell.restyle(BEFORE_FADE_NODE),
         'lit-and-mapped': cell => cell.restyle(LIT_NODE),
+        // The probe's undercount its header names: St keeps the node of a widget whose style did not change while it
+        // was unmapped, and fades this one, where the probe, told nothing of what changed meanwhile, starts from none.
         'unlit-and-unmapped': cell => {
             cell.restyle(BEFORE_FADE_NODE);
             cell.mapped = false;
@@ -1227,6 +1232,21 @@ test('perf probe: a widget followed after its last style change, as a plate\'s c
         plateFadesByCase[caseName] = runProbe(cockpit.shell.scope, 'read').plateFades;
     }
     assertEqual(plateFadesByCase, {'unlit-and-mapped': 1, 'lit-and-mapped': 0, 'unlit-and-unmapped': 0});
+});
+
+test('perf probe: a widget followed while the node St holds has a duration takes a fade as running for that ' +
+    'duration from the attach, since St shows no one a running fade: a restyle in that time that paints otherwise ' +
+    'counts none, as it only changes a running fade in St, and one after it is a new fade', async () => {
+    /** @type {Object<string, number>} When each case restyles the cell, the attach at the clock's zero. */
+    const restyleTimesUs = {'within-the-held-fade': WITHIN_HELD_FADE_US, 'after-the-held-fade': FADE_START_US};
+    const plateFadesByCase = {};
+    for (const [caseName, restyleTimeUs] of Object.entries(restyleTimesUs)) {
+        const cockpit = await attachedCockpitShell(({plates}) => plates[0]._cells[0].cell.restyle(FADING_IN_NODE));
+        cockpit.shell.clock.nowUs = restyleTimeUs;
+        cockpit.plates[0]._cells[0].cell.restyle(REPAINTED_FADING_NODE);
+        plateFadesByCase[caseName] = runProbe(cockpit.shell.scope, 'read').plateFades;
+    }
+    assertEqual(plateFadesByCase, {'within-the-held-fade': 0, 'after-the-held-fade': 1});
 });
 
 test('perf probe: each kind\'s longest fade is its own: a plate\'s one fade draws twelve frames as the mark\'s ' +

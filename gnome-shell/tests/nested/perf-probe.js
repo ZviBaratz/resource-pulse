@@ -16,13 +16,16 @@
 //                  St held as the probe began to follow the widget, St.Widget.peek_theme_node, where it was mapped
 //                  then; none where it was not, or since it was last unmapped, which also ends a fade), with no fade
 //                  of that widget running; a restyle of the mapped widget with no duration, or with the animations
-//                  off, ends a fade, and one with a duration while a fade runs only changes it. It follows St (50.1)
-//                  less closely in two places, neither met in a `perf` window today: St forgets the node at an unmap
-//                  only when the style changes while unmapped (as the mark's going dark changes its class), and
-//                  otherwise compares the next restyle after the map with the kept node, where the probe compares
-//                  with none (as for a widget it began to follow unmapped) and so counts fewer fades, never more;
-//                  and a restyle from the theme context (a scale or theme change) starts no fade in St
-//                  (STYLE_CHANGE_FLAGS_NO_TRANSITIONS), where the probe would count one
+//                  off, ends a fade, and one with a duration while a fade runs only changes it. St shows no running
+//                  fade, so where the node it held as the probe began to follow the widget has a duration (with the
+//                  animations on), the probe takes a fade as running for that duration from then: a restyle in that
+//                  time counts none, where St would start one if none ran. It follows St (50.1) less closely in two
+//                  more places, neither met in a `perf` window today: St forgets the node at an unmap only when the
+//                  style changes while unmapped (as the mark's going dark changes its class), and otherwise compares
+//                  the next restyle after the map with the kept node, where the probe compares with none (as for a
+//                  widget it began to follow unmapped) and so counts fewer fades, never more; and a restyle from the
+//                  theme context (a scale or theme change) starts no fade in St (STYLE_CHANGE_FLAGS_NO_TRANSITIONS),
+//                  where the probe would count one
 //   fade frames    for each fade, the frames drawn until its duration and one frame at 60 Hz more have passed; a
 //                  read answers the most any one fade of each kind drew
 //   markFadingChanges
@@ -346,9 +349,11 @@ function resourcePulsePerfProbe(request) {
     /**
      * Counts the fades St starts on one widget of a part, by St's own rule (see the header). A widget mapped as the
      * probe begins to follow it starts from the node St already holds, so its first restyle after that is judged as
-     * St judges it; one unmapped then starts from none. St styles a widget mapped again from no earlier node, and
-     * drops a running fade at its unmap, so both are forgotten then; it drops a running fade too at a restyle with no
-     * duration or with the animations off.
+     * St judges it; one unmapped then starts from none. St shows no running fade, so where that node has a duration
+     * (the animations on) a fade is taken as running for that duration from then: at worst one fade fewer than St
+     * starts, never one more. St styles a widget mapped again from no earlier node, and drops a running fade at its
+     * unmap, so both are forgotten then; it drops a running fade too at a restyle with no duration or with the
+     * animations off.
      *
      * @param {St.Widget} widget - The widget: the mark's ring or disc, a plate's cell, a row's edge or age cell.
      * @param {object} fadePart - Its part, from newFadePart.
@@ -356,10 +361,17 @@ function resourcePulsePerfProbe(request) {
      * @returns {void}
      */
     function followFades(widget, fadePart, isStillAttached) {
-        // peek_theme_node answers the node St holds, or null, and styles nothing, where get_theme_node would style a
-        // widget off the stage.
+        // peek_theme_node answers the node St holds, or null, and changes nothing: get_theme_node logs a critical and
+        // answers a throwaway node for a widget off the stage, and caches a new node for one on the stage but unmapped.
         let styledNode = widget.mapped ? widget.peek_theme_node() : null;
         const widgetState = {fadeRunsUntilUs: 0};
+        // A fade of the held node may be running, which St shows no one: it is taken as running for its whole
+        // duration, so a restyle in that time only changes it, as St's would.
+        const heldNodeDurationMs = styledNode?.get_transition_duration() ?? 0;
+        if (heldNodeDurationMs > 0 && imports.gi.St.Settings.get().enable_animations) {
+            widgetState.fadeRunsUntilUs = imports.gi.GLib.get_monotonic_time() +
+                heldNodeDurationMs * MICROSECONDS_PER_MILLISECOND;
+        }
         fadePart.widgetStates.push(widgetState);
         widget.connect('notify::mapped', () => {
             if (widget.mapped)
