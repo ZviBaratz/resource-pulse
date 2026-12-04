@@ -50,7 +50,7 @@ const FULL_STATE = {
                     id: 'w2:p3', name: 'user/cockpit', state: 'blocked', idleSeconds: 600, idleFromProcessAge: true,
                     memoryBytes: 1_000_000_000, workspaceId: 'w2', paneId: 'p3', account: 'account-b',
                     contextPercent: 7.5, stateHistory: `${'w'.repeat(50)}bbbbbbbbbb`, isWaitingOnYou: true,
-                    waitedSeconds: 540, ask: 'Pick A or B. (+1)',
+                    waitedSeconds: 540, ask: 'Pick A or B?',
                 },
             ],
         },
@@ -528,7 +528,7 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
         statesWithNoRow: [],
         areCountsTheRows: true,
         isWaitingCountTheRows: true,
-        waitingByNeedSinceAlone: ['idle fix-flaky-tests: Retry the flaky suite, or skip it? (+1)'],
+        waitingByNeedSinceAlone: ['idle fix-flaky-tests: Retry the flaky suite, or skip it?'],
         isTotalTheRowsSum: true,
         firstSessions: ['w5:p5 consolidate-logging-config', 'w4:p5 api-v2'],
         mostUrgentSessions: [

@@ -221,7 +221,7 @@ export const MONITOR_PLOT_STOP_WIDTH_PX = 724;
 /** The agents track's bars: the CPU trace's teal, dimmer where no one was working. */
 export const AGENTS_TRACK_WORKING_RGBA = Object.freeze([...CPU_GRAPH_RGBA.slice(0, 3), 0.6]);
 export const AGENTS_TRACK_CALM_RGBA = Object.freeze([...CPU_GRAPH_RGBA.slice(0, 3), 0.25]);
-/** A cap over a cell in which a session was blocked: amber while that wait goes on, faint once it has ended. */
+/** A cap over a cell in which a session waited on you: amber while that wait goes on, faint once it has ended. */
 export const AGENTS_TRACK_ONGOING_CAP_RGBA = PRESSURE_METER_WAIT_FILL_RGBA;
 export const AGENTS_TRACK_ENDED_CAP_RGBA = Object.freeze([1, 1, 1, 0.4]);
 /** The cap's height at the strip's top, and the gap under it that no bar reaches. */

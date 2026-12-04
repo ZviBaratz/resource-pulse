@@ -57,12 +57,34 @@ for (const [shapeName, sample] of Object.entries(SHAPE_SAMPLES)) {
 
 test('nameGuard: free text (a session\'s ask) passes through whatever its length, the caller capping it', () => {
     const longQuestion = `Pick A or B? ${'x'.repeat(200)}`;
-    assertEqual(['Pick A or B. (+1)', longQuestion, 'a ▸ b'].map(text => nameGuard.guardFreeText(text)),
-        ['Pick A or B. (+1)', longQuestion, 'a ▸ b']);
+    assertEqual(['Pick A or B?', longQuestion, 'a ▸ b'].map(text => nameGuard.guardFreeText(text)),
+        ['Pick A or B?', longQuestion, 'a ▸ b']);
 });
 test('nameGuard: free text with a control character, or with any secret shape anywhere in it, and a non-string, are ' +
     'redacted whole', () => {
     const shapedTexts = Object.values(SHAPE_SAMPLES).map(sample => `Use ${sample} for ${'x'.repeat(80)}?`);
     assertEqual([...shapedTexts, 'a\u001bb', 'a\u007fb', null, 42].map(text => nameGuard.guardFreeText(text)),
         [...shapedTexts.map(() => REDACTED), REDACTED, REDACTED, REDACTED, REDACTED]);
+});
+test('nameGuard: free text with a C1 control, a line separator or a paragraph separator is redacted whole', () =>
+    assertEqual(['Pick A\u0085or B?', 'Pick A\u0080', '\u009fB?', 'Pick A\u2028or B?', 'Pick A\u2029or B?']
+        .map(text => nameGuard.guardFreeText(text)), [REDACTED, REDACTED, REDACTED, REDACTED, REDACTED]));
+test('nameGuard: free text with a bidirectional embedding, override or isolate, which draws it in another order, is ' +
+    'redacted whole', () => {
+    const bidiControls = ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069'];
+    assertEqual(bidiControls.map(control => nameGuard.guardFreeText(`Use ${control}drocsid?`)),
+        bidiControls.map(() => REDACTED));
+});
+test('nameGuard: free text whose credential shape is split by a format character (a zero-width space, joiner or ' +
+    'soft hyphen) is redacted whole, as the shape draws whole; a format character elsewhere, and an emoji\'s joiner ' +
+    'in a name, are kept', () => {
+    const tokenTail = 'A1'.repeat(18);
+    const splitTokens = ['\u200b', '\u200d', '\u00ad', '\ufeff'].map(formatCharacter =>
+        `Use ghp_${formatCharacter}${tokenTail}?`);
+    const emojiName = 'dev \u{1f469}\u200d\u{1f4bb}';
+    assertEqual({
+        splitTokens: splitTokens.map(text => nameGuard.guardFreeText(text)),
+        softHyphenatedText: nameGuard.guardFreeText('Re\u00adtry the suite?'),
+        emojiName: nameGuard.guardDisplayName(emojiName),
+    }, {splitTokens: splitTokens.map(() => REDACTED), softHyphenatedText: 'Re\u00adtry the suite?', emojiName});
 });

@@ -374,6 +374,6 @@ test('cockpitTooltipLines: a lit "N waiting on you" lists the sessions waiting b
         sessionRow('no-age', 'done', {idleSeconds: null, isWaitingOnYou: true, waitedSeconds: null,
             ask: 'Ship it?'}),
         sessionRow('asked', 'idle', {idleSeconds: 30, isWaitingOnYou: true, waitedSeconds: 900,
-            ask: 'Pick A or B. (+1)'}),
-    ]), ['asked · pane p1, 15m: Pick A or B. (+1)', 'dialog · pane p7, 10m', 'no-age · pane p1: Ship it?',
+            ask: 'Pick A or B?'}),
+    ]), ['asked · pane p1, 15m: Pick A or B?', 'dialog · pane p7, 10m', 'no-age · pane p1: Ship it?',
         CLICK_LINE]));

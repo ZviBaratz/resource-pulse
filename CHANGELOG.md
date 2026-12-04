@@ -18,11 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   as before. A waiting row's age shows that wait, and so does its tooltip ("waiting on you, 12m"); a click on "N
   waiting on you" goes to the first of that order.
 - Lit "Waiting on you"'s tooltip gives each waiting session's question beside its name and wait, from the pane's
-  `ask` sidebar token (its first line, cut at 48 characters). An ask holding a control character or the shape of a
-  credential shows as `—`.
+  `ask` sidebar token while the pane carries `need_since` (its first line, cut at 48 characters). An ask holding a
+  control character, a character that hides or reorders text, or the shape of a credential shows as `—`.
 - The cockpit service publishes, on each session row, whether it waits on you, its wait from `need_since` and its
-  ask, and on the sessions source, how many wait. An extension older than these fields ignores them; an extension
-  that reads them draws an older service's sessions as before.
+  ask, and on the sessions source, how many wait. An extension older than these fields ignores them, except that
+  the state strip of a session waiting by `need_since` shows those minutes as a wait. An extension that reads them
+  draws an older service's sessions as before.
 
 ## [0.3.4] - 2026-12-04
 

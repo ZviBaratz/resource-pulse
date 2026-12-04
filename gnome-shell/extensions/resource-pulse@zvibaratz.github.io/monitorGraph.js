@@ -1,7 +1,7 @@
 // Cairo drawing for the monitor tile's own marks: the present's edge, a 1 px rule down the tile from the first track's
 // label to the axis, with a short tick right of it at the top, the middle and the foot of each trace; and the agents
-// track, a bar per cell under the pressure strips' cells, with a cap where a session was blocked. Pure functions of a
-// Cairo context and plain numbers, with no Shell or St import, so they run under plain `gjs -m` against an image
+// track, a bar per cell under the pressure strips' cells, with a cap where a session waited on you. Pure functions of
+// a Cairo context and plain numbers, with no Shell or St import, so they run under plain `gjs -m` against an image
 // surface.
 //
 // They run inside gnome-shell on every repaint of their drawing, so nothing they are handed can make them throw: a
@@ -74,7 +74,7 @@ function isDrawableCount(workingCount) {
  * The agents track's rectangles. Each cell stands where the pressure strips' cell of its index stands (graph.js
  * pressureStripCellRects, at the same width), so a cell is under the strips' moment. A cell's bar stands on the
  * strip's foot: one where no one was working is a 1 px dash; any other is its count against the most in the track,
- * over the strip less the cap and the gap under it, and never under 2 px. A cell in which a session was blocked
+ * over the strip less the cap and the gap under it, and never under 2 px. A cell in which a session waited on you
  * carries a cap at the strip's top. A cell told nothing draws nothing.
  *
  * @param {number} widthPx - The strip's width: the plot's.

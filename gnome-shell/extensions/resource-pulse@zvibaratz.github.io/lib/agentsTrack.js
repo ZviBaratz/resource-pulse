@@ -51,17 +51,17 @@ const SESSIONS_SOURCE_NAME = 'sessions';
 
 /** A cell's cap. */
 export const CapState = Object.freeze({
-    /** No session was blocked in the cell. */
+    /** No session waited on you in the cell. */
     NONE: 'none',
-    /** A session blocked in the cell is blocked now: amber. */
+    /** A session that waited on you in the cell waits on you now: amber. */
     ONGOING: 'ongoing',
-    /** Every session blocked in the cell has moved on, or is gone: neutral. */
+    /** Every session that waited on you in the cell has moved on, or is gone: neutral. */
     ENDED: 'ended',
 });
 
 /** What a slot keeps across a disable. */
 export const KeptAcrossDisable = Object.freeze({
-    /** Its blocked sessions' keys, so its cap says after the enable whether that wait goes on. */
+    /** The keys of its sessions waiting on you, so its cap says after the enable whether that wait goes on. */
     SESSION_KEYS: 'session-keys',
     /** Only its cap as it stood at the disable, and no key: the recorder then keeps no session id across it. */
     CAP_STATE: 'cap-state',
@@ -159,10 +159,10 @@ function sampleAppendedSlotCount(appendedSlotCount) {
 }
 
 /**
- * A slot's cap against the sessions blocked now; a cap kept at a disable stays as it was.
+ * A slot's cap against the sessions waiting on you now; a cap kept at a disable stays as it was.
  *
  * @param {AgentsSlot} slot - The slot.
- * @param {ReadonlySet<string>} blockedSessionKeysNow - The sessions blocked now.
+ * @param {ReadonlySet<string>} blockedSessionKeysNow - The sessions waiting on you now.
  * @returns {string} A CapState value.
  */
 function slotCapState(slot, blockedSessionKeysNow) {
@@ -179,10 +179,10 @@ function slotCapState(slot, blockedSessionKeysNow) {
 
 /**
  * What a slot keeps across a disable: the slot as it is, with its keys (SESSION_KEYS); or its count and its cap as it
- * stands against the sessions blocked at the disable, with no key (CAP_STATE).
+ * stands against the sessions waiting on you at the disable, with no key (CAP_STATE).
  *
  * @param {AgentsSlot} slot - The slot.
- * @param {ReadonlySet<string>} blockedSessionKeysNow - The sessions blocked at the disable.
+ * @param {ReadonlySet<string>} blockedSessionKeysNow - The sessions waiting on you at the disable.
  * @param {string} [keptAcrossDisable] - A KeptAcrossDisable value; AGENTS_TRACK_KEPT_ACROSS_DISABLE by default.
  * @returns {AgentsSlot} What it keeps.
  */
@@ -305,7 +305,7 @@ export function areAgentsCellsEqual(cells, otherCells) {
 }
 
 /**
- * A slot with nothing told: no count, no blocked session. One frozen slot stands for every empty one, since slots are
+ * A slot with nothing told: no count, no session waiting. One frozen slot stands for every empty one, since slots are
  * replaced and never changed in place, so a user with no cockpit allocates no slot a Sample.
  *
  * @type {AgentsSlot}
@@ -313,7 +313,7 @@ export function areAgentsCellsEqual(cells, otherCells) {
 const EMPTY_SLOT = Object.freeze({workingCount: null, blockedSessionKeys: NO_BLOCKED_SESSION_KEYS});
 
 /**
- * Whether two readings say the same: both none, or the same count and the same blocked keys in the same order.
+ * Whether two readings say the same: both none, or the same count and the same waiting keys in the same order.
  *
  * @param {SessionsReading|null} reading - One reading.
  * @param {SessionsReading|null} otherReading - The other.
@@ -344,7 +344,7 @@ export class AgentsTrackRecorder {
         /** @type {SessionsReading|null} The latest reading; null while none is known. */
         this._latestReading = null;
         /**
-         * The sessions blocked at the last reading, against which every cap is judged: kept through no reading and
+         * The sessions waiting at the last reading, against which every cap is judged: kept through no reading and
          * across a disable (with the slots' keys only), so a cap keeps what it last showed until a reading comes back.
          *
          * @type {ReadonlySet<string>}
@@ -367,9 +367,9 @@ export class AgentsTrackRecorder {
 
     /**
      * Takes a reading of the sessions source: the latest from here on, and counted in the newest slot while it is open
-     * (the most working, every session blocked). A reading the same as the latest changes nothing and builds nothing:
+     * (the most working, every session waiting). A reading the same as the latest changes nothing and builds nothing:
      * the newest slot already counts it, since it was built from the latest reading or has taken it since. No reading
-     * leaves the sessions blocked as last read, so every cap keeps what it showed until a reading comes back.
+     * leaves the sessions waiting as last read, so every cap keeps what it showed until a reading comes back.
      *
      * @param {SessionsReading|null} reading - The reading (sessionsReading); null while none is known.
      * @returns {void}
@@ -378,7 +378,7 @@ export class AgentsTrackRecorder {
         if (isSameReading(reading, this._latestReading))
             return;
         this._latestReading = reading;
-        // No reading says nothing of who is blocked now: the caps stay as they were judged last.
+        // No reading says nothing of who waits now: the caps stay as they were judged last.
         if (reading === null)
             return;
         this._blockedSessionKeysAtLastReading = new Set(reading.blockedSessionKeys);
@@ -439,7 +439,7 @@ export class AgentsTrackRecorder {
      * Readies the recorder to be kept across a disable: each slot becomes what slotKeptAcrossDisable keeps, the newest
      * is closed (no reading after the disable counts in it), and the latest reading is forgotten, since nothing is
      * known of the sessions until the next enable's first answer. That time is no reading, so with the slots' keys
-     * kept (KeptAcrossDisable.SESSION_KEYS) the sessions blocked at the disable are kept too: each kept cap shows after
+     * kept (KeptAcrossDisable.SESSION_KEYS) the sessions waiting at the disable are kept too: each kept cap shows after
      * the enable what it showed at the disable, until the first reading judges it. With the cap only (CAP_STATE) each
      * slot's cap is fixed at the disable and no session id is kept. The last Sample's real time is kept, so the first
      * state after the enable counts the time between, a suspend in it included, as empty slots.
@@ -456,7 +456,7 @@ export class AgentsTrackRecorder {
     }
 
     /**
-     * Every session id the recorder holds in the shell's memory: the blocked sessions' keys of its slots and of the
+     * Every session id the recorder holds in the shell's memory: the waiting sessions' keys of its slots and of the
      * last reading.
      *
      * @returns {string[]} The ids, each once, sorted.
@@ -472,7 +472,7 @@ export class AgentsTrackRecorder {
 
     /**
      * The track's cells, oldest first: five slots each, grouped from the newest, each the most working in its slots
-     * and its cap against the sessions blocked now; the cells older than the history are empty.
+     * and its cap against the sessions waiting now; the cells older than the history are empty.
      *
      * @returns {AgentsCell[]} AGENTS_TRACK_CELL_COUNT cells.
      */
@@ -495,7 +495,7 @@ export class AgentsTrackRecorder {
     }
 
     /**
-     * A slot from the latest reading: its count and its blocked sessions; empty while none is known.
+     * A slot from the latest reading: its count and its waiting sessions; empty while none is known.
      *
      * @returns {AgentsSlot} The slot.
      */

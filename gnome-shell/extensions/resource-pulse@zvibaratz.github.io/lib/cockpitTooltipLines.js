@@ -243,7 +243,7 @@ export function sessionTooltipLines(row) {
  * @param {{name: string, paneId: string|null, idleSeconds: number|null, idleFromProcessAge: boolean|null,
  *     waitedSeconds?: number|null, ask?: string|null}} row - A session row waiting on you.
  * @returns {string} Its line in lit "N waiting on you"'s tooltip: its first line, its wait where known, then its ask
- *     where it has one, for example 'api · pane p2, 12m: Pick A or B. (+1)'.
+ *     where it has one, for example 'api · pane p2, 12m: Pick A or B?'.
  */
 function waitingSessionLine(row) {
     const firstLine = sessionFirstLine(row);

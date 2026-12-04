@@ -5,6 +5,7 @@ import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as sessions from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessions.js';
 import * as cockpitProtocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
+import * as agentsTrack from '../extensions/resource-pulse@zvibaratz.github.io/lib/agentsTrack.js';
 
 const FIXTURE_DIRECTORY_URI = GLib.uri_resolve_relative(import.meta.url, 'fixtures/cockpit/', GLib.UriFlags.NONE);
 const [FIXTURE_DIRECTORY] = GLib.filename_from_uri(FIXTURE_DIRECTORY_URI);
@@ -178,19 +179,28 @@ test('sessions: a session\'s key pairs its pane and its Claude session id: a Cla
 });
 
 /**
+ * @param {string} paneId - The pane of the fixture's agent to change.
+ * @param {Object<string, *>} tokenChanges - Tokens to set on that agent; undefined removes one.
+ * @returns {object} The sessions source built from the fixture with those tokens.
+ */
+function sourceWithAgentTokens(paneId, tokenChanges) {
+    const inputs = fixtureInputs();
+    const changedAgent = inputs.agents.find(agent => agent.pane_id === paneId);
+    for (const [tokenName, value] of Object.entries(tokenChanges)) {
+        if (value === undefined)
+            delete changedAgent.tokens[tokenName];
+        else
+            changedAgent.tokens[tokenName] = value;
+    }
+    return sessions.buildSessionsSource(inputs);
+}
+
+/**
  * @param {Object<string, *>} tokenChanges - Tokens to set on the fixture's idle agent (Reports); undefined removes one.
  * @returns {object} Reports' row, built from the fixture with those tokens.
  */
 function reportsRowWithTokens(tokenChanges) {
-    const inputs = fixtureInputs();
-    const reportsAgent = inputs.agents.find(agent => agent.pane_id === 'p_3');
-    for (const [tokenName, value] of Object.entries(tokenChanges)) {
-        if (value === undefined)
-            delete reportsAgent.tokens[tokenName];
-        else
-            reportsAgent.tokens[tokenName] = value;
-    }
-    return sessions.buildSessionsSource(inputs).rows.find(row => row.name === 'Reports');
+    return sourceWithAgentTokens('p_3', tokenChanges).rows.find(row => row.name === 'Reports');
 }
 
 /**
@@ -206,7 +216,7 @@ test('sessions: an idle session whose pane carries need_since waits on you, its 
     const source = sessions.buildSessionsSource(fixtureInputs());
     const reports = source.rows.find(row => row.name === 'Reports');
     assertEqual({state: reports.state, facts: waitingFactsOf(reports), waitingCount: source.waitingCount,
-        counts: source.counts}, {state: 'idle', facts: [true, FIXTURE_NEED_SINCE_AGE_SECONDS, 'Pick A or B. (+1)'],
+        counts: source.counts}, {state: 'idle', facts: [true, FIXTURE_NEED_SINCE_AGE_SECONDS, 'Pick A or B?'],
         waitingCount: 2, counts: {working: 1, blocked: 1, idle: 1, done: 1, unknown: 1}});
 });
 test('sessions: a blocked session without need_since still waits on you, with no wait read from need_since (a reader ' +
@@ -215,7 +225,7 @@ test('sessions: a blocked session without need_since still waits on you, with no
     assertEqual(Object.fromEntries(sessions.buildSessionsSource(fixtureInputs()).rows
         .map(row => [row.name, waitingFactsOf(row)])), {
         'Home sync': [false, null, null], 'Fix it': [true, null, null],
-        'Reports': [true, FIXTURE_NEED_SINCE_AGE_SECONDS, 'Pick A or B. (+1)'], 'notes': [false, null, null],
+        'Reports': [true, FIXTURE_NEED_SINCE_AGE_SECONDS, 'Pick A or B?'], 'notes': [false, null, null],
         'ghost': [false, null, null],
     }));
 test('sessions: with no need_since on any pane, as from a publisher older than the token, the sessions waiting are ' +
@@ -247,6 +257,29 @@ test('sessions: a need_since value that is not ten digits of seconds, more than 
         empty: [false, null, null],
         notText: [false, null, null],
     });
+});
+test('sessions: a need_since of whitespace alone is not empty, so it counts the session as waiting, with no wait ' +
+    'read (a reader takes its idle age) and its ask published', () =>
+    assertEqual([' ', '\t', '   '].map(needSince => waitingFactsOf(reportsRowWithTokens({need_since: needSince}))),
+        [' ', '\t', '   '].map(() => [true, null, 'Pick A or B?'])));
+test('sessions: an ask is published only while its pane carries need_since: a blocked session with an ask left from ' +
+    'an earlier question, an idle one whose need_since is gone, and one whose need_since is empty publish none', () => {
+    const blockedSource = sourceWithAgentTokens('p_2', {ask: '\u25b8 Pick A or B?'});
+    const blockedRow = blockedSource.rows.find(row => row.name === 'Fix it');
+    assertEqual({
+        blockedLeftOver: waitingFactsOf(blockedRow),
+        idleAnswered: waitingFactsOf(reportsRowWithTokens({need_since: undefined})),
+        idleEmpty: waitingFactsOf(reportsRowWithTokens({need_since: ''})),
+    }, {blockedLeftOver: [true, null, null], idleAnswered: [false, null, null], idleEmpty: [false, null, null]});
+});
+test('sessions: a working session whose pane carries need_since waits on you, its state staying working, and the ' +
+    'agents track counts it both working and waiting', () => {
+    const source = sourceWithAgentTokens('p_1', {need_since: String(NOW_SECONDS - 90), ask: 'Ship it?'});
+    const homeSync = source.rows.find(row => row.name === 'Home sync');
+    const reading = agentsTrack.sessionsReading(source);
+    assertEqual({state: homeSync.state, facts: waitingFactsOf(homeSync), workingCount: reading.workingCount,
+        isAmongWaiting: reading.blockedSessionKeys.includes(homeSync.id)},
+    {state: 'working', facts: [true, 90, 'Ship it?'], workingCount: 1, isAmongWaiting: true});
 });
 test('sessions: a need_since up to 120 s after now (the publisher\'s clock ahead of ours) is a wait of 0 s, never a ' +
     'negative one', () =>

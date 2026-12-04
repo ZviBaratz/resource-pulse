@@ -69,8 +69,16 @@ export function sessionStateFromAgentStatus(agentStatus) {
  */
 function isAgentWaitingOnYou(agent) {
     const isBlocked = sessionStateFromAgentStatus(agent.agent_status) === BLOCKED_STATE;
-    const needSince = tokenText(agent.tokens, NEED_SINCE_TOKEN_NAME);
-    return isBlocked || (needSince !== null && needSince !== '');
+    return isBlocked || hasNeedSince(agent.tokens);
+}
+
+/**
+ * @param {*} tokens - A snapshot agent's sidebar tokens.
+ * @returns {boolean} Whether they carry a non-empty `need_since`, whether or not its value reads as a time.
+ */
+function hasNeedSince(tokens) {
+    const needSince = tokenText(tokens, NEED_SINCE_TOKEN_NAME);
+    return needSince !== null && needSince !== '';
 }
 
 /**
@@ -278,7 +286,8 @@ export function buildSessionsSource(inputs) {
  * @param {object} inputs - The inputs of buildSessionsSource.
  * @returns {object} The agent's row. Its waiting facts: `isWaitingOnYou` (isAgentWaitingOnYou); `waitedSeconds`, the
  *     wait read from need_since (waitedSecondsFromTokens), null when the session does not wait on you or its
- *     need_since does not read, so that a reader takes the idle age; and `ask` (askFromTokens), whatever the others.
+ *     need_since does not read, so that a reader takes the idle age; and `ask` (askFromTokens), null while the pane
+ *     carries no need_since.
  */
 function buildSessionRow(agent, inputs) {
     const workspaceId = stringOrNull(agent.workspace_id);
@@ -308,7 +317,8 @@ function buildSessionRow(agent, inputs) {
         stateHistory: inputs.stateHistoryBySessionKey?.get(sessionKeyOf(agent)) ?? null,
         isWaitingOnYou,
         waitedSeconds: isWaitingOnYou ? waitedSecondsFromTokens(agent.tokens, inputs.nowUsec) : null,
-        ask: askFromTokens(agent.tokens),
+        // An ask belongs to the question need_since dates: one left on a pane without it is not published.
+        ask: hasNeedSince(agent.tokens) ? askFromTokens(agent.tokens) : null,
     };
 }
 

@@ -151,7 +151,7 @@
             "idleFromProcessAge": false, "memoryBytes": 690000000, "workspaceId": "w4", "paneId": "p3",
             "account": "account-a", "contextPercent": 49,
             "stateHistory": "wwwwiiiwwdddddwwiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiibbbb",
-            "isWaitingOnYou": true, "waitedSeconds": 200, "ask": "Retry the flaky suite, or skip it? (+1)"},
+            "isWaitingOnYou": true, "waitedSeconds": 200, "ask": "Retry the flaky suite, or skip it?"},
           {"id": "w4:p4", "name": "rewrite-onboarding-email-copy", "state": "working", "idleSeconds": 194,
             "idleFromProcessAge": false, "memoryBytes": 420000000, "workspaceId": "w4", "paneId": "p4",
             "account": "account-b", "contextPercent": 62,
