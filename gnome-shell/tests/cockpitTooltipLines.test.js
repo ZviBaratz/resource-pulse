@@ -356,3 +356,24 @@ test('cockpitTooltipLines: "+N more" names the sessions it stands for in the ord
         twoRows: ['s0 · pane p1', 's1 · pane p1'],
     });
 });
+
+test('cockpitTooltipLines: a session waiting on you by need_since alone says so in its own tooltip, whatever ' +
+    'herdr\'s state, with its wait read from need_since, and without its ask', () => {
+    const lines = tooltipLines.sessionTooltipLines(sessionRow('api', 'idle', {idleSeconds: 7200,
+        isWaitingOnYou: true, waitedSeconds: 750, ask: 'Pick A or B.'}));
+    assertEqual({stateLine: lines[1], isAskShown: lines.some(line => line.includes('Pick A or B.'))},
+        {stateLine: 'waiting on you, 12m', isAskShown: false});
+});
+
+test('cockpitTooltipLines: a lit "N waiting on you" lists the sessions waiting by either half, the longest wait ' +
+    'first, each name and wait followed by its ask where it has one', () =>
+    assertEqual(tooltipLines.waitingSessionsTooltipLines([
+        sessionRow('quiet', 'idle', {idleSeconds: 9000, isWaitingOnYou: false, waitedSeconds: null, ask: null}),
+        sessionRow('dialog', 'blocked', {idleSeconds: 600, paneId: 'p7', isWaitingOnYou: true, waitedSeconds: null,
+            ask: null}),
+        sessionRow('no-age', 'done', {idleSeconds: null, isWaitingOnYou: true, waitedSeconds: null,
+            ask: 'Ship it?'}),
+        sessionRow('asked', 'idle', {idleSeconds: 30, isWaitingOnYou: true, waitedSeconds: 900,
+            ask: 'Pick A or B. (+1)'}),
+    ]), ['asked · pane p1, 15m: Pick A or B. (+1)', 'dialog · pane p7, 10m', 'no-age · pane p1: Ship it?',
+        CLICK_LINE]));

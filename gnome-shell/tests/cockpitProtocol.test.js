@@ -36,16 +36,19 @@ const FULL_STATE = {
             herdrRunning: true,
             totalMemoryBytes: 4_000_000_000,
             counts: {working: 1, blocked: 1, idle: 0, done: 0, unknown: 0},
+            waitingCount: 1,
             rows: [
                 {
                     id: 'w1:p1', name: 'home-sync', state: 'working', idleSeconds: 12, idleFromProcessAge: false,
                     memoryBytes: 3_000_000_000, workspaceId: 'w1', paneId: 'p1', account: 'account-a',
-                    contextPercent: 42, stateHistory: 'iiiiwwwwww',
+                    contextPercent: 42, stateHistory: 'iiiiwwwwww', isWaitingOnYou: false, waitedSeconds: null,
+                    ask: null,
                 },
                 {
                     id: 'w2:p3', name: 'user/cockpit', state: 'blocked', idleSeconds: 600, idleFromProcessAge: true,
                     memoryBytes: 1_000_000_000, workspaceId: 'w2', paneId: 'p3', account: 'account-b',
-                    contextPercent: 7.5, stateHistory: `${'w'.repeat(50)}bbbbbbbbbb`,
+                    contextPercent: 7.5, stateHistory: `${'w'.repeat(50)}bbbbbbbbbb`, isWaitingOnYou: true,
+                    waitedSeconds: 540, ask: 'Pick A or B. (+1)',
                 },
             ],
         },
@@ -286,6 +289,31 @@ test('cockpitProtocol: skew: from a service older than the state history, the ro
         .sources.sessions.rows[0];
     assertEqual({readRow, isEmptyHistory: readRow.stateHistory === ''},
         {readRow: {...rowWithoutHistory, stateHistory: null}, isEmptyHistory: false});
+});
+
+test('cockpitProtocol: skew: from a service older than the waiting facts, the source reads waitingCount null and ' +
+    'each row isWaitingOnYou, waitedSeconds and ask null, every other field as before', () => {
+    const {waitingCount: _sentCount, ...sessionsWithoutCount} = FULL_STATE.sources.sessions;
+    const rowsWithoutFacts = sessionsWithoutCount.rows.map(
+        ({isWaitingOnYou: _waiting, waitedSeconds: _waited, ask: _ask, ...rowWithoutFacts}) => rowWithoutFacts);
+    const state = {...FULL_STATE, sources: {...FULL_STATE.sources,
+        sessions: {...sessionsWithoutCount, rows: rowsWithoutFacts}}};
+    const readSessions = cockpitProtocol.parseCockpitStatePayload(JSON.stringify({protocol: 1, ...state}))
+        .sources.sessions;
+    // FULL_STATE's own source spread first, so the expected keys keep the order the reader writes them in.
+    assertEqual(readSessions, {...FULL_STATE.sources.sessions, waitingCount: null,
+        rows: rowsWithoutFacts.map(row => ({...row, isWaitingOnYou: null, waitedSeconds: null, ask: null}))});
+});
+
+test('cockpitProtocol: a waiting fact of the wrong type reads as null, the row kept', () => {
+    const [sentRow] = FULL_STATE.sources.sessions.rows;
+    const state = {...FULL_STATE, sources: {...FULL_STATE.sources, sessions: {...FULL_STATE.sources.sessions,
+        waitingCount: -1, rows: [{...sentRow, isWaitingOnYou: 'yes', waitedSeconds: -5, ask: 7}]}}};
+    const readSessions = cockpitProtocol.parseCockpitStatePayload(JSON.stringify({protocol: 1, ...state}))
+        .sources.sessions;
+    const [readRow] = readSessions.rows;
+    assertEqual([readSessions.waitingCount, readRow.id, readRow.isWaitingOnYou, readRow.waitedSeconds, readRow.ask],
+        [null, sentRow.id, null, null, null]);
 });
 
 test('cockpitProtocol: a session row with an empty id or an empty name is dropped, the others kept', () => {

@@ -8,11 +8,17 @@ import * as cockpitProtocol from '../extensions/resource-pulse@zvibaratz.github.
 
 const FIXTURE_DIRECTORY_URI = GLib.uri_resolve_relative(import.meta.url, 'fixtures/cockpit/', GLib.UriFlags.NONE);
 const [FIXTURE_DIRECTORY] = GLib.filename_from_uri(FIXTURE_DIRECTORY_URI);
-const NOW_USEC = 1_000_000e6;
+/** The rows' now: ten digits of whole seconds, as a need_since value is, so the fixture's need_since is 900 s before it. */
+const NOW_SECONDS = 1_796_200_000;
+const NOW_USEC = NOW_SECONDS * 1e6;
 const SAMPLED_AT_USEC = NOW_USEC;
 const INTERVAL_SECONDS = 5;
 const BYTES_PER_GIB = 1024 ** 3;
 const SECONDS_TO_USEC = 1e6;
+/** How far the fixture's need_since (on the idle agent, Reports) is before NOW_SECONDS. */
+const FIXTURE_NEED_SINCE_AGE_SECONDS = 900;
+const SECONDS_PER_DAY = 86_400;
+const REDACTED = '—';
 
 /**
  * @param {string} relativePath - A path under gnome-shell/tests/fixtures/cockpit.
@@ -28,7 +34,8 @@ function readFixture(relativePath) {
  * @returns {object} The inputs of buildSessionsSource, built from the fixtures: five claude agents (working, blocked
  *     and idle, each named by its workspace label; done, named by its cwd; unknown, whose process vanished) and one
  *     codex agent. Memory falls 2, 1, 0.75, 0.25 GiB in that order (sum 4 GiB), null for the last. Each claude
- *     agent's state history ends in its state; the unknown one's is a single minute.
+ *     agent's state history ends in its state; the unknown one's is a single minute. The idle agent (Reports) carries
+ *     need_since, FIXTURE_NEED_SINCE_AGE_SECONDS before now, and an ask; no other agent carries either.
  */
 function fixtureInputs() {
     const snapshot = JSON.parse(readFixture('herdr-snapshot.json')).result.snapshot;
@@ -113,7 +120,7 @@ test('sessions: a row carries its names, ids, idle age, account and context perc
     assertEqual(source.rows[0], {
         id: 'w_1:p_1', name: 'Home sync', state: 'working', idleSeconds: 5, idleFromProcessAge: false,
         memoryBytes: 2 * BYTES_PER_GIB, workspaceId: 'w_1', paneId: 'p_1', account: 'account-a', contextPercent: 62,
-        stateHistory: 'iiwww',
+        stateHistory: 'iiwww', isWaitingOnYou: false, waitedSeconds: null, ask: null,
     });
     assertEqual(source.rows.map(r => r.contextPercent), [62, 80, 95, null, null]);
     assertEqual(source.rows.map(r => r.account), ['account-a', 'account-b', 'account-c', null, null]);
@@ -169,3 +176,98 @@ test('sessions: a session\'s key pairs its pane and its Claude session id: a Cla
         rowIds: ['w_1:p_1', 'w_1:p_1'],
     });
 });
+
+/**
+ * @param {Object<string, *>} tokenChanges - Tokens to set on the fixture's idle agent (Reports); undefined removes one.
+ * @returns {object} Reports' row, built from the fixture with those tokens.
+ */
+function reportsRowWithTokens(tokenChanges) {
+    const inputs = fixtureInputs();
+    const reportsAgent = inputs.agents.find(agent => agent.pane_id === 'p_3');
+    for (const [tokenName, value] of Object.entries(tokenChanges)) {
+        if (value === undefined)
+            delete reportsAgent.tokens[tokenName];
+        else
+            reportsAgent.tokens[tokenName] = value;
+    }
+    return sessions.buildSessionsSource(inputs).rows.find(row => row.name === 'Reports');
+}
+
+/**
+ * @param {object} row - A session row.
+ * @returns {Array<*>} Its waiting facts: whether it waits on you, for how long, and its ask.
+ */
+function waitingFactsOf(row) {
+    return [row.isWaitingOnYou, row.waitedSeconds, row.ask];
+}
+
+test('sessions: an idle session whose pane carries need_since waits on you, its wait counted from need_since, and ' +
+    'is counted among the sessions waiting; its state stays idle and its ask is published without its marker', () => {
+    const source = sessions.buildSessionsSource(fixtureInputs());
+    const reports = source.rows.find(row => row.name === 'Reports');
+    assertEqual({state: reports.state, facts: waitingFactsOf(reports), waitingCount: source.waitingCount,
+        counts: source.counts}, {state: 'idle', facts: [true, FIXTURE_NEED_SINCE_AGE_SECONDS, 'Pick A or B. (+1)'],
+        waitingCount: 2, counts: {working: 1, blocked: 1, idle: 1, done: 1, unknown: 1}});
+});
+test('sessions: a blocked session without need_since still waits on you, with no wait read from need_since (a reader ' +
+    'takes its idle age); a session neither blocked nor carrying need_since waits on nobody, with no wait and no ask',
+() =>
+    assertEqual(Object.fromEntries(sessions.buildSessionsSource(fixtureInputs()).rows
+        .map(row => [row.name, waitingFactsOf(row)])), {
+        'Home sync': [false, null, null], 'Fix it': [true, null, null],
+        'Reports': [true, FIXTURE_NEED_SINCE_AGE_SECONDS, 'Pick A or B. (+1)'], 'notes': [false, null, null],
+        'ghost': [false, null, null],
+    }));
+test('sessions: with no need_since on any pane, as from a publisher older than the token, the sessions waiting are ' +
+    'the blocked ones, no wait read, and their count is the blocked count', () => {
+    const inputs = fixtureInputs();
+    for (const agent of inputs.agents) {
+        delete agent.tokens.need_since;
+        delete agent.tokens.ask;
+    }
+    const source = sessions.buildSessionsSource(inputs);
+    assertEqual({waiting: source.rows.filter(row => row.isWaitingOnYou).map(row => [row.state, row.waitedSeconds]),
+        waitingCount: source.waitingCount, blockedCount: source.counts.blocked},
+    {waiting: [['blocked', null]], waitingCount: 1, blockedCount: 1});
+});
+test('sessions: a need_since value that is not ten digits of seconds, more than 120 s after now or more than 7 days ' +
+    'before it still counts the session as waiting, with no wait read (a reader takes its idle age); an empty one ' +
+    'does not count it', () => {
+    const unreadableValues = ['17961991', '179619910x', ' 1796199100', '1796199100.5', String(NOW_SECONDS + 121),
+        String(NOW_SECONDS - 7 * SECONDS_PER_DAY - 1)];
+    assertEqual({
+        unreadable: unreadableValues.map(needSince => waitingFactsOf(reportsRowWithTokens({need_since: needSince,
+            ask: undefined}))),
+        oldestRead: reportsRowWithTokens({need_since: String(NOW_SECONDS - 7 * SECONDS_PER_DAY)}).waitedSeconds,
+        empty: waitingFactsOf(reportsRowWithTokens({need_since: '', ask: undefined})),
+        notText: waitingFactsOf(reportsRowWithTokens({need_since: NOW_SECONDS - 60, ask: undefined})),
+    }, {
+        unreadable: unreadableValues.map(() => [true, null, null]),
+        oldestRead: 7 * SECONDS_PER_DAY,
+        empty: [false, null, null],
+        notText: [false, null, null],
+    });
+});
+test('sessions: a need_since up to 120 s after now (the publisher\'s clock ahead of ours) is a wait of 0 s, never a ' +
+    'negative one', () =>
+    assertEqual([60, 120].map(secondsAhead =>
+        reportsRowWithTokens({need_since: String(NOW_SECONDS + secondsAhead)}).waitedSeconds), [0, 0]));
+test('sessions: an ask is cut at 48 characters, counted in characters, with an ellipsis; only a leading marker is ' +
+    'stripped, before the cut; an ask with no text, or not text, or none, publishes null', () =>
+    assertEqual([
+        'x'.repeat(48), 'x'.repeat(49), '😀'.repeat(49), `▸ ${'y'.repeat(48)}`, 'Pick A', 'a ▸ b', '▸ ', '', 42,
+        undefined,
+    ].map(ask => reportsRowWithTokens({ask}).ask), [
+        'x'.repeat(48), `${'x'.repeat(47)}…`, `${'😀'.repeat(47)}…`, 'y'.repeat(48), 'Pick A', 'a ▸ b', null, null,
+        null, null,
+    ]));
+test('sessions: an ask with a secret shape, anywhere in it and past the cut too, or with a control character, is ' +
+    'published whole as the dash', () => {
+    const secret = 'ghp_' + 'A1'.repeat(18);
+    assertEqual([`▸ Use ${secret}?`, `${'x'.repeat(50)} ${secret}`, 'a\u001bb', '▸ a\u007fb']
+        .map(ask => reportsRowWithTokens({ask}).ask), [REDACTED, REDACTED, REDACTED, REDACTED]);
+});
+test('sessions: a minute of the state history records the waiting letter for a session waiting on you by either ' +
+    'half, and every other session\'s own state', () =>
+    assertEqual(fixtureInputs().agents.filter(agent => agent.agent === 'claude').map(sessions.historyStateOfAgent),
+        ['working', 'blocked', 'blocked', 'done', 'unknown']));

@@ -665,3 +665,11 @@ test('agentsTrack: the session ids the recorder holds: the blocked ones of its s
         newRecorder: [],
     });
 });
+
+test('agentsTrack: sessionsReading: a session waiting on you by need_since, idle to herdr, is among the keys of ' +
+    'those waiting; one whose fact says it waits on nobody is not, and a row without the fact waits if blocked', () =>
+    assertEqual(agentsTrack.sessionsReading({herdrRunning: true, rows: [
+        {id: 'asked', state: 'idle', isWaitingOnYou: true}, {id: 'quiet', state: 'idle', isWaitingOnYou: false},
+        {id: 'dialog', state: 'blocked', isWaitingOnYou: true}, {id: 'older', state: 'blocked'},
+        {id: 'busy', state: 'working', isWaitingOnYou: false},
+    ]}), {workingCount: 1, blockedSessionKeys: ['asked', 'dialog', 'older']}));

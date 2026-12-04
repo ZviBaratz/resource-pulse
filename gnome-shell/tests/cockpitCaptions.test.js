@@ -430,3 +430,12 @@ test('cockpitCaptions: live, the follower follows the clock; its judge reads the
         isClockFollowed: true,
     });
 });
+
+test('cockpitCaptions: "N waiting on you" follows the sessions source\'s waiting count, by either half, over its ' +
+    'blocked count; a source without one, from an older service, by its blocked count', () => {
+    const answers = [
+        {...sessionsSource(1), waitingCount: 3}, {...sessionsSource(2), waitingCount: 0}, sessionsSource(2),
+        {...sessionsSource(2), waitingCount: null},
+    ].map(sessions => summary(judged({sources: {sessions}})));
+    assertEqual(answers.join(' / '), 'Waiting on you|3| / |0| / Waiting on you|2| / Waiting on you|2|');
+});
