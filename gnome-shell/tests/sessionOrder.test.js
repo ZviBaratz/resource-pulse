@@ -113,8 +113,8 @@ test('sessionOrder: SESSION_GROUP_ORDER is the groups from the most urgent, ever
     }, {groupOrder: ['blocked', 'working', 'done', 'idle', 'unknown'], isEveryStateOnce: true});
 });
 
-test('sessionOrder: the shared synthetic rows (every group, 0, values not known, ties, a state no group lists) ' +
-    'come in the ids the nested harness\'s jq twin is held to', () => {
+test('sessionOrder: the shared synthetic rows (every group, 0, values not known, ties, a state no group lists, ' +
+    'sessions waiting by their fact) come in the ids the nested harness\'s jq twin is held to', () => {
     const [, fixtureBytes] = GLib.file_get_contents(GLib.filename_from_uri(SHARED_ORDER_FIXTURE_URI)[0]);
     const {rows, idsByUrgency: expectedIds} = JSON.parse(new TextDecoder().decode(fixtureBytes));
     assertEqual(idsByUrgency(rows), expectedIds);
@@ -167,7 +167,7 @@ test('sessionOrder: the longest wait is the first row the waiting bay lists, ove
     'over rows with no session waiting', () => {
     const [, fixtureBytes] = GLib.file_get_contents(GLib.filename_from_uri(SHARED_ORDER_FIXTURE_URI)[0]);
     const {rows} = JSON.parse(new TextDecoder().decode(fixtureBytes));
-    const noneWaiting = rows.filter(session => session.state !== 'blocked');
+    const noneWaiting = rows.filter(session => !sessionOrder.isWaitingOnYou(session));
     assertEqual([rows, noneWaiting].map(sessions => longestWaitingId(sessions)),
         [rows, noneWaiting].map(sessions => sessionsInGroups(sessions).rowsByState.blocked[0]?.id ?? null));
 });

@@ -14,7 +14,8 @@
 // every claude session in the snapshot (the same pane and session id); otherwise it is full. At the watched pace
 // (10 s) that makes every third sample full; at the unwatched pace (60 s), every sample. herdr not running forgets
 // the facts. Every sample that resolves with rows, full or tick, also records each session's state in the source's
-// state history (lib/sessionStateHistory.js), which herdr not running leaves as it was. The process start time, the
+// state history (lib/sessionStateHistory.js), the waiting letter for a session waiting on you by either half
+// (lib/sessions.js historyStateOfAgent), which herdr not running leaves as it was. The process start time, the
 // idle age's fallback when no transcript is found, comes from /proc/<pid>/stat's starttime and /proc/stat's btime:
 // herdr's process_info carries no start time.
 //
@@ -40,7 +41,7 @@ import {COCKPIT_LOG_PREFIX, HERDR_REQUEST_TIMEOUT_MS, MICROSECONDS_PER_SECOND} f
 import {RateLimitedLogger, describeError} from '../../lib/errorLog.js';
 import {isPlainObject, stringOrNull} from '../../lib/jsonFields.js';
 import {
-    buildSessionsSource, memoryBytesFromProcStatus, sessionKeyOf, sessionStateFromAgentStatus, transcriptPathCandidates,
+    buildSessionsSource, historyStateOfAgent, memoryBytesFromProcStatus, sessionKeyOf, transcriptPathCandidates,
     workspaceLabelsByIdFromSnapshot,
 } from '../../lib/sessions.js';
 import {SessionStateHistory, minuteIndexOfUsec} from '../../lib/sessionStateHistory.js';
@@ -312,9 +313,10 @@ export class SessionsSource {
         const nowMonotonicUsec = this._monotonicUsec();
         const fullSample = this._reusableFullSample(claudeAgents, nowMonotonicUsec) ??
             await this._takeFullSample(claudeAgents, nowUsec, nowMonotonicUsec);
-        // Recorded once the facts are in, so a sample that rejects records nothing and its minute is repeated later.
+        // Recorded once the facts are in, so a sample that rejects records nothing and its minute is repeated later. A
+        // session waiting on you by either half records the waiting letter, whatever herdr's state.
         this._stateHistory.record(minuteIndexOfUsec(nowUsec), new Map(claudeAgents.map(agent =>
-            [sessionKeyOf(agent), sessionStateFromAgentStatus(agent.agent_status)])));
+            [sessionKeyOf(agent), historyStateOfAgent(agent)])));
         return buildSessionsSource({
             agents,
             workspaceLabelsById: workspaceLabelsByIdFromSnapshot(snapshot),
@@ -356,6 +358,7 @@ export class SessionsSource {
             herdrRunning: false,
             totalMemoryBytes: null,
             counts: Object.fromEntries(SESSION_STATES.map(state => [state, 0])),
+            waitingCount: 0,
             rows: [],
         };
     }

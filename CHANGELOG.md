@@ -7,6 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- "Waiting on you" also counts a session that asked its question in prose, which herdr calls idle or done: a session
+  waits on you when herdr says it is blocked, or when its herdr pane carries the `need_since` sidebar token. The count,
+  the lit caption on its plate and in the dropdown, the top bar's mark and its fade, the waiting bay and its fade, the
+  dropdown's line and the state strip's minutes all follow that rule. Without the token anywhere the cockpit draws
+  exactly as before.
+- The waiting bay puts the longest wait first: since `need_since` where a session has one, else since it went idle,
+  as before. A waiting row's age shows that wait, and so does its tooltip ("waiting on you, 12m"); a click on "N
+  waiting on you" goes to the first of that order.
+- Lit "Waiting on you"'s tooltip gives each waiting session's question beside its name and wait, from the pane's
+  `ask` sidebar token (its first line, cut at 48 characters). An ask holding a control character or the shape of a
+  credential shows as `—`.
+- The cockpit service publishes, on each session row, whether it waits on you, its wait from `need_since` and its
+  ask, and on the sessions source, how many wait. An extension older than these fields ignores them; an extension
+  that reads them draws an older service's sessions as before.
+
 ## [0.3.4] - 2026-12-04
 
 ### Changed

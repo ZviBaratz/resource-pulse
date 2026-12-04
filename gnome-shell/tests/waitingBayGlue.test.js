@@ -16,6 +16,7 @@ import {LineKind} from '../extensions/resource-pulse@zvibaratz.github.io/lib/mea
 import {
     hasStateHistories, sessionRowContent, sessionsInGroups, sessionsTileHeader, sessionsTileShortState,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
+import {WAITING_GROUP_KEY} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 import {TileRenderGate} from '../extensions/resource-pulse@zvibaratz.github.io/lib/tileRenderGate.js';
 
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
@@ -111,7 +112,7 @@ function tileDrawingMethods() {
     const noOp = () => {};
     const scope = {
         DRAWN_AT_ONCE: moduleConstantOf(TILE_BASE_SOURCE_FILE, 'DRAWN_AT_ONCE'),
-        WAITING_ON_YOU_STATE: moduleConstantOf(TILE_SOURCE_FILE, 'WAITING_ON_YOU_STATE'),
+        WAITING_GROUP_KEY,
         FROZEN_CONTENT_OPACITY: 128, OPAQUE_OPACITY: 255, HEADER_ITEM_GAP_STYLE: '',
         FadeLighting, waitingLightingOf, hasStateHistories, sessionsInGroups, sessionsTileHeader,
         sessionsTileShortState, setLabelText: noOp, setActorOpaque: noOp, showCell: noOp,

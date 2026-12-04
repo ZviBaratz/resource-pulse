@@ -991,15 +991,15 @@ test('extension.js: a caption\'s tooltip that cannot be built shows none and lea
     });
 });
 
-test('lib/cockpitTooltipLines.js: Offline\'s connectivity and the state of a session waiting on you are the ' +
+test('lib/cockpitTooltipLines.js: Offline\'s connectivity and the group of a session waiting on you are the ' +
     'rules\' own, exported by the modules that judge them (lib/cockpitCaptions.js, lib/sessionOrder.js), never ' +
     'restated, so the words cannot drift from what lights', () => {
     const tooltipLinesSource = readExtensionFile(TOOLTIP_LINES_SOURCE_FILE);
     assertEqual({
         exported: {
-            offline: cockpitCaptionsModule.OFFLINE_CONNECTIVITY, waiting: sessionOrderModule.WAITING_ON_YOU_STATE,
+            offline: cockpitCaptionsModule.OFFLINE_CONNECTIVITY, waiting: sessionOrderModule.WAITING_GROUP_KEY,
         },
-        restated: ['OFFLINE_CONNECTIVITY', 'WAITING_ON_YOU_STATE'].filter(constantName =>
+        restated: ['OFFLINE_CONNECTIVITY', 'WAITING_GROUP_KEY'].filter(constantName =>
             new RegExp(`^const ${constantName} = `, 'm').test(tooltipLinesSource)),
     }, {exported: {offline: 'none', waiting: 'blocked'}, restated: []});
 });

@@ -92,10 +92,11 @@ const SESSIONS_SOURCE = {
     herdrRunning: true,
     totalMemoryBytes: 500_000_000,
     counts: {working: 1, blocked: 0, idle: 0, done: 0, unknown: 0},
+    waitingCount: 0,
     rows: [{
         id: FOCUSABLE_SESSION_ID, name: 'home-sync', state: 'working', idleSeconds: 12, idleFromProcessAge: false,
         memoryBytes: 500_000_000, workspaceId: 'wL', paneId: 'p1', account: 'account-a', contextPercent: 21,
-        stateHistory: 'iiiwww',
+        stateHistory: 'iiiwww', isWaitingOnYou: false, waitedSeconds: null, ask: null,
     }],
 };
 const NETWORK_SOURCE = {
@@ -130,6 +131,7 @@ const SESSIONS_UNWATCHED_SECONDS = 60;
 /** The sessions as the service stamps them while watched, with five sessions waiting on you. */
 const WATCHED_SESSIONS_SOURCE = {
     ...SESSIONS_SOURCE, intervalSeconds: SESSIONS_WATCHED_SECONDS, counts: {...SESSIONS_SOURCE.counts, blocked: 5},
+    waitingCount: 5,
 };
 /** How long after the sessions' stamp the reveal rows cover the cockpit, dropping the watch. */
 const WATCH_DROPPED_AFTER_SECONDS = 5;
@@ -1584,8 +1586,12 @@ const BUSY_SESSION_STATES = ['working', 'working', 'working', 'working', 'workin
  * @returns {object} The source, as the service publishes it.
  */
 function sessionsSourceInStates(sessionStates, sampledAtUsec) {
-    const rows = sessionStates.map((state, rowIndex) => ({...SESSIONS_SOURCE.rows[0], id: `w${rowIndex}:p1`, state}));
-    return {...SESSIONS_SOURCE, sampledAtUsec, rows};
+    // A blocked session waits on you, as the service publishes it; no pane here carries need_since.
+    const rows = sessionStates.map((state, rowIndex) => ({
+        ...SESSIONS_SOURCE.rows[0], id: `w${rowIndex}:p1`, state, isWaitingOnYou: state === 'blocked',
+    }));
+    const waitingCount = rows.filter(row => row.isWaitingOnYou).length;
+    return {...SESSIONS_SOURCE, sampledAtUsec, waitingCount, rows};
 }
 
 /**

@@ -607,10 +607,10 @@ check "nested: check cockpit's layer-rebuild notes the layer, serves the run's f
   "captions=[\"MACHINE\",\"AGENTS\"]/[\"MACHIN\",\"AGENTS\"] requests=[layer-note composition-geometry composition-geometry ] edited=[\"MACHIN\",\"AGENTS\"]/only-a-caption asks=[null,[\"MACHINE\",\"AGENTS\"]]/[true,[\"MACHIN\",\"AGENTS\"]]/[true,[\"MACHINE\",\"AGENTS\"]] put-back=start ok-line=1"
 
 # covered-follows, in the same pass: after the cover's cover-state and cover-holds-changes' row-name, and before the
-# reveal's minimize-window, it asks top-bar-mark for one more than the fixture's blocked count (the stand-in answers ok
-# at once), then cover-state covered. The fixture its top-bar-mark saw (the pass's first; the lock path asks its own
-# later) holds one session more blocked, counted and as a
-# row, its card's first row by urgency still the one cover-holds-changes renamed; the reveal's row-name sees the fixture
+# reveal's minimize-window, it asks top-bar-mark for one more than the fixture's count of sessions waiting (the
+# stand-in answers ok at once), then cover-state covered. The fixture its top-bar-mark saw (the pass's first; the lock
+# path asks its own later) holds one session more blocked, counted, as a row and in the waiting count, its card's
+# first row by urgency still the one cover-holds-changes renamed; the reveal's row-name sees the fixture
 # put back as the step found it (the rename kept, the block gone), and the step's kept copy is gone. Then a disc that
 # follows on the third ask is ok, asked three times, and one that never follows is bad, asked until the waits run
 # out.
@@ -630,13 +630,13 @@ covered_first_name="$(jq -r "$(nested_constant_text FIRST_SESSION_NAME_JQ)" \
 covered_follows_summary="requests=[$covered_follows_requests]"
 covered_follows_summary+=" asked=$(grep -c -x -F 'resourcePulseCockpitCheck top-bar-mark {"countText":"6"}' \
   "$CHECK_CALL_OPTIONS")"
-covered_follows_summary+=" seen=$(jq -r '.state.sources.sessions
-    | "blocked=\(.counts.blocked)/\([.rows[] | select(.state == "blocked")] | length)/idle=\(.counts.idle)"' \
+covered_follows_summary+=" seen=$(jq -r '.state.sources.sessions | "waiting=\(.waitingCount)/blocked=\(.counts.blocked)/\(
+    [.rows[] | select(.state == "blocked")] | length)/idle=\(.counts.idle)"' \
   "$CHECK_CALLS.fixture.top-bar-mark.1" 2>&1)"
 covered_follows_summary+=" first=$(jq -r "$(nested_constant_text FIRST_SESSION_NAME_JQ)" \
   "$CHECK_CALLS.fixture.top-bar-mark.1" 2>&1 | sed "s/^$covered_first_name\$/renamed/")"
 covered_follows_summary+=" ok-line=$(grep -c -x -F "$COVERED_FOLLOWS_OK_LINE" <<<"$CHECK_STUB_OUTPUT")"
-covered_follows_summary+=" at-reveal=$(jq -r '.state.sources.sessions.counts.blocked' "$CHECK_CALLS.fixture.row-name" \
+covered_follows_summary+=" at-reveal=$(jq -r '.state.sources.sessions.waitingCount' "$CHECK_CALLS.fixture.row-name" \
   2>&1)/$(jq -r "$(nested_constant_text FIRST_SESSION_NAME_JQ)" "$CHECK_CALLS.fixture.row-name" 2>&1 |
   sed "s/^$covered_first_name\$/renamed/")"
 covered_follows_summary+=" kept-left=$(find "$CHECK_RUN/state" -name 'cockpit-fixture.covered-follows.json*' | wc -l)"
@@ -651,16 +651,16 @@ check_cockpit_stubbed "$never_mark_answers"
 covered_follows_summary+=" never=$CHECK_STUB_EXIT/$(check_step_verdicts covered-follows)"
 covered_follows_summary+="/$(covered_follows_mark_asks)"
 covered_follows_summary+="/$(grep -c -x -F 'bad covered-follows: the disc shows 5, not 6' <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit's covered-follows, with the cards covered, blocks one session more in the run's fixture (its first idle row, sorted last of the blocked) and asks top-bar-mark for one more than the fixture's count until it is ok, then cover-state covered; a disc that never follows is bad" \
+check "nested: check cockpit's covered-follows, with the cards covered, blocks one session more in the run's fixture (its first idle row not waiting, sorted last of the waiting) and asks top-bar-mark for one more than the fixture's count until it is ok, then cover-state covered; a disc that never follows is bad" \
   "$covered_follows_summary" \
-  "requests=[row-name top-bar-mark cover-state ] asked=1 seen=blocked=6/6/idle=14 first=renamed ok-line=1 at-reveal=5/renamed kept-left=0 late=0/covered-follows:ok/3 never=1/covered-follows:bad/$(nested_constant STATE_SETTLE_ATTEMPTS)/1"
+  "requests=[row-name top-bar-mark cover-state ] asked=1 seen=waiting=6/blocked=5/5/idle=15 first=renamed ok-line=1 at-reveal=5/renamed kept-left=0 late=0/covered-follows:ok/3 never=1/covered-follows:bad/$(nested_constant STATE_SETTLE_ATTEMPTS)/1"
 
-# covered-follows could not judge, every other answer ok: a run whose start fixture holds no count of blocked
-# sessions; one whose fixture holds no idle session to block (each idle row made working, in the start copy and the
+# covered-follows could not judge, every other answer ok: a run whose start fixture holds no count of sessions
+# waiting (neither a waiting count nor a blocked count); one whose fixture holds no idle session to block (each idle row made working, in the start copy and the
 # served fixture alike); one whose block cannot be written (a stand-in jq refuses that program alone, so the probe
 # window and the steps before still run); and one whose fixture cannot be kept. Each asks top-bar-mark nothing, names
 # why, and leaves no kept copy.
-NO_BLOCKED_COUNT_JQ='del(.state.sources.sessions.counts.blocked)'
+NO_WAITING_COUNT_JQ='del(.state.sources.sessions.counts.blocked, .state.sources.sessions.waitingCount)'
 NO_IDLE_SESSION_JQ='(.state.sources.sessions.rows |= map(if .state == "idle" then .state = "working" else . end))
   | .state.sources.sessions.counts.working += .state.sources.sessions.counts.idle
   | .state.sources.sessions.counts.idle = 0'
@@ -683,7 +683,7 @@ covered_follows_unjudged_case() {
     "$(grep '^could not judge covered-follows: ' <<<"$CHECK_STUB_OUTPUT" | sed 's/^could not judge covered-follows: //')" \
     "$(find "$CHECK_RUN/state" -name 'cockpit-fixture.covered-follows.json*' | wc -l)"
 }
-covered_follows_unjudged_summary="no-count=$(covered_follows_unjudged_case "$NO_BLOCKED_COUNT_JQ")"
+covered_follows_unjudged_summary="no-count=$(covered_follows_unjudged_case "$NO_WAITING_COUNT_JQ")"
 covered_follows_unjudged_summary+=" no-idle=$(covered_follows_unjudged_case "$NO_IDLE_SESSION_JQ")"
 # shellcheck disable=SC2016  # Expanded by the child bash.
 BLOCK_FAILS_OVERRIDE='jq() { [[ "$*" == *".idleSeconds = 0"* ]] && return 1; command jq "$@"; }'
@@ -693,15 +693,15 @@ covered_follows_unjudged_summary+=" rewrite-fails=$(CHECK_STUB_OVERRIDES="$BLOCK
 KEEP_FAILS_OVERRIDE='cp() { [[ "${*: -1}" == */cockpit-fixture.covered-follows.json ]] && return 1; command cp "$@"; }'
 covered_follows_unjudged_summary+=" keep-fails=$(CHECK_STUB_OVERRIDES="$KEEP_FAILS_OVERRIDE" \
   covered_follows_unjudged_case '')"
-check "nested: check cockpit's covered-follows could not judge a fixture with no count of blocked sessions, one with no idle session to block, one it cannot rewrite or one it cannot keep, asking top-bar-mark nothing and naming why" \
+check "nested: check cockpit's covered-follows could not judge a fixture with no count of sessions waiting, one with no idle session to block, one it cannot rewrite or one it cannot keep, asking top-bar-mark nothing and naming why" \
   "$covered_follows_unjudged_summary" \
-  "no-count=covered-follows:unjudged/0/the run's fixture holds no count of blocked sessions/0 no-idle=covered-follows:unjudged/0/the run's fixture holds no idle session to block/0 rewrite-fails=covered-follows:unjudged/0/could not rewrite the run's fixture/0 keep-fails=covered-follows:unjudged/0/could not keep the run's fixture as the step found it/0"
+  "no-count=covered-follows:unjudged/0/the run's fixture holds no count of sessions waiting/0 no-idle=covered-follows:unjudged/0/the run's fixture holds no idle session to block/0 rewrite-fails=covered-follows:unjudged/0/could not rewrite the run's fixture/0 keep-fails=covered-follows:unjudged/0/could not keep the run's fixture as the step found it/0"
 
 # The lock path, once its lock-path answer is ok and the layer and the composition are judged again, asks
-# top-bar-mark for the run's start fixture's count of blocked
-# sessions lit at once, as the mark is first drawn after an enable, again while bad, then waiting-lights at-once, the
+# top-bar-mark for the run's start fixture's count of sessions
+# waiting lit at once, as the mark is first drawn after an enable, again while bad, then waiting-lights at-once, the
 # same way, before the dropdown opens. A disc that is never lit at once (each of the lock path's asks bad) is bad, and
-# so is a "Waiting on you" never lit at once; a start fixture with no count of blocked sessions asks neither and leaves
+# so is a "Waiting on you" never lit at once; a start fixture with no count of sessions waiting asks neither and leaves
 # the step not judged, naming why.
 # lock_path_mark_requests: the pass's requests between its lock-path and its dropdown-open, in order.
 lock_path_mark_requests() {
@@ -735,21 +735,21 @@ lock_path_mark_summary+="/$(grep -c -x -F "$LOCK_PATH_AT_ONCE_OPTIONS" "$CHECK_C
 lock_path_mark_summary+="/$(grep -c -F "bad lock-path: $LOCK_PATH_WAITING_FADED_DETAIL" <<<"$CHECK_STUB_OUTPUT")"
 make_check_run yes gc-log=1 replay=1
 for lock_path_fixture in "$CHECK_RUN/state/cockpit-fixture.start.json" "$CHECK_RUN_FIXTURE"; do
-  if ! jq "$NO_BLOCKED_COUNT_JQ" "$lock_path_fixture" >"$lock_path_fixture.edited" ||
+  if ! jq "$NO_WAITING_COUNT_JQ" "$lock_path_fixture" >"$lock_path_fixture.edited" ||
     ! mv -f -- "$lock_path_fixture.edited" "$lock_path_fixture"; then
     fatal "cannot edit $lock_path_fixture"
   fi
 done
 check_cockpit_stubbed "$CHECK_ANSWERS" again
 lock_path_mark_summary+=" no-count=$(check_step_verdicts lock-path)/[$(lock_path_mark_requests)]"
-lock_path_mark_summary+="/$(grep -c -F "$(nested_constant_text CHECK_NO_BLOCKED_COUNT_FOR_THE_MARK_NOTE)" \
+lock_path_mark_summary+="/$(grep -c -F "$(nested_constant_text CHECK_NO_WAITING_COUNT_FOR_THE_MARK_NOTE)" \
   <<<"$CHECK_STUB_OUTPUT")"
-check "nested: check cockpit's lock path asks top-bar-mark, after its lock-path answer and the layer and the composition judged again, for the run's fixture's count lit at once (as the mark is first drawn after an enable), again while bad, then waiting-lights at-once the same way; a disc or a \"Waiting on you\" never lit at once is bad, and a fixture with no count of blocked sessions leaves the step not judged, asking neither" \
+check "nested: check cockpit's lock path asks top-bar-mark, after its lock-path answer and the layer and the composition judged again, for the run's fixture's count lit at once (as the mark is first drawn after an enable), again while bad, then waiting-lights at-once the same way; a disc or a \"Waiting on you\" never lit at once is bad, and a fixture with no count of sessions waiting leaves the step not judged, asking neither" \
   "$lock_path_mark_summary" \
   "requests=[layer-placement composition-geometry top-bar-mark waiting-lights ] asked=1/1 healthy=lock-path:ok faded=1/covered-follows:ok lock-path:bad/$(nested_constant STATE_SETTLE_ATTEMPTS)/1 waiting-faded=1/lock-path:bad/$(nested_constant STATE_SETTLE_ATTEMPTS)/1 no-count=lock-path:unjudged/[layer-placement composition-geometry ]/1"
 
 # waiting-fades-in, after the dropdown's steps and before the lock path, minimizes the check's windows and asks
-# cover-state visible; then rewrites the run's fixture with no session blocked and asks waiting-lights dark, puts the
+# cover-state visible; then rewrites the run's fixture with no session waiting and asks waiting-lights dark, puts the
 # fixture back and asks waiting-lights faded, each again while not ok. A faded answer never ok is bad, naming it; a
 # dark answer never ok, a fixture it cannot rewrite, or a cockpit not seen leave the step not judged, asking faded
 # nothing; the fixture is back as start wrote it on every path.
@@ -777,9 +777,9 @@ check_cockpit_stubbed "$CHECK_ANSWERS"
 waiting_fades_summary="requests=[$(waiting_fades_requests)]"
 waiting_fades_summary+=" expects=[$(sed -n 's/^resourcePulseCockpitCheck waiting-lights {"expect": "\([a-z-]*\)"}$/\1/p' \
   "$CHECK_CALL_OPTIONS" | tr '\n' ' ')]"
-# Each waiting-lights ask's fixture: its count of blocked sessions, and its rows blocked.
-waiting_fades_summary+=" blocked-seen=$(for call_number in 1 2 3; do
-  jq -r '"\(.state.sources.sessions.counts.blocked),\([.state.sources.sessions.rows[] | select(.state == "blocked")]
+# Each waiting-lights ask's fixture: its count of sessions waiting, and its rows waiting.
+waiting_fades_summary+=" waiting-seen=$(for call_number in 1 2 3; do
+  jq -r '"\(.state.sources.sessions.waitingCount),\([.state.sources.sessions.rows[] | select(.isWaitingOnYou)]
     | length)"' "$CHECK_CALLS.fixture.waiting-lights.$call_number" 2>&1
 done | paste -s -d /)"
 waiting_fades_summary+=" healthy=$(waiting_fades_verdict)"
@@ -806,9 +806,9 @@ for (( attempt = 0; attempt < $(nested_constant STATE_SETTLE_ATTEMPTS); attempt+
 done
 check_cockpit_stubbed "$(answers_with waiting-fades-not-seen "${not_seen_answer_arguments[@]}")"
 waiting_fades_summary+=" not-seen=$(waiting_fades_verdict)"
-check "nested: check cockpit's waiting-fades-in, before the lock path, minimizes the check's windows and asks cover-state visible, then with no session blocked in the run's fixture asks waiting-lights dark, and with the fixture put back faded, each again while not ok; a faded never ok is bad, naming it; a dark never ok, a fixture it cannot rewrite or a cockpit not seen leave it not judged, asking faded nothing, the fixture back on every path" \
+check "nested: check cockpit's waiting-fades-in, before the lock path, minimizes the check's windows and asks cover-state visible, then with no session waiting in the run's fixture asks waiting-lights dark, and with the fixture put back faded, each again while not ok; a faded never ok is bad, naming it; a dark never ok, a fixture it cannot rewrite or a cockpit not seen leave it not judged, asking faded nothing, the fixture back on every path" \
   "$waiting_fades_summary" \
-  "requests=[minimize-all cover-state waiting-lights waiting-lights ] expects=[dark faded at-once ] blocked-seen=0,0/5,5/5,5 healthy=waiting-fades-in:ok/1/1/1 faded-bad=waiting-fades-in:bad/1/$(nested_constant STATE_SETTLE_ATTEMPTS)/1/1 dark-never=waiting-fades-in:unjudged/$(nested_constant STATE_SETTLE_ATTEMPTS)/0/1 rewrite-fails=waiting-fades-in:unjudged/0/0/1/[minimize-all cover-state ]/1 not-seen=waiting-fades-in:unjudged/0/0/1"
+  "requests=[minimize-all cover-state waiting-lights waiting-lights ] expects=[dark faded at-once ] waiting-seen=0,0/5,5/5,5 healthy=waiting-fades-in:ok/1/1/1 faded-bad=waiting-fades-in:bad/1/$(nested_constant STATE_SETTLE_ATTEMPTS)/1/1 dark-never=waiting-fades-in:unjudged/$(nested_constant STATE_SETTLE_ATTEMPTS)/0/1 rewrite-fails=waiting-fades-in:unjudged/0/0/1/[minimize-all cover-state ]/1 not-seen=waiting-fades-in:unjudged/0/0/1"
 
 # covered-follows whose put-back fails (a stand-in jq refuses the put-back's program alone, after the block and the
 # step's asks): the step says so in its own words, could not judge, and its kept copy stays in the run; the reveal,
@@ -816,7 +816,7 @@ check "nested: check cockpit's waiting-fades-in, before the lock path, minimizes
 # shellcheck disable=SC2016  # Expanded by the child bash.
 PUT_BACK_FAILS_OVERRIDE='jq() { [[ "$*" == *"--slurpfile kept"* ]] && return 1; command jq "$@"; }'
 # covered_follows_put_back_fails_case prints covered-follows' verdict, top-bar-mark's asks, its line's reason and the
-# kept copies left; then the reveal's verdict and reason, and the blocked count the reveal's row-name saw.
+# kept copies left; then the reveal's verdict and reason, and the waiting count the reveal's row-name saw.
 covered_follows_put_back_fails_case() {
   make_check_run yes gc-log=1 replay=1
   CHECK_STUB_OVERRIDES="$PUT_BACK_FAILS_OVERRIDE" check_cockpit_stubbed "$CHECK_ANSWERS" again
@@ -826,7 +826,7 @@ covered_follows_put_back_fails_case() {
     "$(find "$CHECK_RUN/state" -name 'cockpit-fixture.covered-follows.json*' | wc -l)"
   printf ' reveal=%s/%s' "$(check_step_verdicts reveal)" \
     "$(grep '^could not judge reveal: ' <<<"$CHECK_STUB_OUTPUT" | sed 's/^could not judge reveal: //')"
-  printf ' at-reveal=%s' "$(jq -r '.state.sources.sessions.counts.blocked' "$CHECK_CALLS.fixture.row-name" 2>&1)"
+  printf ' at-reveal=%s' "$(jq -r '.state.sources.sessions.waitingCount' "$CHECK_CALLS.fixture.row-name" 2>&1)"
 }
 check "nested: check cockpit's covered-follows that cannot put the run's fixture back says so in its own words, could not judge, and leaves its kept copy in the run; the reveal, told it runs on a fixture with a session more blocked, could not judge either" \
   "$(covered_follows_put_back_fails_case)" \
@@ -893,8 +893,9 @@ check "nested: check cockpit runs every step whatever one answers: a bad step is
 # the stand-in recorded. Every dropdown-open of a pass is the dropdown's steps'
 # own.
 FIXTURE_GROUPS_SUMMARY='blocked:5:consolidate-logging-config,api-v2 working:11:fix-flaky-tests,'
-FIXTURE_GROUPS_SUMMARY+='write-integration-tests-for-api done:5:delta-ui,benchmark-cold-start-latency idle:15:beta-docs,'
-FIXTURE_GROUPS_SUMMARY+='eta-cli unknown:6:investigate-memory-leak-sampler,update-dependency-lockfiles-q4'
+FIXTURE_GROUPS_SUMMARY+='write-integration-tests-for-api done:5:delta-ui,benchmark-cold-start-latency '
+FIXTURE_GROUPS_SUMMARY+='idle:15:triage-nightly-ci-failures,beta-docs '
+FIXTURE_GROUPS_SUMMARY+='unknown:6:investigate-memory-leak-sampler,update-dependency-lockfiles-q4'
 # Each recorded open that carries groups, as each group's state, its count of names and its first two names; two
 # such opens would be joined by " / ".
 GROUPS_SUMMARY_JQ='map(select(has("groups")) | .groups
@@ -920,11 +921,15 @@ check "nested: check cockpit opens the dropdown with the fixture's sessions as t
   "groups=[$FIXTURE_GROUPS_SUMMARY] first-row-asked=2 closed-arms=1 closed-change=1"
 
 # The harness's jq twin of lib/sessionOrder.js: its group list is the module's
-# SESSION_GROUP_ORDER, and over the synthetic rows the gjs table holds the
-# module to (every group, 0, values not known, ties of value and of name, a
-# state no group lists) it gives the module's ids.
+# SESSION_GROUP_ORDER, its waiting group's key read from WAITING_GROUP_KEY, and
+# over the synthetic rows the gjs table holds the module to (every group, 0,
+# values not known, ties of value and of name, a state no group lists) it gives
+# the module's ids.
+LIB_WAITING_GROUP_KEY="$(sed -n -E "s/^export const WAITING_GROUP_KEY = '([a-z]+)';$/\1/p" \
+  "$EXT_DIR/lib/sessionOrder.js")"
+[[ -n "$LIB_WAITING_GROUP_KEY" ]] || fatal "cannot read WAITING_GROUP_KEY from lib/sessionOrder.js"
 LIB_SESSION_GROUP_ORDER_JSON="$(sed -n -E "s/^export const SESSION_GROUP_ORDER = Object.freeze\((\[.*\])\);$/\1/p" \
-  "$EXT_DIR/lib/sessionOrder.js" | tr "'" '"' | jq -c '.')"
+  "$EXT_DIR/lib/sessionOrder.js" | sed "s/\bWAITING_GROUP_KEY\b/'$LIB_WAITING_GROUP_KEY'/" | tr "'" '"' | jq -c '.')"
 [[ -n "$LIB_SESSION_GROUP_ORDER_JSON" ]] || fatal "cannot read SESSION_GROUP_ORDER from lib/sessionOrder.js"
 check "nested: the harness's group order for the sessions by urgency is lib/sessionOrder.js SESSION_GROUP_ORDER" \
   "$(jq -c '.' <<<"$(nested_constant_text SESSION_GROUP_ORDER_JSON)")" "$LIB_SESSION_GROUP_ORDER_JSON"

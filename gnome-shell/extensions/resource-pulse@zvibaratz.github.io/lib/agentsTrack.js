@@ -1,5 +1,6 @@
-// The monitor tile's agents track, recorded: how many sessions were working, and which were blocked, at each Sample of
-// the last five minutes. Pure: no GObject, no signal, no timer, so it can be kept across a disable as plain data.
+// The monitor tile's agents track, recorded: how many sessions were working, and which were waiting on you (by herdr's
+// blocked state or by need_since, lib/sessionOrder.js isWaitingOnYou), at each Sample of the last five minutes. Pure:
+// no GObject, no signal, no timer, so it can be kept across a disable as plain data.
 //
 // - One slot per Sample, as the pulse client's histories gain them, told what the histories did
 //   (pulseClient.js newestHistoryChange): a Sample appends the slots the client appended, a gap for each tick the
@@ -14,11 +15,11 @@
 //   than WALL_CLOCK_TOLERANCE_USEC, or a suspend's remainder falls within it of a whole interval (a slot either way).
 // - Cells group five slots from the newest, as lib/pressureStrip.js groups the strips' Samples, so a cell stands under
 //   the strips' moments. A history shorter than the strip is empty on its left.
-// - A slot holds the most sessions seen working while it was the newest, and the keys of every session seen blocked
-//   then. A cell's cap is ongoing while one of those sessions is blocked now, ended once none is, none without one.
-//   "Now" is the last reading's: herdr not running is a reading (none blocked, so every wait ends), but no reading
-//   (the cockpit service gone, or its sessions source stale, or a disable until the next enable's first answer)
-//   judges nothing, and each cap keeps what it last showed until a reading comes back.
+// - A slot holds the most sessions seen working while it was the newest, and the keys of every session seen waiting on
+//   you then (its `blockedSessionKeys`). A cell's cap is ongoing while one of those sessions waits on you now, ended
+//   once none does, none without one. "Now" is the last reading's: herdr not running is a reading (none waiting, so
+//   every wait ends), but no reading (the cockpit service gone, or its sessions source stale, or a disable until the
+//   next enable's first answer) judges nothing, and each cap keeps what it last showed until a reading comes back.
 // - Across a disable each slot keeps what slotKeptAcrossDisable keeps: its session keys, by default
 //   (AGENTS_TRACK_KEPT_ACROSS_DISABLE), or only its cap as it stood. Nothing is written anywhere: the recorder lives in
 //   the shell's memory for the session and is gone at a logout or a restart.
@@ -27,6 +28,7 @@ import {
 } from './constants.js';
 import {PRESSURE_STRIP_SAMPLES_PER_CELL} from './pressureStrip.js';
 import {HistoryChangeKind} from './pulseSnapshots.js';
+import {isWaitingOnYou} from './sessionOrder.js';
 
 /** Samples to a cell: the strips' own. */
 export const AGENTS_TRACK_SAMPLES_PER_CELL = PRESSURE_STRIP_SAMPLES_PER_CELL;
@@ -46,7 +48,6 @@ const UNKNOWN_INTERVAL_COUNT = Object.freeze({intervalCount: null, carriedUsec: 
 const WORKING_STATE = 'working';
 /** The cockpit's sessions source, by its name among the cockpit client's sources. */
 const SESSIONS_SOURCE_NAME = 'sessions';
-const BLOCKED_STATE = 'blocked';
 
 /** A cell's cap. */
 export const CapState = Object.freeze({
@@ -74,14 +75,14 @@ const NO_BLOCKED_SESSION_KEYS = Object.freeze(new Set());
 /**
  * @typedef {object} AgentsSlot
  * @property {number|null} workingCount - The most sessions working while it was the newest; null for none told.
- * @property {ReadonlySet<string>} blockedSessionKeys - The sessions seen blocked then.
+ * @property {ReadonlySet<string>} blockedSessionKeys - The sessions seen waiting on you then.
  * @property {string} [keptCapState] - Its cap as it stood at a disable, where only that was kept (a CapState value).
  */
 
 /**
  * @typedef {object} SessionsReading
  * @property {number} workingCount - Sessions working now.
- * @property {string[]} blockedSessionKeys - The keys of the sessions blocked now.
+ * @property {string[]} blockedSessionKeys - The keys of the sessions waiting on you now.
  */
 
 /**
@@ -238,12 +239,14 @@ export function presentWorkingCount(sessionsSource) {
 
 /**
  * The reading the recorder is told from the cockpit's sessions source: the rows working, and the keys (each row's id)
- * of those blocked. With herdr not running nothing is working. A state it does not know counts as neither. A source
+ * of those waiting on you (isWaitingOnYou: the row's fact, else herdr's blocked state). With herdr not running nothing
+ * is working. A state it does not know counts as working for none, and waiting only by the row's fact. A source
  * the client kept with herdr's state unread (herdrRunning null) or, herdr running, with no rows list (rows null, as
  * lib/cockpitProtocol.js keeps one that is not a list) is no reading, never a throw.
  *
- * @param {{herdrRunning: boolean|null, rows: Array<{id: string, state: string}>|null}|null} sessionsSource - The
- *     source, or null while there is none to read (before the first answer, the service gone, the source stale).
+ * @param {{herdrRunning: boolean|null, rows: Array<{id: string, state: string, isWaitingOnYou?: boolean|null}>|null}|null}
+ *     sessionsSource - The source, or null while there is none to read (before the first answer, the service gone,
+ *     the source stale).
  * @returns {SessionsReading|null} The reading; null with no source, or none that can be read.
  */
 export function sessionsReading(sessionsSource) {
@@ -256,7 +259,7 @@ export function sessionsReading(sessionsSource) {
         return null;
     return {
         workingCount: rows.filter(row => row.state === WORKING_STATE).length,
-        blockedSessionKeys: rows.filter(row => row.state === BLOCKED_STATE).map(row => row.id),
+        blockedSessionKeys: rows.filter(isWaitingOnYou).map(row => row.id),
     };
 }
 

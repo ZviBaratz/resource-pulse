@@ -20,6 +20,7 @@ import {
     SESSIONS_ABOVE_COLUMNS_FIXED_HEIGHT_PX, WAITING_ROW_GAP_BELOW_PX,
 } from './drawingConstants.js';
 import {LineKind, wholeReadingPx} from './measuredLengths.js';
+import {WAITING_GROUP_KEY} from './sessionOrder.js';
 import {SESSIONS_FLOW_ITEM_KIND, boundedCount} from './sessionsFlow.js';
 /** A row's cells where its column has strips: its mark, name, context tag, strip, age and memory. */
 const CELL_COUNT_WITH_STRIP = 6;
@@ -156,7 +157,7 @@ function drawnPart(item, topPx, heightPx) {
         const lineHeightPx = heightPx - SESSION_GROUP_HEADING_GAP_ABOVE_PX - SESSION_GROUP_HEADING_GAP_BELOW_PX;
         return {drawnTopPx: topPx + SESSION_GROUP_HEADING_GAP_ABOVE_PX, drawnHeightPx: Math.max(0, lineHeightPx)};
     }
-    if (item.kind === SESSIONS_FLOW_ITEM_KIND.ROW && item.state === 'blocked')
+    if (item.kind === SESSIONS_FLOW_ITEM_KIND.ROW && item.state === WAITING_GROUP_KEY)
         return {drawnTopPx: topPx, drawnHeightPx: Math.max(0, heightPx - WAITING_ROW_GAP_BELOW_PX)};
     return {drawnTopPx: topPx, drawnHeightPx: heightPx};
 }

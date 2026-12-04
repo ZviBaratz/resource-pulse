@@ -23,7 +23,9 @@ import {PRESSURE_WAIT_BAND, SWAP_GROWTH_SPAN_SAMPLES, SWAP_GROWTH_THRESHOLD_BYTE
     from './machineConditions.js';
 import {isMountSizeFault} from './mountFaults.js';
 import {PlateCaption} from './plateCaptions.js';
-import {WAITING_ON_YOU_STATE, sessionsByUrgency} from './sessionOrder.js';
+import {
+    WAITING_GROUP_KEY, isWaitingOnYou, sessionGroupKeyOf, sessionsByUrgency, waitAgeOf,
+} from './sessionOrder.js';
 
 /** The most waiting sessions a "N waiting on you" tooltip names; the rest are counted. */
 export const WAITING_TOOLTIP_SESSION_LIMIT = 10;
@@ -46,6 +48,8 @@ export const MonitorLane = Object.freeze({
 const SESSION_MEMORY_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 /** Between a session's name and its pane on its first line. */
 const NAME_PANE_SEPARATOR = ' · ';
+/** What stands between a waiting session's name and wait, and its ask, in lit "N waiting on you"'s tooltip. */
+const ASK_SEPARATOR = ': ';
 /** The last line of a lit "N waiting on you" tooltip: what its click does. */
 const WAITING_CLICK_LINE = 'A click goes to the first.';
 /** The one line of "Waiting on you" with no session waiting. */
@@ -188,19 +192,33 @@ function sessionAgeText(row) {
 }
 
 /**
- * A session's state and age: how long it has waited, for a session waiting on you; how long it has been idle, for any
- * other.
+ * @param {{idleSeconds: number|null, idleFromProcessAge: boolean|null, waitedSeconds?: number|null}} row - A session
+ *     row waiting on you.
+ * @returns {string|null} How long it has waited (lib/sessionOrder.js waitAgeOf: from need_since, else its idle age,
+ *     marked when read from its process); null when not known.
+ */
+function sessionWaitText(row) {
+    const {seconds, isFromProcessAge} = waitAgeOf(row);
+    return seconds === null ? null : idleText(seconds, isFromProcessAge);
+}
+
+/**
+ * A session's state and age: how long it has waited, for a session waiting on you (by herdr's blocked state or by
+ * need_since, whatever herdr's state); how long it has been idle, for any other.
  *
- * @param {{state: string, idleSeconds: number|null, idleFromProcessAge: boolean|null}} row - A session row.
+ * @param {{state: string, idleSeconds: number|null, idleFromProcessAge: boolean|null, isWaitingOnYou?: boolean|null,
+ *     waitedSeconds?: number|null}} row - A session row.
  * @returns {string} For example 'waiting on you, 12m' or 'working, idle 5s'; the state's word alone when the age is
  *     not known.
  */
 function sessionStateLine(row) {
-    const stateWord = sessionStateWord(row.state);
-    const ageText = sessionAgeText(row);
+    const groupKey = sessionGroupKeyOf(row);
+    const stateWord = sessionStateWord(groupKey);
+    const isWaiting = groupKey === WAITING_GROUP_KEY;
+    const ageText = isWaiting ? sessionWaitText(row) : sessionAgeText(row);
     if (ageText === null)
         return stateWord;
-    return row.state === WAITING_ON_YOU_STATE ? `${stateWord}, ${ageText}` : `${stateWord}, idle ${ageText}`;
+    return isWaiting ? `${stateWord}, ${ageText}` : `${stateWord}, idle ${ageText}`;
 }
 
 /**
@@ -222,21 +240,31 @@ export function sessionTooltipLines(row) {
 }
 
 /**
- * Lit "N waiting on you": each waiting session in the waiting bay's order, the longest wait first, with how long it
- * has waited, at most WAITING_TOOLTIP_SESSION_LIMIT, the rest counted; last, where a click goes.
+ * @param {{name: string, paneId: string|null, idleSeconds: number|null, idleFromProcessAge: boolean|null,
+ *     waitedSeconds?: number|null, ask?: string|null}} row - A session row waiting on you.
+ * @returns {string} Its line in lit "N waiting on you"'s tooltip: its first line, its wait where known, then its ask
+ *     where it has one, for example 'api · pane p2, 12m: Pick A or B. (+1)'.
+ */
+function waitingSessionLine(row) {
+    const firstLine = sessionFirstLine(row);
+    const waitText = sessionWaitText(row);
+    const nameAndWait = waitText === null ? firstLine : `${firstLine}, ${waitText}`;
+    return isPresent(row.ask) ? `${nameAndWait}${ASK_SEPARATOR}${row.ask}` : nameAndWait;
+}
+
+/**
+ * Lit "N waiting on you": each session waiting on you, by herdr's blocked state or by need_since, in the waiting bay's
+ * order, the longest wait first, with how long it has waited and what it asks, at most WAITING_TOOLTIP_SESSION_LIMIT,
+ * the rest counted; last, where a click goes.
  *
  * @param {Array<object>} sessionRows - The sessions source's rows now.
  * @returns {string[]} The lines; NO_ONE_WAITING_LINE alone with no session waiting.
  */
 export function waitingSessionsTooltipLines(sessionRows) {
-    const waitingRows = sessionsByUrgency(sessionRows).filter(row => row.state === WAITING_ON_YOU_STATE);
+    const waitingRows = sessionsByUrgency(sessionRows).filter(isWaitingOnYou);
     if (waitingRows.length === 0)
         return [NO_ONE_WAITING_LINE];
-    const namedLines = waitingRows.slice(0, WAITING_TOOLTIP_SESSION_LIMIT).map(row => {
-        const firstLine = sessionFirstLine(row);
-        const ageText = sessionAgeText(row);
-        return ageText === null ? firstLine : `${firstLine}, ${ageText}`;
-    });
+    const namedLines = waitingRows.slice(0, WAITING_TOOLTIP_SESSION_LIMIT).map(waitingSessionLine);
     const restLines = countedRestLines(waitingRows.length - namedLines.length, CAPTION_REST_PREFIX);
     return [...namedLines, ...restLines, WAITING_CLICK_LINE];
 }

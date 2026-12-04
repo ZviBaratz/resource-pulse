@@ -1,7 +1,8 @@
 // The display-name guard: every short name the cockpit draws (a workspace label or directory naming a session, a
 // mount label, a config card id) passes through guardDisplayName first. A name that is not a string of 1 to
 // COCKPIT_NAME_MAX_CHARS characters, that carries a control character, or that has the shape of a credential is drawn
-// as COCKPIT_REDACTED_NAME. Pure: no Gio and no Shell import.
+// as COCKPIT_REDACTED_NAME. Free text the cockpit draws (a session's ask) passes through guardFreeText, which keeps the
+// same two rules and leaves the length to its caller. Pure: no Gio and no Shell import.
 //
 // SECRET_SHAPE_PATTERNS lists common credential shapes. Only the shapes are listed, not the by-name rules
 // (`…TOKEN=value`): a name has no `VAR=value` context. A rule that redacts a match inside a longer line would keep the
@@ -46,8 +47,22 @@ export const SECRET_SHAPE_PATTERNS = Object.freeze([
 export function guardDisplayName(name) {
     if (typeof name !== 'string' || name === '')
         return COCKPIT_REDACTED_NAME;
-    if ([...name].length > COCKPIT_NAME_MAX_CHARS || CONTROL_CHARACTER_PATTERN.test(name))
+    if ([...name].length > COCKPIT_NAME_MAX_CHARS)
         return COCKPIT_REDACTED_NAME;
-    const looksLikeSecret = SECRET_SHAPE_PATTERNS.some(({pattern}) => pattern.test(name));
-    return looksLikeSecret ? COCKPIT_REDACTED_NAME : name;
+    return guardFreeText(name);
+}
+
+/**
+ * Guards free text that is about to be published or drawn, such as the first line of a session's question. The
+ * caller caps its length after the guard, so a secret past the cap still redacts the whole text.
+ *
+ * @param {*} text - The candidate text.
+ * @returns {string} The text itself when it is a string with no control character and no secret shape anywhere in
+ *     it; otherwise COCKPIT_REDACTED_NAME.
+ */
+export function guardFreeText(text) {
+    if (typeof text !== 'string' || CONTROL_CHARACTER_PATTERN.test(text))
+        return COCKPIT_REDACTED_NAME;
+    const looksLikeSecret = SECRET_SHAPE_PATTERNS.some(({pattern}) => pattern.test(text));
+    return looksLikeSecret ? COCKPIT_REDACTED_NAME : text;
 }

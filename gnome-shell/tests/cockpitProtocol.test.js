@@ -7,7 +7,9 @@ import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as cockpitProtocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
 import {connectionsRows} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitFormat.js';
-import {sessionsByUrgency} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
+import {
+    isWaitingOnYou, sessionsByUrgency,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 
 /** The length past which a session name counts as long, in the desk shape the nested fixture copies (characters). */
 const DESK_LONG_NAME_THRESHOLD_CHARS = 24;
@@ -282,13 +284,15 @@ test('cockpitProtocol: a state history that is not a string reads as null, the r
 
 test('cockpitProtocol: skew: from a service older than the state history, the row reads stateHistory null (none ' +
     'published), never an empty history (no cell yet), and every other field as before', () => {
-    const {stateHistory: _sentHistory, ...rowWithoutHistory} = FULL_STATE.sources.sessions.rows[0];
+    const [sentRow] = FULL_STATE.sources.sessions.rows;
+    const {stateHistory: _sentHistory, ...rowWithoutHistory} = sentRow;
     const state = {...FULL_STATE, sources: {...FULL_STATE.sources,
         sessions: {...FULL_STATE.sources.sessions, rows: [rowWithoutHistory]}}};
     const readRow = cockpitProtocol.parseCockpitStatePayload(JSON.stringify({protocol: 1, ...state}))
         .sources.sessions.rows[0];
+    // The sent row spread first, so the expected keys keep the order the reader writes them in.
     assertEqual({readRow, isEmptyHistory: readRow.stateHistory === ''},
-        {readRow: {...rowWithoutHistory, stateHistory: null}, isEmptyHistory: false});
+        {readRow: {...sentRow, stateHistory: null}, isEmptyHistory: false});
 });
 
 test('cockpitProtocol: skew: from a service older than the waiting facts, the source reads waitingCount null and ' +
@@ -477,8 +481,8 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
     'are, forty-two of them, named as a busy desk\'s are (the six most urgent holding the longest name and two of ' +
     'one name); mounts past the eight rows connectionsRows gives unless told ("+4 more"), the two local disks ' +
     'first, one among those rows whose sizes did not answer, which says so; its first two sessions by urgency, ' +
-    'the ones the nested check hovers and clicks, the five waiting on you coming first and then a working one; no ' +
-    'session with a missing cell', () => {
+    'the ones the nested check hovers and clicks, the five waiting on you coming first (four blocked and one idle ' +
+    'session waiting by need_since alone, with an ask) and then a working one; no session with a missing cell', () => {
     const {sessions, network, mounts} = JSON.parse(readFixture('nested-state.json')).state.sources;
     const sessionNames = sessions.rows.map(row => row.name);
     const longestNameChars = Math.max(...sessionNames.map(name => name.length));
@@ -497,6 +501,9 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
         sessionRowCount: sessions.rows.length,
         statesWithNoRow: cockpitProtocol.SESSION_STATES.filter(sessionState => rowCountByState[sessionState] === 0),
         areCountsTheRows: JSON.stringify(sessions.counts) === JSON.stringify(rowCountByState),
+        isWaitingCountTheRows: sessions.waitingCount === sessions.rows.filter(row => row.isWaitingOnYou).length,
+        waitingByNeedSinceAlone: sessions.rows.filter(row => row.isWaitingOnYou && row.state !== 'blocked')
+            .map(row => `${row.state} ${row.name}: ${row.ask}`),
         isTotalTheRowsSum: sessions.totalMemoryBytes === summedSessionMemoryBytes,
         firstSessions: sessionsByUrgency(sessions.rows).slice(0, 2).map(row => `${row.id} ${row.name}`),
         mostUrgentSessions: mostUrgentSessions.map(row => `${row.state} ${row.name}`),
@@ -520,10 +527,12 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
         sessionRowCount: 42,
         statesWithNoRow: [],
         areCountsTheRows: true,
+        isWaitingCountTheRows: true,
+        waitingByNeedSinceAlone: ['idle fix-flaky-tests: Retry the flaky suite, or skip it? (+1)'],
         isTotalTheRowsSum: true,
         firstSessions: ['w5:p5 consolidate-logging-config', 'w4:p5 api-v2'],
         mostUrgentSessions: [
-            'blocked consolidate-logging-config', 'blocked api-v2', 'blocked triage-nightly-ci-failures',
+            'blocked consolidate-logging-config', 'blocked api-v2', 'idle fix-flaky-tests',
             'blocked fix-flaky-tests', 'blocked migrate-legacy-auth-to-oidc-flow', 'working fix-flaky-tests',
         ],
         sessionsWithAMissingCell: 0,
@@ -541,7 +550,8 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
     });
 });
 test('cockpitProtocol: the nested harness\'s fixture gives every session a state history ending in its own state, ' +
-    'four of them younger than the hour, and the hour holds waits and work that ended', () => {
+    'or in the waiting letter for one waiting on you, four of them younger than the hour, and the hour holds waits ' +
+    'and work that ended', () => {
     const {sessions} = JSON.parse(readFixture('nested-state.json')).state.sources;
     const letters = cockpitProtocol.SESSION_STATE_HISTORY_LETTERS;
     const histories = sessions.rows.map(row => row.stateHistory);
@@ -551,7 +561,8 @@ test('cockpitProtocol: the nested harness\'s fixture gives every session a state
     const workThatEnded = `${letters.working}${letters.done}`;
     assertEqual({
         sessionsWithoutHistory: histories.filter(history => typeof history !== 'string').length,
-        sessionsEndingElsewhere: sessions.rows.filter(row => !row.stateHistory?.endsWith(letters[row.state])).length,
+        sessionsEndingElsewhere: sessions.rows.filter(row =>
+            !row.stateHistory?.endsWith(isWaitingOnYou(row) ? letters.blocked : letters[row.state])).length,
         youngerThanTheHour: histories.filter(history => history.length < cockpitProtocol.SESSION_STATE_HISTORY_CELLS)
             .map(history => history.length),
         sessionsWhoseWaitEnded: histories.filter(history => waitThatEnded.test(history)).length,
