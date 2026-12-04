@@ -183,6 +183,12 @@ say). The fade is St's own cross-fade, a `transition-duration` on the mark's cla
 extension's. Nothing fades where GNOME turns its animations off: with the desktop's animations off
 (`org.gnome.desktop.interface enable-animations`), in a remote session, or without hardware rendering; the mark then
 shows at once.
+"Waiting on you" fades in the same way wherever else it lights as a session starts waiting on you: on its caption
+plate, in the waiting bay of the cockpit's Sessions tile and of the dropdown's, and on the dropdown's line while the
+menu is open ([Drawing the cockpit](#drawing-the-cockpit) has each). St fades a widget's ground and border, never its
+words, so each fades its amber ground, edge or border in behind words that show at once. The same changes show at
+once as for the mark, and so do a session joining a bay already shown, anything a covered tile or plate draws as it
+is revealed, and what came while the overview was open, as it closes.
 The machine's captions are lit for every user, with a cockpit or without one:
 
 - **CPU wait**, **Mem wait** and **IO wait**: the resource is waited on, from 25 % of its `avg10`;
@@ -841,6 +847,12 @@ for 300 ms, and so do each lane of the monitor and a "+N more" line of Sessions.
     a green check; unknown: a grey question mark), the name, the idle age (`*` when only the Claude process's age is
     known) and the memory. A session waiting on you has a taller row on a lighter ground, with an amber edge and
     its wait on an amber chip. An idle or done session idle 30 minutes or more is dimmed.
+  - As the first session starts waiting on you with the tile seen, its group appears with the amber edges and chips
+    of its rows fading in over 200 ms, as the mark does; the rows' ground, names, marks and the heading show at
+    once. A session joining a group already shown, the first list the tile draws (even after the "no data" it shows
+    until the service first answers), a group that appeared while the overview was open, as it closes, and a tile
+    drawn as it is revealed show theirs at once. The dropdown's tile is drawn as its menu opens, so it fades only for
+    a session that starts waiting while the menu is open.
   - A column wide enough has a strip for each row, under "1 h" and "now": the session's last hour, a minute a cell,
     a low teal band for a minute of work and a full-height cell for a minute it waited on you. A waiting row has
     none, since its age says what the strip's last cells would, nor a row with no working or waiting minute in its
@@ -947,7 +959,9 @@ is lit (`litCaptionsOf`), as the extension hands it on at each change.
 - **Unlit** an annunciator is its words at 32 % white. **Lit** it is amber words in a 1 px amber outline, but
   "Waiting on you", which is a filled amber cell with dark words and its count ("2 WAITING ON YOU"; from 100 up it
   says 99): the dropdown's two shapes, colour for colour. Every cell keeps one size lit or not, and "Waiting on you"
-  keeps the one width of its measured count slot, so nothing beside a caption moves when it lights.
+  keeps the one width of its measured count slot, so nothing beside a caption moves when it lights. As "Waiting on
+  you" lights on a plate that is seen, its amber ground and border fade in over 200 ms behind its words, as the
+  mark does; a new count, and a plate that lit while covered, show at once.
 - **One "Stale" a plate**, last, for Machine stale and Agents stale both: lit while a source that a card of its group
   draws its own data from is stale, as the answer names them: the sampler for the monitor and Heaviest, the cockpit
   service's sources for Connections and Sessions. So where the machine's tiles are split between two groups, a silent
@@ -1033,7 +1047,9 @@ before the menu's first frame, and those sampled as it opens follow within a few
 takes its new height as it is drawn. A new text size with the menu open lays it out again at once; a new work area is
 followed at the next open. The lit captions' line at the menu's top is part of everything else: a caption that lights
 with the menu open, or a line that wraps onto a second row, takes its room from the tile at the next Sample, and the
-tile takes it back when the caption goes out. A row's click closes the menu, then takes you to the session. Its lengths
+tile takes it back when the caption goes out. Its "Waiting on you" cell fades in as it lights with the menu open, as
+the mark does, and lights at once with the menu closed.
+A row's click closes the menu, then takes you to the session. Its lengths
 come from the extension's one measurer, made at `enable()`, which the cockpit's layer reads too. Where a layout is to be
 drawn, the layer's decision reads it first, inside `enable()` or as the service's layout arrives, and the tile is built
 from that read as the cockpit service first answers. With no layout to draw, the tile's build is the first read, usually
@@ -1406,15 +1422,19 @@ refuses the run before either service starts.
   is put back and Offline has gone out; closed, the tile frozen,
   handed nothing, and its tooltip gone; a row's click closing the menu and focusing the probe; and its "Waiting on
   you", its tooltip in the extension's own words above the menu, and its click closing the menu and making one
-  `FocusSession`, for the session waiting longest); the lock path (disable, leaving no actor of the extension's on
-  the stage,
+  `FocusSession`, for the session waiting longest); "Waiting on you" put out and lit again with the cockpit seen
+  (`waiting-fades-in`: the check's windows minimized, the run's fixture rewritten with no session blocked until
+  nothing waiting is drawn, then put back): the plate's cell, each waiting row's amber edge and age, and the top
+  bar's disc faded in, and the dropdown's cell, its menu closed, lit at once; the lock path (disable, leaving no actor
+  of the extension's on the stage,
   no tile's, no plate's and no hidden parent of the lengths measurer's among them, no measurer held, the one it held
   destroyed and its anchor gone from the shell's uiGroup; then enable, with a new anchor, the cockpit back at once
   from the kept layout, every tile and plate where it stood and the same count of the Sessions tile's columns held
   (a count, where the sessions were known before the disable),
   the layer and the composition then judged again as at the start, and the
   new dropdown's Sessions tile judged again as at the first open, and the top bar's disc lit at once with the
-  fixture's count, neither it nor the ring faded in); a
+  fixture's count, neither it nor the ring faded in, and "Waiting on you" lit at once on its plate and in the
+  Sessions tile); a
   screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
   through `perf`, about nine minutes more. Exit 1 when a
   step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may
@@ -1453,21 +1473,24 @@ not. In a 60 s window:
 |---|---|
 | major collections with the extension disabled | at most 4: more means something outlives `disable()` |
 | major collections in any enabled state | at most one more than disabled |
-| frames in any enabled state | at most the Samples, plus the disabled state's frames, plus 2, plus 13 for each fade of the top bar's mark |
-| frames with the card covered and idle input | at most the disabled state's frames plus 3, plus 13 for each fade of the mark |
+| frames in any enabled state | at most the Samples, plus the disabled state's frames, plus 2, plus 13 for each fade (of the top bar's mark, a caption plate or the waiting bay) |
+| frames with the card covered and idle input | at most the disabled state's frames plus 3, plus 13 for each fade |
 | top-bar paints while the top bar is hidden | none |
 | fades of the top bar's mark | at most its changes of face that fade (nothing to the ring; nothing or the ring to the disc), each in at most 13 frames |
 | fades of the mark while the top bar is hidden | none |
+| fades of a caption plate's "Waiting on you", and of the cockpit's waiting bay | each kind at most its own changes that fade (unlit to filled; no bay to a bay), each fade in at most 13 frames |
+| fades of a caption plate or the waiting bay that start while it is frozen | none |
 | the card's offscreen redirect | always |
 | the offscreen redirect of each of the cockpit's tiles, the monitor's among them, and of each caption plate | always |
 | an offscreen redirect of the cockpit's layer | none |
 | a one-shot fallback timeout (the cover check's, the layer's or the dropdown's) found armed at `perf`'s reading, with Samples flowing | none |
 
-The mark's fades are judged against the extension's own rule: `perf` checks that each fade St starts matches a
-change of the mark's face that the extension says fades, not that the extension says so of the right changes. Fewer
-fades than such changes pass, since a change shown with the top bar hidden or the animations off draws none. Which
-changes fade, and that the first face after an enable shows at once, are held by the unit tests and by
-`check cockpit`'s lock path.
+The fades are judged against the extension's own rule, each kind (the mark, the caption plates, the waiting bay)
+against its own changes: `perf` checks that each fade St starts matches a change that the extension says fades, not
+that the extension says so of the right changes. Fewer fades than such changes pass, since a change shown with its
+part hidden or the animations off draws none. A frozen plate or tile draws only at its reveal, which never fades, so
+any fade it starts while frozen fails. Which changes fade, and that the first state after an enable shows at once,
+are held by the unit tests and by `check cockpit`'s lock path and its `waiting-fades-in` step.
 
 The dropdown's Sessions tile adds no state: every state runs with the menu closed, and a closed menu's tile is
 frozen and is handed no update, so it draws nothing until the menu opens.
@@ -1516,9 +1539,10 @@ scripts/resource-pulse-nested.sh stop
   each after its own `scenario` request and 40 s to settle, over one 60 s window: disabled; covered with idle
   input; covered with busy input; top bar hidden and covered; visible with busy input. It prints one line a
   state (CPU, the median per tick, collections, frames, Samples, top-bar paints, the card's redirect, the mark's
-  face at the window's end, its fades, its changes of face that fade, and the most frames one fade drew) and
-  then a verdict. Its header says whether St's animations are on in the nested shell: with them off, no fade is
-  drawn or counted. It needs `gnome-calculator` and `jq`; a count it could not take is exit 2, never a pass.
+  face at the window's end; for the mark, the caption plates and the waiting bay each, its fades, its changes that
+  fade and the most frames one fade drew; and the fades started while frozen) and then a verdict. Its header says
+  whether St's animations are on in the nested shell: with them off, no fade is drawn or counted. It needs
+  `gnome-calculator` and `jq`; a count it could not take is exit 2, never a pass.
   A nested run whose monitor holds the cockpit draws it from its fixture, so in the covered states every tile is
   covered and in the visible state every tile is visible; after each enabled state's counts `perf`
   reads the cockpit (a line a state, beginning `<state>: cockpit`), and a second verdict line names each broken
@@ -1551,7 +1575,9 @@ scripts/resource-pulse-nested.sh stop
   going-dark frame included: about 0.02 % of one core at one fade a minute. So each fade in a window adds 13 frames
   to its frame budgets, and each must match a change of the mark's face that the extension fades. A fade with no
   such change, a fade of more than 13 frames, or any fade while the top bar is hidden fails the state. Nothing
-  lights the mark in `perf`'s own states, so they count none. A run that lit the ring once in the visible state
+  lights the mark in `perf`'s own states, so they count none. A caption plate's and the waiting bay's fades take the
+  same 200 ms, so each is allowed the same 13 frames and matched with its own kind's changes. A run that lit the ring
+  once in the visible state
   passed, with 44 frames against 46. One that lit it twice in a covered state passed within two allowances, and in
   the visible state it failed for a second fade made with no change of the face.
 - **On the live desktop the figures are about twice these.** One reading, at a load of 8 to 10, put the
@@ -1951,7 +1977,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1719 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1747 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -1963,11 +1989,11 @@ CI's steps, to every table.
   systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (42 checks): the nested-shell harness before anything starts: its usage,
+- `scripts/test-resource-pulse-nested.sh` (46 checks): the nested-shell harness before anything starts: its usage,
   eval's run lookup, scenario and perf.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (50 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (51 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

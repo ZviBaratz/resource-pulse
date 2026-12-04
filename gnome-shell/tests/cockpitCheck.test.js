@@ -3284,6 +3284,174 @@ test('cockpit check: top-bar-mark asked for a mark lit at once (as it is first d
         'faded-in-not-asked': OK});
 });
 
+/** lib/fadeIn.js: the class a waiting part fades in with and keeps while lit, and the one it waits in before. */
+const WAITING_FADE_IN_STYLE_CLASS = 'rp-waiting-fade-in';
+const WAITING_BEFORE_FADE_STYLE_CLASS = 'rp-waiting-before-fade';
+/** A caption plate's cell unlit and filled (lib/plateCells.js: only the waiting caption is drawn filled). */
+const UNLIT_PLATE_CELL_STYLE_CLASSES = ['rp-annunciator', 'rp-plate-cell-unlit'];
+const FILLED_PLATE_CELL_STYLE_CLASSES = ['rp-annunciator', 'rp-plate-cell-filled'];
+/** A row of the Sessions tile, and one whose session waits on you (sessionsTileRow.js). */
+const ROW_STYLE_CLASSES = ['rp-sessions-row'];
+const WAITING_ROW_STYLE_CLASSES = ['rp-sessions-row', 'rp-sessions-row-waiting'];
+/** The dropdown line's waiting cell, filled, and an outline cell (machineCaptionsRow.js). */
+const FILLED_CAPTION_CELL_STYLE_CLASSES = ['rp-annunciator', 'rp-annunciator-filled'];
+const OUTLINE_CAPTION_CELL_STYLE_CLASSES = ['rp-annunciator', 'rp-annunciator-outline'];
+/** waiting-lights' options for each expectation. */
+const DARK_OPTIONS = Object.freeze({expect: 'dark'});
+const AT_ONCE_OPTIONS = Object.freeze({expect: 'at-once'});
+const FADED_OPTIONS = Object.freeze({expect: 'faded'});
+
+/**
+ * Draws "Waiting on you" on the fake cockpit as the extension draws it, each lit part with these classes past its
+ * own: every caption plate two cells, the first plate's second filled; each row of the layer's Sessions tile's first
+ * column waiting, with its wait edge and its age, the second column's row not; the mark's disc; and the dropdown's
+ * line led by its filled cell. Dark, no cell is filled and no row waits.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {object} [look] - How it is drawn.
+ * @param {boolean} [look.isLit] - Lit (the default), else dark.
+ * @param {string[]} [look.partStyleClasses] - What each lit plate cell, wait edge and age carries past its own class.
+ * @param {string[]} [look.discStyleClasses] - The mark's disc's classes.
+ * @param {string[]} [look.lineCellStyleClasses] - The dropdown line's first cell's classes.
+ * @returns {{cells: FakeActor[], rows: object[]}} Every plate's cells, and the tile's rows (the second column's first).
+ */
+function drawWaiting(shell, {isLit = true, partStyleClasses = [], discStyleClasses = DISC_LIT_STYLE_CLASSES,
+    lineCellStyleClasses = FILLED_CAPTION_CELL_STYLE_CLASSES} = {}) {
+    const layer = shell.stateObj._layer;
+    const cells = layer._plates.flatMap(({plateId}, plateIndex) => {
+        const isFilled = isLit && plateIndex === 0;
+        const secondCellStyleClasses = isFilled
+            ? [...FILLED_PLATE_CELL_STYLE_CLASSES, ...partStyleClasses] : UNLIT_PLATE_CELL_STYLE_CLASSES;
+        const plateCells = [
+            new FakeActor({styleClasses: UNLIT_PLATE_CELL_STYLE_CLASSES}),
+            new FakeActor({styleClasses: secondCellStyleClasses}),
+        ];
+        layer._partsById.get(plateId)._cells = plateCells.map(cell => ({cell, label: cell.add_child(new FakeActor())}));
+        return plateCells;
+    });
+    const rows = layer._partsById.get('sessions')._columns._rows;
+    for (const row of rows) {
+        const isWaiting = isLit && row._name.text !== SECOND_COLUMN_SESSION_NAME;
+        const litStyleClasses = isWaiting ? partStyleClasses : [];
+        row.actor._styleClasses = isWaiting ? WAITING_ROW_STYLE_CLASSES : ROW_STYLE_CLASSES;
+        row._waitEdge = new FakeActor({styleClasses: ['rp-sessions-wait-edge', ...litStyleClasses]});
+        row._age = new FakeActor({
+            styleClasses: [isWaiting ? 'rp-sessions-waiting-age' : 'rp-sessions-age', ...litStyleClasses],
+        });
+    }
+    shell.stateObj._indicator._machineMark._disc._styleClasses = discStyleClasses;
+    shell.stateObj._indicator._captionsRow.get_children()[0]._styleClasses = lineCellStyleClasses;
+    return {cells, rows};
+}
+
+/**
+ * Gives a fake actor one class more.
+ *
+ * @param {FakeActor} actor - The actor.
+ * @param {string} styleClass - The class.
+ * @returns {void}
+ */
+function addStyleClass(actor, styleClass) {
+    actor._styleClasses = [...actor._styleClasses, styleClass];
+}
+
+test('cockpit check: waiting-lights dark is ok with no plate cell filled and no waiting row shown, and pending while ' +
+    'a cell is filled or a waiting row shown (a hidden waiting row counts for nothing); at-once and faded are ' +
+    'pending while nothing is lit; an expectation it does not know could not be judged', async () => {
+    const drawDark = shell => drawWaiting(shell, {isLit: false});
+    assertEqual(await verdictsOfCases('waiting-lights', {
+        dark: {breakShell: drawDark, options: DARK_OPTIONS},
+        'cell-filled': {breakShell: shell => {
+            drawDark(shell).cells[1]._styleClasses = FILLED_PLATE_CELL_STYLE_CLASSES;
+        }, options: DARK_OPTIONS, needle: 'still 1 plate cells filled and 0 waiting rows shown'},
+        'rows-shown': {breakShell: shell => {
+            drawWaiting(shell).cells[1]._styleClasses = UNLIT_PLATE_CELL_STYLE_CLASSES;
+        }, options: DARK_OPTIONS, needle: 'still 0 plate cells filled and 2 waiting rows shown'},
+        'waiting-row-hidden': {breakShell: shell => {
+            const waitingRow = drawDark(shell).rows[1];
+            waitingRow.actor._styleClasses = WAITING_ROW_STYLE_CLASSES;
+            waitingRow.actor.visible = false;
+        }, options: DARK_OPTIONS},
+        'at-once-while-dark': {breakShell: drawDark, options: AT_ONCE_OPTIONS, needle: 'not lit yet'},
+        'faded-while-dark': {breakShell: drawDark, options: FADED_OPTIONS, needle: 'not lit yet'},
+        'cell-alone': {breakShell: shell => {
+            drawWaiting(shell).rows.forEach(row => {
+                row.actor._styleClasses = ROW_STYLE_CLASSES;
+            });
+        }, options: FADED_OPTIONS, needle: 'not lit yet: 1 plate cells filled and 0 waiting rows shown'},
+        'unknown-expectation': {breakShell: shell => drawWaiting(shell), options: {expect: 'lit'}},
+        'no-expectation': {breakShell: shell => drawWaiting(shell), options: {}},
+    }), {
+        dark: OK, 'cell-filled': `${PENDING}+needle`, 'rows-shown': `${PENDING}+needle`, 'waiting-row-hidden': OK,
+        'at-once-while-dark': `${PENDING}+needle`, 'faded-while-dark': `${PENDING}+needle`,
+        'cell-alone': `${PENDING}+needle`, 'unknown-expectation': COULD_NOT_JUDGE, 'no-expectation': COULD_NOT_JUDGE,
+    });
+});
+
+test('cockpit check: waiting-lights at-once (the cockpit first drawn after an enable) is ok for the filled plate ' +
+    'cell and each shown waiting row\'s wait edge and age with their own classes alone, the mark left to ' +
+    'top-bar-mark; bad for any of them faded in, or left before its fade, naming it', async () => {
+    assertEqual(await verdictsOfCases('waiting-lights', {
+        'lit-at-once': {breakShell: shell => drawWaiting(shell, {discStyleClasses: DISC_FADED_IN_STYLE_CLASSES}),
+            options: AT_ONCE_OPTIONS},
+        'cell-faded-in': {breakShell: shell => addStyleClass(drawWaiting(shell).cells[1], WAITING_FADE_IN_STYLE_CLASS),
+            options: AT_ONCE_OPTIONS,
+            needle: 'a caption plate\'s "Waiting on you" cell was faded in, not lit at once, as it was first drawn ' +
+                'after an enable'},
+        'edge-faded-in': {breakShell: shell => addStyleClass(drawWaiting(shell).rows[1]._waitEdge,
+            WAITING_FADE_IN_STYLE_CLASS), options: AT_ONCE_OPTIONS,
+        needle: 'the wait edge of alpha-sync\'s row was faded in, not lit at once'},
+        'age-before-fade': {breakShell: shell => addStyleClass(drawWaiting(shell).rows[2]._age,
+            WAITING_BEFORE_FADE_STYLE_CLASS), options: AT_ONCE_OPTIONS,
+        needle: 'the age of beta-docs\'s row still carries its before-fade class, so it paints nothing'},
+    }), {
+        'lit-at-once': OK, 'cell-faded-in': `${BAD}+needle`, 'edge-faded-in': `${BAD}+needle`,
+        'age-before-fade': `${BAD}+needle`,
+    });
+});
+
+test('cockpit check: waiting-lights faded (lit again with the cockpit seen) is ok for the filled plate cell and each ' +
+    'shown waiting row\'s wait edge and age with their fading class, the mark\'s disc with its own, and the ' +
+    'dropdown\'s waiting cell, its menu closed, with none; bad for a part or the disc lit at once, a part left ' +
+    'before its fade, and the dropdown\'s cell faded or missing, naming each; could not judge with the menu ' +
+    'open', async () => {
+    const fadedLook = {
+        partStyleClasses: [WAITING_FADE_IN_STYLE_CLASS], discStyleClasses: DISC_FADED_IN_STYLE_CLASSES,
+    };
+    const drawFaded = (shell, look = {}) => drawWaiting(shell, {...fadedLook, ...look});
+    const litAtOnceWords = 'was lit at once, not faded in, as it started needing you with the cockpit seen';
+    assertEqual(await verdictsOfCases('waiting-lights', {
+        faded: {breakShell: shell => drawFaded(shell), options: FADED_OPTIONS},
+        'cell-at-once': {breakShell: shell => {
+            drawFaded(shell).cells[1]._styleClasses = FILLED_PLATE_CELL_STYLE_CLASSES;
+        }, options: FADED_OPTIONS, needle: `a caption plate's "Waiting on you" cell ${litAtOnceWords}`},
+        'age-at-once': {breakShell: shell => {
+            drawFaded(shell).rows[2]._age._styleClasses = ['rp-sessions-waiting-age'];
+        }, options: FADED_OPTIONS, needle: `the age of beta-docs's row ${litAtOnceWords}`},
+        'edge-before-fade': {breakShell: shell => {
+            const {rows} = drawFaded(shell);
+            rows[1]._waitEdge._styleClasses = ['rp-sessions-wait-edge', WAITING_BEFORE_FADE_STYLE_CLASS];
+        }, options: FADED_OPTIONS, needle: 'the wait edge of alpha-sync\'s row still carries its before-fade class'},
+        'disc-at-once': {breakShell: shell => drawFaded(shell, {discStyleClasses: DISC_LIT_STYLE_CLASSES}),
+            options: FADED_OPTIONS, needle: `the mark's disc ${litAtOnceWords}`},
+        'line-cell-faded': {breakShell: shell => drawFaded(shell, {
+            lineCellStyleClasses: [...FILLED_CAPTION_CELL_STYLE_CLASSES, WAITING_FADE_IN_STYLE_CLASS],
+        }), options: FADED_OPTIONS,
+        needle: 'the dropdown\'s "Waiting on you" cell took a fade with its menu closed, where it is lit at once'},
+        'line-cell-missing': {breakShell: shell => drawFaded(shell, {
+            lineCellStyleClasses: OUTLINE_CAPTION_CELL_STYLE_CLASSES,
+        }), options: FADED_OPTIONS, needle: 'the dropdown\'s line shows no "Waiting on you" cell'},
+        'menu-open': {breakShell: shell => {
+            drawFaded(shell);
+            shell.stateObj._indicator.menu.isOpen = true;
+        }, options: FADED_OPTIONS},
+    }), {
+        faded: OK, 'cell-at-once': `${BAD}+needle`, 'age-at-once': `${BAD}+needle`, 'edge-before-fade': `${BAD}+needle`,
+        'disc-at-once': `${BAD}+needle`, 'line-cell-faded': `${BAD}+needle`, 'line-cell-missing': `${BAD}+needle`,
+        'menu-open': COULD_NOT_JUDGE,
+    });
+});
+
 /**
  * Tells the clients' listeners what the shell would: a Sample, and the sessions' change.
  *

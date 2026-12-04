@@ -76,6 +76,13 @@
 //     isLitAtOnce?}                     dropdown's caption line starts with "<countText> WAITING ON YOU"; with
 //                                       isLitAtOnce, the mark was lit at once (neither the disc nor the ring has the
 //                                       fading class), as it is first drawn after an enable
+//   waiting-lights {expect}             "Waiting on you" on the caption plates and in the layer's Sessions tile, the
+//                                       filled plate cell (only that caption is drawn filled) and each shown waiting
+//                                       row's wait edge and age: 'dark', none lit (pending while one is); 'at-once',
+//                                       each lit with no fading class, as the cockpit is first drawn after an enable;
+//                                       'faded', each with its fading class, the mark's disc with its own, and the
+//                                       dropdown's waiting cell, its menu closed, lit at once. Lit, each part must be
+//                                       past its before-fade class; pending while no cell or no waiting row is lit
 //   draw-watch-arm {surface, name},     watches for that name drawn on that surface (the dropdown's only while its
 //     draw-watch-read                   menu is open): drawn on the first Sample after the sessions' change came is ok,
 //                                       at the change itself or later is bad, with no Sample at all (the pacing's
@@ -118,6 +125,23 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const MARK_FADE_IN_STYLE_CLASS = 'rp-machine-mark-fade-in';
     /** top-bar-mark's fault for a part of the mark that carries that class where it must have been lit at once. */
     const FADED_IN_AFTER_AN_ENABLE_WORDS = 'was faded in, not lit at once, as the mark was first drawn after an enable';
+    /** What waiting-lights expects of "Waiting on you": none lit, lit at once, or lit by its fades. */
+    const WaitingLightsExpectation = Object.freeze({DARK: 'dark', AT_ONCE: 'at-once', FADED: 'faded'});
+    /** lib/fadeIn.js: the class a waiting part fades in with (and keeps while lit), and the one it waits in before. */
+    const WAITING_FADE_IN_STYLE_CLASS = 'rp-waiting-fade-in';
+    const WAITING_BEFORE_FADE_STYLE_CLASS = 'rp-waiting-before-fade';
+    /** lib/plateCells.js CELL_SHAPE_STYLE_CLASSES: a filled cell's class, the waiting caption's alone. */
+    const FILLED_PLATE_CELL_STYLE_CLASS = 'rp-plate-cell-filled';
+    /** sessionsTileRow.js: the class of a row whose session waits on you. */
+    const WAITING_ROW_STYLE_CLASS = 'rp-sessions-row-waiting';
+    /** machineCaptionsRow.js: the class of the dropdown line's filled cell, the waiting caption's. */
+    const FILLED_CAPTION_CELL_STYLE_CLASS = 'rp-annunciator-filled';
+    /** waiting-lights' faults: a part left before its fade, one faded after an enable, one lit at once though seen. */
+    const STILL_BEFORE_ITS_FADE_WORDS = 'still carries its before-fade class, so it paints nothing';
+    const PART_FADED_IN_AFTER_AN_ENABLE_WORDS = 'was faded in, not lit at once, as it was first drawn after an enable';
+    const LIT_AT_ONCE_WITH_THE_COCKPIT_SEEN_WORDS =
+        'was lit at once, not faded in, as it started needing you with the cockpit seen';
+    const FADED_IN_IN_A_CLOSED_MENU_WORDS = 'took a fade with its menu closed, where it is lit at once';
     const TOOLTIP_LINE_SEPARATOR = '\n';
     /** The parts pointer-part points at; part-tooltip judges theirs, and a session row's (SESSION_ROW_PART). */
     const WAITING_PART = 'waiting';
@@ -1236,6 +1260,106 @@ function resourcePulseCockpitCheck(request, options = {}) {
             `the disc shows ${countText}${litClause}; the dropdown's line starts with ${expectedCellWords}`);
     }
 
+    /**
+     * The parts that draw "Waiting on you" in the cockpit, as they stand: every caption plate's filled cell, and the
+     * wait edge and the age of each waiting row the layer's Sessions tile shows, each with the name a fault gives it.
+     *
+     * @param {object} layer - The cockpit layer.
+     * @returns {{filledCellCount: number, waitingRowCount: number, parts: Array<[string, object]>}} How many cells
+     *     are filled and waiting rows shown, and each of their parts, named.
+     */
+    function cockpitWaitingParts(layer) {
+        const partsById = layerParts(layer);
+        const filledCells = listField(layer, '_plates', "the layer's plates")
+            .flatMap(({plateId}) => listField(partsById.get(plateId), '_cells', "a caption plate's cells"))
+            .map(cellActors => readField(cellActors, 'cell', "a caption plate's cell"))
+            .filter(cell => cell.has_style_class_name(FILLED_PLATE_CELL_STYLE_CLASS));
+        const columns = readField(layerTile(layer, SESSIONS_CARD_ID), '_columns', "the Sessions tile's columns");
+        const waitingRows = listField(columns, '_rows', "the Sessions tile's rows")
+            .filter(row => row.actor.visible && row.actor.has_style_class_name(WAITING_ROW_STYLE_CLASS));
+        const rowParts = waitingRows.flatMap(row => {
+            const rowName = readField(row, '_name', "a tile row's name").text;
+            return [
+                [`the wait edge of ${rowName}'s row`, readField(row, '_waitEdge', "a tile row's wait edge")],
+                [`the age of ${rowName}'s row`, readField(row, '_age', "a tile row's age")],
+            ];
+        });
+        const cellParts = filledCells.map(cell => ['a caption plate\'s "Waiting on you" cell', cell]);
+        const parts = [...cellParts, ...rowParts];
+        return {filledCellCount: filledCells.length, waitingRowCount: waitingRows.length, parts};
+    }
+
+    /**
+     * A lit waiting part's faults: left before its fade (it paints nothing), or lit otherwise than expected.
+     *
+     * @param {string} partName - Its name, as a fault gives it.
+     * @param {object} part - The cell, edge or age.
+     * @param {boolean} isFadeExpected - It must carry its fading class (else it must not).
+     * @returns {string[]} The faults, none where it is lit as expected.
+     */
+    function waitingPartFaults(partName, part, isFadeExpected) {
+        if (part.has_style_class_name(WAITING_BEFORE_FADE_STYLE_CLASS))
+            return [`${partName} ${STILL_BEFORE_ITS_FADE_WORDS}`];
+        const isFadedIn = part.has_style_class_name(WAITING_FADE_IN_STYLE_CLASS);
+        if (isFadeExpected && !isFadedIn)
+            return [`${partName} ${LIT_AT_ONCE_WITH_THE_COCKPIT_SEEN_WORDS}`];
+        if (!isFadeExpected && isFadedIn)
+            return [`${partName} ${PART_FADED_IN_AFTER_AN_ENABLE_WORDS}`];
+        return [];
+    }
+
+    /**
+     * The top bar's faults where "Waiting on you" faded in with the cockpit seen: the mark's disc must carry its own
+     * fading class, and the dropdown's waiting cell, its menu closed, must be lit at once (machineCaptionsRow.js fades
+     * it only in an open menu). Could not judge with the menu open.
+     *
+     * @param {object} indicator - The top bar indicator.
+     * @returns {string[]} The faults.
+     */
+    function topBarWaitingFaults(indicator) {
+        const faults = [];
+        const mark = readField(indicator, '_machineMark', "the top bar's mark");
+        const disc = readField(mark, '_disc', "the mark's disc");
+        if (!disc.has_style_class_name(MARK_FADE_IN_STYLE_CLASS))
+            faults.push(`the mark's disc ${LIT_AT_ONCE_WITH_THE_COCKPIT_SEEN_WORDS}`);
+        if (readField(indicator, 'menu', "the dropdown's menu").isOpen)
+            throw new CouldNotJudgeError("the dropdown's menu is open, where its waiting cell may fade");
+        const lineCells = readField(indicator, '_captionsRow', "the dropdown's caption line").get_children();
+        const waitingCell = lineCells.find(cell => cell.has_style_class_name(FILLED_CAPTION_CELL_STYLE_CLASS));
+        const isWaitingCellFaded = [WAITING_FADE_IN_STYLE_CLASS, WAITING_BEFORE_FADE_STYLE_CLASS]
+            .some(styleClass => waitingCell?.has_style_class_name(styleClass));
+        if (waitingCell === undefined)
+            faults.push('the dropdown\'s line shows no "Waiting on you" cell');
+        else if (isWaitingCellFaded)
+            faults.push(`the dropdown's "Waiting on you" cell ${FADED_IN_IN_A_CLOSED_MENU_WORDS}`);
+        return faults;
+    }
+
+    /**
+     * @param {{expect: string}} expectation - What "Waiting on you" must show (WaitingLightsExpectation).
+     * @returns {object} waiting-lights' answer.
+     */
+    function judgeWaitingLights({expect}) {
+        if (!Object.values(WaitingLightsExpectation).includes(expect))
+            throw new CouldNotJudgeError(`waiting-lights expects dark, at-once or faded (expect), not ${expect}`);
+        const stateObj = extensionObject();
+        const {filledCellCount, waitingRowCount, parts} = cockpitWaitingParts(cockpitLayer(stateObj));
+        const litCounts = `${filledCellCount} plate cells filled and ${waitingRowCount} waiting rows shown`;
+        if (expect === WaitingLightsExpectation.DARK) {
+            if (filledCellCount + waitingRowCount > 0)
+                return pendingAnswer(`still ${litCounts}`);
+            return okAnswer('no plate cell filled and no waiting row shown');
+        }
+        if (filledCellCount === 0 || waitingRowCount === 0)
+            return pendingAnswer(`not lit yet: ${litCounts}`);
+        const isFadeExpected = expect === WaitingLightsExpectation.FADED;
+        const faults = parts.flatMap(([partName, part]) => waitingPartFaults(partName, part, isFadeExpected));
+        if (!isFadeExpected)
+            return judged(faults, `${litCounts}, each lit at once`);
+        faults.push(...topBarWaitingFaults(topBarIndicator(stateObj)));
+        return judged(faults, `${litCounts}, each faded in, the mark's disc too; the closed dropdown's cell at once`);
+    }
+
     /** Removes the draw watch's handlers, if one is armed. */
     function disarmDrawWatch() {
         const watch = checkState.drawWatch;
@@ -1511,6 +1635,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'theme-changed': emitThemeChanged,
         'row-name': judgeRowName,
         'top-bar-mark': judgeTopBarMark,
+        'waiting-lights': judgeWaitingLights,
         'draw-watch-arm': armDrawWatch,
         'draw-watch-read': readDrawWatch,
         'stale-card': judgeStaleCard,

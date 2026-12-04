@@ -16,6 +16,7 @@
 //   late fade.
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
+import {FADE_IN_DURATION_MS as COCKPIT_FADE_IN_DURATION_MS, FadeLighting} from './fadeIn.js';
 
 /** What the mark shows. */
 export const MarkKind = Object.freeze({
@@ -71,20 +72,14 @@ export function isSameMarkFace(shownFace, nextFace) {
     return shownFace !== null && shownFace.kind === nextFace.kind && shownFace.countText === nextFace.countText;
 }
 
-/** How the ring or the disc changes with the face (markLightingOf). */
-export const MarkLighting = Object.freeze({
-    /** Shown unlit, then lit: St cross-fades it in over FADE_IN_DURATION_MS. */
-    FADE_IN: 'fade-in',
-    /** Lit, then shown: with no earlier style to fade from, St lights it at once. */
-    AT_ONCE: 'at-once',
-    /** Hidden at once: nothing going dark fades. */
-    DARK: 'dark',
-    /** As it was. */
-    UNCHANGED: 'unchanged',
-});
+/**
+ * How the ring or the disc changes with the face (markLightingOf): lib/fadeIn.js FadeLighting, the one object, so the
+ * mark and the cockpit's other fades name each lighting alike.
+ */
+export const MarkLighting = FadeLighting;
 
-/** How long a mark takes to fade in, in ms: the transition-duration St reads from the stylesheet's fading class. */
-export const FADE_IN_DURATION_MS = 200;
+/** How long a mark takes to fade in, in ms: the cockpit's one fade's (lib/fadeIn.js). */
+export const FADE_IN_DURATION_MS = COCKPIT_FADE_IN_DURATION_MS;
 
 /** Each kind's rank in what it asks of you: a change to a higher rank starts needing you. */
 const KIND_RANKS = Object.freeze({[MarkKind.NONE]: 0, [MarkKind.RING]: 1, [MarkKind.DISC]: 2});

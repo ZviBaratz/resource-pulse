@@ -17,6 +17,7 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/captionTooltipReadings.js';
 import {plateCaptionTooltipLines} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 import {CockpitClientState} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
+import {FadeLighting, waitingLightingOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/fadeIn.js';
 import * as hoveredCaptionTooltip from '../extensions/resource-pulse@zvibaratz.github.io/lib/hoveredCaptionTooltip.js';
 // Read through the namespace, so a missing export fails its rows rather than the whole run.
 import * as tooltipLinesModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
@@ -28,11 +29,15 @@ const EXTENSION_DIRECTORY_URI =
 const [EXTENSION_DIRECTORY_PATH] = GLib.filename_from_uri(EXTENSION_DIRECTORY_URI);
 const JS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
+/** The tile base's DRAWN_AT_ONCE, a draw not live; cockpitGlue.test.js pins its value. */
+const TILE_DRAWN_AT_ONCE = Object.freeze({isLiveDraw: false});
 const MONITOR_TILE_SOURCE_FILE = 'monitorTile.js';
 const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
 const SESSIONS_COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
 const SESSIONS_TILE_SOURCE_FILE = 'sessionsTile.js';
 const PLATE_SOURCE_FILE = 'cockpitCaptionPlate.js';
+/** The plate's DRAWN_AT_ONCE, a draw not live that may not fade; cockpitGlue.test.js pins its value. */
+const PLATE_DRAWN_AT_ONCE = Object.freeze({mayFade: false, isLiveDraw: false});
 const LAYER_SOURCE_FILE = 'cockpitLayer.js';
 const EXTENSION_SOURCE_FILE = 'extension.js';
 const PULSE_CLIENT_SOURCE_FILE = 'pulseClient.js';
@@ -137,6 +142,7 @@ function tileBaseStandIn({isFrozen = false, isInteractive = true} = {}) {
     const scope = {
         Clutter: CLUTTER_STAND_IN, areSameLines: tooltipLinesModule.areSameLines, setActorVisible,
         FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
+        DRAWN_AT_ONCE: TILE_DRAWN_AT_ONCE,
     };
     const tile = {
         _tooltip: new RecordingTooltip(),
@@ -252,7 +258,8 @@ test('cockpitTileBase.js: a tile unmapped with a shown row under the pointer (th
         const draws = [];
         tile._renderGate.mapped = ({isMapped: isNowMapped}) => isNowMapped;
         tile._latestRender = () => draws.push('draw');
-        tile._onMappedChanged = compiledMethodOf(TILE_BASE_SOURCE_FILE, '_onMappedChanged() {', []);
+        tile._onMappedChanged = compiledMethodOf(TILE_BASE_SOURCE_FILE, '_onMappedChanged() {', [],
+            {DRAWN_AT_ONCE: TILE_DRAWN_AT_ONCE});
         tile._hoverRows.push(hoverRow);
         tile.mapped = isMapped;
         tile._onMappedChanged();
@@ -609,9 +616,11 @@ test('sessionsTileColumns.js: a line slot left unused is hidden, a "+N more" lin
     const columnsStandIn = {_tile: {hideHoverRow: hoverRow => calls.push(`hide row ${hoverRow}`)}};
     hideLineSlot.call(columnsStandIn, {actor: {name: 'heading'}, hoverRow: null});
     hideLineSlot.call(columnsStandIn, {actor: {name: 'more'}, hoverRow: 'more row'});
-    const hidesThroughIt = ['place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn}) {',
-        'hideAll() {'].map(declarationLine => methodStatements(SESSIONS_COLUMNS_SOURCE_FILE, declarationLine)
-        .filter(statement => /setActorVisible\(slot|_hideLineSlot/.test(statement)));
+    const placeDeclarationLine =
+        'place({itemPlaces, columns, labelsRowHeightPx, rowsByState, hasStripColumn, isBayFadingIn = false}) {';
+    const hidesThroughIt = [placeDeclarationLine, 'hideAll() {'].map(declarationLine =>
+        methodStatements(SESSIONS_COLUMNS_SOURCE_FILE, declarationLine)
+            .filter(statement => /setActorVisible\(slot|_hideLineSlot/.test(statement)));
     assertEqual({calls, hidesThroughIt},
         {calls: ['heading visible false', 'hide row more row'], hidesThroughIt: [
             ['this._hideLineSlot(slot);'], ['this._hideLineSlot(slot);'],
@@ -649,7 +658,7 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
         return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
     };
     const scope = {
-        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit,
+        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit, DRAWN_AT_ONCE: PLATE_DRAWN_AT_ONCE,
         FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
     };
     const plate = {
@@ -679,7 +688,7 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
         ['refreshHoveredCaption() {', []],
         ['setFrozen(isFrozen) {', ['isFrozen']],
         ['setInteractive(isInteractive) {', ['isInteractive']],
-        ['setLights(lights) {', ['lights']],
+        ['setLights(lights, {mayFade = false} = {}) {', ['lights', '{mayFade = false} = {}']],
     ]) {
         const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
         plate[methodName] = compiledMethodOf(PLATE_SOURCE_FILE, declarationLine, parameterNames, scope);
@@ -812,7 +821,8 @@ test('cockpitCaptionPlate.js: a plate revealed under a still pointer shows the h
     const draws = [];
     plate._renderGate.mapped = ({isMapped}) => isMapped;
     plate._drawCells = () => draws.push('draw');
-    plate._onMappedChanged = compiledMethodOf(PLATE_SOURCE_FILE, '_onMappedChanged() {', []);
+    plate._onMappedChanged = compiledMethodOf(PLATE_SOURCE_FILE, '_onMappedChanged() {', [],
+        {DRAWN_AT_ONCE: PLATE_DRAWN_AT_ONCE});
     plate.mapped = false;
     plate._onMappedChanged();
     const unmapped = {tooltip: plate._tooltip.calls.splice(0), hoveredCaption: plate._captionHover.hoveredCaption};
@@ -1001,6 +1011,8 @@ test('pulseClient.js: swap on disk\'s growth, which Swapping\'s tooltip reads, i
 // The dropdown's caption line (machineCaptionsRow.js) and its wiring in the indicator (indicator.js).
 
 const CAPTIONS_ROW_SOURCE_FILE = 'machineCaptionsRow.js';
+/** The waiting cell's classes as it fades in, in these rows' stand-in line (no fade is drawn there: unmapped). */
+const CAPTION_LINE_FADING_CELL_STYLE_CLASS = 'fading waiting cell';
 const INDICATOR_SOURCE_FILE = 'indicator.js';
 const STYLESHEET_FILE = 'stylesheet.css';
 /** The style classes of every caption cell: a plate's, and the dropdown line's annunciators. */
@@ -1035,9 +1047,13 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
     const providerCalls = [];
     const activations = [];
     const calls = [];
+    const CockpitCaption = {WAITING: PlateCaption.WAITING_ON_YOU};
     const scope = {
-        Clutter: CLUTTER_STAND_IN, CockpitCaption: {WAITING: PlateCaption.WAITING_ON_YOU},
+        Clutter: CLUTTER_STAND_IN, CockpitCaption,
         HoveredCaptionTooltip: hoveredCaptionTooltip.HoveredCaptionTooltip,
+        FadeLighting, waitingLightingOf, FADING_CAPTION_CELL_STYLE_CLASS: CAPTION_LINE_FADING_CELL_STYLE_CLASS,
+        isWaitingShownIn: compiledMethodOf(CAPTIONS_ROW_SOURCE_FILE, 'function isWaitingShownIn(', ['litCaptions'],
+            {CockpitCaption}),
     };
     const captionsRow = {
         _captionTooltipLinesNow: (caption, standsForSourceIds) => {
@@ -1045,9 +1061,12 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
             return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
         },
         _onWaitingActivated: () => activations.push('the longest wait'),
-        _captionHover: null, _shownCaptions: null, visible: false,
+        _captionHover: null, _shownCaptions: null, _fadingCell: null, visible: false, mapped: false,
         destroy_all_children: () => calls.push('destroy the cells'),
-        _addCaptionCell: (caption, words) => calls.push(`add ${caption}: ${words}`),
+        _addCaptionCell: (caption, words) => {
+            calls.push(`add ${caption}: ${words}`);
+            return captionLineCellStandIn(caption);
+        },
     };
     for (const [declarationLine, parameterNames] of [
         ['setTooltip(tooltip) {', ['tooltip']],
@@ -1056,7 +1075,7 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
         ['_onCellReleased(caption, event) {', ['caption', 'event']],
         ['refreshHoveredCaption() {', []],
         ['forgetHoveredCaption() {', []],
-        ['setCaptions(litCaptions) {', ['litCaptions']],
+        ['setCaptions(litCaptions, {mayFade = false} = {}) {', ['litCaptions', '{mayFade = false} = {}']],
     ]) {
         const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
         captionsRow[methodName] = compiledMethodOf(CAPTIONS_ROW_SOURCE_FILE, declarationLine, parameterNames, scope);
@@ -1137,22 +1156,25 @@ test('machineCaptionsRow.js: a new answer forgets the hovered cell (hiding its t
 
 test('machineCaptionsRow.js: each cell, built for each new answer, is hover-tracked and reactive (the dropdown takes ' +
     'the pointer whenever it shows), with an enter, a leave and a release of its own caption on the cell itself, ' +
-    'which go with it; the waiting caption\'s cell is the filled one; the tooltip a hovered cell keeps is ' +
-    'lib/hoveredCaptionTooltip.js\'s, made once the line is handed one', () => {
+    'which go with it; the waiting caption\'s cell is built in its look before any fade (cellStyleClassOf) and ' +
+    'handed back for its fade; the tooltip a hovered cell keeps is lib/hoveredCaptionTooltip.js\'s, made once the ' +
+    'line is handed one', () => {
     const cellCode = methodBody(readExtensionFile(CAPTIONS_ROW_SOURCE_FILE),
-        'function newCaptionCell(caption, isFilled) {');
+        'function newCaptionCell(caption, cellStyleClass) {');
     assertEqual({
         flags: cellCode.split('\n').map(line => line.trim()).filter(line => /^(?:track_hover|reactive):/.test(line)),
-        addCell: methodStatements(CAPTIONS_ROW_SOURCE_FILE, '_addCaptionCell(caption, words) {').slice(1, -1),
+        addCell: methodStatements(CAPTIONS_ROW_SOURCE_FILE, '_addCaptionCell(caption, words, isFadingIn) {')
+            .slice(1, -1),
         setTooltip: methodStatements(CAPTIONS_ROW_SOURCE_FILE, 'setTooltip(tooltip) {').slice(1, -1),
     }, {
         flags: ['track_hover: true,', 'reactive: true,'],
         addCell: [
-            'const cell = newCaptionCell(words, caption === CockpitCaption.WAITING);',
+            'const cell = newCaptionCell(words, cellStyleClassOf(caption, isFadingIn));',
             "cell.connect('enter-event', () => this._onCellEntered(caption, cell));",
             "cell.connect('leave-event', () => this._onCellLeft());",
             "cell.connect('button-release-event', (_actor, event) => this._onCellReleased(caption, event));",
             'this.add_child(cell);',
+            'return cell;',
         ],
         setTooltip: [
             'this._captionHover = new HoveredCaptionTooltip({',

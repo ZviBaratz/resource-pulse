@@ -131,9 +131,10 @@ class PulseIndicator extends PanelMenu.Button {
      * @param {import('./cockpitLengthsMeasurer.js').CockpitLengthsMeasurer|null} cockpit.lengthsMeasurer - The
      *     extension's measurer, whose lengths, line boxes and text widths the Sessions tile is drawn at; null where it
      *     could not be made, and the tile is drawn at the defaults.
-     * @param {function(object): void} [cockpit.onLitCaptionsChanged] - Called with the lit captions (litCaptions)
-     *     each time a caption lights or unlights, or the waiting count changes: the cockpit's caption plates light
-     *     from the same answer. It must not throw.
+     * @param {function(object, {mayFade: boolean}): void} [cockpit.onLitCaptionsChanged] - Called with the lit
+     *     captions (litCaptions) and whether their change may fade (the mark's own), each time a caption lights or
+     *     unlights, or the waiting count changes: the cockpit's caption plates light from the same answer. It must not
+     *     throw.
      * @param {function(): void} cockpit.onWaitingActivated - Called when the dropdown's lit "N waiting on you" is
      *     clicked, once the menu is closed: the extension's path to the session that has waited longest.
      * @param {function(string): string[]} cockpit.captionTooltipLinesNow - A dropdown caption's tooltip lines now,
@@ -592,11 +593,11 @@ class PulseIndicator extends PanelMenu.Button {
      * Joins the machine's lit captions and the cockpit's half as last followed, in the one order
      * (lib/cockpitCaptions.js litCaptionsOf), keeps the answer held while the next lights the same (keptCaptionsLit),
      * and hands it to the mark (the disc with the waiting count, else the ring) and the dropdown's caption line; each
-     * touches an actor only when a caption lit or unlit, or the count changed. The mark's change may fade only when
-     * each half that changed had given its first state before this join (lib/markFace.js mayMarkFade). Then, where
-     * the answer held is a new one, it tells whoever asked to follow it (onLitCaptionsChanged: the cockpit's caption
-     * plates). With neither half changed since the last join (each keeps its object while unchanged) it does
-     * nothing.
+     * touches an actor only when a caption lit or unlit, or the count changed. The mark's change, and the caption
+     * line's, may fade only when each half that changed had given its first state before this join (lib/markFace.js
+     * mayMarkFade). Then, where the answer held is a new one, it tells whoever asked to follow it
+     * (onLitCaptionsChanged: the cockpit's caption plates), with the mark's own mayFade. With neither half changed
+     * since the last join (each keeps its object while unchanged) it does nothing.
      *
      * @returns {void}
      */
@@ -619,9 +620,9 @@ class PulseIndicator extends PanelMenu.Button {
         this._machineMark.setMark({
             isRingLit: this._litCaptions.captions.length > 0, waitingCount: this._litCaptions.waitingCount, mayFade,
         });
-        this._captionsRow.setCaptions(this._litCaptions);
+        this._captionsRow.setCaptions(this._litCaptions, {mayFade});
         if (this._litCaptions !== previousLitCaptions)
-            this._onLitCaptionsChanged(this._litCaptions);
+            this._onLitCaptionsChanged(this._litCaptions, {mayFade});
     }
 
     /**

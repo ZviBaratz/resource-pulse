@@ -7,6 +7,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-04
+
+### Changed
+
+- "Waiting on you" fades in over a fifth of a second wherever it lights as a session starts waiting on you, as the
+  top bar's mark does: on its caption plate, in the waiting bay of the cockpit's Sessions tile and of the dropdown's,
+  and on the dropdown's line while the menu is open. Each fades its amber ground, edge or border in behind words that
+  show at once. Everything else shows at once, as before: a new count, a session joining a bay already shown,
+  anything going dark, what a covered tile or plate draws as it is revealed, what came while the overview was open,
+  as it closes, and what was already waiting when the extension starts, at login or at an unlock.
+- `perf` counts the caption plates' and the waiting bay's fades beside the mark's: each kind against its own changes
+  that fade, each fade in at most 13 frames, and none started while its plate or tile is frozen. `check cockpit` has
+  a step more, `waiting-fades-in`, which puts "Waiting on you" out and lights it again with the cockpit seen and holds
+  that it fades in; and its lock path holds that it lights at once after an enable. A pass has 53 steps, where it had
+  52.
+
 ## [0.3.3] - 2026-12-04
 
 ### Added
@@ -480,7 +496,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.0...v0.3.1

@@ -14,6 +14,12 @@
 // calls onWaitingActivated, which closes the menu and goes to the session that has waited longest; any other release
 // goes on.
 //
+// "Waiting on you" fades in as it lights, where the line is drawn (the menu open) and the change may fade, as the
+// extension's rule says (lib/fadeIn.js waitingLightingOf); it shows at once otherwise, and at a new count. The fade is
+// St's: the new cell is added to the drawn line with nothing painted, then given the fading class, so its amber
+// ground and border cross-fade in (its words do not). A switch to the other amber ends the fade first, so the switch
+// itself never fades.
+//
 // Shell glue only: its cells are rebuilt only when the lit captions change, which the indicator signals by handing
 // out a new answer. A rebuild first forgets the hovered cell and hides its tooltip; the cell rebuilt under the
 // pointer takes it again at its enter. The menu's close forgets it too (forgetHoveredCaption), since no leave-event
@@ -24,6 +30,9 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {CockpitCaption} from './lib/cockpitCaptions.js';
+import {
+    FadeLighting, WAITING_BEFORE_FADE_STYLE_CLASS, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf,
+} from './lib/fadeIn.js';
 import {HoveredCaptionTooltip} from './lib/hoveredCaptionTooltip.js';
 import {isAlternativeColorMoreLegible, nearestDrawnSurfaceColor, rgbColorOfHex} from './lib/surfaceLuminance.js';
 import {WrappedRowsLayout} from './wrappedRowsLayout.js';
@@ -36,6 +45,9 @@ const CELL_GAP_PROPERTY = 'spacing';
 const CAPTION_CELL_STYLE_CLASS = 'rp-annunciator rp-annunciator-outline';
 /** The waiting caption's cell: an annunciator in the filled shape, dark words on amber. */
 const FILLED_CAPTION_CELL_STYLE_CLASS = 'rp-annunciator rp-annunciator-filled';
+/** The waiting caption's cell as it fades in: first with nothing painted, then fading its amber in. */
+const BEFORE_FADE_CAPTION_CELL_STYLE_CLASS = `${FILLED_CAPTION_CELL_STYLE_CLASS} ${WAITING_BEFORE_FADE_STYLE_CLASS}`;
+const FADING_CAPTION_CELL_STYLE_CLASS = `${FILLED_CAPTION_CELL_STYLE_CLASS} ${WAITING_FADE_IN_STYLE_CLASS}`;
 /** The line's mark while the darker amber reads better on the surface behind it: the stylesheet darkens its cells. */
 const ON_LIGHT_SURFACE_STYLE_CLASS = 'rp-lit-captions-on-light';
 /** The cells' words, as the stylesheet colours them: the usual amber, and the darker amber of the marked line. */
@@ -71,23 +83,46 @@ function* surfaceLayersBehind(actor) {
  * It is hover-tracked and reactive: the dropdown takes the pointer whenever it shows.
  *
  * @param {string} caption - The caption's words (lib/cockpitCaptions.js captionWords).
- * @param {boolean} isFilled - The cell takes the filled shape (the waiting caption's), else the outline.
+ * @param {string} cellStyleClass - The cell's classes (cellStyleClassOf).
  * @returns {St.Bin} The cell.
  */
-function newCaptionCell(caption, isFilled) {
+function newCaptionCell(caption, cellStyleClass) {
     const label = new St.Label({
         text: caption.toUpperCase(),
         x_align: Clutter.ActorAlign.CENTER,
         y_align: Clutter.ActorAlign.CENTER,
     });
     label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-    const cellStyleClass = isFilled ? FILLED_CAPTION_CELL_STYLE_CLASS : CAPTION_CELL_STYLE_CLASS;
     return new St.Bin({
         style_class: cellStyleClass,
         child: label,
         track_hover: true,
         reactive: true,
     });
+}
+
+/**
+ * The classes a caption's cell is built with: the waiting caption's filled shape, with nothing painted yet where it
+ * is about to fade in; every other caption's outline.
+ *
+ * @param {string} caption - The caption (lib/cockpitCaptions.js CockpitCaption).
+ * @param {boolean} isFadingIn - It is the waiting caption, and it fades in.
+ * @returns {string} The classes.
+ */
+function cellStyleClassOf(caption, isFadingIn) {
+    if (caption !== CockpitCaption.WAITING)
+        return CAPTION_CELL_STYLE_CLASS;
+    return isFadingIn ? BEFORE_FADE_CAPTION_CELL_STYLE_CLASS : FILLED_CAPTION_CELL_STYLE_CLASS;
+}
+
+/**
+ * Whether an answer shows the waiting caption.
+ *
+ * @param {import('./lib/cockpitCaptions.js').CaptionsLit|null} litCaptions - The answer; null for none yet.
+ * @returns {boolean} True when "N waiting on you" is lit in it.
+ */
+function isWaitingShownIn(litCaptions) {
+    return litCaptions?.captions.includes(CockpitCaption.WAITING) ?? false;
 }
 
 export const MachineCaptionsRow = GObject.registerClass(
@@ -111,6 +146,8 @@ class MachineCaptionsRow extends St.Widget {
         this._onWaitingActivated = onWaitingActivated;
         /** The hovered cell and the lines its tooltip shows; null until the line is handed a tooltip. */
         this._captionHover = null;
+        // The waiting caption's cell while it has the fading class; null otherwise.
+        this._fadingCell = null;
         this.connect('style-changed', () => {
             this._followGap();
             this._followSurface();
@@ -130,7 +167,7 @@ class MachineCaptionsRow extends St.Widget {
      * Marks the line while the darker amber contrasts more than the usual one with the surface drawn behind it (a
      * light menu), so its cells take the darker amber, and unmarks it otherwise, with no surface drawn included. Runs
      * on each style change of the line; a mark already right is left alone, so the change it makes itself settles at
-     * once.
+     * once. A change of the mark first ends the waiting cell's fade, so its switch of amber is drawn at once.
      *
      * @returns {void}
      */
@@ -139,6 +176,7 @@ class MachineCaptionsRow extends St.Widget {
         const isOnLightSurface = isAlternativeColorMoreLegible(surfaceColor, CAPTION_AMBER, DARKER_CAPTION_AMBER);
         if (isOnLightSurface === this.has_style_class_name(ON_LIGHT_SURFACE_STYLE_CLASS))
             return;
+        this._endFadeIn();
         if (isOnLightSurface)
             this.add_style_class_name(ON_LIGHT_SURFACE_STYLE_CLASS);
         else
@@ -146,39 +184,73 @@ class MachineCaptionsRow extends St.Widget {
     }
 
     /**
-     * Shows the lit captions, one cell each, in their order, the waiting caption's filled, and hides the line with
-     * none. The same answer again (the indicator hands out the same one until a caption lights or unlights, or the
-     * count changes) touches no actor.
+     * Ends the waiting cell's fade, if it has the fading class: it takes the filled shape's classes alone, which St
+     * draws at once.
      *
-     * @param {import('./lib/cockpitCaptions.js').CaptionsLit} litCaptions - The lit captions, the machine's and the
-     *     cockpit's, in CAPTION_ORDER, with their words.
      * @returns {void}
      */
-    setCaptions(litCaptions) {
-        if (litCaptions === this._shownCaptions)
+    _endFadeIn() {
+        if (this._fadingCell === null)
             return;
-        this._shownCaptions = litCaptions;
-        this._captionHover?.forget();
-        this.destroy_all_children();
-        litCaptions.captions.forEach((caption, captionIndex) =>
-            this._addCaptionCell(caption, litCaptions.words[captionIndex]));
-        this.visible = litCaptions.captions.length > 0;
+        this._fadingCell.style_class = FILLED_CAPTION_CELL_STYLE_CLASS;
+        this._fadingCell = null;
     }
 
     /**
-     * Adds one caption's cell, the waiting caption's filled, with its enter, leave and release, connected on the cell
-     * itself, so they go with it at the next rebuild.
+     * Shows the lit captions, one cell each, in their order, the waiting caption's filled, and hides the line with
+     * none. The same answer again (the indicator hands out the same one until a caption lights or unlights, or the
+     * count changes) touches no actor. "Waiting on you" lit fades in where lib/fadeIn.js waitingLightingOf says so,
+     * the line being drawn (mapped) once shown: the line is shown before its cells are added, so that a cell added to
+     * a drawn line is styled as it is added, with nothing painted, and only then given the fading class (St fades only
+     * a mapped widget's style change).
+     *
+     * @param {import('./lib/cockpitCaptions.js').CaptionsLit} litCaptions - The lit captions, the machine's and the
+     *     cockpit's, in CAPTION_ORDER, with their words.
+     * @param {object} [options] - How the change may be drawn.
+     * @param {boolean} [options.mayFade] - Whether the change may fade: each half of the answer that changed had given
+     *     its first state (lib/markFace.js mayMarkFade). False when not given.
+     * @returns {void}
+     */
+    setCaptions(litCaptions, {mayFade = false} = {}) {
+        if (litCaptions === this._shownCaptions)
+            return;
+        const wasWaitingShown = isWaitingShownIn(this._shownCaptions);
+        this._shownCaptions = litCaptions;
+        this._captionHover?.forget();
+        this._fadingCell = null;
+        this.destroy_all_children();
+        this.visible = litCaptions.captions.length > 0;
+        const lighting = waitingLightingOf({
+            wasWaitingShown, isWaitingShown: isWaitingShownIn(litCaptions), mayFade, isLiveDraw: this.mapped,
+        });
+        litCaptions.captions.forEach((caption, captionIndex) => {
+            const isFadingIn = caption === CockpitCaption.WAITING && lighting === FadeLighting.FADE_IN;
+            const cell = this._addCaptionCell(caption, litCaptions.words[captionIndex], isFadingIn);
+            if (!isFadingIn)
+                return;
+            cell.style_class = FADING_CAPTION_CELL_STYLE_CLASS;
+            this._fadingCell = cell;
+        });
+    }
+
+    /**
+     * Adds one caption's cell, in its look before any fade (cellStyleClassOf: the waiting caption's filled, or with
+     * nothing painted where it fades in), with its enter, leave and release, connected on the cell itself, so they go
+     * with it at the next rebuild.
      *
      * @param {string} caption - The caption's id (lib/cockpitCaptions.js CAPTION_ORDER).
      * @param {string} words - Its words.
-     * @returns {void}
+     * @param {boolean} isFadingIn - Whether the waiting caption's cell fades in, given its fading class by the caller
+     *     once it is in the line.
+     * @returns {St.Bin} The cell, added.
      */
-    _addCaptionCell(caption, words) {
-        const cell = newCaptionCell(words, caption === CockpitCaption.WAITING);
+    _addCaptionCell(caption, words, isFadingIn) {
+        const cell = newCaptionCell(words, cellStyleClassOf(caption, isFadingIn));
         cell.connect('enter-event', () => this._onCellEntered(caption, cell));
         cell.connect('leave-event', () => this._onCellLeft());
         cell.connect('button-release-event', (_actor, event) => this._onCellReleased(caption, event));
         this.add_child(cell);
+        return cell;
     }
 
     /**
