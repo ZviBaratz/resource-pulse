@@ -82,27 +82,6 @@ const CONNECTION_KINDS = ['wired', 'wifi', 'offline', 'online', 'vpn', 'ssh', 'm
  */
 const COCKPIT_CLASS_NAMES = ['rp-cockpit-layer', 'rp-cockpit-tooltip', 'rp-cockpit-menu-sessions-item'];
 /**
- * The cockpit block's other classes, the grid's cards': no file of the extension sets one any more. Their rules are
- * kept for a copy of the code loaded before an update, which draws those cards until the next login. A class that
- * comes back into use leaves this list.
- */
-const COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = [
-    'rp-cockpit-caption', 'rp-cockpit-cell', 'rp-cockpit-row', 'rp-cockpit-row-bar', 'rp-cockpit-state-working',
-    'rp-cockpit-state-blocked', 'rp-cockpit-state-idle', 'rp-cockpit-state-done', 'rp-cockpit-state-unknown',
-    'rp-cockpit-name-waiting', 'rp-cockpit-row-long-idle', 'rp-cockpit-no-data',
-];
-/**
- * The card surface's classes in the stylesheet's first block that only the grid's cards set, and the rule that dimmed
- * such a card while frozen: no file of the extension names either class any more, so all three rules are kept for an
- * older copy of the code, as the cockpit block's are.
- */
-const CARD_SURFACE_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = ['resource-pulse-card', 'resource-pulse-card-label'];
-const FROZEN_CARD_SURFACE_SELECTOR = '.resource-pulse-card:frozen';
-/** The three kept rules of the card surface, each by the selector that opens it in the stylesheet. */
-const CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY = [
-    ...CARD_SURFACE_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY.map(className => `.${className}`), FROZEN_CARD_SURFACE_SELECTOR,
-];
-/**
  * The classes whose rules the stylesheet keeps for a copy of the code loaded before an update, which sets them until
  * the next login, though no file of the present code does. A class the code stops setting joins this list and keeps
  * its rule in that release; a later release removes the rule, and the class leaves the list. None at this release.
@@ -112,8 +91,6 @@ const CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = [];
 const BUILT_CLASS_PREFIX_PATTERN = /([A-Za-z][\w-]*-)(?:\$\{|['"`]\s*\+)/g;
 /** A class of the card surface's family, or the start of one a source builds. */
 const CARD_SURFACE_CLASS_OR_PREFIX_PATTERN = /\bresource-pulse-card[\w-]*/g;
-/** What may follow a selector that opens a rule: its brace, or the comma before the next selector of the same rule. */
-const SELECTOR_LINE_ENDINGS = [' {', ','];
 /** A class of the desktop card's before the compact card (rp-card-fixed), or the start of one a source builds. */
 const EARLIER_CARD_CLASS_OR_PREFIX_PATTERN = /\brp-card-[\w-]*/g;
 /** A class of the cockpit block's own, wherever a source names one. */
@@ -122,20 +99,16 @@ const COCKPIT_OWN_CLASS_PATTERN = /\brp-cockpit-[\w-]*\w/g;
 const COCKPIT_CLASS_OR_PREFIX_PATTERN = /\brp-cockpit-[\w-]*/g;
 /** The cockpit block, as its pin names it. */
 const COCKPIT_BLOCK_NAME = 'the cockpit grid';
-/** The block that is a note and no rule, as its pin names it, and what its comment opens with. */
-const KEPT_RULES_BLOCK_NAME = 'the rules kept for an older copy';
 /** The waiting fades' block: a plate's "Waiting on you" and the waiting bay fading in. */
 const WAITING_FADES_BLOCK_NAME = 'the waiting fades';
-const KEPT_RULES_BLOCK_MARKER = 'Added with the removal of the grid\'s cards.';
 const OPACITY_PROPERTY_PATTERN = /(?:^|[\s{;])opacity\s*:/;
 const TEXT_TRANSFORM_PROPERTY_PATTERN = /(?:^|[\s{;])text-transform\s*:/;
 const CSS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\//g;
 const JS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const COCKPIT_BLOCK_MARKER = 'Added with the cockpit grid.';
 const TILE_BLOCK_MARKER = 'Added with the tile surface.';
-/** The tile surface's rule, and the rule that coloured a working session on a card of the grid, kept as theirs are. */
+/** The tile surface's rule. */
 const TILE_SURFACE_SELECTOR = '.rp-tile-surface';
-const TILE_WORKING_STATE_SELECTOR = '.rp-tile-surface .rp-cockpit-state-working';
 /**
  * The tiles' rules that draw in the CPU graph's teal, each with the property that takes it: a working session's
  * mark, a VPN up, and Heaviest's CPU bar.
@@ -165,45 +138,44 @@ const LONG_IDLE_OPACITY_FRACTION = 0.55;
 const OPAQUE_OPACITY = 255;
 /**
  * The blocks of stylesheet.css, oldest first, each pinned at its end: the file's length in characters up to the end
- * of that block, and the SHA-256 of all of the file up to there. The first pin covers two blocks, the first and the
- * one added with the service release, which were written before blocks were pinned apart. A block is only ever
- * appended, so an edit in place to a rule any block holds changes the hash of that block's pin and of every later
- * one. The last pin ends where the file does: a new look appends its block and adds its pin here.
+ * of that block, and the SHA-256 of all of the file up to there. A block is only ever appended, so an edit in place
+ * to a rule any block holds changes the hash of that block's pin and of every later one. The last pin ends where the
+ * file does: a new look appends its block and adds its pin here. Removing the rules of classes no code sets any more
+ * is the one edit in place, and pins every block anew.
  */
 const STYLESHEET_BLOCK_PINS = [
-    {block: 'the card and the top bar', length: 4242,
-        sha256: '7de588c47a733645c211315bff602e7ff0f6a7f679e8fca1be49db748ce80d8e'},
-    {block: 'the cockpit grid', length: 7375,
-        sha256: 'b37d3ba58fb211b77cd73de09d6c41dbce8fb527b767e5eaabe06b25351d348e'},
-    {block: 'the tile surface', length: 9231,
-        sha256: '2f132a916a6199d17b1b4e083dd743102d3d0118cd3bf77b243e18023cfa715d'},
-    {block: 'the cockpit\'s text sizes', length: 12145,
-        sha256: 'adeaf5d7ef3a3913334f7116eaaca6cafde858fe7a8eb3a13764a0cbd618e81e'},
-    {block: 'the compact card', length: 15499,
-        sha256: '67ae8b8e939c1533a5ebe10813486942c74d8d0d9e74928073c1743d94b1c227'},
-    {block: 'the Heaviest and Connections tiles', length: 18778,
-        sha256: '69ec772f9a5b13d19a534ad24e07b0352b7db0e77543c17550006a397c8a02d2'},
-    {block: 'the top bar\'s mark', length: 21075,
-        sha256: '02f4fdc9f8e4cd5946aa738623a702aab3bb5006bb80a6c1874cd2806e1ad67c'},
-    {block: 'the Sessions tile', length: 24805,
-        sha256: 'bdc843111804c1d8041eb777c974fe3f9266a86ce98d2c76847b552e5d8b9a01'},
-    {block: 'the waiting count', length: 26283,
-        sha256: '6df9a6f50a96346c3c3b28e78d70cbee3d96db8f4ef6945b84035301a46b028c'},
-    {block: 'the monitor tile', length: 28069,
-        sha256: '1ef24d9100ee9d9926cfd05f4a6fd7f8fc72885d99980d237ef4412d90838f15'},
-    {block: 'the caption plates', length: 29802,
-        sha256: 'd8b7a69c6ca69a0f72f7fff7bcf6f94c2cdb71cdf7176edef7dbeeacd81cfeff'},
-    {block: 'the mark\'s fade', length: 30914,
-        sha256: 'e28315d9e0852b0011b66b672dfbb9dfc42a4c13ae06690fdecd6dcbf4215ea9'},
-    {block: KEPT_RULES_BLOCK_NAME, length: 32011,
-        sha256: 'bf90a63df74dd3bdc03c7858d0b160aeb8e8cd6674742e7c45aa1513eed677ec'},
-    {block: WAITING_FADES_BLOCK_NAME, length: 33800,
-        sha256: 'b40f6d966e2e93eca5fc1cdeadb0c920141d1556a382af95d0b40c897cde2de2'},
+    {block: 'the top bar', length: 1106,
+        sha256: '5ca541c82fb2941f6ee11a5df314f71a689c5bcb132bb27fb36d6d47a54c2204'},
+    {block: 'the cockpit grid', length: 2334,
+        sha256: '9f5acb36347bcfebecd3ee0eef78cd1d882071bfe257dfb993175da7724ea6e5'},
+    {block: 'the tile surface', length: 3870,
+        sha256: '32cc42c17c0a871eb78598ed287efe6472abf95abad768c7e8d21e43a8d11052'},
+    {block: 'the cockpit\'s text sizes', length: 6784,
+        sha256: '9b5115370cad629daa092974ad4d4653da61e85f1841befcbfbc09305a6da5e5'},
+    {block: 'the compact card', length: 10109,
+        sha256: 'fa636593f5e42c6aa04f3bae9051fdda85f7c60c3a5fead6b8a2c7214b05b5e1'},
+    {block: 'the Heaviest and Connections tiles', length: 13388,
+        sha256: 'd92847834946e159955f3a8ee10e0353df03b17901886c5fa8c8bb4ab79da029'},
+    {block: 'the top bar\'s mark', length: 15685,
+        sha256: 'f336f140c327c2cd0ae31d37c27d331203fdd2d81ab746666ec423b16180daa8'},
+    {block: 'the Sessions tile', length: 19415,
+        sha256: 'ea501c54042dd5b12b8b867b2de2989a00ebf406d6099b336e90a43af4a623cb'},
+    {block: 'the waiting count', length: 20893,
+        sha256: 'f04c8340db25d24509dd82484260c3f55216c6542705f85ddd005164af32a28a'},
+    {block: 'the monitor tile', length: 22679,
+        sha256: '5b86b429d71c10588e0906e167bc70a86d83d5826d735edddd2226fbb7b9b002'},
+    {block: 'the caption plates', length: 24412,
+        sha256: 'd95e4ff0050dcb48d9cb1a2892256ebe9c378243f39a7592afea0ee30ea71f90'},
+    {block: 'the mark\'s fade', length: 25524,
+        sha256: '81e83b41ca16a41ac3b5228009697c41098e5f409a73c92aec1f112900f96e10'},
+    {block: WAITING_FADES_BLOCK_NAME, length: 27313,
+        sha256: '28ddbc8038a7dc109aae0265e823d8cc4f7080a4ba2390ea17896d8f7886867b'},
 ];
-/** The length the first pin covers: the two blocks from before the cockpit block. */
+/** The length the first pin covers: the block from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
-/** Where in the cockpit block the twin rows change one character: in the comment above its third rule. */
-const COCKPIT_BLOCK_EDIT_OFFSET = 5000;
+/** Where the twin rows change one character: the middle of the cockpit block, between its pin and the one before. */
+const COCKPIT_BLOCK_EDIT_OFFSET = Math.floor((PRE_COCKPIT_STYLESHEET_LENGTH +
+    STYLESHEET_BLOCK_PINS.find(({block}) => block === COCKPIT_BLOCK_NAME).length) / 2);
 /** What the twin rows append as an unpinned block. */
 const UNPINNED_BLOCK_TEXT = '\n.rp-unpinned-look {\n  spacing: 1px;\n}\n';
 const PULSE_CARD_SOURCE_FILE = 'card.js';
@@ -215,8 +187,8 @@ const DROPDOWN_SESSIONS_SOURCE_FILE = 'dropdownSessions.js';
 /** A class a CSS selector names, without its dot. */
 const SELECTOR_CLASS_PATTERN = /\.([A-Za-z_-][\w-]*)/g;
 /** What the contract row appends as a pinned block: one selector restyling an old class alone, one beside a new one. */
-const RESTYLING_BLOCK_TEXT = '\n.resource-pulse-card {\n  color: #ffffff;\n}\n\n' +
-    '.rp-restyling-look .resource-pulse-card {\n  color: #ffffff;\n}\n';
+const RESTYLING_BLOCK_TEXT = '\n.resource-pulse-hover-label {\n  color: #ffffff;\n}\n\n' +
+    '.rp-restyling-look .resource-pulse-hover-label {\n  color: #ffffff;\n}\n';
 /** A static import statement, its clause possibly over several lines, and its specifier. */
 const IMPORT_STATEMENT_PATTERN = /^import\s[^;]*?from\s+'([^']+)';/gm;
 /** A static import of named bindings: its clause's names (possibly over several lines), and its specifier. */
@@ -490,33 +462,6 @@ test('stylesheet.css selects only classes the shell side\'s code sets: each clas
     }, {selectedAndSetByNone: [...CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY].sort(), keptAndNamedInCode: []});
 });
 
-test('stylesheet.css: the block added with the removal of the grid\'s cards is a note and no rule: it opens with ' +
-    'its comment after every rule of the block before it, selects nothing, and names each class whose rule is kept ' +
-    'for an older copy of the code, the tile surface\'s rule kept with them, and the card surface\'s three rules ' +
-    'that only the grid\'s cards used, each of which opens one rule of the file', () => {
-    const stylesheet = readExtensionFile(STYLESHEET_FILE);
-    const pinIndex = STYLESHEET_BLOCK_PINS.findIndex(({block}) => block === KEPT_RULES_BLOCK_NAME);
-    const noteStart = STYLESHEET_BLOCK_PINS[pinIndex - 1].length;
-    const noteText = stylesheet.slice(noteStart, STYLESHEET_BLOCK_PINS[pinIndex].length);
-    const stylesheetLines = stylesheet.split('\n');
-    assertEqual({
-        opensWithItsComment: noteText.trimStart().startsWith(`/* ${KEPT_RULES_BLOCK_MARKER}`),
-        rulesText: pinnedBlockText(KEPT_RULES_BLOCK_NAME).trim(),
-        keptClassesNotNamed: COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY
-            .filter(className => !isClassNamedIn(noteText, className)),
-        namesTheTileSurfacesRule: noteText.includes(TILE_WORKING_STATE_SELECTOR),
-        cardSurfaceSelectorsNotNamed: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY
-            .filter(selector => !isSelectorNamedIn(noteText, selector)),
-        cardSurfaceRuleCounts: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY.map(selector =>
-            stylesheetLines.filter(line => SELECTOR_LINE_ENDINGS.some(ending => line === `${selector}${ending}`))
-                .length),
-    }, {
-        opensWithItsComment: true, rulesText: '', keptClassesNotNamed: [], namesTheTileSurfacesRule: true,
-        cardSurfaceSelectorsNotNamed: [],
-        cardSurfaceRuleCounts: CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY.map(() => 1),
-    });
-});
-
 /**
  * What breaks the stylesheet's block pins: each pinned block whose prefix of the text no longer hashes to its pin,
  * and the characters after the last pin, when there are any.
@@ -569,20 +514,6 @@ function isClassNamedIn(text, className) {
 }
 
 /**
- * Whether a text names a selector whole: not as the start of a longer class, nor of the same class under a
- * pseudo-class, so `.resource-pulse-card` is not named by `.resource-pulse-card-label`, nor by
- * `.resource-pulse-card:frozen`.
- *
- * @param {string} text - The text, a comment's.
- * @param {string} selector - A class selector, with a pseudo-class or without.
- * @returns {boolean} True when it stands in the text as a selector of its own.
- */
-function isSelectorNamedIn(text, selector) {
-    const escapedSelector = selector.replace(/[.:]/g, '\\$&');
-    return new RegExp(`(?<![\\w-])${escapedSelector}(?![\\w:-])`).test(text);
-}
-
-/**
  * The selectors that would restyle a class an older copy of the code sets: in each block after the first pin's, each
  * selector none of whose classes is new, that is, every class it names is named in the text of an earlier block.
  *
@@ -615,7 +546,7 @@ test('stylesheet.css: every selector of each block after the first pin\'s names 
     assertEqual({
         asShipped: selectorsRestylingEarlierClasses(stylesheet, STYLESHEET_BLOCK_PINS),
         withRestylingBlock: selectorsRestylingEarlierClasses(withRestylingBlock, restylingPins),
-    }, {asShipped: [], withRestylingBlock: ['restyling: .resource-pulse-card']});
+    }, {asShipped: [], withRestylingBlock: ['restyling: .resource-pulse-hover-label']});
 });
 
 test('stylesheet.css: the cockpit block opens with a comment naming the cockpit grid', () => {
