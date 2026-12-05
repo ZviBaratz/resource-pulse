@@ -14,6 +14,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   its padding, spacing, font and colours (and, from a release before 0.1.8, without its surface) from the next lock
   or blank until the next login.
 
+### Fixed
+
+- The waiting bay fades in over its full fifth of a second where the Sessions tile is short of room. Where the bay's
+  first row became the last row the tile showed, St restyled that row a moment after the draw, which ended its fade
+  and drew its amber edge and age at once.
+
 ## [0.3.5] - 2026-12-05
 
 ### Changed

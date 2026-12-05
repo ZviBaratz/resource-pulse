@@ -7,6 +7,11 @@
 //   moves one to another parent or reorders the area's children.
 // - The area takes its size from the layout, never from its children, so a row moved or shown cannot change what
 //   the tile asks of its parent; it clips to its own edge.
+// - The area is a plain Clutter actor, not an St widget: St gives :first-child and :last-child to an St widget's
+//   children and moves them as children show and hide, and that restyle ends a fade already running on the child.
+//   A traced nested run saw a waiting row take :last-child a moment after the draw that faded its bay in, and light at
+//   once. St tracks neither pseudo class among a plain actor's children, whichever children it counts and whenever
+//   it moves them. The area has no style of its own, so its slots are styled as under the tile's box.
 // - Rows stay with their session: a session still listed keeps its row, so a reorder only moves rows, with no text
 //   set and no strip repainted. A session newly listed takes a row never used, or one whose session is not listed
 //   (lib/sessionsTileSlots.js rowIndexesForSessions, as which slot a line takes is lineSlotOf).
@@ -164,8 +169,8 @@ function newLabelsRowSlot() {
  */
 export class SessionsTileColumns {
     /**
-     * Builds the area with a heading and a "+N more" line for each state; the labels and run-on headings come with
-     * ensureColumnSlotsFor, and the rows with ensureRowsFor.
+     * Builds the area, a plain Clutter actor St tracks no first or last child of, with a heading and a "+N more" line
+     * for each state; the labels and run-on headings come with ensureColumnSlotsFor, and the rows with ensureRowsFor.
      *
      * @param {object} tile - What the area needs of its tile.
      * @param {function(St.Widget): object} tile.addHoverRow - Makes an actor one of the tile's hover rows.
@@ -185,7 +190,7 @@ export class SessionsTileColumns {
             addHoverRow, showHoverRow, hideHoverRow, hideTooltipIfHovered, setTooltipLinesWhenHovered,
             refreshHoveredRow,
         };
-        this.actor = new St.Widget({
+        this.actor = new Clutter.Actor({
             clip_to_allocation: true, x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.START,
         });
         /** @type {SessionsTileRow[]} */
