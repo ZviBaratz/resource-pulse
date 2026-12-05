@@ -193,6 +193,21 @@ function enteredAsInTheShell(actor, enterHandler) {
 }
 
 /**
+ * Enters a stand-in caption cell as the shell does: Clutter makes the cell the pointer's actor (its has-pointer
+ * property) and then runs the enter-event's connected handlers. The cell tracks no hover of St's, so a read of its
+ * hover finds nothing, and like the shell's cell under GJS it has no has_pointer() method to call.
+ *
+ * @param {object} cell - The stand-in cell the pointer enters (plateCellStandIn, captionLineCellStandIn), whose
+ *     'has-pointer' says whether the pointer is over it.
+ * @param {function(): *} enterHandler - The surface's enter-event handler.
+ * @returns {*} What the handler returned.
+ */
+function enteredCellAsInTheShell(cell, enterHandler) {
+    cell['has-pointer'] = true;
+    return enterHandler();
+}
+
+/**
  * @param {string} name - The row's name, as the tooltip's record shows it.
  * @param {object} [state] - The row's state.
  * @param {boolean} [state.isHovered] - Whether the pointer is over it.
@@ -630,11 +645,12 @@ test('sessionsTileColumns.js: a line slot left unused is hidden, a "+N more" lin
 /**
  * @param {string} caption - The cell's caption, as the tooltip's record names its anchor.
  * @param {object} [state] - The cell's state.
- * @param {boolean} [state.isHovered] - Whether St holds it hovered: not until an enter (enteredAsInTheShell).
+ * @param {boolean} [state.hasPointer] - Whether the pointer is over it (its has-pointer): not until an enter
+ *     (enteredCellAsInTheShell).
  * @returns {object} A plate cell's actor as a stand-in.
  */
-function plateCellStandIn(caption, {isHovered = false} = {}) {
-    return {name: `${caption} cell`, hover: isHovered, reactive: false};
+function plateCellStandIn(caption, {hasPointer = false} = {}) {
+    return {name: `${caption} cell`, 'has-pointer': hasPointer, reactive: false};
 }
 
 /**
@@ -701,7 +717,7 @@ test('cockpitCaptionPlate.js: an enter on a cell asks for its caption\'s lines o
     'the leave hides the tooltip and forgets the cell', () => {
     const {plate, providerCalls} = plateStandIn();
     const enteredCell = plate._cells[0].cell;
-    const enterResult = enteredAsInTheShell(enteredCell,
+    const enterResult = enteredCellAsInTheShell(enteredCell,
         () => plate._onCellEntered(PlateCaption.CPU_WAIT, enteredCell));
     const afterEnter = {
         result: enterResult, providerCalls: [...providerCalls], tooltip: plate._tooltip.calls.splice(0),
@@ -709,7 +725,7 @@ test('cockpitCaptionPlate.js: an enter on a cell asks for its caption\'s lines o
     const leaveResult = plate._onCellLeft();
     const frozen = plateStandIn({isFrozen: true});
     const frozenCell = frozen.plate._cells[0].cell;
-    const frozenEnterResult = enteredAsInTheShell(frozenCell,
+    const frozenEnterResult = enteredCellAsInTheShell(frozenCell,
         () => frozen.plate._onCellEntered(PlateCaption.CPU_WAIT, frozenCell));
     assertEqual({
         afterEnter,
@@ -740,14 +756,14 @@ test('cockpitCaptionPlate.js: a plate builds a caption\'s lines only while a cel
     }
     const callsWithNoneHovered = providerCalls.length;
     const cell = plate._cells[0].cell;
-    enteredAsInTheShell(cell, () => plate._onCellEntered(PlateCaption.CPU_WAIT, cell));
+    enteredCellAsInTheShell(cell, () => plate._onCellEntered(PlateCaption.CPU_WAIT, cell));
     plate.refreshHoveredCaption();
     plate.setLights({name: 'new lights'});
     const callsWhileHovered = providerCalls.length;
     plate._renderGate.isFrozen = true;
     plate.refreshHoveredCaption();
     plate._renderGate.isFrozen = false;
-    cell.hover = false;
+    cell['has-pointer'] = false;
     plate.refreshHoveredCaption();
     assertEqual(
         {callsWithNoneHovered, callsWhileHovered, callsAfter: providerCalls.length, tooltip: plate._tooltip.calls},
@@ -782,14 +798,14 @@ test('cockpitCaptionPlate.js: a plate that freezes hides the tooltip while a cel
     'it again makes them reactive', () => {
     const hovered = plateStandIn();
     const hoveredCell = hovered.plate._cells[0].cell;
-    enteredAsInTheShell(hoveredCell, () => hovered.plate._onCellEntered(PlateCaption.CPU_WAIT, hoveredCell));
+    enteredCellAsInTheShell(hoveredCell, () => hovered.plate._onCellEntered(PlateCaption.CPU_WAIT, hoveredCell));
     hovered.plate._tooltip.calls.length = 0;
     hovered.plate.setFrozen(true);
     const notHovered = plateStandIn();
     notHovered.plate.setFrozen(true);
     const {plate} = plateStandIn();
     const cell = plate._cells[0].cell;
-    enteredAsInTheShell(cell, () => plate._onCellEntered(PlateCaption.CPU_WAIT, cell));
+    enteredCellAsInTheShell(cell, () => plate._onCellEntered(PlateCaption.CPU_WAIT, cell));
     plate._tooltip.calls.length = 0;
     plate.setInteractive(false);
     const reactiveWhileNot = plate._cells.map(({cell}) => cell.reactive);
@@ -811,7 +827,7 @@ test('cockpitCaptionPlate.js: a plate revealed under a still pointer shows the h
     'cockpit), it forgets the hovered cell and hides the tooltip, since no leave-event is promised there', () => {
     const {plate} = plateStandIn();
     const cell = plate._cells[0].cell;
-    enteredAsInTheShell(cell, () => plate._onCellEntered(PlateCaption.CPU_WAIT, cell));
+    enteredCellAsInTheShell(cell, () => plate._onCellEntered(PlateCaption.CPU_WAIT, cell));
     plate.setFrozen(true);
     plate.setFrozen(false);
     const revealed = plate._tooltip.calls.splice(0);
@@ -834,8 +850,8 @@ test('cockpitCaptionPlate.js: a plate revealed under a still pointer shows the h
     });
 });
 
-test('cockpitCaptionPlate.js: each cell is hover-tracked and left unreactive, as St builds it (setInteractive makes ' +
-    'it reactive), ' +
+test('cockpitCaptionPlate.js: each cell tracks no hover of St\'s (its :hover would restyle the cell and end a fade ' +
+    'it runs) and is left unreactive, as St builds it (setInteractive makes it reactive), ' +
     'with an enter, a leave and a release of its own caption, connected for the plate\'s life; the plate keeps the ' +
     'sources its Stale stands for, from its group\'s cards, and its hovered cell in lib/hoveredCaptionTooltip.js, ' +
     'whose flag the layer reads at each Sample', () => {
@@ -852,7 +868,6 @@ test('cockpitCaptionPlate.js: each cell is hover-tracked and left unreactive, as
         hoveredGetter: methodStatements(PLATE_SOURCE_FILE, 'get isCaptionHovered() {').slice(1, -1),
     }, {
         cell: [
-            'track_hover: true,',
             'cell.connectObject(',
             "'enter-event', () => this._onCellEntered(plateCaption, cell),",
             "'leave-event', () => this._onCellLeft(),",
@@ -1026,11 +1041,11 @@ const CSS_RULE_SELECTOR_PATTERN = /([^{}]+)\{[^{}]*\}/g;
 
 /**
  * @param {string} caption - The cell's caption, as the tooltip's record names its anchor.
- * @returns {{name: string, hover: boolean}} A dropdown caption cell's actor as a stand-in, not hovered until an enter
- *     (enteredAsInTheShell).
+ * @returns {object} A dropdown caption cell's actor as a stand-in, the pointer not over it (its has-pointer) until an
+ *     enter (enteredCellAsInTheShell).
  */
 function captionLineCellStandIn(caption) {
-    return {name: `${caption} cell`, hover: false};
+    return {name: `${caption} cell`, 'has-pointer': false};
 }
 
 /**
@@ -1088,7 +1103,8 @@ test('machineCaptionsRow.js: until its tooltip is handed, an enter on a cell sho
     'hovered, the leave hides the tooltip, and the menu\'s close forgets the cell, no leave-event coming', () => {
     const {captionsRow, tooltip, providerCalls} = captionsRowStandIn({linesByCall: [['one'], ['one'], ['two']]});
     const cell = captionLineCellStandIn(PlateCaption.CPU_WAIT);
-    const enterCell = () => enteredAsInTheShell(cell, () => captionsRow._onCellEntered(PlateCaption.CPU_WAIT, cell));
+    const enterCell = () =>
+        enteredCellAsInTheShell(cell, () => captionsRow._onCellEntered(PlateCaption.CPU_WAIT, cell));
     const beforeTooltipResult = enterCell();
     const callsBeforeTooltip = providerCalls.length;
     captionsRow.setTooltip(tooltip);
@@ -1137,7 +1153,7 @@ test('machineCaptionsRow.js: a new answer forgets the hovered cell (hiding its t
     const {captionsRow, tooltip, calls} = captionsRowStandIn();
     captionsRow.setTooltip(tooltip);
     const hoveredCell = captionLineCellStandIn(PlateCaption.CPU_WAIT);
-    enteredAsInTheShell(hoveredCell, () => captionsRow._onCellEntered(PlateCaption.CPU_WAIT, hoveredCell));
+    enteredCellAsInTheShell(hoveredCell, () => captionsRow._onCellEntered(PlateCaption.CPU_WAIT, hoveredCell));
     tooltip.calls.splice(0);
     const litCaptions = {captions: [PlateCaption.CPU_WAIT, PlateCaption.OFFLINE], words: ['CPU wait', 'Offline']};
     const recordedCall = name => () => calls.push(name);
@@ -1147,15 +1163,16 @@ test('machineCaptionsRow.js: a new answer forgets the hovered cell (hiding its t
     const firstAnswer = calls.splice(0);
     captionsRow.setCaptions(litCaptions);
     const rebuiltCell = captionLineCellStandIn('rebuilt CPU wait');
-    enteredAsInTheShell(rebuiltCell, () => captionsRow._onCellEntered(PlateCaption.CPU_WAIT, rebuiltCell));
+    enteredCellAsInTheShell(rebuiltCell, () => captionsRow._onCellEntered(PlateCaption.CPU_WAIT, rebuiltCell));
     assertEqual({firstAnswer, sameAnswerAgain: calls, visible: captionsRow.visible}, {
         firstAnswer: ['hide the tooltip', 'destroy the cells', 'add CPU wait: CPU wait', 'add Offline: Offline'],
         sameAnswerAgain: ['show'], visible: true,
     });
 });
 
-test('machineCaptionsRow.js: each cell, built for each new answer, is hover-tracked and reactive (the dropdown takes ' +
-    'the pointer whenever it shows), with an enter, a leave and a release of its own caption on the cell itself, ' +
+test('machineCaptionsRow.js: each cell, built for each new answer, is reactive (the dropdown takes the pointer ' +
+    'whenever it shows) and tracks no hover of St\'s (its :hover would restyle the cell and end a fade it runs), ' +
+    'with an enter, a leave and a release of its own caption on the cell itself, ' +
     'which go with it; the waiting caption\'s cell is built in its look before any fade (cellStyleClassOf) and ' +
     'handed back for its fade; the tooltip a hovered cell keeps is lib/hoveredCaptionTooltip.js\'s, made once the ' +
     'line is handed one', () => {
@@ -1167,7 +1184,7 @@ test('machineCaptionsRow.js: each cell, built for each new answer, is hover-trac
             .slice(1, -1),
         setTooltip: methodStatements(CAPTIONS_ROW_SOURCE_FILE, 'setTooltip(tooltip) {').slice(1, -1),
     }, {
-        flags: ['track_hover: true,', 'reactive: true,'],
+        flags: ['reactive: true,'],
         addCell: [
             'const cell = newCaptionCell(words, cellStyleClassOf(caption, isFadingIn));',
             "cell.connect('enter-event', () => this._onCellEntered(caption, cell));",
