@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Removed
+
+- The stylesheet's rules for the desktop card drawn before 0.2.0 and for the cockpit grid's cards, which no code
+  has set since 0.3.0; an update straight from a release before 0.3.0 draws that release's card or grid without
+  its surface, spacing and colours from the next lock or blank until the next login.
+
 ## [0.3.5] - 2026-12-05
 
 ### Changed
