@@ -25,8 +25,9 @@
 //   layout change, which is given its lights before it is mapped. In the short form a cell lighting takes its room
 //   before its classes, so the lit cells beside it move at once, and a cell going dark gives up its classes before its
 //   room, so its room never changes with the fading class on, where St would start a transition.
-// - Its cells alone take the pointer, while the cockpit does (setInteractive): each is hover-tracked, with no :hover
-//   rule, so an enter changes no pixel and starts no fade. A hovered cell shows its caption's tooltip in the layer's
+// - Its cells alone take the pointer, while the cockpit does (setInteractive), with no hover of St's: St restyles a
+//   widget whose :hover changes, whether or not a rule names it, and a restyle ends a fade the cell runs. So an enter
+//   changes no pixel, starts no fade and ends none. A hovered cell shows its caption's tooltip in the layer's
 //   shared tooltip (lib/hoveredCaptionTooltip.js), its lines asked of the provider it is handed
 //   (captionTooltipLinesNow) at the enter, at new lights and at each Sample (refreshHoveredCaption, from the layer)
 //   while it stays hovered, never for a cell nobody hovers, and shown only when they changed. A frozen plate shows
@@ -197,8 +198,9 @@ class CockpitCaptionPlate extends St.BoxLayout {
     }
 
     /**
-     * Builds one cell, unlit, and puts it after the others: hover-tracked, and unreactive as St builds any actor until
-     * setInteractive makes it take the pointer. The first draw gives it its words and its room.
+     * Builds one cell, unlit, and puts it after the others: with no hover of St's (its :hover would restyle the cell
+     * and end a fade it runs), and unreactive as St builds any actor until setInteractive makes it take the pointer.
+     * The first draw gives it its words and its room.
      *
      * @param {string} plateCaption - Its PlateCaption value.
      * @returns {PlateCellActors} Its actors.
@@ -209,7 +211,6 @@ class CockpitCaptionPlate extends St.BoxLayout {
         const cell = new St.Bin({
             style_class: cellStyleClassName(CELL_SHAPE_STYLE_CLASSES[shape], false),
             y_align: Clutter.ActorAlign.CENTER, child: label,
-            track_hover: true,
         });
         cell.connectObject(
             'enter-event', () => this._onCellEntered(plateCaption, cell),
@@ -240,7 +241,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
 
     /**
      * Builds the hovered cell's lines again and shows them if they changed: at new lights, and at each Sample from the
-     * layer. Asks for nothing with no cell hovered, frozen, not interactive, or once St holds the cell unhovered.
+     * layer. Asks for nothing with no cell hovered, frozen, not interactive, or once the pointer has left the cell.
      *
      * @returns {void}
      */

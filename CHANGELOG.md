@@ -19,6 +19,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The waiting bay fades in over its full fifth of a second where the Sessions tile is short of room. Where the bay's
   first row became the last row the tile showed, St restyled that row a moment after the draw, which ended its fade
   and drew its amber edge and age at once.
+- "Waiting on you" fades in to the end, on its plate and on the dropdown's line, as the pointer crosses it. A caption
+  cell tracked St's hover, so the pointer entering or leaving it gave it a new style, which ended its fade, though no
+  rule styles a hovered cell. Its tooltip shows, follows each Sample and hides as before. A waiting row's fade, and
+  the top bar's mark's, still end early where the pointer enters or leaves the row or the indicator as they fade in:
+  each lights under the pointer.
+  Nothing restarts either service: no file the cockpit service loads changed.
 
 ## [0.3.5] - 2026-12-05
 

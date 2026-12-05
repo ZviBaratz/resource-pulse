@@ -1,9 +1,10 @@
 // The tooltip of the caption cell under the pointer, for a surface of caption cells (a caption plate, the dropdown's
 // caption line): which cell is hovered, and the lines its tooltip last showed. Pure: it calls the shared tooltip and
-// the lines provider it is handed, and reads the cell's hover, which St keeps.
+// the lines provider it is handed, and asks the cell whether the pointer is over it (Clutter's has-pointer property,
+// which a cell keeps with no hover of St's, so no style changes as the pointer comes and goes).
 //
 // - Lines are asked of the provider only for the cell hovered: at the enter (where its surface shows them), and at
-//   each refresh while St holds it hovered. A surface with no cell hovered asks for nothing.
+//   each refresh while the pointer is over it. A surface with no cell hovered asks for nothing.
 // - Lines equal to those shown are not shown again, so a refresh that changes nothing moves no label; no lines hide
 //   the tooltip.
 // - Its surface decides when a tooltip may show (a frozen plate shows none): it says so at the enter, and calls
@@ -13,7 +14,8 @@ import {areSameLines} from './cockpitTooltipLines.js';
 /**
  * @typedef {object} HoveredCaption The cell under the pointer.
  * @property {string} caption - Its caption: a PlateCaption value, or a caption's id.
- * @property {object} cell - Its actor, the tooltip's anchor; St keeps its `hover`.
+ * @property {object} cell - Its actor, the tooltip's anchor; its `has-pointer` property says whether the pointer is
+ *     over it.
  * @property {string[]} standsForSourceIds - The sources a plate's Stale stands for, by CaptionSource id.
  * @property {string[]|null} shownLines - The lines its tooltip last showed; null for none since the enter or a hide.
  */
@@ -72,13 +74,15 @@ export class HoveredCaptionTooltip {
     }
 
     /**
-     * Asks for the hovered cell's lines again and shows them if they changed, while St holds the cell hovered.
-     * Asks for nothing with no cell hovered.
+     * Asks for the hovered cell's lines again and shows them if they changed, while the pointer is over the cell
+     * (its has-pointer property). Asks for nothing with no cell hovered.
      *
      * @returns {void}
      */
     refresh() {
-        if (this._hoveredCaption?.cell.hover)
+        // The property by its own name: under GJS an actor's has_pointer is this property's boolean, which hides
+        // Clutter's has_pointer() method of the same name, so a call would throw.
+        if (this._hoveredCaption?.cell['has-pointer'])
             this._showLines();
     }
 

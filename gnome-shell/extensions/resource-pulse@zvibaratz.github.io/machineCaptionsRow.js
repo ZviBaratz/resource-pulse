@@ -7,12 +7,13 @@
 // surface drawn behind it and marks itself while the darker amber contrasts more with that surface than the usual
 // one does (lib/surfaceLuminance.js), so it follows any theme.
 //
-// Each cell takes the pointer, as the menu's rows do, with no :hover rule, so an enter changes no pixel and starts no
-// fade. A hovered cell shows its caption's tooltip, what it means and its reading, in the tooltip the indicator hands
-// the line (lib/hoveredCaptionTooltip.js): its lines asked of the provider at the enter and at each Sample while it
-// stays hovered (refreshHoveredCaption), never for a cell nobody hovers. A primary release on "N waiting on you"
-// calls onWaitingActivated, which closes the menu and goes to the session that has waited longest; any other release
-// goes on.
+// Each cell takes the pointer, as the menu's rows do, with no hover of St's: St restyles a widget whose :hover
+// changes, whether or not a rule names it, and a restyle ends a fade the cell runs. So an enter changes no pixel,
+// starts no fade and ends none. A hovered cell shows its caption's tooltip, what it means and its reading, in the
+// tooltip the indicator hands the line (lib/hoveredCaptionTooltip.js): its lines asked of the provider at the enter
+// and at each Sample while it stays hovered (refreshHoveredCaption), never for a cell nobody hovers. A primary release
+// on "N waiting on you" calls onWaitingActivated, which closes the menu and goes to the session that has waited
+// longest; any other release goes on.
 //
 // "Waiting on you" fades in as it lights, where the line is drawn (the menu open) and the change may fade, as the
 // extension's rule says (lib/fadeIn.js waitingLightingOf); it shows at once otherwise, and at a new count. The fade is
@@ -80,7 +81,8 @@ function* surfaceLayersBehind(actor) {
 
 /**
  * One caption's cell: its words upper-cased (St has no text-transform), whole (never ellipsized), centred in the cell.
- * It is hover-tracked and reactive: the dropdown takes the pointer whenever it shows.
+ * It is reactive, since the dropdown takes the pointer whenever it shows, and tracks no hover of St's: its :hover
+ * would restyle it and end a fade it runs.
  *
  * @param {string} caption - The caption's words (lib/cockpitCaptions.js captionWords).
  * @param {string} cellStyleClass - The cell's classes (cellStyleClassOf).
@@ -96,7 +98,6 @@ function newCaptionCell(caption, cellStyleClass) {
     return new St.Bin({
         style_class: cellStyleClass,
         child: label,
-        track_hover: true,
         reactive: true,
     });
 }
