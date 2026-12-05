@@ -60,7 +60,7 @@ import {LineKind, TILE_TEXT_CLASS} from '../extensions/resource-pulse@zvibaratz.
 import {wrappedRowPlacements} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wrappedRows.js';
 import {
     COCKPIT_FOCUS_SESSION_METHOD_NAME, COCKPIT_GET_STATE_METHOD_NAME, COCKPIT_UNWATCH_METHOD_NAME,
-    COCKPIT_WATCH_METHOD_NAME,
+    COCKPIT_WATCH_METHOD_NAME, SESSION_STATES as PROTOCOL_SESSION_STATES,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
 
 const EXTENSION_DIRECTORY_URI =
@@ -87,9 +87,18 @@ const COCKPIT_CLASS_NAMES = ['rp-cockpit-layer', 'rp-cockpit-tooltip', 'rp-cockp
  * its rule in that release; a later release removes the rule, and the class leaves the list. None at this release.
  */
 const CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = [];
-/** The start of a class a source builds: the text before an interpolation or a concatenation, ending in a hyphen. */
+/**
+ * The start of a class a source builds: the text before an interpolation or a concatenation, ending in a hyphen. It
+ * matches such text that builds no class too (a log line's, say), so the row that reads it wants exactly the one
+ * prefix below, and a new one fails it until that row says what the new prefix builds.
+ */
 const BUILT_CLASS_PREFIX_PATTERN = /([A-Za-z][\w-]*-)(?:\$\{|['"`]\s*\+)/g;
-/** A class of the card surface's family, or the start of one a source builds. */
+/** The one prefix the shell side's code builds classes from: a session's mark, followed by the session's state. */
+const SESSION_MARK_CLASS_PREFIX = 'rp-sessions-mark-';
+/**
+ * A class of the resource-pulse-card family, or the start of one a source builds: the desktop card's from before the
+ * compact card, two of which (the card and its label) the grid's cards set too.
+ */
 const CARD_SURFACE_CLASS_OR_PREFIX_PATTERN = /\bresource-pulse-card[\w-]*/g;
 /** A class of the desktop card's before the compact card (rp-card-fixed), or the start of one a source builds. */
 const EARLIER_CARD_CLASS_OR_PREFIX_PATTERN = /\brp-card-[\w-]*/g;
@@ -140,8 +149,9 @@ const OPAQUE_OPACITY = 255;
  * The blocks of stylesheet.css, oldest first, each pinned at its end: the file's length in characters up to the end
  * of that block, and the SHA-256 of all of the file up to there. A block is only ever appended, so an edit in place
  * to a rule any block holds changes the hash of that block's pin and of every later one. The last pin ends where the
- * file does: a new look appends its block and adds its pin here. Removing the rules of classes no code sets any more
- * is the one edit in place, and pins every block anew.
+ * file does: a new look appends its block and adds its pin here. Each block's comment says that what is above it stays
+ * as it was, and that holds between removals: a release that removes the rules of classes no code sets any more, as
+ * the guide's Updates rule allows, is the one edit in place, and pins every block anew.
  */
 const STYLESHEET_BLOCK_PINS = [
     {block: 'the top bar', length: 1106,
@@ -406,10 +416,12 @@ test('stylesheet.css and the cockpit\'s glue: the classes the cockpit block sele
     });
 });
 
-test('the shell side\'s code sets none of the old cards\' classes: no file names one, or builds one from the ' +
+// This row and the next test that the code names a class, whole and outside comments, not that it sets one: a dead
+// class kept in a constant that no code uses would pass both.
+test('the shell side\'s code names none of the old cards\' classes: no file names one, or builds one from the ' +
     'cockpit block\'s prefix, so the only classes of that prefix in the code are the three the present code sets; ' +
-    'no file names a class of the card surface\'s family, which only the grid\'s cards set, nor of the desktop ' +
-    'card\'s before the compact card', () => {
+    'no file names a class of the desktop card\'s from before the compact card, of the resource-pulse-card family ' +
+    '(two of which the grid\'s cards set too) or the rp-card one', () => {
     const classesInCode = classPattern => [...new Set(shellSideFileNames().flatMap(fileName =>
         codeOf(fileName).match(classPattern) ?? []))].sort();
     assertEqual({
@@ -438,28 +450,47 @@ function stylesheetSelectedClassNames(stylesheetText) {
 }
 
 /**
- * The classes a stylesheet selects that no source sets: none names the class whole, and none builds a class from a
- * prefix the class starts with.
+ * The prefixes a source builds text from, each once: classes, and any other text built the same way.
  *
- * @param {string} stylesheetText - The stylesheet's text.
  * @param {string} sourceText - Every source's text, comments removed.
- * @returns {string[]} Those classes, sorted.
+ * @returns {string[]} The prefixes, sorted.
  */
-function classNamesSetByNoSource(stylesheetText, sourceText) {
-    const builtPrefixes = [...sourceText.matchAll(BUILT_CLASS_PREFIX_PATTERN)].map(([, prefix]) => prefix);
-    return stylesheetSelectedClassNames(stylesheetText).filter(className =>
-        !isClassNamedIn(sourceText, className) && !builtPrefixes.some(prefix => className.startsWith(prefix)));
+function builtClassPrefixesIn(sourceText) {
+    return [...new Set([...sourceText.matchAll(BUILT_CLASS_PREFIX_PATTERN)].map(([, prefix]) => prefix))].sort();
 }
 
-test('stylesheet.css selects only classes the shell side\'s code sets: each class a selector names is named in a ' +
-    'top-level or lib/ file, or starts with a prefix one builds a class from, except those kept for an older copy ' +
-    'of the code (none at this release), which no file names', () => {
+/**
+ * Whether a class is a session's mark for one of the cockpit protocol's session states, the classes the code builds
+ * from SESSION_MARK_CLASS_PREFIX.
+ *
+ * @param {string} className - A class, without its dot.
+ * @returns {boolean} True for the mark of a state the protocol has.
+ */
+function isSessionMarkOfAKnownState(className) {
+    return className.startsWith(SESSION_MARK_CLASS_PREFIX) &&
+        PROTOCOL_SESSION_STATES.includes(className.slice(SESSION_MARK_CLASS_PREFIX.length));
+}
+
+test('stylesheet.css selects only classes the shell side\'s code names: the code builds classes from one prefix ' +
+    'alone, a session\'s mark, and the stylesheet selects a mark for exactly the cockpit protocol\'s session states; ' +
+    'every other class a selector names is named whole in a top-level or lib/ file, except those kept for an older ' +
+    'copy of the code (none at this release), which no file names', () => {
     const shellSideCode = shellSideFileNames().map(codeOf).join('\n');
+    const selectedClassNames = stylesheetSelectedClassNames(readExtensionFile(STYLESHEET_FILE));
     assertEqual({
-        selectedAndSetByNone: classNamesSetByNoSource(readExtensionFile(STYLESHEET_FILE), shellSideCode),
+        builtClassPrefixes: builtClassPrefixesIn(shellSideCode),
+        statesWithoutAMark: PROTOCOL_SESSION_STATES
+            .filter(state => !selectedClassNames.includes(`${SESSION_MARK_CLASS_PREFIX}${state}`)),
+        selectedAndSetByNone: selectedClassNames.filter(className =>
+            !isSessionMarkOfAKnownState(className) && !isClassNamedIn(shellSideCode, className)),
         keptAndNamedInCode: CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY
             .filter(className => isClassNamedIn(shellSideCode, className)),
-    }, {selectedAndSetByNone: [...CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY].sort(), keptAndNamedInCode: []});
+    }, {
+        builtClassPrefixes: [SESSION_MARK_CLASS_PREFIX],
+        statesWithoutAMark: [],
+        selectedAndSetByNone: [...CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY].sort(),
+        keptAndNamedInCode: [],
+    });
 });
 
 /**
