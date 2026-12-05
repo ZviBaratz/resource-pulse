@@ -191,7 +191,11 @@ plate, in the waiting bay of the cockpit's Sessions tile and of the dropdown's, 
 menu is open ([Drawing the cockpit](#drawing-the-cockpit) has each). St fades a widget's ground and border, never its
 words, so each fades its amber ground, edge or border in behind words that show at once. The same changes show at
 once as for the mark, and so do a session joining a bay already shown, anything a covered tile or plate draws as it
-is revealed, and what came while the overview was open, as it closes.
+is revealed, and what came while the overview was open, as it closes. The pointer crossing a caption leaves its fade
+running. Two fades end early, drawn lit at once, under the pointer: a waiting row's, where the pointer enters or
+leaves the row as its bay fades in, and the mark's, where it enters or leaves the indicator, or the menu opens, as the
+mark fades in. The row lights under the pointer, and the mark is drawn inside the indicator's button, which lights
+too, so each takes a new style, and St ends a fade at a new style.
 The machine's captions are lit for every user, with a cockpit or without one:
 
 - **CPU wait**, **Mem wait** and **IO wait**: the resource is waited on, from 25 % of its `avg10`;
@@ -1998,7 +2002,7 @@ Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1780 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1782 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

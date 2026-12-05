@@ -7,12 +7,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-06
+
 ### Removed
 
 - The stylesheet's rules for the desktop card drawn before 0.2.0 and for the cockpit grid's cards, which no code
   has set since 0.3.0; an update straight from a release before 0.3.0 draws that release's card or grid without
   its padding, spacing, font and colours (and, from a release before 0.1.8, without its surface) from the next lock
   or blank until the next login.
+
+### Fixed
+
+- The waiting bay fades in over its full fifth of a second where the Sessions tile is short of room. Where the bay's
+  first row became the last row the tile showed, St restyled that row a moment after the draw, which ended its fade
+  and drew its amber edge and age at once.
+- "Waiting on you" fades in to the end, on its plate and on the dropdown's line, as the pointer crosses it. A caption
+  cell tracked St's hover, so the pointer entering or leaving it gave it a new style, which ended its fade, though no
+  rule styles a hovered cell. Its tooltip shows, follows each Sample and hides as before. A waiting row's fade, and
+  the top bar's mark's, still end early where the pointer enters or leaves the row or the indicator as they fade in:
+  each lights under the pointer.
+  Nothing restarts either service: no file the cockpit service loads changed.
 
 ## [0.3.5] - 2026-12-05
 
@@ -523,7 +537,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.2...v0.3.3

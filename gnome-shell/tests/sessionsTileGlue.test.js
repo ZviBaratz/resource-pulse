@@ -41,7 +41,8 @@ const ALLOWED_IMPORT_PATTERN =
     /^(?:gi:\/\/(?:Clutter|GObject|Pango|St)|\.\/(?:cockpitTileBase|sessionsTile\w*)\.js|\.\/lib\/\w+\.js)$/;
 const CONSTANTS_IMPORT = './lib/constants.js';
 /** A statement that makes an actor or puts one in the tree. */
-const ACTOR_BUILDING_PATTERN = /new St\.|new SessionsTileRow\(|\.add_child\(|\.insert_child_\w*\(|\._addTitleActor\(/;
+const ACTOR_BUILDING_PATTERN =
+    /new St\.|new Clutter\.Actor\(|new SessionsTileRow\(|\.add_child\(|\.insert_child_\w*\(|\._addTitleActor\(/;
 /**
  * A top-level function's or a method's declaration, as it starts its line at the file's or the class's indent and
  * opens its body at the line's end; a call at that indent inside a function opens none.
@@ -83,6 +84,9 @@ const ROW_GROWING_STATEMENTS = [
 const ROW_BUILDING_CALL_PATTERN = /\._addRow\(/;
 /** A render that puts an actor in the tree, which the builder scan must catch. */
 const RENDER_BUILDING_SOURCE = '    _renderSessions(sessions) {\n        this._box.add_child(new St.Label());\n    }\n';
+/** A render that makes a plain Clutter actor, which the builder scan must catch too. */
+const RENDER_MAKING_PLAIN_ACTOR_SOURCE =
+    '    _renderSessions(sessions) {\n        this._spareArea = new Clutter.Actor();\n    }\n';
 /** A render that grows the slots and the rows, which the builder-call scan must catch. */
 const RENDER_GROWING_SOURCE =
     '    _placeColumns(rowsByState) {\n        this._columns.ensureColumnSlotsFor(2);\n' +
@@ -94,6 +98,12 @@ const BUILDER_WITH_CALL_SOURCE =
 /** Calls that move an actor to another parent or reorder a parent's children. */
 const REPARENTING_PATTERN =
     /\.remove_child\(|\.insert_child_(?:above|below)\(|set_child_(?:at_index|above_sibling|below_sibling)\(/g;
+/** The columns' area as the constructor makes it: the one statement that sets it. */
+const AREA_STATEMENT_PATTERN = /^this\.actor = new /;
+/** A selector of the pseudo classes St gives a parent's first and last shown children (and their CSS kin). */
+const CHILD_POSITION_PSEUDO_CLASS_PATTERN = /:(?:first|last|only|nth|nth-last)-child\b|:(?:first|last|only)-of-type\b/;
+/** A rule that selects a slot by its place among its siblings, which the stylesheet scan must catch. */
+const CHILD_POSITION_RULE_SOURCE = '.rp-sessions-row:last-child { border-radius: 0; }';
 /** Declarations a pixel length could be written in, other than through the code's constants. */
 const LENGTH_DECLARATION_PATTERN = /(?:^|[\s{;])(?:font-size|padding[\w-]*|margin[\w-]*|spacing|width|height)\s*:/;
 const OPACITY_PROPERTY_PATTERN = /(?:^|[\s{;])opacity\s*:/;
@@ -309,12 +319,13 @@ test('the Sessions tile: built once: every actor is made and put in the tree in 
         scanCatchesARender: functionNamesWithLine(RENDER_BUILDING_SOURCE, ACTOR_BUILDING_PATTERN),
         scanCatchesAGrowingRender: functionNamesWithLine(RENDER_GROWING_SOURCE, BUILDER_CALL_PATTERN),
         scanKeepsTheBuilder: functionNamesWithLine(BUILDER_WITH_CALL_SOURCE, ACTOR_BUILDING_PATTERN),
+        scanCatchesAPlainActor: functionNamesWithLine(RENDER_MAKING_PLAIN_ACTOR_SOURCE, ACTOR_BUILDING_PATTERN),
     }, {
         outsideBuilders: [[], [], [], [], []], buildersCalledOutside: [[ROW_GROWING_RECORD_STEP], [], [], [], []],
         recordStep: ROW_GROWING_RECORD_STATEMENTS, rowGrowing: ROW_GROWING_STATEMENTS,
         rowBuilders: [[], ['ensureRowsFor'], [], [], []], rowsBuiltOnce: 1, destroyCalls: [0, 0, 0, 0, 0],
         scanCatchesARender: ['_renderSessions'], scanCatchesAGrowingRender: ['_placeColumns'],
-        scanKeepsTheBuilder: ['newStateCount'],
+        scanKeepsTheBuilder: ['newStateCount'], scanCatchesAPlainActor: ['_renderSessions'],
     }));
 
 test('sessionsTile.js: a placement builds its columns\' slots, keeps the bound on what the flow can list with the ' +
@@ -508,6 +519,21 @@ test('sessionsTile.js: after destroy every public call does nothing: each public
         recordedAtConstruction: 'this.update(null);', scanSeesOne: ['setLayout'],
     });
 });
+
+test('sessionsTileColumns.js: the area is a plain Clutter actor, not an St widget, so St gives no slot or row ' +
+    ':first-child or :last-child as the slots around it show and hide: that restyle, St\'s own a moment after a ' +
+    'draw, would end a waiting row\'s fade at once', () =>
+    assertEqual(statementsOf(methodBody(readExtensionFile(COLUMNS_SOURCE_FILE), 'constructor({'))
+        .filter(statement => AREA_STATEMENT_PATTERN.test(statement)), ['this.actor = new Clutter.Actor({']));
+
+test('stylesheet.css: no rule of the extension\'s stylesheet selects a widget by its place among its siblings ' +
+    '(:first-child, :last-child and their kin), so which of a parent\'s children St counts first or last changes no ' +
+    'look', () =>
+    assertEqual({
+        selectors: readExtensionFile(STYLESHEET_FILE).replace(CSS_COMMENT_PATTERN, '').split('\n')
+            .filter(line => CHILD_POSITION_PSEUDO_CLASS_PATTERN.test(line)),
+        scanSeesOne: CHILD_POSITION_PSEUDO_CLASS_PATTERN.test(CHILD_POSITION_RULE_SOURCE),
+    }, {selectors: [], scanSeesOne: true}));
 
 test('sessionsTileColumns.js: the area takes its size from the layout, never from its children, and clips to its ' +
     'edge; a shown row finishes its fade, and one whose place changes calls the base\'s _hideTooltipIfHovered, ' +

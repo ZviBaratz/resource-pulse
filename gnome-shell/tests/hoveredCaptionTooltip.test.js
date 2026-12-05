@@ -41,12 +41,16 @@ function captionHoverWith(linesByCall) {
 }
 
 /**
+ * A caption cell's actor as a stand-in. Like the shell's cell, it tracks no hover of St's: the pointer over it is
+ * Clutter's has-pointer property. Under GJS an actor's has_pointer is that property's boolean, not Clutter's method of
+ * the same name, so the stand-in has no method to call either; a read of St's hover finds nothing.
+ *
  * @param {string} name - The cell's name, as the tooltip's record shows it.
- * @param {boolean} [isHovered] - Whether St holds it hovered.
- * @returns {{name: string, hover: boolean}} A caption cell's actor as a stand-in.
+ * @param {boolean} [hasPointer] - Whether the pointer is over it.
+ * @returns {{name: string, 'has-pointer': boolean}} The stand-in.
  */
-function cellNamed(name, isHovered = true) {
-    return {name, hover: isHovered};
+function cellNamed(name, hasPointer = true) {
+    return {name, 'has-pointer': hasPointer};
 }
 
 test('hovered caption tooltip: an enter asks for the caption\'s lines once, with the sources it stands for, and ' +
@@ -83,9 +87,10 @@ test('hovered caption tooltip: an enter asks for the caption\'s lines once, with
     });
 });
 
-test('hovered caption tooltip: a refresh asks for nothing with no cell hovered, or once St holds the cell ' +
-    'unhovered; with one hovered it asks again and shows only lines that changed, none hiding the tooltip; a cell ' +
-    'entered unshown is shown at its first refresh', () => {
+test('hovered caption tooltip: a refresh asks for nothing with no cell hovered, or once the pointer has left the ' +
+    'cell (Clutter\'s has-pointer property, not St\'s hover, which the cell does not track); with one hovered it ' +
+    'asks again and shows only lines that changed, none hiding the tooltip; a cell entered unshown is shown at its ' +
+    'first refresh', () => {
     const {captionHover, tooltip, providerCalls} = captionHoverWith([['one'], ['one'], ['two'], []]);
     captionHover.refresh();
     const callsWithNoneHovered = providerCalls.length;
@@ -95,7 +100,7 @@ test('hovered caption tooltip: a refresh asks for nothing with no cell hovered, 
     captionHover.refresh();
     captionHover.refresh();
     const callsWhileHovered = providerCalls.length;
-    cell.hover = false;
+    cell['has-pointer'] = false;
     captionHover.refresh();
     const unshown = captionHoverWith([['Mount: one']]);
     unshown.captionHover.enter({caption: 'Mount', cell: cellNamed('mount cell'), isShown: false});
