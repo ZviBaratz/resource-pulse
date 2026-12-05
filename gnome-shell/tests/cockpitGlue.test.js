@@ -102,10 +102,20 @@ const FROZEN_CARD_SURFACE_SELECTOR = '.resource-pulse-card:frozen';
 const CARD_SURFACE_SELECTORS_KEPT_FOR_AN_OLDER_COPY = [
     ...CARD_SURFACE_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY.map(className => `.${className}`), FROZEN_CARD_SURFACE_SELECTOR,
 ];
+/**
+ * The classes whose rules the stylesheet keeps for a copy of the code loaded before an update, which sets them until
+ * the next login, though no file of the present code does. A class the code stops setting joins this list and keeps
+ * its rule in that release; a later release removes the rule, and the class leaves the list. None at this release.
+ */
+const CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY = [];
+/** The start of a class a source builds: the text before an interpolation or a concatenation, ending in a hyphen. */
+const BUILT_CLASS_PREFIX_PATTERN = /([A-Za-z][\w-]*-)(?:\$\{|['"`]\s*\+)/g;
 /** A class of the card surface's family, or the start of one a source builds. */
 const CARD_SURFACE_CLASS_OR_PREFIX_PATTERN = /\bresource-pulse-card[\w-]*/g;
 /** What may follow a selector that opens a rule: its brace, or the comma before the next selector of the same rule. */
 const SELECTOR_LINE_ENDINGS = [' {', ','];
+/** A class of the desktop card's before the compact card (rp-card-fixed), or the start of one a source builds. */
+const EARLIER_CARD_CLASS_OR_PREFIX_PATTERN = /\brp-card-[\w-]*/g;
 /** A class of the cockpit block's own, wherever a source names one. */
 const COCKPIT_OWN_CLASS_PATTERN = /\brp-cockpit-[\w-]*\w/g;
 /** The same, or the start of one a source builds (a template that ends in a state's name, say). */
@@ -153,7 +163,6 @@ const HEX_RADIX = 16;
 const HEX_COMPONENT_DIGITS = 2;
 const LONG_IDLE_OPACITY_FRACTION = 0.55;
 const OPAQUE_OPACITY = 255;
-const ROW_HOVER_SELECTOR = '.rp-cockpit-row:hover';
 /**
  * The blocks of stylesheet.css, oldest first, each pinned at its end: the file's length in characters up to the end
  * of that block, and the SHA-256 of all of the file up to there. The first pin covers two blocks, the first and the
@@ -405,48 +414,80 @@ test('cockpitTooltip.js: only _setAnchor() and _releaseAnchor() assign the ancho
     }, {inTheWholeFile: 3, inSetAnchor: 1, inReleaseAnchor: 1, constructorInitialisesToNull: 1});
 });
 
-test('stylesheet.css and the cockpit\'s glue: every class of the cockpit block\'s own that the layer, the tooltip ' +
-    'and the dropdown\'s cockpit part name is selected in that block; the block\'s other classes are exactly ' +
-    'those kept for an older copy of the code, the grid\'s cards\'; and each class of both is selected once as a ' +
-    'rule of its own, the row with its hover too', () => {
+test('stylesheet.css and the cockpit\'s glue: the classes the cockpit block selects are exactly the cockpit ' +
+    'block\'s own that the layer, the tooltip and the dropdown\'s cockpit part name, each selected once as a rule ' +
+    'of its own', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
     const glueFiles = [LAYER_SOURCE_FILE, TOOLTIP_SOURCE_FILE, DROPDOWN_SESSIONS_SOURCE_FILE];
     const namedInCode = [...new Set(glueFiles.flatMap(fileName =>
         codeOf(fileName).match(COCKPIT_OWN_CLASS_PATTERN) ?? []))].sort();
     const selectedInBlock = [...new Set([...pinnedBlockText(COCKPIT_BLOCK_NAME).matchAll(SELECTOR_CLASS_PATTERN)]
         .map(([, className]) => className))].sort();
-    const everyClassOfTheBlock = [...COCKPIT_CLASS_NAMES, ...COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY];
     assertEqual({
         namedInCode,
-        selectedAndNamedByNone: selectedInBlock.filter(className => !namedInCode.includes(className)),
-        ruleCounts: everyClassOfTheBlock.map(className => occurrenceCount(stylesheet, `\n.${className} {`)),
-        hasRowHover: occurrenceCount(stylesheet, `\n${ROW_HOVER_SELECTOR} {`),
+        selectedInBlock,
+        ruleCounts: COCKPIT_CLASS_NAMES.map(className => occurrenceCount(stylesheet, `\n.${className} {`)),
     }, {
         namedInCode: [...COCKPIT_CLASS_NAMES].sort(),
-        selectedAndNamedByNone: [...COCKPIT_CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY].sort(),
-        ruleCounts: everyClassOfTheBlock.map(() => 1),
-        hasRowHover: 1,
+        selectedInBlock: [...COCKPIT_CLASS_NAMES].sort(),
+        ruleCounts: COCKPIT_CLASS_NAMES.map(() => 1),
     });
 });
 
-test('the shell side\'s code sets none of the classes whose rules are kept for an older copy: no file names one, ' +
-    'or builds one from the cockpit block\'s prefix, so the only classes of that prefix in the code are the three ' +
-    'the present code sets; no file names a class of the card surface\'s family, which only the grid\'s cards ' +
-    'set; the tile surface block\'s second rule selects by one of the kept classes, and is kept as theirs are', () => {
+test('the shell side\'s code sets none of the old cards\' classes: no file names one, or builds one from the ' +
+    'cockpit block\'s prefix, so the only classes of that prefix in the code are the three the present code sets; ' +
+    'no file names a class of the card surface\'s family, which only the grid\'s cards set, nor of the desktop ' +
+    'card\'s before the compact card', () => {
     const classesInCode = classPattern => [...new Set(shellSideFileNames().flatMap(fileName =>
         codeOf(fileName).match(classPattern) ?? []))].sort();
-    const tileSurfaceSelectors = pinnedBlockText('the tile surface').split('}')
-        .map(rule => rule.split('{')[0].trim())
-        .filter(selector => selector !== '');
     assertEqual({
         cockpitClassesInCode: classesInCode(COCKPIT_CLASS_OR_PREFIX_PATTERN),
         cardSurfaceClassesInCode: classesInCode(CARD_SURFACE_CLASS_OR_PREFIX_PATTERN),
-        tileSurfaceSelectors,
+        earlierCardClassesInCode: classesInCode(EARLIER_CARD_CLASS_OR_PREFIX_PATTERN),
     }, {
         cockpitClassesInCode: [...COCKPIT_CLASS_NAMES].sort(),
         cardSurfaceClassesInCode: [],
-        tileSurfaceSelectors: [TILE_SURFACE_SELECTOR, TILE_WORKING_STATE_SELECTOR],
+        earlierCardClassesInCode: [],
     });
+});
+
+/**
+ * The classes a stylesheet's selectors name, comments left out, each once.
+ *
+ * @param {string} stylesheetText - The stylesheet's text.
+ * @returns {string[]} The classes, without their dots, sorted.
+ */
+function stylesheetSelectedClassNames(stylesheetText) {
+    const selectorLists = stylesheetText.replace(CSS_COMMENT_PATTERN, '').split('}')
+        .map(rule => rule.split('{')[0]);
+    const classNames = selectorLists.flatMap(selectorList =>
+        [...selectorList.matchAll(SELECTOR_CLASS_PATTERN)].map(([, className]) => className));
+    return [...new Set(classNames)].sort();
+}
+
+/**
+ * The classes a stylesheet selects that no source sets: none names the class whole, and none builds a class from a
+ * prefix the class starts with.
+ *
+ * @param {string} stylesheetText - The stylesheet's text.
+ * @param {string} sourceText - Every source's text, comments removed.
+ * @returns {string[]} Those classes, sorted.
+ */
+function classNamesSetByNoSource(stylesheetText, sourceText) {
+    const builtPrefixes = [...sourceText.matchAll(BUILT_CLASS_PREFIX_PATTERN)].map(([, prefix]) => prefix);
+    return stylesheetSelectedClassNames(stylesheetText).filter(className =>
+        !isClassNamedIn(sourceText, className) && !builtPrefixes.some(prefix => className.startsWith(prefix)));
+}
+
+test('stylesheet.css selects only classes the shell side\'s code sets: each class a selector names is named in a ' +
+    'top-level or lib/ file, or starts with a prefix one builds a class from, except those kept for an older copy ' +
+    'of the code (none at this release), which no file names', () => {
+    const shellSideCode = shellSideFileNames().map(codeOf).join('\n');
+    assertEqual({
+        selectedAndSetByNone: classNamesSetByNoSource(readExtensionFile(STYLESHEET_FILE), shellSideCode),
+        keptAndNamedInCode: CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY
+            .filter(className => isClassNamedIn(shellSideCode, className)),
+    }, {selectedAndSetByNone: [...CLASS_NAMES_KEPT_FOR_AN_OLDER_COPY].sort(), keptAndNamedInCode: []});
 });
 
 test('stylesheet.css: the block added with the removal of the grid\'s cards is a note and no rule: it opens with ' +

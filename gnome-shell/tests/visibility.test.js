@@ -86,16 +86,15 @@ const COVER_BACKSTOP_TICK = 15;
 const USEC_PER_SECOND = 1_000_000;
 const ONE_USEC = 1;
 
-// The stylesheet classes the card's code set before the cockpit block was added. GNOME re-reads the stylesheet on every
-// enable but the code only at login, so until the next login that code meets this stylesheet: every one of these must
-// keep its rule.
-const V1_STYLESHEET_CLASS_NAMES = [
-    'resource-pulse-graphs', 'resource-pulse-hover-label', 'resource-pulse-card', 'resource-pulse-card-meters',
-    'resource-pulse-card-figure', 'resource-pulse-card-label', 'resource-pulse-card-suffix',
-    'resource-pulse-card-cpu-figure', 'resource-pulse-card-details', 'resource-pulse-card-detail-row',
-    'resource-pulse-card-pressure-meters', 'resource-pulse-card-pressure-group',
+// The top bar's stylesheet classes, which its code has set since the first release: each keeps its rule.
+const TOP_BAR_CLASS_NAMES = ['resource-pulse-graphs', 'resource-pulse-hover-label'];
+// The stylesheet classes the card's code set before the cockpit block was added, and the classes it set after that,
+// before the compact card. No code has set one since the compact card, and the stylesheet selects none of them.
+const FIRST_CARD_CLASS_NAMES = [
+    'resource-pulse-card', 'resource-pulse-card-meters', 'resource-pulse-card-figure', 'resource-pulse-card-label',
+    'resource-pulse-card-suffix', 'resource-pulse-card-cpu-figure', 'resource-pulse-card-details',
+    'resource-pulse-card-detail-row', 'resource-pulse-card-pressure-meters', 'resource-pulse-card-pressure-group',
 ];
-// The classes the card's code set after that, before the compact card: they keep their rules for the same reason.
 const EARLIER_CARD_CLASS_NAMES = ['rp-card-fixed', 'rp-card-heaviest-parts'];
 const COMPACT_CARD_CLASS_NAME = 'rp-compact-card';
 const TILE_SURFACE_CLASS_NAME = 'rp-tile-surface';
@@ -1159,12 +1158,15 @@ test('card.js: only the two sections\' heaviest app names ellipsize; every other
     });
 });
 
-test('stylesheet.css keeps a rule for every class the card\'s earlier code set (stylesheet skew: it meets this ' +
-    'stylesheet until the next login)', () => {
+test('stylesheet.css keeps a rule for each of the top bar\'s classes, and selects none of the classes the card\'s ' +
+    'code set before the compact card (no code has set one since)', () => {
     const selectedClassNames = new Set(stylesheetRules(readExtensionFile('stylesheet.css'))
         .flatMap(rule => rule.classNames));
-    assertEqual([...V1_STYLESHEET_CLASS_NAMES, ...EARLIER_CARD_CLASS_NAMES]
-        .filter(className => !selectedClassNames.has(className)), []);
+    assertEqual({
+        topBarClassesWithoutRule: TOP_BAR_CLASS_NAMES.filter(className => !selectedClassNames.has(className)),
+        earlierCardClassesSelected: [...FIRST_CARD_CLASS_NAMES, ...EARLIER_CARD_CLASS_NAMES]
+            .filter(className => selectedClassNames.has(className)),
+    }, {topBarClassesWithoutRule: [], earlierCardClassesSelected: []});
 });
 
 /**
@@ -1365,7 +1367,7 @@ test('card.js puts its own class and the tile surface on the card, and no class 
         tileSurface: cardSource.includes(`const TILE_SURFACE_STYLE_CLASS = '${TILE_SURFACE_CLASS_NAME}';`),
         onTheCard: cardSource.includes(
             'super._init({style_class: `${CARD_STYLE_CLASS} ${TILE_SURFACE_STYLE_CLASS}`, reactive: false});'),
-        earlierClassesSet: [...V1_STYLESHEET_CLASS_NAMES, ...EARLIER_CARD_CLASS_NAMES]
+        earlierClassesSet: [...TOP_BAR_CLASS_NAMES, ...FIRST_CARD_CLASS_NAMES, ...EARLIER_CARD_CLASS_NAMES]
             .filter(className => codeText.includes(`'${className}'`)),
     }, {ownClass: true, tileSurface: true, onTheCard: true, earlierClassesSet: []});
 });
