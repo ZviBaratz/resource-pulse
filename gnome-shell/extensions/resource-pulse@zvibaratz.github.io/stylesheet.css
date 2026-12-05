@@ -26,167 +26,12 @@
   -y-offset: 8px;
 }
 
-/* The desktop card: a solid translucent surface, never a live blur (a blur re-renders whenever a window moves
-   over it). The font, its tabular numerals and the colour are inherited by every row, so digits keep their width
-   as they change. min-width covers the usual rows (about 24em of text at the shell's 11pt), so the card's left
-   edge does not move as the "heaviest" names change; only an unusually long line widens it. */
-.resource-pulse-card {
-  background-color: rgba(30, 30, 30, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  padding: 14px 18px;
-  spacing: 12px;
-  min-width: 25em;
-  color: white;
-  font-family: "Ubuntu Sans", sans-serif;
-  font-feature-settings: "tnum";
-}
-
-/* CPU, memory and swap: label, value and graph columns (the grid reads these through hookup_style). */
-.resource-pulse-card-meters {
-  spacing-rows: 6px;
-  spacing-columns: 12px;
-}
-
-/* The big numbers. */
-.resource-pulse-card-figure {
-  font-size: 1.3em;
-  font-weight: bold;
-}
-
-/* Labels, and the dim P/E suffix, are muted to 60%; values stay full white. */
-.resource-pulse-card-label,
-.resource-pulse-card-suffix {
-  color: rgba(255, 255, 255, 0.6);
-}
-
-.resource-pulse-card-suffix {
-  font-size: 0.9em;
-}
-
-.resource-pulse-card-cpu-figure {
-  spacing: 8px;
-}
-
-/* "waiting on" and "heaviest", below the meters. */
-.resource-pulse-card-details {
-  spacing: 4px;
-}
-
-.resource-pulse-card-detail-row {
-  spacing: 8px;
-}
-
-/* The "waiting on" meters: wider gaps between the three, a narrow one between each label and its drawn cells
-   (sized from lib/constants.js, since graph.js lays the cells out in that size). */
-.resource-pulse-card-pressure-meters {
-  spacing: 12px;
-}
-
-.resource-pulse-card-pressure-group {
-  spacing: 4px;
-}
-
-/* Added in the service release. Every class above stays as it was: GNOME re-reads this file on every enable but the
-   code only at login, so the previous release's code may meet this stylesheet until the next login. */
-
-/* The card's fixed width, so its left edge never moves: its widest rows plus a small margin, measured with Pango in
-   this font (gnome-shell/tests/visibility.test.js). The widest is "no data since HH:MM" in the CPU row, about 25.8em
-   with the graph; a 100+ GiB memory line comes next. Only the "heaviest" names give way to it (they ellipsize); no
-   number is ever cut. It overrides .resource-pulse-card's min-width, which stays for the previous release's code. */
-.rp-card-fixed {
-  min-width: 26.5em;
-  width: 26.5em;
-  max-width: 26.5em;
-}
-
-/* The "heaviest" line's names, values and separator, about a word apart, as one line of text would be. */
-.rp-card-heaviest-parts {
-  spacing: 4px;
-}
-
-/* The desktop card while frozen: card.js sets the frozen pseudo-class while a
-   window covers it, so a card misjudged as covered reads as stale, never as live. Its value labels, which take their
-   colour from the card, dim; the muted labels keep their own. The graphs dim by -rp-graph-opacity, which card.js reads
-   from here and applies to every graph colour. */
-.resource-pulse-card:frozen {
-  color: rgba(255, 255, 255, 0.45);
-  -rp-graph-opacity: 0.4;
-}
-
 /* Added with the cockpit grid. Every class above stays as it was: GNOME re-reads this file on every enable
-   but the code only at login, so an older version of the code may meet this stylesheet until the next login. The
-   cockpit layer sets each cell's size, so none of these fixes a width or height except the row bar's. */
+   but the code only at login, so an older version of the code may meet this stylesheet until the next login. */
 
 /* The layer holding every cockpit card: transparent, so only the cards show on the desktop. */
 .rp-cockpit-layer {
   background-color: transparent;
-}
-
-/* A group caption above its cards. St reads no text-transform, so the layer upper-cases the text itself. */
-.rp-cockpit-caption {
-  color: rgba(255, 255, 255, 0.6);
-  letter-spacing: 1px;
-  font-size: 0.8em;
-  font-weight: bold;
-}
-
-/* One card's cell: the desktop card's surface, filling the cell the grid gave it. */
-.rp-cockpit-cell {
-  background-color: rgba(30, 30, 30, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  padding: 14px 18px;
-  spacing: 12px;
-  color: white;
-  font-family: "Ubuntu Sans", sans-serif;
-  font-feature-settings: "tnum";
-}
-
-/* A row of a cell, and its faint bar: a line in a slot of fixed width at the row's end, as long as its share of
-   that slot (the row sets the bar's width). */
-.rp-cockpit-row {
-  spacing: 8px;
-}
-
-.rp-cockpit-row:hover {
-  background-color: rgba(255, 255, 255, 0.04);
-}
-
-.rp-cockpit-row-bar {
-  background-color: rgba(255, 255, 255, 0.08);
-  height: 2px;
-}
-
-/* A session's state: the colour of its icon and text (an icon follows the text colour). */
-.rp-cockpit-state-working {
-  color: #2190a4;
-}
-
-.rp-cockpit-state-blocked {
-  color: #e5a50a;
-}
-
-.rp-cockpit-state-idle {
-  color: rgba(255, 255, 255, 0.45);
-}
-
-.rp-cockpit-state-done {
-  color: #26a269;
-}
-
-.rp-cockpit-state-unknown {
-  color: rgba(255, 255, 255, 0.45);
-}
-
-/* The name of a session waiting on someone: the amber tint of the blocked state. */
-.rp-cockpit-name-waiting {
-  color: #e5a50a;
-}
-
-/* The class hook of a session idle for a long time. St reads no CSS opacity, so the dim itself is the row actor's
-   opacity, which the sessions card sets (COCKPIT_LONG_IDLE_ROW_OPACITY); nothing here dims it. */
-.rp-cockpit-row-long-idle {
 }
 
 /* The tooltip every cockpit card shares: the top bar's hover label, left-aligned for several lines. Its width is
@@ -202,11 +47,6 @@
   max-width: 40em;
 }
 
-/* A card with nothing to show: a muted line. */
-.rp-cockpit-no-data {
-  color: rgba(255, 255, 255, 0.6);
-}
-
 /* The dropdown's sessions item, under its card item, shown once the cockpit has answered: the card inside has its own
    surface, so the item only pads it, as the card item does. The menu's hover and focus colours stay off the item
    (reactive: false, can_focus: false in indicator.js); the card's rows take the pointer themselves. */
@@ -219,8 +59,7 @@
    stylesheet until the next login, and keeps its own look until then. The sizes and colours the card's graphs and the
    top-bar graphs are drawn with are in lib/drawingConstants.js. */
 
-/* The tile surface, on the desktop card and on every cockpit card, beside the classes they carried before: its rules
-   come after theirs, so its surface is drawn in place of theirs. A vertical gradient, a 1px highlight along the top
+/* The tile surface, on the desktop card and on every cockpit tile. A vertical gradient, a 1px highlight along the top
    edge (an inset box-shadow: St draws one shadow a node, and there is no outer one), a faint border and a larger
    radius, all static, so they are drawn when the card's texture is. The background colour repeats the gradient's
    start, the colour St begins it with. St draws an inset shadow with no spread a pixel taller than its offset, so the
@@ -235,12 +74,6 @@
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 18px;
   box-shadow: inset 0 1px 0 -1px rgba(255, 255, 255, 0.07);
-}
-
-/* A session working, and a VPN up, on a card with the tile surface: the CPU graph's teal (lib/drawingConstants.js
-   CPU_GRAPH_RGBA). */
-.rp-tile-surface .rp-cockpit-state-working {
-  color: #30adc4;
 }
 
 /* Added with the cockpit's text sizes. Every block above stays byte for byte as it was, and a table pins each one:
@@ -326,12 +159,12 @@
   font-weight: 300;
 }
 
-/* Added with the compact card. Every rule above stays as it was, the earlier card's included: GNOME re-reads this file
-   on every enable but the code only at login, so an older version of the code may meet this stylesheet until the next
-   login. The card's text sizes are in em of the shell's font, so text scaling grows them, and so are its side padding
-   and its now column (-rp-now-column-width, which compactCardLayout.js reads). Its plots' width, its strips and the
-   gaps between its parts are fixed (lib/drawingConstants.js); its traces grow taller only where the memory figure's
-   lines need the room (lib/compactCardGeometry.js). St has no line-height: each part stands at its own line box. */
+/* Added with the compact card. Every rule above stays as it was: GNOME re-reads this file on every enable but the code
+   only at login, so an older version of the code may meet this stylesheet until the next login. The card's text sizes
+   are in em of the shell's font, so text scaling grows them, and so are its side padding and its now column
+   (-rp-now-column-width, which compactCardLayout.js reads). Its plots' width, its strips and the gaps between its parts
+   are fixed (lib/drawingConstants.js); its traces grow taller only where the memory figure's lines need the room
+   (lib/compactCardGeometry.js). St has no line-height: each part stands at its own line box. */
 .rp-compact-card {
   padding: 18px 1.568em 16px;
   color: white;
@@ -858,17 +691,6 @@
 .rp-machine-mark-fade-in {
   transition-duration: 200ms;
 }
-
-/* Added with the removal of the grid's cards. Every block above stays byte for byte as it was, and a table pins each
-   one; this block is a note and adds no rule. From this code on, nothing sets the cockpit block's classes for the
-   grid's cards: .rp-cockpit-caption, .rp-cockpit-cell, .rp-cockpit-row, .rp-cockpit-row-bar,
-   .rp-cockpit-state-working, .rp-cockpit-state-blocked, .rp-cockpit-state-idle, .rp-cockpit-state-done,
-   .rp-cockpit-state-unknown, .rp-cockpit-name-waiting, .rp-cockpit-row-long-idle and .rp-cockpit-no-data; nor the
-   tile surface block's .rp-tile-surface .rp-cockpit-state-working; nor three selectors of the first block, which
-   only those cards used: .resource-pulse-card, .resource-pulse-card-label (in the rule it shares) and
-   .resource-pulse-card:frozen. They are kept because GNOME re-reads this file on every enable but the code only at
-   login: a copy of the code loaded before an update still draws the grid's cards with them until the next login. For
-   this code they are dead rules, to be cut in a later release, once no loaded copy sets them. */
 
 /* Added with the waiting fades. Every block above stays byte for byte as it was, and a table pins each one: GNOME
    re-reads this file on every enable but the code only at login, so an older version of the code may meet this

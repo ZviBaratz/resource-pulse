@@ -25,7 +25,7 @@ const FADING_SOURCE_FILES = Object.freeze([
 ]);
 /** The waiting fades' block opens with these words, and the block before it with the others. */
 const WAITING_FADES_BLOCK_MARKER = 'Added with the waiting fades.';
-const KEPT_RULES_BLOCK_MARKER = 'Added with the removal of the grid\'s cards.';
+const MARK_FADE_BLOCK_MARKER = 'Added with the mark\'s fade.';
 const COMMENT_OPENING = '/*';
 /** The plate's cell classes as the plate gives them: its own, and each shape's. */
 const CELL_STYLE_CLASS = 'rp-plate-cell';
@@ -275,7 +275,7 @@ test('stylesheet.css: the waiting fades\' block opens with its comment after eve
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
     const blockStart = stylesheet.lastIndexOf(COMMENT_OPENING, stylesheet.indexOf(WAITING_FADES_BLOCK_MARKER));
     assertEqual({
-        isAfterTheBlockBefore: blockStart > stylesheet.indexOf(KEPT_RULES_BLOCK_MARKER),
+        isAfterTheBlockBefore: blockStart > stylesheet.indexOf(MARK_FADE_BLOCK_MARKER),
         rules: stylesheetRulesOf(stylesheet.slice(blockStart)),
     }, {
         isAfterTheBlockBefore: true,

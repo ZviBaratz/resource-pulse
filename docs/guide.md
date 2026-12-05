@@ -66,9 +66,12 @@ restart empties every session's state history, which then fills again over the h
   of that code;
 - a **stylesheet** change is live at the next enable (the next lock or blank), since GNOME re-reads
   the stylesheet at every enable, while the JS that sets its classes waits for the login. So the rule
-  this repo follows is that a stylesheet change only adds classes, and never renames or removes one
-  an older copy's JS still sets: a new look is a block of rules appended to the file, under class names
-  no earlier release used, and a table pins every block byte for byte, so an edit in place fails it;
+  this repo follows is that a stylesheet change adds classes, and never renames or removes one
+  the previous release's JS still sets: a new look is a block of rules appended to the file, under class
+  names no earlier release used, and a table pins every block byte for byte, so an edit in place fails it.
+  A class the JS stops setting keeps its rules in that release; a later release may remove them, and then
+  pins every block anew. An update that skips straight from a release that still set them draws that
+  copy's parts without those rules, from the next lock or blank until the next login;
 - every other update leaves the service, and its histories, alone.
 
 **Lock and blank.** GNOME 50 turns the extension off on every lock **and on every idle screen blank**
