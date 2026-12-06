@@ -28,7 +28,8 @@
 #       since: when the unit last started (Unix seconds);
 #       cpu_ns: systemd's count of its CPU time (CPUUsageNSec);
 #       cpu_pct: its CPU since the line before, as a % of one core, when the
-#         interval is known and the unit has not restarted since;
+#         interval is known, at least MIN_CPU_INTERVAL_SECONDS, and the unit has
+#         not restarted since;
 #       rss_kib: its main process's resident memory (VmRSS), what its budget
 #         in docs/guide.md is set on;
 #       mem_kib, anon_kib, file_kib, peak_kib: its cgroup's memory.current,
@@ -91,6 +92,10 @@ readonly LOG_MAX_READINGS=9000
 readonly LOG_KEPT_READINGS=8760
 readonly NO_VALUE='-'
 readonly BYTES_PER_KIB=1024
+# The shortest interval a CPU figure is given for: over less, a figure says
+# more about where a service's 2 s sample fell than about what it costs.
+readonly MIN_CPU_INTERVAL_SECONDS=600
+readonly CENTISECONDS_PER_SECOND=100
 # The CPU time, in ns, that a thousandth of a percent of one core spends in one
 # centisecond: 10^7 ns * 10^-5.
 readonly NANOSECONDS_PER_MILLIPERCENT_CENTISECOND=100
@@ -418,8 +423,10 @@ fi
 read_previous_line
 if find_awake_interval; then
   format_hundredths 'reading[interval_s]' "$interval_cs"
-  record_cpu_percent sampler
-  record_cpu_percent cockpit
+  if (( interval_cs >= MIN_CPU_INTERVAL_SECONDS * CENTISECONDS_PER_SECOND )); then
+    record_cpu_percent sampler
+    record_cpu_percent cockpit
+  fi
 fi
 
 judge_budget sampler_rss_kib "$SAMPLER_RSS_BUDGET_KIB" "the sampler's resident memory" KiB
@@ -432,6 +439,7 @@ judge_budget cockpit_cpu_pct "$COCKPIT_CPU_BUDGET_MILLIPERCENT" "the cockpit ser
 
 line_values=()
 for column in "${LOG_COLUMNS[@]}"; do line_values+=("${reading[$column]}"); done
+reading_line=""
 join_fields reading_line $'\t' "${line_values[@]}"
 if [[ ! -s "$LOG_FILE" ]]; then
   printf '%s\n' "$header_line" >"$LOG_FILE" 2>/dev/null || not_recorded "cannot write $LOG_FILE"

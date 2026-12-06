@@ -349,6 +349,8 @@ FOOTPRINT_OTHER_BOOT_ID="66666666-7777-8888-9999-000000000000"
 # CPU in it (0.050 % of one core), the cockpit service 3.6 s (0.100 %).
 FOOTPRINT_UPTIME_FIRST="1000.00 7000.00"
 FOOTPRINT_UPTIME_HOUR_LATER="4600.00 30000.00"
+# Five minutes after the first: under the ten minutes a CPU figure needs.
+FOOTPRINT_UPTIME_FIVE_MINUTES_LATER="1300.00 9000.00"
 FOOTPRINT_SAMPLER_CPU_NS_FIRST=4000000000
 FOOTPRINT_SAMPLER_CPU_NS_HOUR_LATER=5800000000
 FOOTPRINT_COCKPIT_CPU_NS_FIRST=9000000000
@@ -376,22 +378,27 @@ done
 chmod 000 "$FOOTPRINT_HOME/.claude/sessions/303.json"
 # footprint_process <pid> <name> <VmRSS KiB> <VmHWM KiB>: one process's status.
 footprint_process() {
-  mkdir -p "$FOOTPRINT_PROC_ROOT/$1" \
-    && printf 'Name:\t%s\nVmHWM:\t%8d kB\nVmRSS:\t%8d kB\n' "$2" "$4" "$3" >"$FOOTPRINT_PROC_ROOT/$1/status" \
-    || fatal "cannot write the footprint process $1"
+  if ! mkdir -p "$FOOTPRINT_PROC_ROOT/$1" \
+    || ! printf 'Name:\t%s\nVmHWM:\t%8d kB\nVmRSS:\t%8d kB\n' "$2" "$4" "$3" >"$FOOTPRINT_PROC_ROOT/$1/status"; then
+    fatal "cannot write the footprint process $1"
+  fi
 }
 # footprint_cgroup <control group> <memory.current B> <anon B> <file B> <memory.peak B>
 footprint_cgroup() {
   local cgroup_dir="$FOOTPRINT_SYS_ROOT/fs/cgroup$1"
-  mkdir -p "$cgroup_dir" && printf '%s\n' "$2" >"$cgroup_dir/memory.current" \
-    && printf 'anon %s\nfile %s\nkernel 4096\nshmem 0\n' "$3" "$4" >"$cgroup_dir/memory.stat" \
-    && printf '%s\n' "$5" >"$cgroup_dir/memory.peak" || fatal "cannot write the footprint cgroup $1"
+  if ! mkdir -p "$cgroup_dir" || ! printf '%s\n' "$2" >"$cgroup_dir/memory.current" \
+    || ! printf 'anon %s\nfile %s\nkernel 4096\nshmem 0\n' "$3" "$4" >"$cgroup_dir/memory.stat" \
+    || ! printf '%s\n' "$5" >"$cgroup_dir/memory.peak"; then
+    fatal "cannot write the footprint cgroup $1"
+  fi
 }
 # footprint_clock <uptime line> <boot id> <suspends>
 footprint_clock() {
-  printf '%s\n' "$1" >"$FOOTPRINT_PROC_ROOT/uptime" \
-    && printf '%s\n' "$2" >"$FOOTPRINT_PROC_ROOT/sys/kernel/random/boot_id" \
-    && printf '%s\n' "$3" >"$FOOTPRINT_SYS_ROOT/power/suspend_stats/success" || fatal "cannot write the footprint clock"
+  if ! printf '%s\n' "$1" >"$FOOTPRINT_PROC_ROOT/uptime" \
+    || ! printf '%s\n' "$2" >"$FOOTPRINT_PROC_ROOT/sys/kernel/random/boot_id" \
+    || ! printf '%s\n' "$3" >"$FOOTPRINT_SYS_ROOT/power/suspend_stats/success"; then
+    fatal "cannot write the footprint clock"
+  fi
 }
 # footprint_unit_block <Id> <ActiveState> <MainPID> <since> <CPUUsageNSec> <ControlGroup>: one unit's
 # block of the show answer, in systemd's own order of the keys, not the order asked.
@@ -462,9 +469,10 @@ check "footprint: an hour later, on the same boot with no suspend between, each 
   "exit=$FOOTPRINT_EXIT lines=$(wc -l <"$FOOTPRINT_LOG") $(footprint_last_columns "${FOOTPRINT_CPU_COLUMNS[@]}")" \
   "exit=0 lines=3 interval_s=3600.00 sampler_cpu_pct=0.050 cockpit_cpu_pct=0.100 breaches=-"
 # Each case reads an hour after the first line: a suspend between, a new boot,
-# and the cockpit service restarted (its own figure unknown, the sampler's kept).
+# and the cockpit service restarted (its own figure unknown, the sampler's kept);
+# or only five minutes after it.
 footprint_unknown_summary=""
-for footprint_case in suspended rebooted restarted; do
+for footprint_case in suspended rebooted restarted too-soon; do
   footprint_fresh_log
   footprint_clock "$FOOTPRINT_UPTIME_FIRST" "$FOOTPRINT_BOOT_ID" 3
   footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_FIRST" "$FOOTPRINT_COCKPIT_CPU_NS_FIRST"
@@ -473,6 +481,7 @@ for footprint_case in suspended rebooted restarted; do
     suspended) footprint_clock "$FOOTPRINT_UPTIME_HOUR_LATER" "$FOOTPRINT_BOOT_ID" 4 ;;
     rebooted) footprint_clock "$FOOTPRINT_UPTIME_HOUR_LATER" "$FOOTPRINT_OTHER_BOOT_ID" 3 ;;
     restarted) footprint_clock "$FOOTPRINT_UPTIME_HOUR_LATER" "$FOOTPRINT_BOOT_ID" 3 ;;
+    too-soon) footprint_clock "$FOOTPRINT_UPTIME_FIVE_MINUTES_LATER" "$FOOTPRINT_BOOT_ID" 3 ;;
   esac
   footprint_cockpit_since="$FOOTPRINT_COCKPIT_SINCE"
   [[ "$footprint_case" == restarted ]] && footprint_cockpit_since=$((FOOTPRINT_COCKPIT_SINCE + 1800))
@@ -480,9 +489,9 @@ for footprint_case in suspended rebooted restarted; do
   footprint_run
   footprint_unknown_summary+="$footprint_case:exit=$FOOTPRINT_EXIT $(footprint_last_columns interval_s sampler_cpu_pct cockpit_cpu_pct)|"
 done
-check "footprint: a suspend between the two lines, or a new boot, leaves the interval and both CPU figures unknown; a service restarted since has none of its own, and the other keeps its figure" \
+check "footprint: a suspend between the two lines, or a new boot, leaves the interval and both CPU figures unknown; a service restarted since has none of its own, and the other keeps its figure; five minutes after the line before, the interval is kept and neither has one" \
   "$footprint_unknown_summary" \
-  "suspended:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|rebooted:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|restarted:exit=0 interval_s=3600.00 sampler_cpu_pct=0.050 cockpit_cpu_pct=-|"
+  "suspended:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|rebooted:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|restarted:exit=0 interval_s=3600.00 sampler_cpu_pct=0.050 cockpit_cpu_pct=-|too-soon:exit=0 interval_s=300.00 sampler_cpu_pct=- cockpit_cpu_pct=-|"
 # Over a budget: the cockpit service one KiB over its resident budget, and the
 # sampler at 0.101 % (3.636 s of an hour) against its 0.1 %. At each budget exactly, nothing breaks.
 footprint_budget_summary=""

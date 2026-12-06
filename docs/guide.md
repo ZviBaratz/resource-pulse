@@ -2046,8 +2046,9 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 
 - **The CPU figures** are each service's `CPUUsageNSec` from one line to the next, over the time between them. A
   figure is left out where that time is not known to be awake time (the first line, a new boot, or a suspend in
-  between; a kernel without `/sys/power/suspend_stats` counts no suspends), and where the service restarted since
-  the line before.
+  between; a kernel without `/sys/power/suspend_stats` counts no suspends), where it is under ten minutes, since a
+  figure over a few seconds says more about where a service's 2 s sample fell than about its cost, and where the
+  service restarted since the line before.
 - **Resident memory and the cgroup's memory differ.** `rss_kib` counts every page the process maps, shared libraries
   included, and is what the budgets are set on (`scripts/resource-pulse-cost.sh --rss-kib` reads the same). The cgroup
   counts what was charged to the service, its file cache included. `anon_kib` is the one to follow for a leak.
