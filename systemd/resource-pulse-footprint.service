@@ -1,0 +1,55 @@
+# systemd/resource-pulse-footprint.service
+# ========================================
+# Records Resource Pulse's footprint once: one line of the sampler's, the
+# cockpit service's and GNOME Shell's CPU and memory, appended to
+# ~/.local/state/resource-pulse/footprint.tsv (under $XDG_STATE_HOME instead
+# when that is set), by scripts/resource-pulse-footprint.sh. It only reads, and
+# runs for a few milliseconds. Guide: docs/guide.md, "Following it over days".
+#
+# STARTED BY ITS TIMER, NEVER ENABLED. There is no [Install] section: its timer
+# (systemd/resource-pulse-footprint.timer) starts it once an hour, and it can be
+# started by hand to take a line at once:
+#   systemctl --user start resource-pulse-footprint.service
+#
+# A BROKEN BUDGET IS A FAILED RUN. The script exits 1 when the line breaks one
+# of docs/guide.md's budgets (each named in the journal), so the run shows as
+# failed in `systemctl --user --failed` until the next run passes, and 2 when
+# it could record nothing. Either way the timer runs it again at the next hour.
+#
+# INSTALLED BY A LINK, with its timer. From the checkout's root:
+#   systemctl --user link "$PWD/systemd/resource-pulse-footprint.service" \
+#     "$PWD/systemd/resource-pulse-footprint.timer"
+#   systemctl --user enable --now resource-pulse-footprint.timer
+# `systemctl --user disable --now resource-pulse-footprint.timer
+# resource-pulse-footprint.service` stops the timer and removes the links.
+#
+# ExecStart runs /usr/bin/bash on the checkout's
+# scripts/resource-pulse-footprint.sh through the extension's link,
+# ~/.local/share/gnome-shell/extensions/resource-pulse@zvibaratz.github.io,
+# which the user points at the checkout's
+# gnome-shell/extensions/resource-pulse@zvibaratz.github.io when installing the
+# extension: the kernel follows the link before each "..", so three of them
+# climb from that directory to the checkout's root. The unit names no checkout,
+# so it works wherever the repository lives.
+#
+# Watch it:  journalctl --user -u resource-pulse-footprint.service -e
+#
+# Comments must be on their own lines: systemd treats text after a value as part
+# of the value.
+
+[Unit]
+Description=Record Resource Pulse's footprint: its services' and GNOME Shell's CPU and memory
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash %h/.local/share/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/../../../scripts/resource-pulse-footprint.sh
+# In background.slice, beside the services it measures, and last in line for
+# the CPU and the disk.
+Slice=background.slice
+Nice=19
+IOSchedulingClass=idle
+# Hard caps, so a fault costs little: a run reads a few files and runs
+# systemctl and git once each.
+CPUQuota=10%
+MemoryMax=32M
+TimeoutStartSec=60

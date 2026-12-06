@@ -142,6 +142,14 @@ rm -rf ~/.local/lib/resource-pulse "${XDG_CACHE_HOME:-$HOME/.cache}/resource-pul
 (otherwise `systemctl --user --failed` keeps listing it until the next login); it reports an error for a unit that is
 not in memory, which you can ignore. The shell forgets the extension at your next login.
 
+If you installed the hourly footprint record ([Following it over days](docs/guide.md#following-it-over-days)), remove
+its timer and its log too:
+
+```bash
+systemctl --user disable --now resource-pulse-footprint.timer resource-pulse-footprint.service
+rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/resource-pulse"
+```
+
 ## Tests
 
 The tests are 16 state tables, `scripts/test-resource-pulse*.sh`. Run one with bash, from the repository's root:

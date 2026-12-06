@@ -1,0 +1,27 @@
+# systemd/resource-pulse-footprint.timer
+# ======================================
+# Runs resource-pulse-footprint.service once an hour, on the hour, to record a
+# line of Resource Pulse's footprint (scripts/resource-pulse-footprint.sh).
+# Guide: docs/guide.md, "Following it over days".
+#
+# OPT-IN. Nothing enables it: the user who wants the record links both units
+# and enables this timer (the service's header gives the commands). From then
+# on it runs whenever the user's systemd instance does.
+#
+# Persistent=false: hours missed while the machine was off are not made up at
+# the next start, since a line's CPU figure covers the time since the line
+# before it, on the same boot. The script leaves those figures out of a line
+# taken after a suspend too.
+#
+# Comments must be on their own lines: systemd treats text after a value as part
+# of the value.
+
+[Unit]
+Description=Record Resource Pulse's footprint once an hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=false
+
+[Install]
+WantedBy=timers.target
