@@ -37,7 +37,7 @@ const openedConnections = [];
 /**
  * The session bus address, refusing anything but a private bus: one path socket inside the directory
  * RESOURCE_PULSE_TEST_BUS_DIR names, with nothing that could lead it out (ADDRESS_ESCAPE_MARKERS), and never the
- * live bus's socket under XDG_RUNTIME_DIR. scripts/test-resource-pulse-bus.sh's is_private_bus_address is its twin.
+ * live bus's socket under XDG_RUNTIME_DIR. scripts/resource-pulse-table-lib.sh's is_private_bus_address is its twin.
  *
  * @returns {string} The private bus address.
  * @throws {Error} When the address is not provably the private bus.

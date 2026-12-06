@@ -541,7 +541,9 @@ The unit runs `/usr/bin/gjs -m` on `service/cockpit.js` through the extension's 
 repository lives.
 It runs in `background.slice` at `Nice=10`, capped at `CPUQuota=10%`, `MemoryHigh=64M` and
 `MemoryMax=96M`, with no swap (`MemorySwapMax=0`); systemd restarts it 5 s after a crash, at most 5 starts in
-5 minutes. Its budgets are in
+5 minutes. Its unit sets glibc's allocator to one arena, with blocks of 64 KiB and more mapped apart
+(`GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536`), so its memory stays flat
+([The cockpit service's memory](#the-cockpit-services-memory)). Its budgets are in
 [What it costs](#what-it-costs). It logs to `journalctl --user -u resource-pulse-cockpit.service`, every line prefixed
 `cockpit:`. The refresh step (`scripts/resource-pulse-service-refresh.sh`) try-restarts it when
 `service/cockpit.js`, a module it imports, or its unit file changed after it started, and looks once more after a
@@ -2005,6 +2007,60 @@ none (10 s cost too much). Over a budget, the remedy is a longer interval, or pr
 leader; never a shorter history. The program's live cost is
 read with `scripts/resource-pulse-cost.sh --service`.
 
+### The cockpit service's memory
+
+The cockpit service's resident memory is about 17 MiB of shared libraries and its anonymous memory: the main malloc
+heap, the JS heap, and the other threads' malloc arenas and stacks. Up to 0.3.6 the anonymous part climbed: from
+11.6 MiB a few minutes after a start to 29.5 MiB under seven hours later, on a desk of about 40 sessions. The JS heap
+was not what grew: heap dumps taken after a forced collection near the start, the middle and the end of a test run of
+an hour each held about 23,000 objects. Two other things were:
+
+- **Freed memory that glibc kept,** in two places. Each thread that allocates (D-Bus's worker, GJS's helper threads)
+  gets a malloc arena of its own, and those arenas held on to what was freed in them. And herdr's replies are read into
+  blocks of 64 KiB that wait for the next collection: under glibc's default threshold of 128 KiB they came from the main
+  heap, which stayed as large as they had made it. The unit now sets
+  `GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536`. The first gives every thread the one
+  arena. The second maps a block of 64 KiB or more apart when the heap has no room for it, so freeing it gives it back.
+  A fixed threshold also stops glibc raising it, and the trim threshold with it, as large blocks are freed.
+- **What the search for a transcript left to each collection.** A transcript that is not where the sessions source looks
+  first is looked for in every project directory, at every full sample. That is the case of a session working in
+  another directory than it was started in, and of one that has not been prompted yet. Each directory without the
+  transcript cost a file object and an error, and the list of them an object an entry: native memory that waits for the
+  next collection, and the main heap stays as large as the most that ever waited. The source now tests whether the file
+  exists and reads the directory's names, which makes no object for either.
+
+A copy of the service sampled 42 changing sessions at ten times its watched pace for an hour, about ten hours of
+sampling at the watched pace, on an 8-core laptop. Its home held 1245 idle project directories, one session's transcript
+was in one of those, and each new session had none for up to its first 12 samples (two minutes at the watched pace):
+
+| The copy | Anonymous memory after a forced collection, from 5 to 55 minutes | Main heap | Unnamed mappings |
+|---|---|---|---|
+| as 0.3.6 | 26.9 to 28.5 MiB | 15.3 MiB | 4.5 rising to 6.5 MiB |
+| with the allocator's settings | 21.2 to 23.3 MiB | 14.2 to 15.4 MiB | 0.6 to 0.7 MiB |
+| with both | 10.8 to 14.1 MiB | 5.1 to 6.6 MiB | 0.5 to 1.4 MiB |
+
+The unnamed mappings are those `/proc/<pid>/smaps` gives no name: the other threads' arenas and stacks, and the blocks
+mapped apart.
+
+The same three copies side by side at the watched pace itself, for an hour and a half, read 0.193 %, 0.194 % and 0.147 %
+of one core: the allocator's settings cost nothing that shows, and the search's objects took about a quarter of the
+service's CPU. The copy with both held 10.9 to 13.7 MiB of anonymous memory from its fifth minute on, where the one as
+0.3.6 went from 15.9 to 20.0.
+
+`scripts/test-resource-pulse-cockpit-memory.sh` holds it there. It runs a copy of the service whose scheduler runs a
+hundred times faster for 1800 sessions samples of such a desk, with the unit's settings and, as a control, with glibc's
+defaults. With the unit's settings:
+
+- the unnamed mappings must hold at most 2048 KiB, which one arena keeps and glibc's defaults break;
+- the whole anonymous memory must be at most 20480 KiB over the last 300 samples, which a search that leaves objects
+  behind for each directory without the transcript breaks;
+- it must grow by at most 1024 KiB from the 300 samples after the first 600 to the last 300, which bounds a leak of any
+  other kind. Over a run this short glibc's defaults can pass this one.
+
+With glibc's defaults the unnamed mappings must hold over 2048 KiB, which shows that the first bound can see the
+retention on the host that runs the table. On an 8-core laptop the two runs' unnamed mappings held 1304 KiB and 6464,
+and the whole anonymous memory with the unit's settings was 15208 KiB over the last window, with a growth of 132.
+
 ### Following it over days
 
 A reading by hand is one moment, and three of the budgets above, "flat over 24 h", need a day of them.
@@ -2073,7 +2129,7 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 
 ## Tests
 
-Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
+Resource Pulse has these seventeen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
@@ -2086,6 +2142,10 @@ CI's steps, to every table.
   over a fake `/proc` and `/sys`.
 - `scripts/test-resource-pulse-bus.sh` (66 checks): the D-Bus rows on a private bus: the sampler's test double, the
   cockpit's D-Bus face and entry point, and the clients of both.
+- `scripts/test-resource-pulse-cockpit-memory.sh` (6 checks): the cockpit service's memory over 1800 sessions
+  samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
+  with its unit's allocator settings, and with glibc's defaults as the control
+  ([The cockpit service's memory](#the-cockpit-services-memory)). It runs for about three minutes.
 - `scripts/test-resource-pulse-units.sh` (51 checks): the services' systemd units, the footprint recorder's service
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,

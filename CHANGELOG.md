@@ -15,6 +15,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   followed over days. Its timer, `systemd/resource-pulse-footprint.timer`, is opt-in: an update installs and starts
   nothing ("Following it over days" in the guide).
 
+### Fixed
+
+- The cockpit service's memory stays flat. Its anonymous memory climbed from 11.6 to 29.5 MiB in under seven hours with
+  about 40 sessions, for two reasons. glibc kept memory the service had freed, in a malloc arena for each of its
+  threads and, for herdr's replies, in the main heap: its unit now sets one arena, with blocks of 64 KiB and more
+  mapped apart. And the search for a session's transcript through every Claude Code project directory left an object
+  and an error for each directory until the next garbage collection: it now leaves neither, which also takes about a
+  quarter off the service's CPU on a home with over a thousand projects. In an hour's test run at ten times the
+  service's pace it held 11 to 14 MiB where 0.3.6 read 27 to 29. A new state table,
+  `scripts/test-resource-pulse-cockpit-memory.sh`, guards both. The update restarts the cockpit service; the sampler is
+  not restarted.
+
 ## [0.3.6] - 2026-12-06
 
 ### Removed
