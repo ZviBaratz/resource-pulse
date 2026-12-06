@@ -476,6 +476,9 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
 - `scripts/test-resource-pulse-sampler-build.sh` (57 checks): the build step, against a stub cargo, and its
   `--build-limits-module` option with and without it.
 - `scripts/test-resource-pulse-sampler-release.sh` (4 checks): the release program, and the stub cargo's shape.
+- `scripts/test-resource-pulse-sampler-work.sh` (5 checks): what the program does for one Sample, counted under
+  `strace`: the files it opens, the directories it lists, its system calls, and the processes and threads it starts
+  ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
 
 Every use of a bus is a private one of the run's own behind a barrier, so no table touches the live session. Each
 asserts its own row total, and refuses to run as root (root ignores the directory permissions some rows deny).
@@ -2064,11 +2067,12 @@ and the whole anonymous memory with the unit's settings was 15208 KiB over the l
 
 ### The work of one sample
 
-What the cockpit service does for one sample is counted, and held to its count by a state table. A percentage of one
-core moves with the machine's load and is noise on a CI runner; a count of files opened does not move at all. So a change that
+What each service does for one sample is counted, and held to its count by a state table. A percentage of one core moves
+with the machine's load and is noise on a CI runner; a count of files opened does not move at all. So a change that
 makes a sample do more fails a row in its own pull request, and so does one that makes it do less, until the row and
-this section state the new figure. The table runs the real program under `strace`, so it counts what the process does,
-whichever module does it.
+this section state the new figure. One count is held to a bound instead, the sampler's system calls: how many a file
+takes is the Rust standard library's choice. Both tables run the real program under `strace`, so they count what the
+process does, whichever module does it.
 
 **A sessions sample of the cockpit service** (`scripts/test-resource-pulse-cockpit-work.sh`), with 42 Claude Code
 sessions and a home of 1241 Claude Code project directories, where one session's transcript is in another project's
@@ -2096,6 +2100,19 @@ directory than its own:
 **What it sends.** A `Changed` that carries those 42 sessions, each with a full hour of states, is 14551 bytes of JSON,
 about 340 for each session, 78 of them its hour. Every full sample sends one, and GNOME Shell parses it. A row of the
 gjs table holds the size (`gnome-shell/tests/cockpitChangedSize.test.js`).
+
+**A Sample of the sampler** (`scripts/test-resource-pulse-sampler-work.sh`), over a fixture root with six apps' cgroups:
+
+| The Sample | Files opened | Directories listed | System calls |
+|---|---|---|---|
+| a plain one | 7 | 0 | 44 (the bound is 51) |
+| one with an app scan (every 30th, or every 10th while a detail watch is held) | 29 | 5 | not held |
+
+A plain Sample opens `/proc/stat`, `/proc/meminfo`, `/proc/swaps`, zram's `mm_stat` and the three pressure files, each
+once, at six system calls a file, and the bound allows seven; the other two calls are its sleep and its look at
+`/etc/localtime` for the clock's label. An app scan adds four `cpu.stat` files for the cgroup root and the slices, and
+three files for each app's cgroup. Printing its Samples, as the table runs it, the program starts no process and no
+thread. What it computes, and so the size of a Sample, is held by the golden files.
 
 ### Following it over days
 
@@ -2165,7 +2182,7 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 
 ## Tests
 
-Resource Pulse has these eighteen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
+Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
@@ -2198,7 +2215,7 @@ CI's steps, to every table.
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (9 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
-- The compiled sampler's six tables, each with its total under [The state tables](#the-state-tables).
+- The compiled sampler's seven tables, each with its total under [The state tables](#the-state-tables).
 
 `nameGuard.test.js` holds a sample to each of `lib/nameGuard.js`'s `SECRET_SHAPE_PATTERNS`, and a row fails when a
 pattern has no sample there, so a new shape needs one.
