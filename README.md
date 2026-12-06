@@ -147,6 +147,7 @@ its timer and its log too:
 
 ```bash
 systemctl --user disable --now resource-pulse-footprint.timer resource-pulse-footprint.service
+systemctl --user reset-failed resource-pulse-footprint.service
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/resource-pulse"
 ```
 

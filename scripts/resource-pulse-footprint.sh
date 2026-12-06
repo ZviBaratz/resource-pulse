@@ -6,7 +6,7 @@
 # Record Resource Pulse's footprint on a running desktop, one line a run, so the
 # services' and GNOME Shell's cost can be followed hour by hour over days.
 # systemd/resource-pulse-footprint.timer runs it once an hour; it can also be
-# run by hand, and only ever reads.
+# run by hand. It reads the system, and writes only its own log.
 #
 # Each run appends one tab-separated line to
 #   ${XDG_STATE_HOME:-~/.local/state}/resource-pulse/footprint.tsv
@@ -15,7 +15,8 @@
 #   - boot, uptime_s, suspends: the kernel's boot id, the seconds since boot
 #     (/proc/uptime) and the count of suspends so far
 #     (/sys/power/suspend_stats/success), which tell the next line whether the
-#     machine was awake all the time between the two;
+#     machine was awake all the time between the two (a hibernation is not
+#     counted, so its time reads as awake and that line's CPU figures read low);
 #   - interval_s: the seconds since the line before, when the machine was awake
 #     all that time (the same boot, no suspend between); "-" otherwise;
 #   - checkout: the version of the checkout this script belongs to, as
@@ -42,8 +43,9 @@
 #
 # The budgets it checks are docs/guide.md's: the sampler's resident memory at
 # most SAMPLER_RSS_BUDGET_KIB, the cockpit service's at most
-# COCKPIT_RSS_BUDGET_KIB, and each service's CPU under its budget with a watch
-# held (the higher of its two), since an hour mixes watched and unwatched time.
+# COCKPIT_RSS_BUDGET_KIB, and each service's CPU under (never at) its budget
+# with a watch held (the higher of its two), since an hour mixes watched and
+# unwatched time.
 # "Flat over 24 h" needs a day of lines, not one: compare the lines.
 #
 # A log whose first line names other columns (one an earlier version wrote) is
@@ -66,7 +68,8 @@
 #              for the test fixture.
 # Exit: 0 recorded, within every budget; 1 recorded, a budget broken (each
 #       named on stderr); 2 nothing recorded (bad usage, no answer from
-#       systemctl, or a log that cannot be written).
+#       systemctl, a state folder it cannot create, another run holding the
+#       log for LOG_LOCK_WAIT_SECONDS, or a log that cannot be written).
 
 set -uo pipefail
 shopt -s nullglob
@@ -96,6 +99,7 @@ readonly BYTES_PER_KIB=1024
 # more about where a service's 2 s sample fell than about what it costs.
 readonly MIN_CPU_INTERVAL_SECONDS=600
 readonly CENTISECONDS_PER_SECOND=100
+readonly MILLIPERCENT_PER_PERCENT=1000
 # The CPU time, in ns, that a thousandth of a percent of one core spends in one
 # centisecond: 10^7 ns * 10^-5.
 readonly NANOSECONDS_PER_MILLIPERCENT_CENTISECOND=100
@@ -154,13 +158,20 @@ set_reading_digits() {
 # them as whole centiseconds, or fails.
 to_centiseconds() {
   [[ "$2" =~ ^([0-9]+)\.([0-9]{2})$ ]] || return 1
-  printf -v "$1" '%d' "$(( 10#${BASH_REMATCH[1]} * 100 + 10#${BASH_REMATCH[2]} ))"
+  printf -v "$1" '%d' "$(( 10#${BASH_REMATCH[1]} * CENTISECONDS_PER_SECOND + 10#${BASH_REMATCH[2]} ))"
 }
 
-# format_hundredths / format_thousandths <variable> <whole number>: sets the
-# variable to the number divided by 100 (or 1000), with that many decimals.
-format_hundredths() { printf -v "$1" '%d.%02d' "$(( $2 / 100 ))" "$(( $2 % 100 ))"; }
-format_thousandths() { printf -v "$1" '%d.%03d' "$(( $2 / 1000 ))" "$(( $2 % 1000 ))"; }
+# format_centiseconds_as_seconds <variable> <centiseconds>: sets the variable to
+# the seconds, with two decimals.
+format_centiseconds_as_seconds() {
+  printf -v "$1" '%d.%02d' "$(( $2 / CENTISECONDS_PER_SECOND ))" "$(( $2 % CENTISECONDS_PER_SECOND ))"
+}
+
+# format_millipercent_as_percent <variable> <thousandths of a percent>: sets the
+# variable to the percentage, with three decimals.
+format_millipercent_as_percent() {
+  printf -v "$1" '%d.%03d' "$(( $2 / MILLIPERCENT_PER_PERCENT ))" "$(( $2 % MILLIPERCENT_PER_PERCENT ))"
+}
 
 # join_fields <variable> <separator> <field>...: sets the variable to the fields
 # joined by the separator's one character.
@@ -357,27 +368,30 @@ record_cpu_percent() {
   # time over what a thousandth of a percent spends in the interval.
   millipercent_ns=$(( interval_cs * NANOSECONDS_PER_MILLIPERCENT_CENTISECOND ))
   millipercent=$(( (cpu_delta_ns + millipercent_ns / 2) / millipercent_ns ))
-  format_thousandths "reading[${prefix}_cpu_pct]" "$millipercent"
+  format_millipercent_as_percent "reading[${prefix}_cpu_pct]" "$millipercent"
 }
 
-# judge_budget <column> <budget> <what> <unit of the figure>: names a breach when
-# the column's figure is over its budget. The CPU columns are judged in
-# thousandths of a percent.
-judge_budget() {
-  local column="$1" budget="$2" what="$3" figure_unit="$4" figure="${reading[$1]}" comparable shown_budget
+# judge_memory_budget <column> <budget in KiB> <what>: names a breach when the
+# column's resident memory is over its budget ("at most").
+judge_memory_budget() {
+  local column="$1" budget_kib="$2" what="$3" figure="${reading[$1]}"
   [[ "$figure" != "$NO_VALUE" ]] || return 0
-  if [[ "$figure_unit" == "$CPU_FIGURE_UNIT" ]]; then
-    comparable="${figure/./}"
-    comparable=$(( 10#$comparable ))
-    format_thousandths shown_budget "$budget"
-  else
-    comparable="$figure"
-    shown_budget="$budget"
-  fi
-  (( comparable > budget )) || return 0
-  breach_names+=("$column>$shown_budget")
-  printf '%s %s is %s %s, over its budget of %s %s\n' \
-    "$MESSAGE_PREFIX" "$what" "$figure" "$figure_unit" "$shown_budget" "$figure_unit" >&2
+  (( figure > budget_kib )) || return 0
+  breach_names+=("$column>$budget_kib")
+  printf '%s %s is %s KiB, over its budget of %s KiB\n' "$MESSAGE_PREFIX" "$what" "$figure" "$budget_kib" >&2
+}
+
+# judge_cpu_budget <column> <budget in thousandths of a percent> <what>: names a
+# breach when the column's CPU figure is not under its budget ("under").
+judge_cpu_budget() {
+  local column="$1" budget_millipercent="$2" what="$3" figure="${reading[$1]}" figure_millipercent shown_budget
+  [[ "$figure" != "$NO_VALUE" ]] || return 0
+  figure_millipercent="${figure/./}"
+  (( 10#$figure_millipercent >= budget_millipercent )) || return 0
+  format_millipercent_as_percent shown_budget "$budget_millipercent"
+  breach_names+=("$column>=$shown_budget")
+  printf '%s %s is %s %% of one core, not under its budget of %s %% of one core\n' \
+    "$MESSAGE_PREFIX" "$what" "$figure" "$shown_budget" >&2
 }
 
 # trim_log: past LOG_MAX_READINGS lines, keeps the header and the newest LOG_KEPT_READINGS.
@@ -395,7 +409,6 @@ trim_log() {
 
 join_fields header_line $'\t' "${LOG_COLUMNS[@]}"
 readonly header_line
-readonly CPU_FIGURE_UNIT="% of one core"
 
 read_unit_properties || not_recorded "systemctl --user show gave no answer within ${SYSTEMCTL_TIMEOUT_SECONDS} s"
 read_clock_columns
@@ -422,19 +435,17 @@ if [[ -s "$LOG_FILE" ]] && read_first_line "$LOG_FILE" && [[ "$first_line" != "$
 fi
 read_previous_line
 if find_awake_interval; then
-  format_hundredths 'reading[interval_s]' "$interval_cs"
+  format_centiseconds_as_seconds 'reading[interval_s]' "$interval_cs"
   if (( interval_cs >= MIN_CPU_INTERVAL_SECONDS * CENTISECONDS_PER_SECOND )); then
     record_cpu_percent sampler
     record_cpu_percent cockpit
   fi
 fi
 
-judge_budget sampler_rss_kib "$SAMPLER_RSS_BUDGET_KIB" "the sampler's resident memory" KiB
-judge_budget cockpit_rss_kib "$COCKPIT_RSS_BUDGET_KIB" "the cockpit service's resident memory" KiB
-judge_budget sampler_cpu_pct "$SAMPLER_CPU_BUDGET_MILLIPERCENT" "the sampler's CPU since the line before" \
-  "$CPU_FIGURE_UNIT"
-judge_budget cockpit_cpu_pct "$COCKPIT_CPU_BUDGET_MILLIPERCENT" "the cockpit service's CPU since the line before" \
-  "$CPU_FIGURE_UNIT"
+judge_memory_budget sampler_rss_kib "$SAMPLER_RSS_BUDGET_KIB" "the sampler's resident memory"
+judge_memory_budget cockpit_rss_kib "$COCKPIT_RSS_BUDGET_KIB" "the cockpit service's resident memory"
+judge_cpu_budget sampler_cpu_pct "$SAMPLER_CPU_BUDGET_MILLIPERCENT" "the sampler's CPU since the line before"
+judge_cpu_budget cockpit_cpu_pct "$COCKPIT_CPU_BUDGET_MILLIPERCENT" "the cockpit service's CPU since the line before"
 (( ${#breach_names[@]} == 0 )) || join_fields 'reading[breaches]' , "${breach_names[@]}"
 
 line_values=()

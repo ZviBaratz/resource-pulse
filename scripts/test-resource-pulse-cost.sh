@@ -345,14 +345,17 @@ FOOTPRINT_COCKPIT_SINCE=1700000001
 FOOTPRINT_SHELL_SINCE=1699999990
 FOOTPRINT_BOOT_ID="11111111-2222-3333-4444-555555555555"
 FOOTPRINT_OTHER_BOOT_ID="66666666-7777-8888-9999-000000000000"
-# The two readings of the hour rows, an hour apart: the sampler spends 1.8 s of
-# CPU in it (0.050 % of one core), the cockpit service 3.6 s (0.100 %).
+# The two readings of the hour rows, an hour apart: the sampler spends 1.8216 s
+# of CPU in it (0.0506 % of one core, rounded to 0.051), the cockpit service
+# 3.6 s (0.100 %).
 FOOTPRINT_UPTIME_FIRST="1000.00 7000.00"
 FOOTPRINT_UPTIME_HOUR_LATER="4600.00 30000.00"
 # Five minutes after the first: under the ten minutes a CPU figure needs.
 FOOTPRINT_UPTIME_FIVE_MINUTES_LATER="1300.00 9000.00"
+# An uptime under the first line's, on the same boot id: never an interval.
+FOOTPRINT_UPTIME_EARLIER="500.00 2000.00"
 FOOTPRINT_SAMPLER_CPU_NS_FIRST=4000000000
-FOOTPRINT_SAMPLER_CPU_NS_HOUR_LATER=5800000000
+FOOTPRINT_SAMPLER_CPU_NS_HOUR_LATER=5821600000
 FOOTPRINT_COCKPIT_CPU_NS_FIRST=9000000000
 FOOTPRINT_COCKPIT_CPU_NS_HOUR_LATER=12600000000
 # docs/guide.md's resident budgets, written out: the sampler 8 MiB, the cockpit service 48 MiB.
@@ -465,14 +468,14 @@ check "footprint: a first run has no interval and no CPU figure yet, asks system
 footprint_clock "$FOOTPRINT_UPTIME_HOUR_LATER" "$FOOTPRINT_BOOT_ID" 3
 footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_HOUR_LATER" "$FOOTPRINT_COCKPIT_CPU_NS_HOUR_LATER"
 footprint_run
-check "footprint: an hour later, on the same boot with no suspend between, each service's CPU since the line before is a % of one core (1.8 s and 3.6 s of 3600 s)" \
+check "footprint: an hour later, on the same boot with no suspend between, each service's CPU since the line before is a % of one core, to the nearest thousandth (1.8216 s and 3.6 s of 3600 s)" \
   "exit=$FOOTPRINT_EXIT lines=$(wc -l <"$FOOTPRINT_LOG") $(footprint_last_columns "${FOOTPRINT_CPU_COLUMNS[@]}")" \
-  "exit=0 lines=3 interval_s=3600.00 sampler_cpu_pct=0.050 cockpit_cpu_pct=0.100 breaches=-"
+  "exit=0 lines=3 interval_s=3600.00 sampler_cpu_pct=0.051 cockpit_cpu_pct=0.100 breaches=-"
 # Each case reads an hour after the first line: a suspend between, a new boot,
 # and the cockpit service restarted (its own figure unknown, the sampler's kept);
-# or only five minutes after it.
+# or only five minutes after it; or at an uptime under the first's on the same boot id.
 footprint_unknown_summary=""
-for footprint_case in suspended rebooted restarted too-soon; do
+for footprint_case in suspended rebooted restarted too-soon uptime-earlier; do
   footprint_fresh_log
   footprint_clock "$FOOTPRINT_UPTIME_FIRST" "$FOOTPRINT_BOOT_ID" 3
   footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_FIRST" "$FOOTPRINT_COCKPIT_CPU_NS_FIRST"
@@ -482,6 +485,7 @@ for footprint_case in suspended rebooted restarted too-soon; do
     rebooted) footprint_clock "$FOOTPRINT_UPTIME_HOUR_LATER" "$FOOTPRINT_OTHER_BOOT_ID" 3 ;;
     restarted) footprint_clock "$FOOTPRINT_UPTIME_HOUR_LATER" "$FOOTPRINT_BOOT_ID" 3 ;;
     too-soon) footprint_clock "$FOOTPRINT_UPTIME_FIVE_MINUTES_LATER" "$FOOTPRINT_BOOT_ID" 3 ;;
+    uptime-earlier) footprint_clock "$FOOTPRINT_UPTIME_EARLIER" "$FOOTPRINT_BOOT_ID" 3 ;;
   esac
   footprint_cockpit_since="$FOOTPRINT_COCKPIT_SINCE"
   [[ "$footprint_case" == restarted ]] && footprint_cockpit_since=$((FOOTPRINT_COCKPIT_SINCE + 1800))
@@ -489,11 +493,13 @@ for footprint_case in suspended rebooted restarted too-soon; do
   footprint_run
   footprint_unknown_summary+="$footprint_case:exit=$FOOTPRINT_EXIT $(footprint_last_columns interval_s sampler_cpu_pct cockpit_cpu_pct)|"
 done
-check "footprint: a suspend between the two lines, or a new boot, leaves the interval and both CPU figures unknown; a service restarted since has none of its own, and the other keeps its figure; five minutes after the line before, the interval is kept and neither has one" \
+check "footprint: a suspend between the two lines, a new boot, or an uptime that went back leaves the interval and both CPU figures unknown; a service restarted since has none of its own, and the other keeps its figure; five minutes after the line before, the interval is kept and neither has one" \
   "$footprint_unknown_summary" \
-  "suspended:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|rebooted:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|restarted:exit=0 interval_s=3600.00 sampler_cpu_pct=0.050 cockpit_cpu_pct=-|too-soon:exit=0 interval_s=300.00 sampler_cpu_pct=- cockpit_cpu_pct=-|"
-# Over a budget: the cockpit service one KiB over its resident budget, and the
-# sampler at 0.101 % (3.636 s of an hour) against its 0.1 %. At each budget exactly, nothing breaks.
+  "suspended:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|rebooted:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|restarted:exit=0 interval_s=3600.00 sampler_cpu_pct=0.051 cockpit_cpu_pct=-|too-soon:exit=0 interval_s=300.00 sampler_cpu_pct=- cockpit_cpu_pct=-|uptime-earlier:exit=0 interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=-|"
+# Each resident budget is "at most" and each CPU budget "under". At a resident
+# budget exactly, and a thousandth under each CPU budget (3.564 s and 5.364 s of
+# an hour), nothing breaks; one KiB over each resident budget, and each CPU
+# figure at its budget exactly (3.6 s and 5.4 s), all four break.
 footprint_budget_summary=""
 for footprint_case in at-budget over-budget; do
   footprint_fresh_log
@@ -504,27 +510,31 @@ for footprint_case in at-budget over-budget; do
   if [[ "$footprint_case" == at-budget ]]; then
     footprint_process "$FOOTPRINT_COCKPIT_PID" gjs "$FOOTPRINT_COCKPIT_RSS_BUDGET_KIB" 50000
     footprint_process "$FOOTPRINT_SAMPLER_PID" resource-pulse- "$FOOTPRINT_SAMPLER_RSS_BUDGET_KIB" 8192
-    footprint_show $((FOOTPRINT_SAMPLER_CPU_NS_FIRST + 3600000000)) "$FOOTPRINT_COCKPIT_CPU_NS_HOUR_LATER"
+    footprint_show $((FOOTPRINT_SAMPLER_CPU_NS_FIRST + 3564000000)) $((FOOTPRINT_COCKPIT_CPU_NS_FIRST + 5364000000))
   else
     footprint_process "$FOOTPRINT_COCKPIT_PID" gjs $((FOOTPRINT_COCKPIT_RSS_BUDGET_KIB + 1)) 50000
-    footprint_process "$FOOTPRINT_SAMPLER_PID" resource-pulse- 4004 4100
-    footprint_show $((FOOTPRINT_SAMPLER_CPU_NS_FIRST + 3636000000)) "$FOOTPRINT_COCKPIT_CPU_NS_HOUR_LATER"
+    footprint_process "$FOOTPRINT_SAMPLER_PID" resource-pulse- $((FOOTPRINT_SAMPLER_RSS_BUDGET_KIB + 1)) 8193
+    footprint_show $((FOOTPRINT_SAMPLER_CPU_NS_FIRST + 3600000000)) $((FOOTPRINT_COCKPIT_CPU_NS_FIRST + 5400000000))
   fi
   footprint_run
-  footprint_budget_summary+="$footprint_case:exit=$FOOTPRINT_EXIT lines=$(wc -l <"$FOOTPRINT_LOG") $(footprint_last_columns sampler_cpu_pct breaches) said=$(grep -c -E 'over its budget of (49152 KiB|0\.100 % of one core)$' <<<"$FOOTPRINT_OUTPUT")|"
+  footprint_budget_said="$(grep -c -E '(over its budget of (8192|49152) KiB|not under its budget of 0\.1[05]0 % of one core)$' <<<"$FOOTPRINT_OUTPUT")"
+  footprint_budget_summary+="$footprint_case:exit=$FOOTPRINT_EXIT lines=$(wc -l <"$FOOTPRINT_LOG") $(footprint_last_columns sampler_cpu_pct cockpit_cpu_pct breaches) said=$footprint_budget_said|"
 done
 footprint_process "$FOOTPRINT_SAMPLER_PID" resource-pulse- 4004 4100
 footprint_process "$FOOTPRINT_COCKPIT_PID" gjs 31000 33000
-check "footprint: a line over a budget is recorded, names each budget it breaks, says each on stderr and exits 1; a line at each budget exactly breaks none" \
+check "footprint: a line that breaks a budget (resident memory over it, CPU not under it) is recorded, names each budget it breaks, says each on stderr and exits 1; resident memory at its budget, and CPU just under, break none" \
   "$footprint_budget_summary" \
-  "at-budget:exit=0 lines=3 sampler_cpu_pct=0.100 breaches=- said=0|over-budget:exit=1 lines=3 sampler_cpu_pct=0.101 breaches=cockpit_rss_kib>49152,sampler_cpu_pct>0.100 said=2|"
-# The cockpit service skipped for want of its layout file, and GNOME Shell's unit not active.
+  "at-budget:exit=0 lines=3 sampler_cpu_pct=0.099 cockpit_cpu_pct=0.149 breaches=- said=0|over-budget:exit=1 lines=3 sampler_cpu_pct=0.100 cockpit_cpu_pct=0.150 breaches=sampler_rss_kib>8192,cockpit_rss_kib>49152,sampler_cpu_pct>=0.100,cockpit_cpu_pct>=0.150 said=4|"
+# The cockpit service stopped, and GNOME Shell's unit not active. systemd keeps
+# a stopped unit's last start and CPU count, so only its state says it is not running.
 footprint_fresh_log
 footprint_clock "$FOOTPRINT_UPTIME_FIRST" "$FOOTPRINT_BOOT_ID" 3
 { footprint_unit_block resource-pulse.service active "$FOOTPRINT_SAMPLER_PID" "$FOOTPRINT_SAMPLER_SINCE" \
     "$FOOTPRINT_SAMPLER_CPU_NS_FIRST" "$FOOTPRINT_SAMPLER_CGROUP"
-  footprint_unit_block resource-pulse-cockpit.service inactive 0 '' '[not set]' ''
-  footprint_unit_block org.gnome.Shell@ubuntu.service inactive 0 '' '[not set]' ''
+  footprint_unit_block resource-pulse-cockpit.service inactive "$FOOTPRINT_COCKPIT_PID" "$FOOTPRINT_COCKPIT_SINCE" \
+    "$FOOTPRINT_COCKPIT_CPU_NS_FIRST" "$FOOTPRINT_COCKPIT_CGROUP"
+  footprint_unit_block org.gnome.Shell@ubuntu.service inactive "$FOOTPRINT_SHELL_PID" "$FOOTPRINT_SHELL_SINCE" \
+    8812000 /user.slice/session.slice/org.gnome.Shell@ubuntu.service
 } >"$FOOTPRINT_SHOW_ANSWER"
 footprint_run
 check "footprint: a service that is not running, and no active GNOME Shell unit, leave their columns '-' and break no budget" \

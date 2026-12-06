@@ -3,8 +3,9 @@
 # Records Resource Pulse's footprint once: one line of the sampler's, the
 # cockpit service's and GNOME Shell's CPU and memory, appended to
 # ~/.local/state/resource-pulse/footprint.tsv (under $XDG_STATE_HOME instead
-# when that is set), by scripts/resource-pulse-footprint.sh. It only reads, and
-# runs for a few milliseconds. Guide: docs/guide.md, "Following it over days".
+# when that is set), by scripts/resource-pulse-footprint.sh. It reads the
+# system, writes only that log, and takes about 45 ms of CPU a run. Guide:
+# docs/guide.md, "Following it over days".
 #
 # STARTED BY ITS TIMER, NEVER ENABLED. There is no [Install] section: its timer
 # (systemd/resource-pulse-footprint.timer) starts it once an hour, and it can be
@@ -21,7 +22,9 @@
 #     "$PWD/systemd/resource-pulse-footprint.timer"
 #   systemctl --user enable --now resource-pulse-footprint.timer
 # `systemctl --user disable --now resource-pulse-footprint.timer
-# resource-pulse-footprint.service` stops the timer and removes the links.
+# resource-pulse-footprint.service` stops the timer and removes the links, and
+# `systemctl --user reset-failed resource-pulse-footprint.service` clears a last
+# run that failed.
 #
 # ExecStart runs /usr/bin/bash on the checkout's
 # scripts/resource-pulse-footprint.sh through the extension's link,

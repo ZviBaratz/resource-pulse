@@ -349,6 +349,7 @@ and its log too:
 
 ```bash
 systemctl --user disable --now resource-pulse-footprint.timer resource-pulse-footprint.service
+systemctl --user reset-failed resource-pulse-footprint.service
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/resource-pulse"
 ```
 
@@ -2006,7 +2007,7 @@ read with `scripts/resource-pulse-cost.sh --service`.
 
 ### Following it over days
 
-A reading by hand is one moment, and two of the budgets above, "flat over 24 h", need a day of them.
+A reading by hand is one moment, and three of the budgets above, "flat over 24 h", need a day of them.
 `scripts/resource-pulse-footprint.sh` takes one reading and appends it, as a line, to
 `~/.local/state/resource-pulse/footprint.tsv` (under `$XDG_STATE_HOME` instead when that is set). Its timer runs it
 once an hour. Nothing runs it until you install both, from the checkout's root:
@@ -2046,27 +2047,28 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 
 - **The CPU figures** are each service's `CPUUsageNSec` from one line to the next, over the time between them. A
   figure is left out where that time is not known to be awake time (the first line, a new boot, or a suspend in
-  between; a kernel without `/sys/power/suspend_stats` counts no suspends), where it is under ten minutes, since a
-  figure over a few seconds says more about where a service's 2 s sample fell than about its cost, and where the
-  service restarted since the line before.
+  between), where it is under ten minutes, since a figure over a few seconds says more about where a service's 2 s
+  sample fell than about its cost, and where the service restarted since the line before. A kernel without
+  `/sys/power/suspend_stats` counts no suspends, and no kernel counts a hibernation there: the time asleep then
+  reads as awake, and that line's CPU figures read low, never high.
 - **Resident memory and the cgroup's memory differ.** `rss_kib` counts every page the process maps, shared libraries
   included, and is what the budgets are set on (`scripts/resource-pulse-cost.sh --rss-kib` reads the same). The cgroup
   counts what was charged to the service, its file cache included. `anon_kib` is the one to follow for a leak.
 - **The budgets each line is held to:** the sampler's resident memory at most 8192 KiB, the cockpit service's at most
-  49152 KiB, and each service's CPU at most its budget with a watch held, 0.1 % and 0.15 %, since an hour mixes
-  watched and unwatched time. A line over a budget is still written; each budget it breaks is named on stderr, which
+  49152 KiB, and each service's CPU under its budget with a watch held, 0.1 % and 0.15 %, since an hour mixes watched
+  and unwatched time. A line that breaks a budget is still written; each budget it breaks is named on stderr, which
   is the unit's journal, and the script exits 1, so the unit is listed by `systemctl --user --failed` until a later
   line passes. Exit 2 means nothing was written: an argument (it takes none), no answer from `systemctl` within
-  10 s, or a log it cannot write.
-- **"Flat over 24 h"** is read from the lines, not judged by one: compare `cockpit_anon_kib` and `shell_rss_kib` a
-  day apart, with the same `cockpit_since` and `shell_since`.
+  10 s, a state folder it cannot create, another run holding the log for 30 s, or a log it cannot write.
+- **"Flat over 24 h"** is read from the lines, not judged by one: compare `sampler_rss_kib`, `cockpit_anon_kib` and
+  `shell_rss_kib` a day apart, each with the same `since`.
 - **The log stays small.** A line is about 240 bytes. Past 9000 lines, a little over a year of hours, the oldest are
   dropped, down to 8760. A log whose first line names other columns, as an earlier version's may, is set aside as
   `footprint.old.tsv` (replacing an earlier one), and a new log starts.
 - **What it reads:** one `systemctl --user show` of the three units, the boot id, `/proc/uptime`, each unit's main
   process's status file, the services' cgroup memory files, the suspend count, and the names in the sessions folder.
   Never an argument list or an environment.
-- **What it costs:** about 45 ms of CPU a run on an 8-core laptop, most of it `systemctl`, `git` and bash starting,
+- **What it costs:** 30 to 45 ms of CPU a run on an 8-core laptop, most of it `systemctl`, `git` and bash starting,
   so about 0.001 % of one core over its hour, and 8.5 MiB at its peak.
 
 ## Tests
