@@ -2,14 +2,19 @@
 // directory's entry names, a file's modification time, and a read-only proxy on the system bus. Synchronous on
 // purpose, as service/fileIo.js is: the cockpit service is its own process, never the shell, so a blocking read cannot
 // stall the desktop. Every source takes these as injectable dependencies, so its rows run with fakes.
+//
+// The listing and the stat leave as little as they can to the garbage collector. A GFileInfo for each entry, or a
+// GFile and a GLib.Error for each missing file, is native memory that stays until a collection, and malloc keeps the
+// most that ever waited for one: searching 1245 project directories for a transcript at every full sample took about a
+// quarter of the service's CPU, and held it 5 to 10 MiB higher (the guide's "The cockpit service's memory").
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {COCKPIT_LOG_PREFIX, STAT_ONLY_LOCAL_DOTFILE_PATTERN, STAT_ONLY_PATH_FRAGMENTS} from '../../lib/constants.js';
 import {readFileToEnd} from '../fileIo.js';
 
-/** The attribute a directory listing asks for: the name only, never a file's contents. */
-const ENTRY_NAME_ATTRIBUTE = 'standard::name';
+/** GLib.Dir.open's flags, which GLib reserves: always none. */
+const NO_DIRECTORY_FLAGS = 0;
 /** The attributes a modification-time stat asks for: seconds and their microseconds. */
 const MODIFICATION_TIME_ATTRIBUTES = 'time::modified,time::modified-usec';
 
@@ -56,33 +61,35 @@ export function readFileRefusingSecrets(path) {
 
 /**
  * Names every entry of a directory, files and directories alike, without opening any of them; closes the listing
- * whatever happens.
+ * whatever happens. Read with GLib.Dir, which makes no object for an entry (see the header).
  *
  * @param {string} directoryPath - Absolute path.
  * @returns {string[]} The entry names, in listing order.
  * @throws {GLib.Error} When the directory cannot be listed (isNotFoundError is true when it does not exist).
  */
 export function listEntryNames(directoryPath) {
-    const enumerator = Gio.File.new_for_path(directoryPath)
-        .enumerate_children(ENTRY_NAME_ATTRIBUTE, Gio.FileQueryInfoFlags.NONE, null);
+    const directory = GLib.Dir.open(directoryPath, NO_DIRECTORY_FLAGS);
     try {
         const entryNames = [];
-        for (let fileInfo = enumerator.next_file(null); fileInfo !== null; fileInfo = enumerator.next_file(null))
-            entryNames.push(fileInfo.get_name());
+        for (let entryName = directory.read_name(); entryName !== null; entryName = directory.read_name())
+            entryNames.push(entryName);
         return entryNames;
     } finally {
-        // Release the directory's descriptor now, not whenever the garbage collector finalizes the enumerator.
-        enumerator.close(null);
+        // Release the directory's descriptor now, not whenever the garbage collector finalizes the listing.
+        directory.close();
     }
 }
 
 /**
- * A file's modification time, from a stat: the file is never opened.
+ * A file's modification time, from a stat: the file is never opened. A missing file is found missing by an existence
+ * test, which makes no object and throws nothing (see the header).
  *
  * @param {string} path - Absolute path.
  * @returns {number|null} Microseconds since the epoch; null when the file does not exist or cannot be stat'ed.
  */
 export function modificationTimeUsecOrNull(path) {
+    if (!GLib.file_test(path, GLib.FileTest.EXISTS))
+        return null;
     let fileInfo;
     try {
         fileInfo = Gio.File.new_for_path(path)
@@ -97,10 +104,12 @@ export function modificationTimeUsecOrNull(path) {
 
 /**
  * @param {*} error - A caught value.
- * @returns {boolean} Whether it is Gio's "no such file or directory".
+ * @returns {boolean} Whether it is "no such file or directory", as Gio says it (a read) or as GLib does (a listing).
  */
 export function isNotFoundError(error) {
-    return error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND);
+    return error instanceof GLib.Error &&
+        (error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND) ||
+            error.matches(GLib.FileError, GLib.FileError.NOENT));
 }
 
 /**

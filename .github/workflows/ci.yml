@@ -132,6 +132,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-bus.sh
 
+      - name: Run the Resource Pulse cockpit memory state table
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-resource-pulse-cockpit-memory.sh
+
       # CI is set by Actions: without it, a missing systemd-analyze leaves the unit rows passing with nothing verified.
       - name: Run the Resource Pulse units state table
         if: ${{ !cancelled() }}

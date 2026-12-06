@@ -211,6 +211,8 @@ EXPECTED_COCKPIT_UNIT_SETTINGS=(
   "[Service]ExecStart=$UNIT_INTERPRETER $UNIT_EXTENSION_LINK_PREFIX$COCKPIT_MAIN_EXTENSION_RELATIVE_PATH"
   # Fixture mode is the nested harness's alone: the unit never inherits its variable.
   '[Service]UnsetEnvironment=RESOURCE_PULSE_COCKPIT_FIXTURE'
+  # glibc's allocator held to one arena, with blocks of 64 KiB and more mapped apart: the unit's comment on it says why.
+  '[Service]Environment=GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536'
   '[Service]Restart=on-failure'
   '[Service]RestartSec=5'
   '[Service]Slice=background.slice'
@@ -223,7 +225,7 @@ EXPECTED_COCKPIT_UNIT_SETTINGS=(
 read_unit_settings "$COCKPIT_UNIT"
 check "resource-pulse-cockpit.service has a [Unit] and a [Service] section and no [Install], so nothing can ever enable it" \
   "$unit_sections" "[Unit] [Service] "
-check "resource-pulse-cockpit.service's settings are exactly the intended ones: Type=dbus on Cockpit1, PartOf, its condition, the fixture variable unset, restart and its limit, caps" \
+check "resource-pulse-cockpit.service's settings are exactly the intended ones: Type=dbus on Cockpit1, PartOf, its condition, the fixture variable unset, the allocator's settings, restart and its limit, caps" \
   "$(sorted_settings "${unit_settings[@]}")" "$(sorted_settings "${EXPECTED_COCKPIT_UNIT_SETTINGS[@]}")"
 # Counted over every section, so a second condition anywhere (a stricter or a
 # looser one, in [Service] by mistake) shows, and so does the right one missing.

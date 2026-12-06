@@ -1986,12 +1986,32 @@ test('sourceIo: listEntryNames names files and directories alike; a stat gives a
             listingError = error;
         }
         assertEqual(sourceIo.isNotFoundError(listingError), true);
+        let readError = null;
+        try {
+            sourceIo.readFileRefusingSecrets(`${fakeHome}/missing.json`);
+        } catch (error) {
+            readError = error;
+        }
+        assertEqual(sourceIo.isNotFoundError(readError), true, 'a read says it as Gio does, a listing as GLib does');
+        let notDirectoryError = null;
+        try {
+            sourceIo.listEntryNames(`${fakeHome}/registry/a.json`);
+        } catch (error) {
+            notDirectoryError = error;
+        }
+        assertEqual({isGLibError: notDirectoryError instanceof GLib.Error,
+            isNotFound: sourceIo.isNotFoundError(notDirectoryError)}, {isGLibError: true, isNotFound: false},
+        'a file where a directory should be is an error, not a missing directory');
         assertEqual(sourceIo.isNotFoundError(new Error('plain')), false);
         const mtimeUsec = sourceIo.modificationTimeUsecOrNull(`${fakeHome}/registry/a.json`);
         const nowUsec = GLib.get_real_time();
         assertEqual(Number.isInteger(mtimeUsec) && Math.abs(nowUsec - mtimeUsec) < 60 * MICROSECONDS_PER_SECOND, true,
             String(mtimeUsec));
         assertEqual(sourceIo.modificationTimeUsecOrNull(`${fakeHome}/registry/missing.jsonl`), null);
+        const danglingLinkPath = `${fakeHome}/registry/dangling.jsonl`;
+        Gio.File.new_for_path(danglingLinkPath).make_symbolic_link('missing.jsonl', null);
+        assertEqual(sourceIo.modificationTimeUsecOrNull(danglingLinkPath), null,
+            'a link to a missing file is a missing file, not the link');
     } finally {
         removeTree(fakeHome);
     }

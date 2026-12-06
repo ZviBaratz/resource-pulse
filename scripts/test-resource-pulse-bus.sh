@@ -82,18 +82,6 @@ on_private_bus() {
     setsid --wait timeout --kill-after="$PRIVATE_BUS_KILL_AFTER_SECONDS" "$PRIVATE_BUS_TIMEOUT_SECONDS" \
     dbus-run-session --config-file="$PRIVATE_BUS_CONFIG" -- "$@"
 }
-# is_private_bus_address <address> <bus dir>: the drivers' twin of
-# requirePrivateBusAddress (gnome-shell/tests/privateBus.js): one path
-# socket inside the bus dir, and nothing that could lead it out of it: an
-# address list (;), a /../ segment, or a percent escape (D-Bus decodes %2e%2e
-# to ..). Exported, so a driver run under on_private_bus checks its bus with
-# this same function.
-is_private_bus_address() {
-  local address="$1" bus_dir="$2"
-  [[ -n "$bus_dir" && "$address" == "unix:path=$bus_dir/"* ]] || return 1
-  [[ "$address" != *';'* && "$address" != *'/../'* && "$address" != *'%'* ]]
-}
-export -f is_private_bus_address
 
 printf '\nthe D-Bus rows on a private bus: the sampler'"'"'s test double, the cockpit'"'"'s face and their clients (gnome-shell/tests/run-private-bus.js)\n'
 # The runner's own guard, first: outside its private bus it must refuse (exit 2)
@@ -172,7 +160,6 @@ printf '\nservice/cockpit.js on a private bus (the real sources, under a home of
 COCKPIT_RUN_DIR="$WIRING_TMP/cockpit"
 COCKPIT_EXTENSION_LINK="$COCKPIT_RUN_DIR/link-home/.local/share/gnome-shell/extensions/$EXTENSION_UUID"
 COCKPIT_MAIN_PATH="$COCKPIT_EXTENSION_LINK/service/cockpit.js"
-COCKPIT_OBJECT_PATH='/io/github/zvibaratz/ResourcePulse/Cockpit1'
 # Warnings of gjs and GLib themselves only (a deprecated API, a misused call,
 # an uncaught error): the cockpit's own lines are Gjs-Console-*, and a read
 # this runner's kernel refuses may well log one of those.

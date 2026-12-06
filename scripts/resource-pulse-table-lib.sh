@@ -51,10 +51,12 @@ EXT_DIR="${RESOURCE_PULSE_EXT_DIR:-$REPO_ROOT/gnome-shell/extensions/resource-pu
 EXTENSION_UUID="resource-pulse@zvibaratz.github.io"
 RESOURCE_PULSE_BUS_NAME='io.github.zvibaratz.ResourcePulse1'
 RESOURCE_PULSE_OBJECT_PATH='/io/github/zvibaratz/ResourcePulse1'
-# The cockpit's bus name, its config template and that config's path below the config home, and the nested-shell
-# state fixture it serves: read by the bus table's cockpit runs and the nested runs table's harness rows (all four), by
-# the units table's cockpit unit rows (the bus name and the config's path) and by the nested check table (the fixture).
+# The cockpit's bus name and object path, its config template and that config's path below the config home, and the
+# nested-shell state fixture it serves: read by the bus table's cockpit runs (all five), the nested runs table's harness
+# rows (all but the object path), the cockpit memory table (all but the fixture), the units table's cockpit unit rows
+# (the bus name and the config's path) and the nested check table (the fixture).
 COCKPIT_BUS_NAME='io.github.zvibaratz.ResourcePulse.Cockpit1'
+COCKPIT_OBJECT_PATH='/io/github/zvibaratz/ResourcePulse/Cockpit1'
 COCKPIT_CONFIG_TEMPLATE="$REPO_ROOT/examples/resource-pulse-cockpit.json.template"
 COCKPIT_CONFIG_RELATIVE_PATH='resource-pulse/cockpit.json'
 COCKPIT_NESTED_FIXTURE="$REPO_ROOT/gnome-shell/tests/fixtures/cockpit/nested-state.json"
@@ -209,6 +211,17 @@ install_stub() {
   [[ "$resolved_path" == "$stub_dir/$tool_name" ]] \
     || fatal "PATH with $stub_dir first finds $tool_name at '$resolved_path', not the stub"
 }
+
+# is_private_bus_address <address> <bus dir>: the bash drivers' twin of requirePrivateBusAddress
+# (gnome-shell/tests/privateBus.js): one path socket inside the bus dir, and nothing that could lead it out of it: an
+# address list (;), a /../ segment, or a percent escape (D-Bus decodes %2e%2e to ..). Exported, so a driver a table runs
+# under dbus-run-session checks its bus with this same function. The private-bus table's rows hold it.
+is_private_bus_address() {
+  local address="$1" bus_dir="$2"
+  [[ -n "$bus_dir" && "$address" == "unix:path=$bus_dir/"* ]] || return 1
+  [[ "$address" != *';'* && "$address" != *'/../'* && "$address" != *'%'* ]]
+}
+export -f is_private_bus_address
 
 # start_table: what a table runs once, right after sourcing this file. In order, it
 #   1. makes WIRING_TMP, where every fixture of the run lives, and names the two registries in it

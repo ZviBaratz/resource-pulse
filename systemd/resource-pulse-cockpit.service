@@ -81,6 +81,16 @@ ExecStart=/usr/bin/gjs -m %h/.local/share/gnome-shell/extensions/resource-pulse@
 # environment carries it (a `systemctl --user import-environment` from a test
 # shell) can never make this unit serve a fixture instead of the sources.
 UnsetEnvironment=RESOURCE_PULSE_COCKPIT_FIXTURE
+# glibc's allocator: one arena for every thread, and blocks of 64 KiB and more
+# mapped apart when the heap has no room for them, so freed memory goes back to
+# the system. With glibc's defaults each of the service's other threads (D-Bus's
+# worker and GJS's helpers) kept an arena of its own, which held on to memory
+# already freed, and so did the main heap for herdr's replies, read in blocks of
+# 64 KiB. The guide has the figures ("The cockpit service's memory"), and
+# scripts/test-resource-pulse-cockpit-memory.sh guards the arena. A fixed mmap
+# threshold also stops glibc raising that threshold, and with it the trim
+# threshold, as large blocks are freed. Other C libraries ignore the variable.
+Environment=GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536
 # A crash restarts it; a clean exit (a stop, SIGTERM) stays stopped.
 Restart=on-failure
 RestartSec=5
