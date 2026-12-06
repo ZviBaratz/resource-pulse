@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- An hourly record of what Resource Pulse costs on a desktop. `scripts/resource-pulse-footprint.sh` appends one
+  line of both services' CPU and memory, and GNOME Shell's memory, to `~/.local/state/resource-pulse/footprint.tsv`,
+  and exits 1 when the line breaks a budget, so a leak or a costly change shows within the hour it starts and can be
+  followed over days. Its timer, `systemd/resource-pulse-footprint.timer`, is opt-in: an update installs and starts
+  nothing ("Following it over days" in the guide).
+
 ## [0.3.6] - 2026-12-06
 
 ### Removed

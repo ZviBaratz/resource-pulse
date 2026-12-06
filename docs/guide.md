@@ -344,6 +344,15 @@ rm -rf ~/.local/lib/resource-pulse "${XDG_CACHE_HOME:-$HOME/.cache}/resource-pul
 not in memory, which you can ignore. The last line removes the installed program, the build directories
 and log, and the cockpit's config. The shell forgets the extension at your next login.
 
+If you installed the hourly footprint record ([Following it over days](#following-it-over-days)), remove its timer
+and its log too:
+
+```bash
+systemctl --user disable --now resource-pulse-footprint.timer resource-pulse-footprint.service
+systemctl --user reset-failed resource-pulse-footprint.service
+rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/resource-pulse"
+```
+
 ## The compiled sampler
 
 `resource-pulse.service` runs a program, not a script: the sampler is written in Rust
@@ -1996,6 +2005,72 @@ none (10 s cost too much). Over a budget, the remedy is a longer interval, or pr
 leader; never a shorter history. The program's live cost is
 read with `scripts/resource-pulse-cost.sh --service`.
 
+### Following it over days
+
+A reading by hand is one moment, and three of the budgets above, "flat over 24 h", need a day of them.
+`scripts/resource-pulse-footprint.sh` takes one reading and appends it, as a line, to
+`~/.local/state/resource-pulse/footprint.tsv` (under `$XDG_STATE_HOME` instead when that is set). Its timer runs it
+once an hour. Nothing runs it until you install both, from the checkout's root:
+
+```bash
+systemctl --user link "$PWD/systemd/resource-pulse-footprint.service" "$PWD/systemd/resource-pulse-footprint.timer"
+systemctl --user enable --now resource-pulse-footprint.timer
+```
+
+`systemctl --user start resource-pulse-footprint.service` takes a reading at once, and this removes both:
+
+```bash
+systemctl --user disable --now resource-pulse-footprint.timer resource-pulse-footprint.service
+```
+
+The service runs the script through the extension's link, as the cockpit's unit runs its entry, so the extension must
+be linked as [Adopting it, step by step](#adopting-it-step-by-step) says.
+
+The log is tab-separated, and its first line names the columns:
+
+| Column | What it holds |
+|---|---|
+| `time`, `epoch_s` | when the reading was taken: local time, and Unix seconds |
+| `boot`, `uptime_s`, `suspends` | the kernel's boot id, the seconds since boot (`/proc/uptime`) and the count of suspends so far (`/sys/power/suspend_stats/success`) |
+| `interval_s` | the seconds since the line before, when the machine was awake all that time |
+| `checkout` | the checkout's version, as `git describe --tags --always` gives it |
+| `claude_sessions` | the Claude Code sessions running: the `*.json` files in `~/.claude/sessions` (in `$CLAUDE_CONFIG_DIR` when that is set), counted by name and never opened |
+| `sampler_since`, `cockpit_since` | when each service's unit last started, in Unix seconds |
+| `sampler_cpu_ns`, `cockpit_cpu_ns` | systemd's count of each service's CPU time, `CPUUsageNSec` |
+| `sampler_cpu_pct`, `cockpit_cpu_pct` | each service's CPU since the line before, in % of one core |
+| `sampler_rss_kib`, `cockpit_rss_kib` | each service's resident memory, its process's `VmRSS` |
+| `sampler_mem_kib`, `sampler_anon_kib`, `sampler_file_kib`, `sampler_peak_kib`, and the same for `cockpit_` | each service's cgroup: `memory.current`, the `anon` and `file` lines of `memory.stat`, and `memory.peak` |
+| `shell_since`, `shell_rss_kib`, `shell_hwm_kib` | when GNOME Shell's unit (`org.gnome.Shell@<mode>.service`) started, and its process's `VmRSS` and `VmHWM` |
+| `breaches` | the budgets the line breaks, comma-separated, such as `cockpit_rss_kib>49152`, or `-` |
+
+Memory is in KiB. A value that cannot be read, or belongs to a unit that is not running, is `-`.
+
+- **The CPU figures** are each service's `CPUUsageNSec` from one line to the next, over the time between them. A
+  figure is left out where that time is not known to be awake time (the first line, a new boot, or a suspend in
+  between), where it is under ten minutes, since a figure over a few seconds says more about where a service's 2 s
+  sample fell than about its cost, and where the service restarted since the line before. A kernel without
+  `/sys/power/suspend_stats` counts no suspends, and no kernel counts a hibernation there: the time asleep then
+  reads as awake, and that line's CPU figures read low, never high.
+- **Resident memory and the cgroup's memory differ.** `rss_kib` counts every page the process maps, shared libraries
+  included, and is what the budgets are set on (`scripts/resource-pulse-cost.sh --rss-kib` reads the same). The cgroup
+  counts what was charged to the service, its file cache included. `anon_kib` is the one to follow for a leak.
+- **The budgets each line is held to:** the sampler's resident memory at most 8192 KiB, the cockpit service's at most
+  49152 KiB, and each service's CPU under its budget with a watch held, 0.1 % and 0.15 %, since an hour mixes watched
+  and unwatched time. A line that breaks a budget is still written; each budget it breaks is named on stderr, which
+  is the unit's journal, and the script exits 1, so the unit is listed by `systemctl --user --failed` until a later
+  line passes. Exit 2 means nothing was written: an argument (it takes none), no answer from `systemctl` within
+  10 s, a state folder it cannot create, another run holding the log for 30 s, or a log it cannot write.
+- **"Flat over 24 h"** is read from the lines, not judged by one: compare `sampler_rss_kib`, `cockpit_anon_kib` and
+  `shell_rss_kib` a day apart, each with the same `since`.
+- **The log stays small.** A line is about 240 bytes. Past 9000 lines, a little over a year of hours, the oldest are
+  dropped, down to 8760. A log whose first line names other columns, as an earlier version's may, is set aside as
+  `footprint.old.tsv` (replacing an earlier one), and a new log starts.
+- **What it reads:** one `systemctl --user show` of the three units, the boot id, `/proc/uptime`, each unit's main
+  process's status file, the services' cgroup memory files, the suspend count, and the names in the sessions folder.
+  Never an argument list or an environment.
+- **What it costs:** 30 to 45 ms of CPU a run on an 8-core laptop, most of it `systemctl`, `git` and bash starting,
+  so about 0.001 % of one core over its hour, and 8.5 MiB at its peak.
+
 ## Tests
 
 Resource Pulse has these sixteen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
@@ -2007,11 +2082,12 @@ CI's steps, to every table.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
-- `scripts/test-resource-pulse-cost.sh` (18 checks): `resource-pulse-cost.sh`, over a fake `/proc`.
+- `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
+  over a fake `/proc` and `/sys`.
 - `scripts/test-resource-pulse-bus.sh` (66 checks): the D-Bus rows on a private bus: the sampler's test double, the
   cockpit's D-Bus face and entry point, and the clients of both.
-- `scripts/test-resource-pulse-units.sh` (44 checks): the services' systemd units and their refresh step, against a
-  systemctl stub.
+- `scripts/test-resource-pulse-units.sh` (51 checks): the services' systemd units, the footprint recorder's service
+  and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
 - `scripts/test-resource-pulse-nested.sh` (46 checks): the nested-shell harness before anything starts: its usage,

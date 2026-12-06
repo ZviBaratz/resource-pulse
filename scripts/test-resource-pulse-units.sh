@@ -5,7 +5,8 @@
 #
 # State table for the Resource Pulse services' systemd side: the sampler's unit
 # (systemd/resource-pulse.service), the cockpit's unit (systemd/resource-pulse-cockpit.service),
-# and the refresh step that restarts them when their code changed
+# the footprint recorder's service and timer (systemd/resource-pulse-footprint.service and
+# .timer), and the refresh step that restarts them when their code changed
 # (scripts/resource-pulse-service-refresh.sh, run against a recording systemctl
 # stub, never the live user manager). The unit rows also have `systemd-analyze
 # verify` read the unit files as shipped, each under a home of this run; it
@@ -238,6 +239,61 @@ check "resource-pulse-cockpit.service's ExecStart runs, under $UNIT_INTERPRETER,
   "$UNIT_INTERPRETER|service/cockpit.js"
 check_unit_verifies "$COCKPIT_UNIT" 'resource-pulse-cockpit.service' \
   "systemd-analyze --user verify accepts resource-pulse-cockpit.service as shipped, %h a home of this run, and says nothing of it" \
+  "$COCKPIT_VERIFY_HOME"
+
+printf '\nthe footprint recorder'"'"'s units (systemd/resource-pulse-footprint.service and .timer)\n'
+FOOTPRINT_UNIT="$REPO_ROOT/systemd/resource-pulse-footprint.service"
+FOOTPRINT_TIMER="$REPO_ROOT/systemd/resource-pulse-footprint.timer"
+FOOTPRINT_SCRIPT_RELATIVE_PATH='scripts/resource-pulse-footprint.sh'
+FOOTPRINT_UNIT_INTERPRETER='/usr/bin/bash'
+# The recorder is not in the extension's directory: from gnome-shell/extensions/<uuid>
+# in the checkout, three ".." climb to the checkout's root, the kernel following
+# the extension's link first.
+FOOTPRINT_UNIT_EXEC_SCRIPT="${UNIT_EXTENSION_LINK_PREFIX}../../../$FOOTPRINT_SCRIPT_RELATIVE_PATH"
+EXPECTED_FOOTPRINT_UNIT_SETTINGS=(
+  '[Unit]Description=<set>'
+  '[Service]Type=oneshot'
+  "[Service]ExecStart=$FOOTPRINT_UNIT_INTERPRETER $FOOTPRINT_UNIT_EXEC_SCRIPT"
+  '[Service]Slice=background.slice'
+  '[Service]Nice=19'
+  '[Service]IOSchedulingClass=idle'
+  '[Service]CPUQuota=10%'
+  '[Service]MemoryMax=32M'
+  '[Service]TimeoutStartSec=60'
+)
+read_unit_settings "$FOOTPRINT_UNIT"
+check "resource-pulse-footprint.service has a [Unit] and a [Service] section and no [Install]: only its timer, or a start by hand, runs it" \
+  "$unit_sections" "[Unit] [Service] "
+check "resource-pulse-footprint.service's settings are exactly the intended ones: one run of the recorder, in background.slice, last in line for CPU and disk, capped" \
+  "$(sorted_settings "${unit_settings[@]}")" "$(sorted_settings "${EXPECTED_FOOTPRINT_UNIT_SETTINGS[@]}")"
+# With every %h written as the cockpit's verify home, whose extension link points
+# at this checkout's extension, the path ExecStart names is this checkout's recorder.
+footprint_unit_exec_script="${unit_exec_start#"$FOOTPRINT_UNIT_INTERPRETER "}"
+footprint_unit_exec_script_under_home="${footprint_unit_exec_script//"$UNIT_HOME_SPECIFIER"/"$COCKPIT_VERIFY_HOME"}"
+footprint_unit_exec_resolution="unresolved"
+if [[ "$footprint_unit_exec_script" == "$UNIT_EXTENSION_LINK_PREFIX"* \
+  && "$footprint_unit_exec_script_under_home" -ef "$REPO_ROOT/$FOOTPRINT_SCRIPT_RELATIVE_PATH" ]]; then
+  footprint_unit_exec_resolution="$FOOTPRINT_SCRIPT_RELATIVE_PATH"
+fi
+check "resource-pulse-footprint.service's ExecStart runs, under $FOOTPRINT_UNIT_INTERPRETER, the checkout's own $FOOTPRINT_SCRIPT_RELATIVE_PATH through the extension's link (%h a home whose link points at this checkout)" \
+  "${unit_exec_start%% "$UNIT_EXTENSION_LINK_PREFIX"*}|$footprint_unit_exec_resolution" \
+  "$FOOTPRINT_UNIT_INTERPRETER|$FOOTPRINT_SCRIPT_RELATIVE_PATH"
+check_unit_verifies "$FOOTPRINT_UNIT" 'resource-pulse-footprint' \
+  "systemd-analyze --user verify accepts resource-pulse-footprint.service as shipped, %h a home of this run, and says nothing of it" \
+  "$COCKPIT_VERIFY_HOME"
+EXPECTED_FOOTPRINT_TIMER_SETTINGS=(
+  '[Unit]Description=<set>'
+  '[Timer]OnCalendar=hourly'
+  '[Timer]Persistent=false'
+  '[Install]WantedBy=timers.target'
+)
+read_unit_settings "$FOOTPRINT_TIMER"
+check "resource-pulse-footprint.timer has a [Unit], a [Timer] and an [Install] section, so a user who wants the record can enable it" \
+  "$unit_sections" "[Unit] [Timer] [Install] "
+check "resource-pulse-footprint.timer's settings are exactly the intended ones: hourly, no catching up on missed hours, wanted by timers.target" \
+  "$(sorted_settings "${unit_settings[@]}")" "$(sorted_settings "${EXPECTED_FOOTPRINT_TIMER_SETTINGS[@]}")"
+check_unit_verifies "$FOOTPRINT_TIMER" 'resource-pulse-footprint' \
+  "systemd-analyze --user verify accepts resource-pulse-footprint.timer as shipped, beside its service, and says nothing of either" \
   "$COCKPIT_VERIFY_HOME"
 
 printf '\nresource-pulse-service-refresh.sh (systemctl stub; never the live user manager)\n'
@@ -824,7 +880,7 @@ check "refresh: an inactive sampler with a HOME that names no program (unset, em
   "unset:exit=0 calls=[$CALLS_UP_TO_STATE] output=[] empty:exit=0 calls=[$CALLS_UP_TO_STATE] output=[] relative:exit=0 calls=[$CALLS_UP_TO_STATE] output=[]"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=44
+EXPECTED_ROWS=51
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
