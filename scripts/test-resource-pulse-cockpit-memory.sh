@@ -67,19 +67,10 @@ start_table
 
 require_tools gjs timeout setsid dbus-run-session gdbus
 [[ -d "$EXT_DIR" ]] || fatal "no extension at $EXT_DIR"
+COCKPIT_RUN_LIB="$HERE/resource-pulse-cockpit-run-lib.sh"
+# shellcheck source=SCRIPTDIR/resource-pulse-cockpit-run-lib.sh
+source "$COCKPIT_RUN_LIB" || fatal "cannot source $COCKPIT_RUN_LIB"
 
-COCKPIT_UNIT="$REPO_ROOT/systemd/resource-pulse-cockpit.service"
-FAKE_DESK_MODULE="$REPO_ROOT/gnome-shell/tests/fakeHerdrDesk.js"
-# This table's own process, which each run's driver watches for.
-TABLE_PID=$$
-# The copy's speed-up, and what one of the scheduler's seconds becomes in it.
-SPEED_FACTOR=100
-MILLISECONDS_PER_COPY_SECOND=10
-# The scheduler's timeouts (service/cockpitSources.js's GLIB_TIMEOUTS.addSeconds), as shipped and in the copy.
-SCHEDULER_TIMEOUT_SHIPPED='GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, intervalSeconds, callback)'
-SCHEDULER_TIMEOUT_COPY="GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(1, Math.round(intervalSeconds * $MILLISECONDS_PER_COPY_SECOND)), callback)"
-# Any whole-second timeout left in that file would run at the shipped pace.
-WHOLE_SECOND_TIMEOUT_CALL='GLib.timeout_add_seconds('
 # The sessions source's ages (service/sources/sessions.js), each divided by SPEED_FACTOR in the copy.
 SESSIONS_SOURCE_AGE_NAMES=(PROCESS_INFO_MAX_AGE_SECONDS SESSION_FACTS_MAX_AGE_SECONDS GARBAGE_COLLECTION_INTERVAL_SECONDS)
 # The run's length, in sessions samples (the fake herdr's snapshots), and its windows.
@@ -88,19 +79,11 @@ MEASURE_WINDOW_SNAPSHOTS=300
 END_SNAPSHOTS=1800
 # The longest a run may take to reach END_SNAPSHOTS: about four times what an 8-core laptop takes (180 s).
 RUN_LIMIT_SECONDS=720
-# The bus's own limit around a run, beyond RUN_LIMIT_SECONDS: its start, its stop, and the KILL after a TERM.
-RUN_TEARDOWN_SECONDS=60
-RUN_KILL_AFTER_SECONDS=10
 READING_INTERVAL_SECONDS=1
 # The unnamed mappings' readings: over two and a half seconds, about five of the copy's garbage collections (one every
 # 0.5 s), at an interval that falls on a different point of each.
 UNNAMED_READING_COUNT=21
 UNNAMED_READING_INTERVAL_SECONDS=0.12
-# How long the exit trap waits for a run it ended, in tenths of a second.
-RUN_END_WAIT_TENTHS=50
-DESK_SOCKET_WAIT_TENTHS=50
-BUS_NAME_WAIT_SECONDS=15
-WATCH_CALL_TIMEOUT_MS=5000
 # The bounds, against what this table read on an 8-core laptop, in KiB:
 #   - the unnamed mappings held 1304 with the unit's settings and 6464 with glibc's defaults;
 #   - the whole anonymous memory over the last window was 15208, and 30528 when a search for a transcript still left an
@@ -111,106 +94,35 @@ UNNAMED_ANON_MAX_KIB=2048
 ANON_GROWTH_MAX_KIB=1024
 ANON_MAX_KIB=20480
 
-# The watch the shell's client holds while the cockpit is in view: one WatchCockpit, then the connection held, as long
-# as the process lives. The service drops the watch when the caller leaves the bus.
-WATCH_HOLDER_JS='
-const {Gio, GLib} = imports.gi;
-const [busName, objectPath, callTimeoutMs] = ARGV;
-const sessionBus = Gio.bus_get_sync(Gio.BusType.SESSION, null);
-sessionBus.call_sync(busName, objectPath, busName, "WatchCockpit", null, null, Gio.DBusCallFlags.NONE,
-    Number(callTimeoutMs), null);
-new GLib.MainLoop(null, false).run();
-'
-
 # glibc's malloc variables from before GLIBC_TUNABLES, which it still obeys: removed, so a host that sets one changes
 # neither run.
 LEGACY_MALLOC_VARIABLES=(MALLOC_ARENA_MAX MALLOC_ARENA_TEST MALLOC_MMAP_MAX_ MALLOC_MMAP_THRESHOLD_ MALLOC_PERTURB_
   MALLOC_TOP_PAD_ MALLOC_TRIM_THRESHOLD_)
 
-# Each run's process group, the memory_run_pid of its start.
-memory_run_groups=()
-# end_memory_runs: sends TERM to each run's process group still there and waits for it to end, so nothing writes into
-# the runs' directories while the exit trap removes them.
-end_memory_runs() {
-  local run_group attempt
-  for run_group in "${memory_run_groups[@]}"; do
-    kill -TERM -- "-$run_group" 2>/dev/null
-    for (( attempt = 0; attempt < RUN_END_WAIT_TENTHS; attempt++ )); do
-      kill -0 -- "-$run_group" 2>/dev/null || break
-      sleep 0.1
-    done
-  done
-}
-# start_table's exit trap, with the runs ended first.
-trap 'end_memory_runs; end_table_stand_ins; restore_unsearchable_fixtures; rm -rf "$WIRING_TMP"' EXIT
-
-# make_fast_copy <copy dir>: copies the extension and speeds its scheduler up (see the header). Prints, for the row,
-# what the copy holds once rewritten, as `shipped-timeouts=<n> fast-timeouts=<n> <age name>=<n> ...`: how many lines
-# still have the scheduler's shipped timeouts (0 as intended), how many have the fast ones, and how many set each age
-# to its divided value (1 each). It runs in a command substitution, so its caller passes its exit status on.
-make_fast_copy() {
-  local copy_dir="$1" scheduler_path sessions_path age_name age_line age_value divided_value
-  local shipped_timeout_lines fast_timeout_lines replacement_summary
-  cp -R -L -- "$EXT_DIR" "$copy_dir" || fatal "cannot copy $EXT_DIR to $copy_dir"
-  scheduler_path="$copy_dir/service/cockpitSources.js"
-  sessions_path="$copy_dir/service/sources/sessions.js"
-  sed -i "s|${SCHEDULER_TIMEOUT_SHIPPED//./\\.}|$SCHEDULER_TIMEOUT_COPY|" "$scheduler_path" \
-    || fatal "cannot rewrite $scheduler_path"
-  shipped_timeout_lines="$(grep -c -F -- "$WHOLE_SECOND_TIMEOUT_CALL" "$scheduler_path")"
-  fast_timeout_lines="$(grep -c -F -- "$SCHEDULER_TIMEOUT_COPY" "$scheduler_path")"
-  replacement_summary="shipped-timeouts=$shipped_timeout_lines fast-timeouts=$fast_timeout_lines"
-  for age_name in "${SESSIONS_SOURCE_AGE_NAMES[@]}"; do
-    age_line="$(grep -E "^export const $age_name = [0-9]+;$" "$sessions_path")"
-    if [[ "$age_line" =~ ^export\ const\ $age_name\ =\ ([0-9]+)\;$ ]]; then
-      age_value="${BASH_REMATCH[1]}"
-      divided_value="$(awk -v value="$age_value" -v factor="$SPEED_FACTOR" 'BEGIN { printf "%g", value / factor }')"
-      sed -i "s|^export const $age_name = $age_value;$|export const $age_name = $divided_value;|" "$sessions_path" \
-        || fatal "cannot rewrite $sessions_path"
-      replacement_summary+=" $age_name=$(grep -c -E "^export const $age_name = $divided_value;$" "$sessions_path")"
-    else
-      replacement_summary+=" $age_name=0"
-    fi
-  done
-  printf '%s\n' "$replacement_summary"
-}
-
-# memory_run_driver <run dir> <copy dir> <fake desk module> <allocator settings, empty for glibc's defaults>: one run,
-# on the private bus dbus-run-session gave it. Off such a bus it starts nothing and exits 2; on one it first makes
-# <run dir>/bus-is-up. Writes <run dir>/readings (`<snapshots> <anonymous KiB>` a line) and <run dir>/result (`snapshots=
-# process-info= churns= elapsed-s= unnamed-anon-kib= named-js-heap-mappings=`), and stops everything it started, as it
-# does as soon as the table (TABLE_PID) is gone. Run through `declare -f`, so it reads only its arguments and the names
-# exported to it.
+# memory_run_driver <run dir> <copy dir> <allocator settings, empty for glibc's defaults>: one run, on the private bus
+# dbus-run-session gave it; off such a bus it starts nothing and exits 2. Writes <run dir>/readings (`<snapshots>
+# <anonymous KiB>` a line) and <run dir>/result (`snapshots= process-info= churns= elapsed-s= unnamed-anon-kib=
+# named-js-heap-mappings=`), and stops everything it started, as it does as soon as the table (TABLE_PID) is gone. It
+# runs in a shell of its own (start_cockpit_run), and reads only its arguments and what it is handed there.
 memory_run_driver() {
-  local run_dir="$1" copy_dir="$2" fake_desk_module="$3" allocator_settings="$4"
-  if ! is_private_bus_address "${DBUS_SESSION_BUS_ADDRESS:-}" "$run_dir/bus"; then
-    printf 'not on a private bus under %s\n' "$run_dir/bus"
-    exit 2
-  fi
-  : >"$run_dir/bus-is-up"
-  local desk_socket="$run_dir/config/herdr/herdr.sock" count_path="$run_dir/snapshot-count" attempt
+  local run_dir="$1" copy_dir="$2" allocator_settings="$3"
+  require_own_private_bus "$run_dir"
+  local count_path="$run_dir/snapshot-count" attempt desk_pid watch_pid
   local snapshots=0 process_infos=0 churns=0 anon_kib started_at=$SECONDS
   local unnamed_anon_kib="" named_js_heap_mappings=""
-  gjs -m "$fake_desk_module" "$desk_socket" "$run_dir/home" "$count_path" >>"$run_dir/desk.log" 2>&1 &
-  local desk_pid=$!
-  for (( attempt = 0; attempt < DESK_SOCKET_WAIT_TENTHS; attempt++ )); do
-    [[ -S "$desk_socket" ]] && break
-    sleep 0.1
-  done
+  start_fake_desk "$run_dir"
   local -a allocator_environment=(-u GLIBC_TUNABLES)
   local legacy_malloc_variable
   for legacy_malloc_variable in $LEGACY_MALLOC_VARIABLE_NAMES; do
     allocator_environment+=(-u "$legacy_malloc_variable")
   done
   [[ -n "$allocator_settings" ]] && allocator_environment+=("GLIBC_TUNABLES=$allocator_settings")
-  env "${allocator_environment[@]}" HOME="$run_dir/home" XDG_CONFIG_HOME="$run_dir/config" \
-    XDG_STATE_HOME="$run_dir/state" XDG_CACHE_HOME="$run_dir/cache" \
-    DBUS_SYSTEM_BUS_ADDRESS="unix:path=$run_dir/no-system-bus" RESOURCE_PULSE_COCKPIT_FIXTURE= \
+  local -a cockpit_service_environment
+  set_cockpit_service_environment "$run_dir"
+  env "${allocator_environment[@]}" "${cockpit_service_environment[@]}" \
     gjs -m "$copy_dir/service/cockpit.js" >>"$run_dir/service.log" 2>&1 &
   local service_pid=$!
-  timeout "$BUS_NAME_WAIT_SECONDS" gdbus wait --session "$COCKPIT_BUS_NAME" >>"$run_dir/service.log" 2>&1
-  gjs -c "$WATCH_HOLDER_JS" "$COCKPIT_BUS_NAME" "$COCKPIT_OBJECT_PATH" "$WATCH_CALL_TIMEOUT_MS" \
-    >>"$run_dir/watch.log" 2>&1 &
-  local watch_pid=$!
+  hold_cockpit_watch "$run_dir"
   : >"$run_dir/readings"
   while (( SECONDS - started_at < RUN_LIMIT_SECONDS )) && kill -0 "$TABLE_PID" 2>/dev/null; do
     read -r snapshots process_infos churns 2>/dev/null <"$count_path" || snapshots=0
@@ -242,48 +154,15 @@ memory_run_driver() {
   return 0
 }
 
-# start_memory_run <run name> <copy dir> <allocator settings>: lays out the run's directories and bus config, and runs
-# memory_run_driver on a private bus of its own, in the background, behind the live-settings barrier. Sets
-# memory_run_pid.
+# start_memory_run <run name> <copy dir> <allocator settings>: starts memory_run_driver (start_cockpit_run) in
+# <run name>'s directory.
 start_memory_run() {
-  local run_name="$1" copy_dir="$2" allocator_settings="$3" run_dir="$WIRING_TMP/$1" run_subdir
-  for run_subdir in home config/herdr config/resource-pulse state cache bus; do
-    mkdir -p "$run_dir/$run_subdir" || fatal "cannot create $run_dir/$run_subdir"
-  done
-  chmod 700 "$run_dir/bus" || fatal "cannot make $run_dir/bus private"
-  cp -- "$COCKPIT_CONFIG_TEMPLATE" "$run_dir/config/$COCKPIT_CONFIG_RELATIVE_PATH" \
-    || fatal "cannot copy $COCKPIT_CONFIG_TEMPLATE"
-  cat >"$run_dir/bus.conf" <<BUS_CONFIG || fatal "cannot write $run_dir/bus.conf"
-<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:dir=$run_dir/bus</listen>
-  <auth>EXTERNAL</auth>
-  <policy context="default">
-    <allow send_destination="*"/>
-    <allow receive_sender="*"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-BUS_CONFIG
-  local driver_source
-  driver_source="$(declare -f memory_run_driver); memory_run_driver \"\$@\""
-  env "${LIVE_SETTINGS_BARRIER[@]}" GIO_USE_VFS=local TABLE_PID="$TABLE_PID" END_SNAPSHOTS="$END_SNAPSHOTS" \
-    RUN_LIMIT_SECONDS="$RUN_LIMIT_SECONDS" READING_INTERVAL_SECONDS="$READING_INTERVAL_SECONDS" \
+  local run_dir="$WIRING_TMP/$1" copy_dir="$2" allocator_settings="$3"
+  start_cockpit_run "$run_dir" "$RUN_LIMIT_SECONDS" memory_run_driver \
+    END_SNAPSHOTS="$END_SNAPSHOTS" READING_INTERVAL_SECONDS="$READING_INTERVAL_SECONDS" \
     UNNAMED_READING_COUNT="$UNNAMED_READING_COUNT" \
     UNNAMED_READING_INTERVAL_SECONDS="$UNNAMED_READING_INTERVAL_SECONDS" \
-    LEGACY_MALLOC_VARIABLE_NAMES="${LEGACY_MALLOC_VARIABLES[*]}" \
-    DESK_SOCKET_WAIT_TENTHS="$DESK_SOCKET_WAIT_TENTHS" BUS_NAME_WAIT_SECONDS="$BUS_NAME_WAIT_SECONDS" \
-    COCKPIT_BUS_NAME="$COCKPIT_BUS_NAME" COCKPIT_OBJECT_PATH="$COCKPIT_OBJECT_PATH" \
-    WATCH_CALL_TIMEOUT_MS="$WATCH_CALL_TIMEOUT_MS" WATCH_HOLDER_JS="$WATCH_HOLDER_JS" \
-    setsid --wait timeout --kill-after="$RUN_KILL_AFTER_SECONDS" "$((RUN_LIMIT_SECONDS + RUN_TEARDOWN_SECONDS))" \
-    dbus-run-session --config-file="$run_dir/bus.conf" -- \
-    bash -c "$driver_source" memory-run-driver "$run_dir" "$copy_dir" "$FAKE_DESK_MODULE" "$allocator_settings" \
-    >>"$run_dir/bus.log" 2>&1 &
-  memory_run_pid=$!
-  # setsid, a background job's own process, starts its session in place: the run's process group has its pid.
-  memory_run_groups+=("$memory_run_pid")
+    LEGACY_MALLOC_VARIABLE_NAMES="${LEGACY_MALLOC_VARIABLES[*]}" -- "$run_dir" "$copy_dir" "$allocator_settings"
 }
 
 # result_field <run name> <field>: a field of the run's result line; empty when the run wrote none.
@@ -339,20 +218,18 @@ bound_verdict() {
 printf '\nservice/cockpit.js over %d sessions samples of a changing 42-session desk, at %d times its watched pace\n' \
   "$END_SNAPSHOTS" "$SPEED_FACTOR"
 FAST_COPY_DIR="$WIRING_TMP/fast-extension"
-copy_summary="$(make_fast_copy "$FAST_COPY_DIR")" || exit 2
-expected_copy_summary="shipped-timeouts=0 fast-timeouts=1"
-for age_name in "${SESSIONS_SOURCE_AGE_NAMES[@]}"; do expected_copy_summary+=" $age_name=1"; done
+copy_summary="$(make_fast_copy "$FAST_COPY_DIR" "${SESSIONS_SOURCE_AGE_NAMES[@]}")" || exit 2
 check "the copy's scheduler takes its whole-second timeouts as ${MILLISECONDS_PER_COPY_SECOND} ms ones, and its sessions source's three ages are divided by $SPEED_FACTOR, each found once" \
-  "$copy_summary" "$expected_copy_summary"
+  "$copy_summary" "$(fast_copy_summary_as_intended "${SESSIONS_SOURCE_AGE_NAMES[@]}")"
 
-UNIT_ALLOCATOR_SETTINGS="$(sed -n 's/^Environment=GLIBC_TUNABLES=//p' "$COCKPIT_UNIT" | head -n 1)"
+UNIT_ALLOCATOR_SETTINGS="$(unit_allocator_settings)"
 start_memory_run unit "$FAST_COPY_DIR" "$UNIT_ALLOCATOR_SETTINGS"
-unit_run_pid=$memory_run_pid
+unit_run_pid=$cockpit_run_pid
 start_memory_run defaults "$FAST_COPY_DIR" ""
-defaults_run_pid=$memory_run_pid
+defaults_run_pid=$cockpit_run_pid
 wait "$unit_run_pid" "$defaults_run_pid"
 # Both have ended, so their pids may name other processes from here on.
-memory_run_groups=()
+cockpit_run_groups=()
 
 for run_name in unit defaults; do
   [[ -e "$WIRING_TMP/$run_name/bus-is-up" ]] \
