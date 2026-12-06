@@ -81,6 +81,7 @@ import './network.test.js';
 import './mounts.test.js';
 import './herdrSocket.test.js';
 import './cockpitSources.test.js';
+import './cockpitChangedSize.test.js';
 import './client.test.js';
 import './cockpitClient.test.js';
 import './displayConfig.test.js';

@@ -109,11 +109,12 @@ jobs:
       # The card-width row measures the card's text with Pango (gjs does not
       # pull its typelibs in) in the card's own font, Ubuntu Sans. jq: the
       # four nested tables exit 2 without it. ripgrep: the source and status
-      # tables exit 2 without it.
-      - name: Install gjs, dbus-daemon, gdbus, Pango's typelibs, Ubuntu Sans, jq and ripgrep
+      # tables exit 2 without it. strace: the cockpit work table counts the
+      # service's system calls with it, and exits 2 without it.
+      - name: Install gjs, dbus-daemon, gdbus, Pango's typelibs, Ubuntu Sans, jq, ripgrep and strace
         uses: ./.github/actions/apt-install
         with:
-          packages: gjs dbus-daemon libglib2.0-bin gir1.2-pango-1.0 fonts-ubuntu jq ripgrep
+          packages: gjs dbus-daemon libglib2.0-bin gir1.2-pango-1.0 fonts-ubuntu jq ripgrep strace
 
       # Each table runs even when an earlier one failed, so one red table hides no other's rows.
       - name: Run the Resource Pulse gjs unit-test table (run.js)
@@ -135,6 +136,10 @@ jobs:
       - name: Run the Resource Pulse cockpit memory state table
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-cockpit-memory.sh
+
+      - name: Run the Resource Pulse cockpit work state table
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-resource-pulse-cockpit-work.sh
 
       # CI is set by Actions: without it, a missing systemd-analyze leaves the unit rows passing with nothing verified.
       - name: Run the Resource Pulse units state table

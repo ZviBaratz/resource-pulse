@@ -53,8 +53,8 @@ RESOURCE_PULSE_BUS_NAME='io.github.zvibaratz.ResourcePulse1'
 RESOURCE_PULSE_OBJECT_PATH='/io/github/zvibaratz/ResourcePulse1'
 # The cockpit's bus name and object path, its config template and that config's path below the config home, and the
 # nested-shell state fixture it serves: read by the bus table's cockpit runs (all five), the nested runs table's harness
-# rows (all but the object path), the cockpit memory table (all but the fixture), the units table's cockpit unit rows
-# (the bus name and the config's path) and the nested check table (the fixture).
+# rows (all but the object path), the cockpit memory and work tables (all but the fixture), the units table's cockpit
+# unit rows (the bus name and the config's path) and the nested check table (the fixture).
 COCKPIT_BUS_NAME='io.github.zvibaratz.ResourcePulse.Cockpit1'
 COCKPIT_OBJECT_PATH='/io/github/zvibaratz/ResourcePulse/Cockpit1'
 COCKPIT_CONFIG_TEMPLATE="$REPO_ROOT/examples/resource-pulse-cockpit.json.template"

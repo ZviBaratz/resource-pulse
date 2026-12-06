@@ -634,7 +634,8 @@ publishes the `configError` `missing`. The sources are served either way.
   starts a minute: at most one a minute while a watch is held, none at the unwatched pace. On a desk where no
   session's idle age is known (no transcript and no Claude process found, so no memory either), two full samples
   are otherwise equal, so there the history adds one `Changed` a minute unwatched too. A full history makes every
-  `sessions` source larger by about 78 bytes a session.
+  `sessions` source larger by about 78 bytes a session ([The work of one sample](#the-work-of-one-sample) has its
+  whole size).
 - After a `sessions` sample the service runs a full garbage collection, at most once in 50 s: after every
   sample at the 60 s pace, and every fifth at the 10 s pace. herdr's replies are native memory the engine
   does not count, so without it they pile up between collections.
@@ -2061,6 +2062,41 @@ With glibc's defaults the unnamed mappings must hold over 2048 KiB, which shows 
 retention on the host that runs the table. On an 8-core laptop the two runs' unnamed mappings held 1304 KiB and 6464,
 and the whole anonymous memory with the unit's settings was 15208 KiB over the last window, with a growth of 132.
 
+### The work of one sample
+
+What the cockpit service does for one sample is counted, and held to its count by a state table. A percentage of one
+core moves with the machine's load and is noise on a CI runner; a count of files opened does not move at all. So a change that
+makes a sample do more fails a row in its own pull request, and so does one that makes it do less, until the row and
+this section state the new figure. The table runs the real program under `strace`, so it counts what the process does,
+whichever module does it.
+
+**A sessions sample of the cockpit service** (`scripts/test-resource-pulse-cockpit-work.sh`), with 42 Claude Code
+sessions and a home of 1241 Claude Code project directories, where one session's transcript is in another project's
+directory than its own:
+
+| The sample | herdr requests | Files read | Existence tests | Stats | Directories listed |
+|---|---|---|---|---|---|
+| the snapshot alone (two of three while the cockpit is watched) | 1 | 0 | 0 | 0 | 0 |
+| a full one | 1 | 84 | 353 | 42 | 1 |
+| a full one while one session has no transcript yet | 1 | 85 | 1594 | 41 | 2 |
+| the one that finds that session opened | 2 | 85 | 1594 | 41 | 2 |
+| the service's first | 43 | 84 | 353 | 42 | 1 |
+
+- **Files read** are two a session, its Claude process's `/proc/<pid>/stat` and `status`, and `/proc/stat` for the boot
+  time when an idle age has to come from a process's start.
+- **Existence tests** are the part that grows with a home. Each session's transcript is looked for where Claude Code
+  usually puts it: one test. One that is not there is looked for in each project directory in turn, one test each: 311
+  for the transcript that is elsewhere, which the search meets on its way, and all 1241 for a session that has not been
+  prompted yet and has none.
+- **The service starts no process,** at any sample or at its start. While it samples it opens, tests and stats nothing
+  else but what its network and mounts sources read: `/proc/net/route`, `/proc/self/mountinfo`, `/run/mount/utab`, the
+  directory of SSH's control sockets and, where the kernel calls the root file system's device `/dev/root`, the links by
+  which libmount finds its name.
+
+**What it sends.** A `Changed` that carries those 42 sessions, each with a full hour of states, is 14551 bytes of JSON,
+about 340 for each session, 78 of them its hour. Every full sample sends one, and GNOME Shell parses it. A row of the
+gjs table holds the size (`gnome-shell/tests/cockpitChangedSize.test.js`).
+
 ### Following it over days
 
 A reading by hand is one moment, and three of the budgets above, "flat over 24 h", need a day of them.
@@ -2129,11 +2165,11 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 
 ## Tests
 
-Resource Pulse has these seventeen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
+Resource Pulse has these eighteen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1782 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1783 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -2146,6 +2182,10 @@ CI's steps, to every table.
   samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
   with its unit's allocator settings, and with glibc's defaults as the control
   ([The cockpit service's memory](#the-cockpit-services-memory)). It runs for about three minutes.
+- `scripts/test-resource-pulse-cockpit-work.sh` (9 checks): what the cockpit service does for one sessions sample of the
+  same desk, counted under `strace`: its herdr requests, the files it reads, tests, stats and lists, and the processes
+  it starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace` and util-linux's `script`, and a
+  kernel that lets a process trace its own child: without them it stops with exit 2.
 - `scripts/test-resource-pulse-units.sh` (51 checks): the services' systemd units, the footprint recorder's service
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
