@@ -2073,7 +2073,8 @@ service's CPU. The copy with both held 10.9 to 13.7 MiB of anonymous memory from
 
 `scripts/test-resource-pulse-cockpit-memory.sh` holds it there. It runs a copy of the service whose scheduler runs a
 hundred times faster for 1800 sessions samples of such a desk, with the unit's settings and, as a control, with glibc's
-defaults. With the unit's settings:
+defaults. The desk is the costliest there is: its session files match none of its sessions, so the source stats them all
+and still asks herdr for every pane's process. With the unit's settings:
 
 - the unnamed mappings must hold at most 2048 KiB, which one arena keeps and glibc's defaults break;
 - the whole anonymous memory must be at most 20480 KiB over the last 300 samples, which a search that leaves objects
@@ -2082,8 +2083,13 @@ defaults. With the unit's settings:
   other kind. Over a run this short glibc's defaults can pass this one.
 
 With glibc's defaults the unnamed mappings must hold over 2048 KiB, which shows that the first bound can see the
-retention on the host that runs the table. On an 8-core laptop the two runs' unnamed mappings held 1304 KiB and 6464,
-and the whole anonymous memory with the unit's settings was 15208 KiB over the last window, with a growth of 132.
+retention on the host that runs the table. In three runs on an 8-core laptop the unnamed mappings held 544 to 672 KiB
+with the unit's settings and 8580 to 11972 with glibc's defaults, and the whole anonymous memory with the unit's
+settings was 16080 to 17804 KiB over the last window, with a growth of 28 to 456.
+
+On a desk whose sessions have files of their own, four such copies held 14.2 MiB on average over the last window, from
+13.4 to 14.6, and four of the version before the session files 14.6, from 14.3 to 15.3: the files take no more memory
+than the requests they replace.
 
 ### The work of one sample
 

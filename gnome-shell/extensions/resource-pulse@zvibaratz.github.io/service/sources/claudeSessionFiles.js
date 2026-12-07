@@ -92,19 +92,37 @@ export class ClaudeSessionFiles {
 
     /**
      * Brings the files up to date with the folder (see the header). Nothing it cannot list or read throws: a missing
-     * folder leaves no file, logged once until it is there again.
+     * folder leaves no file, logged once until it is there again. Most refreshes find nothing changed, and those make
+     * no table anew: what each left would wait for the next garbage collection.
      *
      * @returns {void}
      */
     refresh() {
-        const rememberedFileByName = new Map();
+        let hasChangedFile = false;
+        const goneFileNames = new Set(this._rememberedFileByName.keys());
         for (const fileName of this._listSessionFileNames()) {
-            const rememberedFile = this._refreshedFile(fileName);
-            if (rememberedFile !== null)
-                rememberedFileByName.set(fileName, rememberedFile);
+            const refreshedFile = this._refreshedFile(fileName);
+            if (refreshedFile === null)
+                continue;
+            goneFileNames.delete(fileName);
+            if (refreshedFile !== this._rememberedFileByName.get(fileName)) {
+                this._rememberedFileByName.set(fileName, refreshedFile);
+                hasChangedFile = true;
+            }
         }
-        this._rememberedFileByName = rememberedFileByName;
-        const sessionFiles = [...rememberedFileByName.values()]
+        for (const fileName of goneFileNames)
+            this._rememberedFileByName.delete(fileName);
+        if (hasChangedFile || goneFileNames.size > 0)
+            this._indexSessionFiles();
+    }
+
+    /**
+     * Finds the remembered files' sessions and processes anew.
+     *
+     * @returns {void}
+     */
+    _indexSessionFiles() {
+        const sessionFiles = [...this._rememberedFileByName.values()]
             .map(({sessionFile}) => sessionFile).filter(sessionFile => sessionFile !== null);
         this._sessionFilesBySessionId = groupedBySessionId(sessionFiles);
         this._forgetProcessesWithoutFile(new Set(sessionFiles.map(({pid}) => pid)));
