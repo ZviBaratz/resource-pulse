@@ -48,8 +48,8 @@ export const MonitorLane = Object.freeze({
 const SESSION_MEMORY_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 /** Between a session's name and its pane on its first line. */
 const NAME_PANE_SEPARATOR = ' · ';
-/** What stands between a waiting session's name and wait, and its ask, in lit "N waiting on you"'s tooltip. */
-const ASK_SEPARATOR = ': ';
+/** What stands before what a waiting session waits for: its ask, or Claude Code's words for it. */
+const WAIT_REASON_SEPARATOR = ': ';
 /** The last line of a lit "N waiting on you" tooltip: what its click does. */
 const WAITING_CLICK_LINE = 'A click goes to the first.';
 /** The one line of "Waiting on you" with no session waiting. */
@@ -194,7 +194,7 @@ function sessionAgeText(row) {
 /**
  * @param {{idleSeconds: number|null, idleFromProcessAge: boolean|null, waitedSeconds?: number|null}} row - A session
  *     row waiting on you.
- * @returns {string|null} How long it has waited (lib/sessionOrder.js waitAgeOf: from need_since, else its idle age,
+ * @returns {string|null} How long it has waited (lib/sessionOrder.js waitAgeOf: its dated wait, else its idle age,
  *     marked when read from its process); null when not known.
  */
 function sessionWaitText(row) {
@@ -203,22 +203,33 @@ function sessionWaitText(row) {
 }
 
 /**
- * A session's state and age: how long it has waited, for a session waiting on you (by herdr's blocked state or by
- * need_since, whatever herdr's state); how long it has been idle, for any other.
+ * @param {string} text - What says that a session waits.
+ * @param {string|null|undefined} reason - What it waits for.
+ * @returns {string} The text, then the reason where there is one.
+ */
+function withWaitReason(text, reason) {
+    return isPresent(reason) ? `${text}${WAIT_REASON_SEPARATOR}${reason}` : text;
+}
+
+/**
+ * A session's state and age: how long it has waited and what for, for a session waiting on you (whatever herdr's
+ * state); how long it has been idle, for any other.
  *
  * @param {{state: string, idleSeconds: number|null, idleFromProcessAge: boolean|null, isWaitingOnYou?: boolean|null,
- *     waitedSeconds?: number|null}} row - A session row.
- * @returns {string} For example 'waiting on you, 12m' or 'working, idle 5s'; the state's word alone when the age is
- *     not known.
+ *     waitedSeconds?: number|null, waitingFor?: string}} row - A session row.
+ * @returns {string} For example 'waiting on you, 12m: permission prompt' or 'working, idle 5s'; without the age, or
+ *     what it waits for, where that is not known.
  */
 function sessionStateLine(row) {
     const groupKey = sessionGroupKeyOf(row);
     const stateWord = sessionStateWord(groupKey);
     const isWaiting = groupKey === WAITING_GROUP_KEY;
-    const ageText = isWaiting ? sessionWaitText(row) : sessionAgeText(row);
-    if (ageText === null)
-        return stateWord;
-    return isWaiting ? `${stateWord}, ${ageText}` : `${stateWord}, idle ${ageText}`;
+    if (isWaiting) {
+        const waitText = sessionWaitText(row);
+        return withWaitReason(waitText === null ? stateWord : `${stateWord}, ${waitText}`, row.waitingFor);
+    }
+    const ageText = sessionAgeText(row);
+    return ageText === null ? stateWord : `${stateWord}, idle ${ageText}`;
 }
 
 /**
@@ -241,21 +252,21 @@ export function sessionTooltipLines(row) {
 
 /**
  * @param {{name: string, paneId: string|null, idleSeconds: number|null, idleFromProcessAge: boolean|null,
- *     waitedSeconds?: number|null, ask?: string|null}} row - A session row waiting on you.
- * @returns {string} Its line in lit "N waiting on you"'s tooltip: its first line, its wait where known, then its ask
- *     where it has one, for example 'api · pane p2, 12m: Pick A or B?'.
+ *     waitedSeconds?: number|null, ask?: string|null, waitingFor?: string}} row - A session row waiting on you.
+ * @returns {string} Its line in lit "N waiting on you"'s tooltip: its first line, its wait where known, then its ask,
+ *     or without one what Claude Code says it waits for, for example 'api · pane p2, 12m: Pick A or B?'.
  */
 function waitingSessionLine(row) {
     const firstLine = sessionFirstLine(row);
     const waitText = sessionWaitText(row);
     const nameAndWait = waitText === null ? firstLine : `${firstLine}, ${waitText}`;
-    return isPresent(row.ask) ? `${nameAndWait}${ASK_SEPARATOR}${row.ask}` : nameAndWait;
+    return withWaitReason(nameAndWait, isPresent(row.ask) ? row.ask : row.waitingFor);
 }
 
 /**
- * Lit "N waiting on you": each session waiting on you, by herdr's blocked state or by need_since, in the waiting bay's
- * order, the longest wait first, with how long it has waited and what it asks, at most WAITING_TOOLTIP_SESSION_LIMIT,
- * the rest counted; last, where a click goes.
+ * Lit "N waiting on you": each session waiting on you, in the waiting bay's order, the longest wait first,
+ * with how long it has waited and what for, at most WAITING_TOOLTIP_SESSION_LIMIT, the rest counted; last, where a
+ * click goes.
  *
  * @param {Array<object>} sessionRows - The sessions source's rows now.
  * @returns {string[]} The lines; NO_ONE_WAITING_LINE alone with no session waiting.

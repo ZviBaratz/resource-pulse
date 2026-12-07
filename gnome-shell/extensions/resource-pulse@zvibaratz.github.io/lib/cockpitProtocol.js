@@ -80,7 +80,7 @@ export const COCKPIT_INTERFACE_XML = `<node>
 export const SESSION_STATES = ['working', 'blocked', 'idle', 'done', 'unknown'];
 /**
  * A session row's `stateHistory` is one letter a minute, the oldest first and the current minute last; this is each
- * state's letter. `b` is also any minute the session waited on you by `need_since`, whatever herdr's state. A letter a
+ * state's letter. `b` is also any minute the session waited on you, whatever herdr's state. A letter a
  * reader does not know reads as unknown's.
  */
 export const SESSION_STATE_HISTORY_LETTERS = Object.freeze({
@@ -259,7 +259,7 @@ export function parseFocusSessionReply(text) {
  * @returns {{sampledAtUsec: number|null, intervalSeconds: number|null, herdrRunning: boolean|null,
  *     totalMemoryBytes: number|null, counts: object|null, waitingCount: number|null, rows: Array<object>|null}|null}
  *     The source; null unless the value is an object. `counts` has one count per SESSION_STATES entry, in that order;
- *     `waitingCount` is how many sessions wait on you, by herdr's blocked state or by `need_since`, null from a
+ *     `waitingCount` is how many sessions wait on you, whichever source says so (lib/sessions.js), null from a
  *     service older than it; `rows` keeps the rows parseSessionRow accepts.
  */
 export function parseSessionsSource(value) {
@@ -452,11 +452,13 @@ function parseSessionStateCounts(value) {
  * @returns {{id: string, name: string, state: string, idleSeconds: number|null, idleFromProcessAge: boolean|null,
  *     memoryBytes: number|null, workspaceId: string|null, paneId: string|null, account: string|null,
  *     contextPercent: number|null, stateHistory: string|null, isWaitingOnYou: boolean|null,
- *     waitedSeconds: number|null, ask: string|null}|null} The row; null unless an object with a non-empty string id of
- *     at most COCKPIT_SESSION_ID_MAX_CHARS, a non-empty string name and a state from SESSION_STATES. `workspaceId`
- *     and `paneId` are null when longer than COCKPIT_ID_MAX_CHARS. The waiting facts (`isWaitingOnYou`, the wait
- *     `waitedSeconds` read from `need_since`, the `ask`) are null when missing or mistyped, as from a service older
- *     than them: a reader then takes herdr's blocked state and the idle age (lib/sessionOrder.js).
+ *     waitedSeconds: number|null, ask: string|null, waitingFor?: string}|null} The row; null unless an object with a
+ *     non-empty string id of at most COCKPIT_SESSION_ID_MAX_CHARS, a non-empty string name and a state from
+ *     SESSION_STATES. `workspaceId` and `paneId` are null when longer than COCKPIT_ID_MAX_CHARS. The waiting
+ *     facts (`isWaitingOnYou`, the wait `waitedSeconds`, the `ask`) are null when missing or mistyped, as from a
+ *     service older than them: a reader then takes herdr's blocked state and the idle age (lib/sessionOrder.js).
+ *     `waitingFor`, what the session waits for as Claude Code says it, is there only in a row that carries it: the
+ *     service leaves it out of every other row.
  */
 function parseSessionRow(value) {
     if (!isPlainObject(value))
@@ -466,6 +468,7 @@ function parseSessionRow(value) {
     const state = enumOrNull(value.state, SESSION_STATES);
     if (id === null || name === null || state === null)
         return null;
+    const waitingFor = nonEmptyStringOrNull(value.waitingFor);
     return {
         id,
         name,
@@ -481,6 +484,7 @@ function parseSessionRow(value) {
         isWaitingOnYou: booleanOrNull(value.isWaitingOnYou),
         waitedSeconds: countOrNull(value.waitedSeconds),
         ask: stringOrNull(value.ask),
+        ...waitingFor === null ? {} : {waitingFor},
     };
 }
 

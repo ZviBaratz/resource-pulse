@@ -220,9 +220,10 @@ dropdown without the line, while the hover label, whose last good time is kept a
 order: **N waiting on you** first, then CPU wait, Mem wait, IO wait and Swapping, then **Offline**, **Mount**,
 Machine stale and **Agents stale**.
 
-- **N waiting on you**: the sessions source counts a session waiting on you, one herdr says is blocked or one whose
-  herdr pane carries a `need_since` sidebar token (a question asked in prose, which herdr calls idle or done; Session
-  waiting, in [The cockpit service](#the-cockpit-service)); it says how many;
+- **N waiting on you**: the sessions source counts a session waiting on you: one herdr says is blocked, one whose
+  herdr pane carries a `need_since` sidebar token (a question asked in prose, which herdr calls idle or done), or one
+  whose Claude Code session file says it waits (Session waiting, in
+  [Every number, defined](#every-number-defined)); it says how many;
 - **Offline**: the network source's uplink says there is no connectivity (`unknown` lights nothing);
 - **Mount**: a mount's size query failed or did not answer, a local disk's too, never an automount point's;
 - **Machine stale**, the cockpit's half, and **Agents stale**: the network or the mounts source, or the sessions
@@ -607,29 +608,44 @@ publishes the `configError` `missing`. The sources are served either way.
 - A source that fails keeps its last object, stamp included, and logs one line; the others go on.
 - Each request to herdr gives up after 2 s. With no herdr socket (`~/.config/herdr/herdr.sock`), or one that
   refuses connections, `sessions` has no rows and `herdrRunning` is false; that is not an error.
-- `sessions` asks herdr for a pane's Claude process (`pane.process_info`) once and remembers it while that
-  process lives, for at most 10 minutes. It asks again at once in four cases, each read from the process's
-  `/proc/<pid>/stat`:
+- `sessions` reads the files Claude Code keeps on its sessions, `~/.claude/sessions/<pid>.json`, one for each running
+  session: its status and since when, what it waits for, and its process. These files are Claude Code's own, with no
+  documented format, so every field is checked and a file that does not read is as good as none.
+  - Every sample, full or tick, lists the folder, stats each file and reads only those whose modification time changed.
+    Nothing watches the folder, so a session's change never wakes the service.
+  - Claude Code writes a file in place, so a read can catch it half written. Such a file keeps its last reading until
+    the next sample reads it again; only a second failure drops it and logs a line. A folder that cannot be listed logs
+    one line until it can be again.
+  - A file is believed only while its process lives: its pid must name a process that started when the file says.
+  - The folder's other files are never opened: only a name made of digits and `.json` is read.
+- A session without a file is read from herdr, `/proc` and its transcript alone. That is a teammate of an agent team,
+  for which Claude Code writes none, and every session of a Claude Code whose files do not read.
+- `sessions` asks herdr for the Claude process (`pane.process_info`) only of a pane whose session has no file. It asks
+  once and remembers the process while it lives, for at most 10 minutes. It asks again at once in four cases, each read
+  from the process's `/proc/<pid>/stat`:
   - a new pane;
   - a process that exited;
   - a pid that now names another process (its start time differs);
   - a process that left its terminal's foreground group (its `pgrp` is no longer the terminal's `tpgid`).
 
   It does that only in a full sample. A sample is a **full sample** or a **snapshot tick**, and both start
-  with one `session.snapshot` request:
-  - **A full sample** reads every session's facts: its Claude process, its transcript's age, and its memory
-    (`/proc/<pid>/status`).
-  - **A snapshot tick** reads nothing more. It rebuilds the rows from the snapshot (state, name, account,
-    context) and the last full sample's facts, so idle age and memory are as that full sample found them. It
-    counts idle ages to that full sample's time, not to now, so a tick that changes nothing drawn publishes
-    nothing, unless it starts a minute: that adds a cell to every state history (`stateHistory`, below).
+  with one `session.snapshot` request and a look at the session files:
+  - **A full sample** reads every session's facts: its memory (`/proc/<pid>/status`), its transcript's age when it is
+    busy or has no file, and its Claude process when it has no file.
+  - **A snapshot tick** reads nothing more. It rebuilds the rows from the snapshot (state, name, account, context), the
+    session files (so a wait shows at the next tick) and the last full sample's facts, so memory and a busy session's
+    idle age are as that full sample found them. It counts idle ages to that full sample's time, not to now, so a tick
+    that changes nothing drawn publishes nothing, unless it starts a minute: that adds a cell to every state history
+    (`stateHistory`, below).
   - **Which one runs:** a sample is a tick while the last full sample is younger than 25 s and has facts for
     every Claude session the snapshot shows (the same pane and session id); otherwise it is full. So a watch
     gets a full sample every third tick (about every 30 s), the unwatched pace gets one at every sample, and a
     new session or a Claude restarted in its pane is read at once. A Claude resumed in the same pane under the
     same session id keeps the old process's facts until the next full sample. herdr not running forgets the
     facts.
-  - **Cost,** measured with 37 sessions: a snapshot tick about 4 ms of CPU, a full sample about 14 ms.
+  - **Cost,** measured with 37 sessions before the session files were read: a snapshot tick about 4 ms of CPU, a full
+    sample about 14 ms. Looking at 37 session files takes about 0.4 ms more at each, and spares a full sample about half
+    of its `/proc` reads and most of its looks for transcripts ([The work of one sample](#the-work-of-one-sample)).
 - `sessions` keeps an hour of each session's state, a cell a minute, and publishes it in each row's
   `stateHistory` ([Every number, defined](#every-number-defined)). Every sample that resolves with rows records
   it, a full sample or a snapshot tick, so the first sample of a minute adds a cell. A full sample is already a
@@ -656,14 +672,14 @@ publishes the `configError` `missing`. The sources are served either way.
   Those paths may be stat'ed, or listed when a directory: the SSH control sockets are counted, never opened, and
   a transcript is only stat'ed. It matches the path as given, so it is a guard, not a boundary. A table row also
   forbids those paths anywhere in `service/` and `lib/` outside that list.
-- **The name guard.** Every name published (a session name, an account, a mount label, a value quoted in a
-  config error) is replaced by `—` when it is empty, longer than 64 characters, holds a control character,
-  or matches one of the common credential shapes in `lib/nameGuard.js` (`SECRET_SHAPE_PATTERNS`). A session's
-  `ask` passes a stricter guard for free text (`guardFreeText`), with no length rule: one with a control character
-  (C0 or C1), a line or paragraph separator, or a bidirectional embedding, override or isolate, or with a credential
-  shape anywhere in it once its format characters (zero-width spaces and joiners, soft hyphens), its marks (variation
-  selectors, the combining grapheme joiner, accents) and its Hangul fillers are taken out, past where it is cut too,
-  is replaced whole by `—`.
+- **The name guard.** Every name published (a session name, an account, a mount label, a value quoted in a config error)
+  is replaced by `—` when it is empty, longer than 64 characters, holds a control character, or matches one of the
+  common credential shapes in `lib/nameGuard.js` (`SECRET_SHAPE_PATTERNS`). A session's `ask` and `waitingFor` pass a
+  stricter guard for free text (`guardFreeText`), with no length rule: one with a control character (C0 or C1), a line
+  or paragraph separator, or a bidirectional embedding, override or isolate, or with a credential shape anywhere in it
+  once its format characters (zero-width spaces and joiners, soft hyphens), its marks (variation selectors, the
+  combining grapheme joiner, accents) and its Hangul fillers are taken out, past where it is cut too, is replaced whole
+  by `—`.
 
 **What the status report says.** `scripts/resource-pulse-status.sh` prints one `cockpit:` line under its
 `service:` line ([Checking that it runs](#checking-that-it-runs)). The two you will usually see:
@@ -863,20 +879,20 @@ for 300 ms, and so do each lane of the monitor and a "+N more" line of Sessions.
   - A mount has its icon (a disk for a local disk, a remote folder for a network share, a removable drive for a
     removable disk), and its mount point, filesystem type and size in its tooltip, a line too long for the tooltip
     cut at its end. One whose sizes are not known has a dashed rule in place of its bar.
-- **Sessions** (`sessionsTile.js`) has a header ("Sessions 42", each state's mark with its count, and the memory of
-  them all), then the sessions in groups by what each needs from you, each group under a heading with its count:
-  "Waiting on you" (a session herdr says is blocked, or one whose pane carries `need_since` whatever herdr's state),
-  the longest wait first; "Working", the largest memory first; then "Done", "Idle" and
-  "Unknown", each the most recently active first. Done comes before idle, since herdr's `done` is ready for input
-  and not yet seen. The groups flow down one column and on into the next (`lib/sessionsFlow.js`), a group that runs
-  on standing under its heading again ("Done, continued"); where they do not all fit, rows are given up from the
-  least urgent group that still shows one, which then ends with "+N more". So a session waiting on you is never
-  hidden behind one that is not. The "+N more" line's tooltip names the sessions it stands for, in the group's
-  order, up to 20, then `and 3 more`.
+- **Sessions** (`sessionsTile.js`) has a header ("Sessions 42", each state's mark with its count, and the memory of them
+  all), then the sessions in groups by what each needs from you, each group under a heading with its count: "Waiting on
+  you" (a session herdr says is blocked, one whose pane carries `need_since`, or one whose session file says it waits,
+  whatever herdr's state), the longest wait first; "Working", the largest memory first; then "Done", "Idle" and
+  "Unknown", each the most recently active first. Done comes before idle, since herdr's `done` is ready for input and
+  not yet seen. The groups flow down one column and on into the next (`lib/sessionsFlow.js`), a group that runs on
+  standing under its heading again ("Done, continued"); where they do not all fit, rows are given up from the least
+  urgent group that still shows one, which then ends with "+N more". So a session waiting on you is never hidden behind
+  one that is not. The "+N more" line's tooltip names the sessions it stands for, in the group's order, up to 20, then
+  `and 3 more`.
   - A row shows its state's mark (working: a teal play; waiting on you: an amber warning; idle: a grey pause; done:
     a green check; unknown: a grey question mark), the name, the idle age (`*` when only the Claude process's age is
     known) and the memory. A session waiting on you has a taller row on a lighter ground, with an amber edge and
-    its wait on an amber chip: the time since its `need_since`, else its idle age, so the chip agrees with the
+    its wait on an amber chip: its `waitedSeconds`, else its idle age, so the chip agrees with the
     group's order; it is never dimmed. Any other idle or done session idle 30 minutes or more is dimmed. A session
     that asks in prose leaves its state's group for "Waiting on you" while its pane carries `need_since`, and goes
     back once it is answered.
@@ -892,17 +908,17 @@ for 300 ms, and so do each lane of the monitor and a "+N more" line of Sessions.
     hour.
   - A context from 80 % is a tag in an amber outline ("ctx 82%"); a waiting row in a column with strips shows its
     context at any value, since it helps to choose which session to answer first.
-  - A waiting session is ordered by its wait: the time since its `need_since`, else its idle age. One with no
-    `need_since` that reads and no transcript is ordered by its Claude process's age, which is an upper bound on its
+  - A waiting session is ordered by its wait: its `waitedSeconds`, else its idle age. One whose wait nothing dates, with
+    no session file and no transcript, is ordered by its Claude process's age, which is an upper bound on its
     wait, so for it "the longest wait first" may not hold. A session missing the one value its group is ordered by
     (its wait for the waiting, memory for working, idle age for the others) goes last in that group, and ties are by
     name.
-  - The tooltip opens with the session's name and its herdr pane (`resource-pulse · pane p2`), which tell two
-    sessions of one workspace apart, then its state and age (`waiting on you, 12m` for a session waiting on you,
-    whatever herdr's state, or `working, idle 5s`), the
-    account and the context used when they are known, and says the memory is the Claude process's alone (MCP
-    servers and tool shells not counted). Without herdr the tile says `herdr not running` under its title; with
-    herdr and no session, `no sessions`.
+  - The tooltip opens with the session's name and its herdr pane (`resource-pulse · pane p2`), which tell two sessions
+    of one workspace apart, then its state and age (`waiting on you, 12m: permission prompt` for a session waiting on
+    you, whatever herdr's state, with what its session file says it waits for when it has one, or `working, idle 5s`),
+    the account and the context used when they are known, and says the memory is the Claude process's alone (MCP servers
+    and tool shells not counted). Without herdr the tile says `herdr not running` under its title; with herdr and no
+    session, `no sessions`.
   - Where the header does not fit its width, the memory gives way first, then the title's word, each whole; no
     count gives way.
 - **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only where
@@ -961,7 +977,7 @@ card. In its wide, medium and small forms:
   did at each Sample: a gap for each tick the sampler missed (a stall, or a suspend) and the Sample's own, so a
   suspend is empty cells under the strips' empty cells. At a state, whose histories hold none of the client's own
   no-data gaps, it takes back the empty slots of no data since the last Sample. A cell holds the most sessions
-  working in it and, as a cap, whether a session waiting on you in it (blocked, or by `need_since`) waits still.
+  working in it and, as a cap, whether a session waiting on you in it waits still.
   Its drawing (`monitorGraph.js` `drawAgentsTrack`) puts each cell exactly where the strips put theirs: a bar from
   the foot in the CPU trace's teal, its height its count against the most in the five minutes (never under 2 px), a
   1 px dash where no one was working, and a 2 px cap at the top, amber while that wait goes on and faint once it has
@@ -1138,10 +1154,10 @@ another, nor kept for the next enable.
 | Heaviest | **On each trace's label line**: the top entry by CPU (an app, "kernel" or "short jobs") beside "CPU", and the top real app by memory beside "Memory", for example `CPU Chromium 31%` and `Memory Firefox 2.1G`. A name ellipsizes to what the plot's width leaves it; the numbers are never cut. When the top CPU entry is below 1% of the machine the CPU line reads `idle`, with no number. The service also publishes the first 10 of each ranking (`cpuRanking`, `memoryRanking`, `APP_RANKING_LENGTH`) for the cockpit's apps card, which draws the first six of each. | the two rankings above |
 | Names | The launcher prefix is matched before unescaping, so `app-gnome\x2dcalculator-1234.scope` is the app `gnome-calculator`. `org.gnome.SettingsDaemon.Power.service` is `gsd-power`; any other reverse-DNS unit drops its first two segments (`org.freedesktop.IBus.session.GNOME.service` is `IBus.session.GNOME`). A snap is named through `<snap>_<app>.desktop` when that exists, else by its snap name. | cgroup names |
 | Session state | herdr's `agent_status` for the session's Claude agent: `working`, `blocked`, `idle` or `done`; anything else, or none, is `unknown`. A session is one herdr agent whose `agent` is `claude`. The source also counts the sessions in each state. | herdr's `session.snapshot`, over its socket |
-| Session waiting | `isWaitingOnYou`: true when herdr's state is `blocked` (a dialog to answer), or when the session's `need_since` sidebar token is a non-empty string (a question asked in prose, waiting for an answer since then; herdr calls the session idle or done). `waitedSeconds`: whole seconds since `need_since`, counted to the time idle ages count to, where its value is ten digits of seconds since the epoch, at most 120 s ahead (a wait of 0 s, never negative) and at most 7 days old; null otherwise, and for a session not waiting, so that a reader takes its idle age, and its `*`. A `need_since` that does not read still counts the session as waiting. `ask`: the session's `ask` sidebar token, the first line of its question, with a leading `▸ ` taken off, through the name guard's free-text rule, then cut at 48 characters with `…`; null without one, with nothing after the marker, or while the pane carries no `need_since` (an ask left from an earlier question is not published). The source's `waitingCount` counts the sessions waiting. These tokens are the cards' interface, as `acct` is: nothing in this repository publishes them. From a service older than these fields each reads as null, and the cards read a session as waiting when it is blocked, by its idle age, as before. | herdr's snapshot |
+| Session waiting | `isWaitingOnYou`: true when herdr's state is `blocked` (a dialog to answer), when the session's `need_since` sidebar token is a non-empty string (a question asked in prose, waiting for an answer since then; herdr calls the session idle or done), or when its session file's status is `waiting`. `waitedSeconds`: whole seconds since the wait began, counted to the time idle ages count to: since `need_since`, where its value is ten digits of seconds since the epoch, at most 120 s ahead (a wait of 0 s, never negative) and at most 7 days old, or since the session file's status began; the longer wait where both are known; null where neither is, and for a session not waiting, so that a reader takes its idle age, and its `*`. `waitingFor`: what the session file says it waits for, in Claude Code's words (`permission prompt`, `input needed`, `dialog open`, `sandbox request`), guarded and cut as `ask` is; only a row that has one carries the field. A `need_since` that does not read still counts the session as waiting. `ask`: the session's `ask` sidebar token, the first line of its question, with a leading `▸ ` taken off, through the name guard's free-text rule, then cut at 48 characters with `…`; null without one, with nothing after the marker, or while the pane carries no `need_since` (an ask left from an earlier question is not published). The source's `waitingCount` counts the sessions waiting. These tokens are the cards' interface, as `acct` is: nothing in this repository publishes them. From a service older than these fields each reads as null, and the cards read a session as waiting when it is blocked, by its idle age, as before. | herdr's snapshot; `~/.claude/sessions/<pid>.json` |
 | Session name | The first that is set of: the herdr workspace's label, and the last segment of the session's cwd, through the name guard ([The cockpit service](#the-cockpit-service)); else `—`. | herdr's snapshot |
-| Session idle | `idleSeconds`: the age of the session's transcript, which Claude Code appends to while it works, in whole seconds. With no transcript found it is the age of the session's Claude process instead, and `idleFromProcessAge` is true: that is an upper bound. Null when neither is known. The transcript is stat'ed at `~/.claude/projects/<project>/<session id>.jsonl`, where `<project>` is the cwd with every `/` and `.` turned into `-`, else looked for in every `~/.claude/projects/*` and `~/.clauth/profiles/*/runtime-*/projects/*` (each directory listed at most once per sample). It is never opened. | the transcript's mtime; `/proc/<pid>/stat` field 22 and `/proc/stat` `btime` |
-| Session memory | `memoryBytes`: VmRSS + VmSwap of the pane's Claude process, picked from herdr's `pane.process_info` (its `argv[0]`'s file name is `claude`, or its `argv[0]` holds `/claude/versions/`, or its name is `claude`). Null when that process is gone. The service publishes the rows by it, largest first (unknown last, ties by name), and the source's total is the sum of the known ones; the cards draw them by urgency ([Drawing the cockpit](#drawing-the-cockpit)). | `/proc/<pid>/status` |
+| Session idle | `idleSeconds`, in whole seconds. For a session at rest (its session file's status is `idle`, `shell` or `waiting`), the time since that status began. For one at work, the time since its last output: the age of its transcript, which Claude Code appends to while it works, or the time since it became busy where that is shorter. For a session without a file, the age of its transcript whatever its state, which is too short where something else has written to the transcript since; with no transcript found it is the age of the session's Claude process instead, and `idleFromProcessAge` is true: that is an upper bound. Null when none is known. The transcript is stat'ed at `~/.claude/projects/<project>/<session id>.jsonl`, where `<project>` is the cwd with every `/` and `.` turned into `-`, else where it was last found, else looked for in every `~/.claude/projects/*` and `~/.clauth/profiles/*/runtime-*/projects/*` (each directory listed at most once per sample). It is never opened. | `~/.claude/sessions/<pid>.json`; the transcript's mtime; `/proc/<pid>/stat` field 22 and `/proc/stat` `btime` |
+| Session memory | `memoryBytes`: VmRSS + VmSwap of the session's Claude process: the one its session file names, else the pane's, picked from herdr's `pane.process_info` (its `argv[0]`'s file name is `claude`, or its `argv[0]` holds `/claude/versions/`, or its name is `claude`). Null when that process is gone. The service publishes the rows by it, largest first (unknown last, ties by name), and the source's total is the sum of the known ones; the cards draw them by urgency ([Drawing the cockpit](#drawing-the-cockpit)). | `/proc/<pid>/status` |
 | Session account | `account`: the session's `acct` sidebar token, through the name guard. Null without one. Nothing in this repository publishes the token: whatever reports a session's status to herdr may. | herdr's snapshot |
 | Session context | `contextPercent`: the percent in whichever of the `ctx_ok`, `ctx_warn` and `ctx_crit` sidebar tokens the session has (`▅ 62%` gives 62). Null without one. | herdr's snapshot |
 | Session state history | `stateHistory`: the session's state over the last hour, one letter a minute (`w` working, `b` blocked or otherwise waiting on you, `i` idle, `d` done, `u` unknown), the oldest first and the current minute last, 60 letters at most. A cell is the state at the minute's last sample, by the wall clock; a minute with no sample repeats the cell before it, so on battery, or after a suspend, cells repeat. A history belongs to a pane and a Claude session id: a Claude restarted in its pane starts a new one under the same row `id`, and a session gone from herdr's snapshot is forgotten. While herdr is not running nothing is recorded and nothing forgotten. A wall clock set back overwrites the last cell and adds none, so a clock that was ahead at a session's first sample and is then corrected holds that history at one cell until real time reaches it. The service keeps the histories in memory only, so after it starts every history is shorter than 60 letters: the minutes before the first letter have no cell yet. A reader takes a letter it does not know as `u`, and a missing field (a service older than it) as null, which is not the empty string. | herdr's snapshot, at each sample |
@@ -1327,12 +1343,12 @@ with every source stamped then and none going stale within the run, and answers 
 the fixture's reply, which names no window until `window` names one; it asks no herdr. The fixture's layout
 is the template's groups with no monitor named, so the cockpit is drawn on the nested shell's one monitor. Its
 lists are full, so every tile is measured at its most: 42 sessions in every state, five of them waiting on you, four
-blocked and one idle that waits by `need_since` alone, with an `ask` (at the default size the Sessions tile lists
-them all, in two columns), named as a busy desk's are, the longest 32 characters and 15 sharing a name with another
-(at the default size a waiting row draws the longest whole, and a row whose name stands beside a context tag cuts a
-long one), each with an hour's state history ending in its own state, or in `b` for a session waiting on you (four
-of them younger than the hour), and nine mounts, the two local disks first and one a share whose
-sizes did not answer, which its `noSizesReason` says (at the default size Connections is one line: that share
+blocked, each with another `waitingFor`, and one idle that waits by `need_since` alone, with an `ask` (at the default
+size the Sessions tile lists them all, in two columns), named as a busy desk's are, the longest 32 characters and 15
+sharing a name with another (at the default size a waiting row draws the longest whole, and a row whose name stands
+beside a context tag cuts a long one), each with an hour's state history ending in its own state, or in `b` for a
+session waiting on you (four of them younger than the hour), and nine mounts, the two local disks first and one a share
+whose sizes did not answer, which its `noSizesReason` says (at the default size Connections is one line: that share
 first, by its amber icon, then the two local disks with their free space, and `+6 more`). The replay ranks ten
 apps by CPU and ten by memory, as the sampler publishes; Heaviest lists all ten of each.
 It sends the three pressure histories as the sampler does. Its `strained` scenario plays busy's CPU
@@ -2075,30 +2091,35 @@ takes is the Rust standard library's choice. Both tables run the real program un
 process does, whichever module does it.
 
 **A sessions sample of the cockpit service** (`scripts/test-resource-pulse-cockpit-work.sh`), with 42 Claude Code
-sessions and a home of 1241 Claude Code project directories, where one session's transcript is in another project's
-directory than its own:
+sessions, all but one with a session file, and a home of 1241 Claude Code project directories, where one busy session's
+transcript is in another project's directory than its own:
 
 | The sample | herdr requests | Files read | Existence tests | Stats | Directories listed |
 |---|---|---|---|---|---|
-| the snapshot alone (two of three while the cockpit is watched) | 1 | 0 | 0 | 0 | 0 |
-| a full one | 1 | 84 | 353 | 42 | 1 |
-| a full one while one session has no transcript yet | 1 | 85 | 1594 | 41 | 2 |
-| the one that finds that session opened | 2 | 85 | 1594 | 41 | 2 |
-| the service's first | 43 | 84 | 353 | 42 | 1 |
+| the snapshot and the session files alone (two of three while the cockpit is watched) | 1 | 0 | 0 | 41 | 1 |
+| a full one | 1 | 43 | 2 | 42 | 1 |
+| the one that finds a session opened | 1 | 44 | 2 | 42 | 1 |
+| the service's first | 2 | 84 | 312 | 42 | 2 |
 
-- **Files read** are two a session, its Claude process's `/proc/<pid>/stat` and `status`, and `/proc/stat` for the boot
-  time when an idle age has to come from a process's start.
-- **Existence tests** are the part that grows with a home. Each session's transcript is looked for where Claude Code
-  usually puts it: one test. One that is not there is looked for in each project directory in turn, one test each: 311
-  for the transcript that is elsewhere, which the search meets on its way, and all 1241 for a session that has not been
-  prompted yet and has none.
+To those each sample adds a read for each session file written since the one before, and one that reads every session's
+facts adds an existence test and a stat for each busy session, its transcript's: 14 of each with a third of the sessions
+busy. The table takes both off by what its desk did, so that its rows are the same at every sample.
+
+- **Files read** in a full sample are one a session, its Claude process's `/proc/<pid>/status`, and one more for the
+  session without a file, its process's `/proc/<pid>/stat`. A new session's process is checked once by that file too,
+  which the service's first sample does for all 41.
+- **Stats** are one for each session file, and one for the transcript of the session without one.
+- **Existence tests** are the part that can grow with a home. Only a busy session's transcript is looked for, or that of
+  a session without a file: one test where Claude Code usually puts it, and one more, where it was last found, for a
+  transcript that is elsewhere. The first look for such a transcript goes through the project directories in turn, 311
+  of them here. One that is nowhere is looked for in all 1241, at each full sample until it is written.
 - **The service starts no process,** at any sample or at its start. While it samples it opens, tests and stats nothing
   else but what its network and mounts sources read: `/proc/net/route`, `/proc/self/mountinfo`, `/run/mount/utab`, the
   directory of SSH's control sockets and, where the kernel calls the root file system's device `/dev/root`, the links by
   which libmount finds its name.
 
-**What it sends.** A `Changed` that carries those 42 sessions, each with a full hour of states, is 14551 bytes of JSON,
-about 340 for each session, 78 of them its hour. Every full sample sends one, and GNOME Shell parses it. A row of the
+**What it sends.** A `Changed` that carries those 42 sessions, each with a full hour of states, is 14781 bytes of JSON,
+about 350 for each session, 78 of them its hour. Every full sample sends one, and GNOME Shell parses it. A row of the
 gjs table holds the size (`gnome-shell/tests/cockpitChangedSize.test.js`).
 
 **A Sample of the sampler** (`scripts/test-resource-pulse-sampler-work.sh`), over a fixture root with six apps' cgroups:
@@ -2186,20 +2207,20 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1783 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1816 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
-- `scripts/test-resource-pulse-bus.sh` (66 checks): the D-Bus rows on a private bus: the sampler's test double, the
+- `scripts/test-resource-pulse-bus.sh` (67 checks): the D-Bus rows on a private bus: the sampler's test double, the
   cockpit's D-Bus face and entry point, and the clients of both.
 - `scripts/test-resource-pulse-cockpit-memory.sh` (6 checks): the cockpit service's memory over 1800 sessions
   samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
   with its unit's allocator settings, and with glibc's defaults as the control
   ([The cockpit service's memory](#the-cockpit-services-memory)). It runs for about three minutes.
-- `scripts/test-resource-pulse-cockpit-work.sh` (9 checks): what the cockpit service does for one sessions sample of the
+- `scripts/test-resource-pulse-cockpit-work.sh` (8 checks): what the cockpit service does for one sessions sample of the
   same desk, counted under `strace`: its herdr requests, the files it reads, tests, stats and lists, and the processes
   it starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace` and util-linux's `script`, and a
   kernel that lets a process trace its own child: without them it stops with exit 2.

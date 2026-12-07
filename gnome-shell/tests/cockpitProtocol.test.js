@@ -50,7 +50,7 @@ const FULL_STATE = {
                     id: 'w2:p3', name: 'user/cockpit', state: 'blocked', idleSeconds: 600, idleFromProcessAge: true,
                     memoryBytes: 1_000_000_000, workspaceId: 'w2', paneId: 'p3', account: 'account-b',
                     contextPercent: 7.5, stateHistory: `${'w'.repeat(50)}bbbbbbbbbb`, isWaitingOnYou: true,
-                    waitedSeconds: 540, ask: 'Pick A or B?',
+                    waitedSeconds: 540, ask: 'Pick A or B?', waitingFor: 'permission prompt',
                 },
             ],
         },
@@ -296,10 +296,10 @@ test('cockpitProtocol: skew: from a service older than the state history, the ro
 });
 
 test('cockpitProtocol: skew: from a service older than the waiting facts, the source reads waitingCount null and ' +
-    'each row isWaitingOnYou, waitedSeconds and ask null, every other field as before', () => {
+    'each row isWaitingOnYou, waitedSeconds and ask null, and no waitingFor, every other field as before', () => {
     const {waitingCount: _sentCount, ...sessionsWithoutCount} = FULL_STATE.sources.sessions;
-    const rowsWithoutFacts = sessionsWithoutCount.rows.map(
-        ({isWaitingOnYou: _waiting, waitedSeconds: _waited, ask: _ask, ...rowWithoutFacts}) => rowWithoutFacts);
+    const rowsWithoutFacts = sessionsWithoutCount.rows.map(({isWaitingOnYou: _waiting, waitedSeconds: _waited,
+        ask: _ask, waitingFor: _reason, ...rowWithoutFacts}) => rowWithoutFacts);
     const state = {...FULL_STATE, sources: {...FULL_STATE.sources,
         sessions: {...sessionsWithoutCount, rows: rowsWithoutFacts}}};
     const readSessions = cockpitProtocol.parseCockpitStatePayload(JSON.stringify({protocol: 1, ...state}))
@@ -307,6 +307,18 @@ test('cockpitProtocol: skew: from a service older than the waiting facts, the so
     // FULL_STATE's own source spread first, so the expected keys keep the order the reader writes them in.
     assertEqual(readSessions, {...FULL_STATE.sources.sessions, waitingCount: null,
         rows: rowsWithoutFacts.map(row => ({...row, isWaitingOnYou: null, waitedSeconds: null, ask: null}))});
+});
+
+test('cockpitProtocol: skew: a row without waitingFor, as an older service sends every row and this one most, reads ' +
+    'without it, and so does one whose waitingFor is empty or not text', () => {
+    const waitingRow = FULL_STATE.sources.sessions.rows[1];
+    const {waitingFor: _sentReason, ...rowWithoutReason} = waitingRow;
+    const rows = [waitingRow, rowWithoutReason, {...waitingRow, waitingFor: ''}, {...waitingRow, waitingFor: 7},
+        {...waitingRow, waitingFor: null}];
+    const state = {...FULL_STATE, sources: {...FULL_STATE.sources, sessions: {...FULL_STATE.sources.sessions, rows}}};
+    const readRows = cockpitProtocol.parseCockpitStatePayload(JSON.stringify({protocol: 1, ...state}))
+        .sources.sessions.rows;
+    assertEqual(readRows, [waitingRow, ...Array.from({length: 4}, () => rowWithoutReason)]);
 });
 
 test('cockpitProtocol: a waiting fact of the wrong type reads as null, the row kept', () => {
@@ -481,8 +493,9 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
     'are, forty-two of them, named as a busy desk\'s are (the six most urgent holding the longest name and two of ' +
     'one name); mounts past the eight rows connectionsRows gives unless told ("+4 more"), the two local disks ' +
     'first, one among those rows whose sizes did not answer, which says so; its first two sessions by urgency, ' +
-    'the ones the nested check hovers and clicks, the five waiting on you coming first (four blocked and one idle ' +
-    'session waiting by need_since alone, with an ask) and then a working one; no session with a missing cell', () => {
+    'the ones the nested check hovers and clicks, the five waiting on you coming first (four blocked, each for ' +
+    'another of the reasons Claude Code gives, and one idle session waiting by need_since alone, with an ask) and ' +
+    'then a working one; no session with a missing cell', () => {
     const {sessions, network, mounts} = JSON.parse(readFixture('nested-state.json')).state.sources;
     const sessionNames = sessions.rows.map(row => row.name);
     const longestNameChars = Math.max(...sessionNames.map(name => name.length));
@@ -504,6 +517,8 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
         isWaitingCountTheRows: sessions.waitingCount === sessions.rows.filter(row => row.isWaitingOnYou).length,
         waitingByNeedSinceAlone: sessions.rows.filter(row => row.isWaitingOnYou && row.state !== 'blocked')
             .map(row => `${row.state} ${row.name}: ${row.ask}`),
+        waitingForById: Object.fromEntries(sessions.rows.filter(row => row.waitingFor !== undefined)
+            .map(row => [row.id, row.waitingFor])),
         isTotalTheRowsSum: sessions.totalMemoryBytes === summedSessionMemoryBytes,
         firstSessions: sessionsByUrgency(sessions.rows).slice(0, 2).map(row => `${row.id} ${row.name}`),
         mostUrgentSessions: mostUrgentSessions.map(row => `${row.state} ${row.name}`),
@@ -529,6 +544,9 @@ test('cockpitProtocol: the nested harness\'s fixture fills every list: sessions 
         areCountsTheRows: true,
         isWaitingCountTheRows: true,
         waitingByNeedSinceAlone: ['idle fix-flaky-tests: Retry the flaky suite, or skip it?'],
+        waitingForById: {
+            'w1:p3': 'input needed', 'w2:p5': 'dialog open', 'w4:p5': 'sandbox request', 'w5:p5': 'permission prompt',
+        },
         isTotalTheRowsSum: true,
         firstSessions: ['w5:p5 consolidate-logging-config', 'w4:p5 api-v2'],
         mostUrgentSessions: [

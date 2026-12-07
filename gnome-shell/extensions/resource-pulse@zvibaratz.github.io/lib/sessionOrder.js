@@ -17,8 +17,9 @@ const GROUPS_BY_LARGEST_MEMORY = Object.freeze(['working']);
 const BLOCKED_STATE = 'blocked';
 
 /**
- * Whether a session waits on you: herdr says it is blocked, or its pane carries need_since. The service publishes the
- * fact (lib/sessions.js); a row from a service older than it waits when herdr's state is blocked.
+ * Whether a session waits on you: herdr says it is blocked, its pane carries need_since, or Claude Code's session file
+ * says it waits. The service publishes the fact (lib/sessions.js); a row from a service older than it waits when
+ * herdr's state is blocked.
  *
  * @param {{state: *, isWaitingOnYou?: *}} session - A session row.
  * @returns {boolean} The row's isWaitingOnYou when it is a boolean; otherwise whether its state is blocked.
@@ -42,7 +43,7 @@ export function sessionGroupKeyOf(session) {
  * How long a session waiting on you has waited, as the waiting bay orders it and its age cell shows it.
  *
  * @param {{idleSeconds: *, idleFromProcessAge?: *, waitedSeconds?: *}} session - A session row.
- * @returns {{seconds: number|null, isFromProcessAge: boolean}} The wait read from need_since (`waitedSeconds`) where
+ * @returns {{seconds: number|null, isFromProcessAge: boolean}} The wait the service dates (`waitedSeconds`) where
  *     it is known, never marked; else the idle age, marked where it was read from the process's age (an upper bound);
  *     null seconds (unmarked) when neither is known.
  */
@@ -127,9 +128,10 @@ function compareByUrgency(session, otherSession) {
 
 /**
  * Orders sessions by urgency: waiting on you, working, done, idle, then unknown, a session waiting on you in the
- * first group whatever its state. Waiting on you puts the longest wait first (waitAgeOf: from need_since, else the idle
- * age); working the largest memory first; done, idle and unknown the most recently active first. A session missing the
- * one value its group is ordered by (its wait, its memory, its idle age) goes last in that group, and ties are by name.
+ * first group whatever its state. Waiting on you puts the longest wait first (waitAgeOf: as the service dates it, else
+ * the idle age); working the largest memory first; done, idle and unknown the most recently active first. A session
+ * missing the one value its group is ordered by (its wait, its memory, its idle age) goes last in that group, and ties
+ * are by name.
  *
  * @param {Array<{state: string, name: string, idleSeconds: number|null, memoryBytes: number|null,
  *     isWaitingOnYou?: boolean|null, waitedSeconds?: number|null}>} sessions - The sessions source's rows, in the

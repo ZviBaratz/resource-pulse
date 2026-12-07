@@ -135,8 +135,9 @@ require_own_private_bus() {
   : >"$1/bus-is-up"
 }
 
-# start_fake_desk <run dir> [claude pid]: starts the fake herdr on the run's herdr socket and waits for the socket. Sets
-# desk_pid. The desk writes its counts to <run dir>/snapshot-count.
+# start_fake_desk <run dir> [<claude pid> <session pids>]: starts the fake herdr on the run's herdr socket, with the pids
+# fakeHerdrDesk.js takes, and waits for the socket. Sets desk_pid. The desk writes its counts to <run
+# dir>/snapshot-count, and what it was at each snapshot to <run dir>/snapshot-count.desk.
 start_fake_desk() {
   local run_dir="$1" desk_socket="$1/config/herdr/herdr.sock" attempt
   shift

@@ -727,7 +727,7 @@ readonly NOT_FOCUSED_REPLY_JQ='.focusReply = {focused: false, windowPid: null, e
 readonly SESSION_RENAME_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' (first(session_entries_by_urgency[]).key // null) as $index
     | if $index == null then . else .state.sources.sessions.rows[$index].name = $name end'
 # covered-follows' rewrite: one session more waits on you. The fixture's first idle row not waiting, by its place in
-# the list, turns blocked with no idle time and no wait read from need_since, so it sorts last of the waiting (the
+# the list, turns blocked with no idle time and no dated wait, so it sorts last of the waiting (the
 # longest wait first): with a session waiting before, the tile's first row stays the one cover-holds-changes renamed.
 # The sessions' counts, and the waiting count where the fixture has one, move with it. With no such idle row, the
 # fixture as it was, which covered-follows cannot judge.
@@ -741,11 +741,12 @@ readonly BLOCK_ONE_MORE_SESSION_JQ="$SESSIONS_BY_URGENCY_JQ_DEFS"' (.state.sourc
         | if (.state.sources.sessions.waitingCount | type) == "number"
             then .state.sources.sessions.waitingCount += 1 else . end end'
 # The waiting-fades-in step's rewrite: every blocked session made idle, and every session's waiting facts cleared
-# (none waits by need_since, none asks), so nothing waits on you and "Waiting on you" goes out on the plates, in the
+# (none waits, for anything, and none asks), so nothing waits on you and "Waiting on you" goes out on the plates, in the
 # Sessions tile and on the mark, until the fixture is put back.
 readonly NO_SESSION_WAITING_JQ='.state.sources.sessions.rows
         |= map((if .state == "blocked" then .state = "idle" else . end)
-            | if has("isWaitingOnYou") then .isWaitingOnYou = false | .waitedSeconds = null | .ask = null else . end)
+            | if has("isWaitingOnYou") then .isWaitingOnYou = false | .waitedSeconds = null | .ask = null else . end
+            | del(.waitingFor))
     | .state.sources.sessions.counts.idle += (.state.sources.sessions.counts.blocked // 0)
     | .state.sources.sessions.counts.blocked = 0
     | if (.state.sources.sessions | has("waitingCount")) then .state.sources.sessions.waitingCount = 0 else . end'

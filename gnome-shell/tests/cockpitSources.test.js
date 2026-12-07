@@ -4,6 +4,10 @@
 // text here is synthetic, in the shapes measured on herdr 0.9.1.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import {
+    FAKE_CLAUDE_SESSIONS_FOLDER, FAKE_HOME, sessionFilePath, sessionFileText,
+} from './claudeSessionFileTexts.js';
+import {fakeFileSystem, notFoundError} from './fakeFileSystem.js';
 import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as cockpitSources from '../extensions/resource-pulse@zvibaratz.github.io/service/cockpitSources.js';
@@ -20,7 +24,6 @@ const MICROSECONDS_PER_SECOND = 1e6;
 const FAKE_START_USEC = 1_800_000_000 * MICROSECONDS_PER_SECOND;
 const SECONDS_PER_HOUR = 3600;
 const SOURCE_NAMES = ['sessions', 'network', 'mounts'];
-const FAKE_HOME = '/home/tester';
 const FAKE_CONFIG_HOME = `${FAKE_HOME}/.config`;
 const CLAUDE_PROJECTS_ROOT = `${FAKE_HOME}/.claude/projects`;
 const CLAUTH_PROFILES_ROOT = `${FAKE_HOME}/.clauth/profiles`;
@@ -242,14 +245,6 @@ function herdrError(code, message) {
     const error = new Error(message);
     error.code = code;
     return error;
-}
-
-/**
- * @param {string} path - A path.
- * @returns {GLib.Error} What Gio throws for a path that does not exist.
- */
-function notFoundError(path) {
-    return new GLib.Error(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND, `${path}: No such file or directory`);
 }
 
 test('cockpitSources: each source samples at its own interval, and watched sessions sample at 10 s', async () => {
@@ -748,43 +743,23 @@ function procPidStatusText(residentKib, swapKib) {
 }
 
 /**
- * A fake file system for the sessions source: file texts and mtimes by path, directory listings by path, each read,
- * stat and listing recorded.
+ * A fake file system whose home has Claude Code's sessions folder, with no file in it unless the tables name some: the
+ * sessions of most rows have none, and are read from herdr, /proc and their transcripts alone.
  *
- * @param {object} tables - What exists.
- * @param {Object<string, string>} [tables.files] - File texts by path.
- * @param {Object<string, number>} [tables.mtimesUsec] - Modification times by path.
- * @param {Object<string, string[]>} [tables.directories] - Entry names by directory path.
- * @returns {object} `{readFile, statFile, listDirectory, readPaths, statPaths, listedPaths}`.
+ * @param {object} [tables] - fakeFileSystem's tables. Its directories are completed in place, so a row can go on
+ *     changing them.
+ * @returns {object} fakeFileSystem's result.
  */
-function fakeFileSystem({files = {}, mtimesUsec = {}, directories = {}}) {
-    const readPaths = [];
-    const statPaths = [];
-    const listedPaths = [];
-    return {
-        readPaths, statPaths, listedPaths,
-        readFile(path) {
-            readPaths.push(path);
-            if (!Object.hasOwn(files, path))
-                throw notFoundError(path);
-            return files[path];
-        },
-        statFile(path) {
-            statPaths.push(path);
-            return Object.hasOwn(mtimesUsec, path) ? mtimesUsec[path] : null;
-        },
-        listDirectory(path) {
-            listedPaths.push(path);
-            if (!Object.hasOwn(directories, path))
-                throw notFoundError(path);
-            return directories[path];
-        },
-    };
+function sessionsFileSystem(tables = {}) {
+    const directories = tables.directories ?? {};
+    directories[FAKE_CLAUDE_SESSIONS_FOLDER] ??= [];
+    return fakeFileSystem({...tables, directories});
 }
 
 /**
- * The sessions fixture: three claude agents and one codex agent. p1's transcript sits at the exact path; p2's transcript is found only under a clauth profile's runtime projects; p3 has no
- * transcript, so its idle age comes from its process start time; its process is a versioned binary.
+ * The sessions fixture: three claude agents and one codex agent. p1's transcript sits at the exact path; p2's
+ * transcript is found only under a clauth profile's runtime projects; p3 has no transcript, so its idle age comes from
+ * its process start time; its process is a versioned binary.
  *
  * @returns {object} `{herdrClient, fileSystem, nowUsec}`.
  */
@@ -820,7 +795,7 @@ function sessionsFixture() {
         },
     });
     const p3StartTicks = 500 * CLOCK_TICKS_PER_SECOND;
-    const fileSystem = fakeFileSystem({
+    const fileSystem = sessionsFileSystem({
         files: {
             '/proc/1001/status': procPidStatusText(3 * GIB / BYTES_PER_KIB, 0),
             '/proc/1002/status': procPidStatusText(GIB / BYTES_PER_KIB, GIB / BYTES_PER_KIB),
@@ -855,6 +830,7 @@ function sessionsSourceOver({herdrClient, fileSystem, nowUsec}, extra = {}) {
     return new sessionsSource.SessionsSource({
         herdrClient, configHome: FAKE_CONFIG_HOME, homeDirectory: FAKE_HOME,
         readFile: path => fileSystem.readFile(path), statFile: path => fileSystem.statFile(path),
+        statListedFile: path => fileSystem.statFile(path),
         listDirectory: path => fileSystem.listDirectory(path), nowUsec: () => nowUsec,
         // No real full collection in the rows; the collection rows pass their own.
         collectGarbage: () => {}, ...extra,
@@ -895,10 +871,10 @@ test('SessionsSource: each directory is listed at most once per full sample, and
     ageTheFacts(fixture);
     await source.sample();
     assertEqual(fixture.fileSystem.listedPaths.slice(firstSampleListings.length), firstSampleListings,
-        'a second sample lists again: nothing is cached across samples');
+        'a second sample lists again: no listing is cached across samples');
 });
 
-test('SessionsSource: a transcript at the exact path, named by the claude process\'s cwd, needs no listing',
+test('SessionsSource: a transcript at the exact path, named by the claude process\'s cwd, needs no search',
     async () => {
         const snapshot = {
             agents: [claudeAgent({paneId: 'p1', workspaceId: 'w1', sessionId: 'sess-one', status: 'working',
@@ -908,7 +884,7 @@ test('SessionsSource: a transcript at the exact path, named by the claude proces
         const herdrClient = fakeHerdrClient({snapshot, processInfoByPaneId: {
             p1: processInfoWithClaude(1001, {argv: ['claude'], name: 'claude'}, '/home/tester/dev/home-sync'),
         }});
-        const fileSystem = fakeFileSystem({
+        const fileSystem = sessionsFileSystem({
             files: {'/proc/1001/status': procPidStatusText(1024, 0)},
             mtimesUsec: {[`${CLAUDE_PROJECTS_ROOT}/-home-tester-dev-home-sync/sess-one.jsonl`]:
                 FAKE_START_USEC - 30 * MICROSECONDS_PER_SECOND},
@@ -916,11 +892,11 @@ test('SessionsSource: a transcript at the exact path, named by the claude proces
         });
         const sessions = await sessionsSourceOver({herdrClient, fileSystem, nowUsec: FAKE_START_USEC}).sample();
         assertEqual(sessions.rows[0].idleSeconds, 30);
-        assertEqual(fileSystem.listedPaths, [], 'nothing is listed');
+        assertEqual(fileSystem.listedPaths, [FAKE_CLAUDE_SESSIONS_FOLDER], 'the session files alone are listed');
     });
 
 test('SessionsSource: the socket absent is herdrRunning false with no rows and no error', async () => {
-    const fileSystem = fakeFileSystem({});
+    const fileSystem = sessionsFileSystem({});
     const herdrClient = fakeHerdrClient({snapshotError: herdrError('no-socket', 'herdr: no socket at /x/herdr.sock')});
     const loggedLines = [];
     const source = sessionsSourceOver({herdrClient, fileSystem, nowUsec: FAKE_START_USEC},
@@ -936,7 +912,7 @@ test('SessionsSource: the socket absent is herdrRunning false with no rows and n
 });
 
 test('SessionsSource: a refused connection is herdr not running, logged once per interval', async () => {
-    const fileSystem = fakeFileSystem({});
+    const fileSystem = sessionsFileSystem({});
     const refusedError = herdrError('connect-refused', 'herdr: cannot connect to /x/herdr.sock: Connection refused');
     const herdrClient = fakeHerdrClient({snapshotError: refusedError});
     const loggedLines = [];
@@ -951,7 +927,7 @@ test('SessionsSource: a refused connection is herdr not running, logged once per
 
 test('SessionsSource: any other herdr failure rejects the sample, for the scheduler to log', async () => {
     const herdrClient = fakeHerdrClient({snapshotError: herdrError('timeout', HERDR_TIMEOUT_MESSAGE)});
-    const source = sessionsSourceOver({herdrClient, fileSystem: fakeFileSystem({}), nowUsec: FAKE_START_USEC});
+    const source = sessionsSourceOver({herdrClient, fileSystem: sessionsFileSystem({}), nowUsec: FAKE_START_USEC});
     let rejection = null;
     await source.sample().catch(error => {
         rejection = error;
@@ -977,7 +953,7 @@ test('SessionsSource: a pid with no claude process gives memoryBytes null and ke
             p2: processInfoWithClaude(2002, {argv: ['claude'], name: 'claude'}, '/srv/b'),
         },
     });
-    const fileSystem = fakeFileSystem({files: {[PROC_STAT_PATH]: `btime ${FAKE_BOOT_TIME_SECONDS}\n`}});
+    const fileSystem = sessionsFileSystem({files: {[PROC_STAT_PATH]: `btime ${FAKE_BOOT_TIME_SECONDS}\n`}});
     const sessions = await sessionsSourceOver({herdrClient, fileSystem, nowUsec: FAKE_START_USEC}).sample();
     assertEqual(sessions.rows.map(row => [row.paneId, row.memoryBytes, row.idleSeconds]),
         [['p1', null, null], ['p2', null, null], ['p3', null, null]]);
@@ -1024,7 +1000,7 @@ function rememberedProcessFixture(paneIds) {
         files[`/proc/${pid}/status`] = procPidStatusText(1024, 0);
     });
     const herdrClient = fakeHerdrClient({snapshot, processInfoByPaneId});
-    const fileSystem = fakeFileSystem({files});
+    const fileSystem = sessionsFileSystem({files});
     const clock = {nowUsec: FAKE_START_USEC, monotonicUsec: FAKE_MONOTONIC_START_USEC};
     return {herdrClient, fileSystem, files, processInfoByPaneId, snapshot, clock};
 }
@@ -1163,7 +1139,7 @@ function rowOfPane(sessions, paneId) {
 }
 
 test('SessionsSource: a sample younger than SESSION_FACTS_MAX_AGE_SECONDS (25) after a full one takes the snapshot ' +
-    'alone: no /proc read, stat, listing or process_info', async () => {
+    'and lists the session files alone: no /proc read, stat or process_info', async () => {
     const fixture = rememberedProcessFixture(['p1', 'p2']);
     const source = rememberingSourceOver(fixture);
     await source.sample();
@@ -1179,7 +1155,7 @@ test('SessionsSource: a sample younger than SESSION_FACTS_MAX_AGE_SECONDS (25) a
             listings: countsAfterTick.listings - countsAfterFullSample.listings,
         },
         tickRequests: fixture.herdrClient.requests.slice(countsAfterFullSample.requests).map(request => request.method),
-    }, {factsMaxAgeSeconds: 25, tickIo: {reads: 0, stats: 0, listings: 0}, tickRequests: [SNAPSHOT_METHOD]});
+    }, {factsMaxAgeSeconds: 25, tickIo: {reads: 0, stats: 0, listings: 1}, tickRequests: [SNAPSHOT_METHOD]});
 });
 
 test('SessionsSource: a snapshot tick takes state, account and context from the snapshot, and keeps each session\'s ' +
@@ -1429,6 +1405,189 @@ test('SessionsSource: a snapshot tick that crosses into a new minute resolves a 
     }, {isOtherwiseUnchanged: true, histories: ['w', 'ww']});
 });
 
+/** How long ago the session-file rows' statuses began, and their transcripts were touched, at the fixture's start. */
+const FILE_STATUS_AGE_SECONDS = 250_000;
+const TRANSCRIPT_AGE_SECONDS = 600;
+
+/**
+ * rememberedProcessFixture's desk with Claude Code's session files: one a pane, written by the pane's claude process,
+ * and each session's transcript at its exact path.
+ *
+ * @param {Object<string, string>} statusByPaneId - Each pane, and what its session's file says it does; null for a
+ *     session without a file.
+ * @returns {object} rememberedProcessFixture's result, with `mtimesUsec`, `directories` and
+ *     `writeSessionFile(paneId, changes)`, which writes a pane's file with other fields at a new modification time.
+ */
+function sessionFilesFixture(statusByPaneId) {
+    const paneIds = Object.keys(statusByPaneId);
+    const fixture = rememberedProcessFixture(paneIds);
+    const {files, snapshot, clock} = fixture;
+    const transcriptMtimeUsec = FAKE_START_USEC - TRANSCRIPT_AGE_SECONDS * MICROSECONDS_PER_SECOND;
+    const mtimesUsec = Object.fromEntries(paneIds.map(paneId =>
+        [`${CLAUDE_PROJECTS_ROOT}/-srv-${paneId}/sess-${paneId}.jsonl`, transcriptMtimeUsec]));
+    const directories = {[FAKE_CLAUDE_SESSIONS_FOLDER]: []};
+    let fileMtimeUsec = FAKE_START_USEC;
+    const writeSessionFile = (paneId, changes) => {
+        const pid = 1001 + paneIds.indexOf(paneId);
+        const statusSinceMs = (clock.nowUsec / MICROSECONDS_PER_SECOND - FILE_STATUS_AGE_SECONDS) * 1000;
+        files[sessionFilePath(pid)] = sessionFileText({pid, sessionId: `sess-${paneId}`, startTicks: FIRST_START_TICKS,
+            cwd: `/srv/${paneId}`, statusSinceMs, ...changes});
+        mtimesUsec[sessionFilePath(pid)] = fileMtimeUsec++;
+        if (!directories[FAKE_CLAUDE_SESSIONS_FOLDER].includes(`${pid}.json`))
+            directories[FAKE_CLAUDE_SESSIONS_FOLDER].push(`${pid}.json`);
+    };
+    for (const [paneId, status] of Object.entries(statusByPaneId)) {
+        if (status !== null)
+            writeSessionFile(paneId, {status});
+    }
+    return {...fixture, snapshot, mtimesUsec, directories, writeSessionFile,
+        fileSystem: fakeFileSystem({files, mtimesUsec, directories})};
+}
+
+/**
+ * @param {object} fixture - A fixture with a recording file system.
+ * @param {object} since - ioCounts' result before the sample.
+ * @returns {{read: string[], stat: string[], listed: string[], asked: string[]}} What the fixture has seen since: the
+ *     paths read, stat'ed and listed, and the panes herdr was asked about.
+ */
+function ioSince(fixture, since) {
+    const {readPaths, statPaths, listedPaths} = fixture.fileSystem;
+    return {read: readPaths.slice(since.reads), stat: statPaths.slice(since.stats),
+        listed: listedPaths.slice(since.listings), asked: panesAskedSince(fixture.herdrClient, since.requests)};
+}
+
+test('SessionsSource: a session at rest with a file is read from it: its process without asking herdr, its idle age ' +
+    'without its transcript', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle'});
+    const sessions = await rememberingSourceOver(fixture).sample();
+    const filePath = sessionFilePath(1001);
+    assertEqual([rowOfPane(sessions, 'p1').idleSeconds, rowOfPane(sessions, 'p1').memoryBytes],
+        [FILE_STATUS_AGE_SECONDS, 1024 * BYTES_PER_KIB]);
+    assertEqual(ioSince(fixture, {reads: 0, stats: 0, listings: 0, requests: 0}), {
+        read: [filePath, '/proc/1001/stat', '/proc/1001/status'], stat: [filePath],
+        listed: [FAKE_CLAUDE_SESSIONS_FOLDER],
+        asked: [],
+    });
+});
+
+test('SessionsSource: a full sample that finds nothing changed lists and stats the session files and reads each ' +
+    'process\'s memory, and nothing else', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle', p2: 'shell'});
+    const source = rememberingSourceOver(fixture);
+    await source.sample();
+    const before = ioCounts(fixture);
+    ageTheFacts(fixture);
+    await source.sample();
+    assertEqual(ioSince(fixture, before), {read: ['/proc/1001/status', '/proc/1002/status'],
+        stat: [sessionFilePath(1001), sessionFilePath(1002)], listed: [FAKE_CLAUDE_SESSIONS_FOLDER], asked: []});
+});
+
+test('SessionsSource: a busy session\'s idle age is its transcript\'s, found by its file\'s cwd', async () => {
+    const fixture = sessionFilesFixture({p1: 'busy'});
+    // herdr's cwd for the pane is another: only the file's names the transcript's project.
+    fixture.snapshot.agents[0].cwd = '/srv/elsewhere';
+    const sessions = await rememberingSourceOver(fixture).sample();
+    assertEqual([rowOfPane(sessions, 'p1').idleSeconds, fixture.fileSystem.listedPaths],
+        [TRANSCRIPT_AGE_SECONDS, [FAKE_CLAUDE_SESSIONS_FOLDER]]);
+});
+
+test('SessionsSource: a session that begins to wait by its file alone waits on you at the next snapshot tick, which ' +
+    'reads that one file', async () => {
+    const fixture = sessionFilesFixture({p1: 'busy', p2: 'idle'});
+    const source = rememberingSourceOver(fixture);
+    const fullSessions = await source.sample();
+    const before = ioCounts(fixture);
+    fixture.writeSessionFile('p1', {status: 'waiting', waitingFor: 'permission prompt',
+        statusSinceMs: fixture.clock.nowUsec / 1000});
+    const tickSessions = await source.sample();
+    const waitingFactsOfPane = (sessions, paneId) => {
+        const {state, isWaitingOnYou, waitedSeconds, waitingFor = null, stateHistory} = rowOfPane(sessions, paneId);
+        return [state, isWaitingOnYou, waitedSeconds, waitingFor, stateHistory];
+    };
+    assertEqual([waitingFactsOfPane(fullSessions, 'p1'), waitingFactsOfPane(tickSessions, 'p1'),
+        waitingFactsOfPane(tickSessions, 'p2')],
+    [['working', false, null, null, 'w'], ['working', true, 0, 'permission prompt', 'b'],
+        ['working', false, null, null, 'w']]);
+    assertEqual([ioSince(fixture, before).read, ioSince(fixture, before).asked], [[sessionFilePath(1001)], []]);
+});
+
+test('SessionsSource: a session that goes back to work between full samples is idle since then, not since its file ' +
+    'was last at rest', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle'});
+    const source = rememberingSourceOver(fixture);
+    await source.sample();
+    fixture.writeSessionFile('p1', {status: 'busy', statusSinceMs: fixture.clock.nowUsec / 1000});
+    assertEqual(rowOfPane(await source.sample(), 'p1').idleSeconds, 0);
+});
+
+test('SessionsSource: a session without a file, beside others that have one, is read as if there were none: herdr is ' +
+    'asked for its process, and its transcript stat\'ed', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle', p2: null, p3: 'idle'});
+    const sessions = await rememberingSourceOver(fixture).sample();
+    assertEqual([sessions.rows.map(row => [row.paneId, row.idleSeconds, row.memoryBytes > 0]).sort(),
+        panesAskedSince(fixture.herdrClient, 0)],
+    [[['p1', FILE_STATUS_AGE_SECONDS, true], ['p2', TRANSCRIPT_AGE_SECONDS, true],
+        ['p3', FILE_STATUS_AGE_SECONDS, true]], ['p2']]);
+});
+
+test('SessionsSource: a file whose process exited, or whose pid names another process now, is not believed: its ' +
+    'session is read without it in the same sample', async () => {
+    const exited = sessionFilesFixture({p1: 'waiting'});
+    const exitedSource = rememberingSourceOver(exited);
+    const beforeExit = rowOfPane(await exitedSource.sample(), 'p1').isWaitingOnYou;
+    delete exited.files['/proc/1001/status'];
+    delete exited.files['/proc/1001/stat'];
+    ageTheFacts(exited);
+    const afterExit = rowOfPane(await exitedSource.sample(), 'p1');
+    const reused = sessionFilesFixture({p1: 'waiting'});
+    reused.files['/proc/1001/stat'] = procPidStatText(1001, LATER_START_TICKS);
+    const reusedRow = rowOfPane(await rememberingSourceOver(reused).sample(), 'p1');
+    assertEqual({beforeExit, afterExit: [afterExit.isWaitingOnYou, afterExit.idleSeconds, afterExit.memoryBytes],
+        asked: [panesAskedSince(exited.herdrClient, 0), panesAskedSince(reused.herdrClient, 0)],
+        reused: [reusedRow.isWaitingOnYou, reusedRow.idleSeconds]},
+    {beforeExit: true, afterExit: [false, TRANSCRIPT_AGE_SECONDS, null], asked: [['p1'], ['p1']],
+        reused: [false, TRANSCRIPT_AGE_SECONDS]});
+});
+
+test('SessionsSource: with no claude agent in the snapshot the session files are not looked at', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle'});
+    fixture.snapshot.agents = [];
+    await rememberingSourceOver(fixture).sample();
+    assertEqual([fixture.fileSystem.listedPaths, fixture.fileSystem.statPaths], [[], []]);
+});
+
+test('SessionsSource: a transcript outside its exact path is searched for once and then found where it was; one that ' +
+    'moved again is searched for again', async () => {
+    const fixture = sessionFilesFixture({p1: 'busy'});
+    const moveTranscript = (fromProject, toProject) => {
+        const pathIn = project => `${CLAUDE_PROJECTS_ROOT}/${project}/sess-p1.jsonl`;
+        fixture.mtimesUsec[pathIn(toProject)] = fixture.mtimesUsec[pathIn(fromProject)];
+        delete fixture.mtimesUsec[pathIn(fromProject)];
+    };
+    fixture.directories[CLAUDE_PROJECTS_ROOT] = ['-a', '-moved', '-moved-again', '-srv-p1'];
+    moveTranscript('-srv-p1', '-moved');
+    const source = rememberingSourceOver(fixture);
+    const searchesPerSample = [];
+    const idleSecondsPerSample = [];
+    for (const moveBefore of [() => {}, () => {}, () => moveTranscript('-moved', '-moved-again'), () => {}]) {
+        moveBefore();
+        const before = ioCounts(fixture);
+        idleSecondsPerSample.push(rowOfPane(await source.sample(), 'p1').idleSeconds);
+        searchesPerSample.push(ioSince(fixture, before).listed.filter(path => path === CLAUDE_PROJECTS_ROOT).length);
+        ageTheFacts(fixture);
+    }
+    assertEqual([searchesPerSample, idleSecondsPerSample], [[1, 0, 1, 0], new Array(4).fill(TRANSCRIPT_AGE_SECONDS)]);
+    // A session that left the snapshot is forgotten: back in it, its transcript is searched for again.
+    const {agents} = fixture.snapshot;
+    fixture.snapshot.agents = [];
+    await source.sample();
+    ageTheFacts(fixture);
+    fixture.snapshot.agents = agents;
+    const beforeReturn = ioCounts(fixture);
+    await source.sample();
+    assertEqual(ioSince(fixture, beforeReturn).listed.includes(CLAUDE_PROJECTS_ROOT), true, 'forgotten with its session');
+});
+
 test('SessionsSource: a remembered answer is asked again once it is PROCESS_INFO_MAX_AGE_SECONDS old', async () => {
     const fixture = rememberedProcessFixture(['p1']);
     const source = rememberingSourceOver(fixture);
@@ -1511,7 +1670,7 @@ test('SessionsSource: a collection that throws is logged, and the sample still r
 test('SessionsSource: a sample that rejects still collects the garbage when a collection is due', async () => {
     const collections = [];
     const herdrClient = fakeHerdrClient({snapshotError: herdrError('timeout', HERDR_TIMEOUT_MESSAGE)});
-    const source = sessionsSourceOver({herdrClient, fileSystem: fakeFileSystem({}), nowUsec: FAKE_START_USEC},
+    const source = sessionsSourceOver({herdrClient, fileSystem: sessionsFileSystem({}), nowUsec: FAKE_START_USEC},
         {monotonicUsec: () => 0, collectGarbage: () => collections.push('collected')});
     let rejection = null;
     await source.sample().catch(error => {
@@ -2012,6 +2171,9 @@ test('sourceIo: listEntryNames names files and directories alike; a stat gives a
         Gio.File.new_for_path(danglingLinkPath).make_symbolic_link('missing.jsonl', null);
         assertEqual(sourceIo.modificationTimeUsecOrNull(danglingLinkPath), null,
             'a link to a missing file is a missing file, not the link');
+        assertEqual([`${fakeHome}/registry/a.json`, `${fakeHome}/registry/missing.jsonl`]
+            .map(sourceIo.listedFileModificationTimeUsecOrNull), [mtimeUsec, null],
+        'the stat of a listed file says the same, of one gone since its listing too');
     } finally {
         removeTree(fakeHome);
     }

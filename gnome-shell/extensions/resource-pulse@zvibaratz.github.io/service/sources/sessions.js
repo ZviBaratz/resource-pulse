@@ -1,45 +1,52 @@
-// The sessions source's IO: herdr's snapshot and each claude pane's process, transcript mtimes and /proc, gathered
-// for lib/sessions.js's buildSessionsSource. Every read is injectable; the defaults are the real ones
-// (service/sources/sourceIo.js and service/herdrSocket.js).
+// The sessions source's IO: herdr's snapshot, Claude Code's session files, and what only /proc, a transcript's mtime or
+// herdr's `pane.process_info` says, gathered for lib/sessions.js's buildSessionsSource. Every read is injectable; the
+// defaults are the real ones (service/sources/sourceIo.js and service/herdrSocket.js).
 //
-// A sample is one of two kinds. Each starts with a `session.snapshot` request.
-// - A FULL sample then reads each session's facts, one claude agent at a time (so herdr is asked one thing at a time):
-//   the pane's claude process (below), the transcript stat'ed (the exact path first, then the two search roots, each
-//   directory listed at most once per sample), and /proc/<pid>/status for the claude process's memory.
-// - A SNAPSHOT TICK reads nothing more: it rebuilds the rows from the snapshot (state, name, account, context) and the
-//   last full sample's facts, and counts each idle age to that full sample's time, not to now, so a tick that changes
-//   nothing drawn resolves the same object and the scheduler publishes nothing (unless the tick starts a minute,
-//   which adds a cell to every state history).
+// Every sample starts with a `session.snapshot` request, then brings the session files up to date
+// (service/sources/claudeSessionFiles.js): for each session, its status and since when, what it waits for, and its
+// process. A sample is one of two kinds.
+// - A FULL sample then reads each session's facts, one claude agent at a time: /proc/<pid>/status for the claude
+//   process's memory, and for a busy session its transcript stat'ed, whose age is the time since its last output (the
+//   exact path first, then where it was last found, then the two search roots, each directory listed at most once per
+//   sample).
+// - A SNAPSHOT TICK reads nothing more: it rebuilds the rows from the snapshot (state, name, account, context), the
+//   session files and the last full sample's facts, and counts each idle age to that full sample's time, not to now, so
+//   a tick that changes nothing drawn resolves the same object and the scheduler publishes nothing (unless the tick
+//   starts a minute, which adds a cell to every state history).
 // A sample is a tick while the last full sample is younger than SESSION_FACTS_MAX_AGE_SECONDS and holds facts for
 // every claude session in the snapshot (the same pane and session id); otherwise it is full. At the watched pace
 // (10 s) that makes every third sample full; at the unwatched pace (60 s), every sample. herdr not running forgets
 // the facts. Every sample that resolves with rows, full or tick, also records each session's state in the source's
-// state history (lib/sessionStateHistory.js), the waiting letter for a session waiting on you by either half
-// (lib/sessions.js historyStateOfAgent), which herdr not running leaves as it was. The process start time, the
-// idle age's fallback when no transcript is found, comes from /proc/<pid>/stat's starttime and /proc/stat's btime:
-// herdr's process_info carries no start time.
+// state history (lib/sessionStateHistory.js), the waiting letter for a session waiting on you, whichever source says so
+// (lib/sessions.js historyStateOfAgent), which herdr not running leaves as it was.
 //
-// A pane's claude process is REMEMBERED across samples: herdr is asked (`pane.process_info`) for a pane that is new,
-// whose remembered process exited, whose pid now names another process (its /proc/<pid>/stat starttime differs),
-// whose process left its terminal's foreground group (its stat line's pgrp is no longer its tpgid), or whose answer
-// is PROCESS_INFO_MAX_AGE_SECONDS old; otherwise the remembered answer stands. Asking every pane at every sample was
-// 85 % of the cockpit service's CPU on 25 sessions (about 2.2 ms of CPU per request).
+// A SESSION WITHOUT A FILE is read from herdr, /proc and its transcript alone: a teammate of an agent team, for which
+// Claude Code writes none; any session of a Claude Code whose files this version cannot read; and one whose file's
+// process is gone. Its transcript is stat'ed whatever its state. The process start time, its idle age's fallback when
+// no transcript is found, comes from /proc/<pid>/stat's starttime and /proc/stat's btime: herdr's process_info carries
+// no start time. Its pane's claude process is REMEMBERED across samples: herdr is asked (`pane.process_info`) for a
+// pane that is new, whose remembered process exited, whose pid now names another process (its /proc/<pid>/stat
+// starttime differs), whose process left its terminal's foreground group (its stat line's pgrp is no longer its tpgid),
+// or whose answer is PROCESS_INFO_MAX_AGE_SECONDS old; otherwise the remembered answer stands. Asking every pane at
+// every sample was 85 % of the cockpit service's CPU on 25 sessions (about 2.2 ms of CPU per request).
+// A pane's foreground process is the session when its argv[0] (else argv0, else the name) has the basename `claude`
+// or is a path under `/claude/versions/` (the versioned binary teammates run), or when the process is named `claude`.
+// Its cwd, when herdr gives one, names the transcript's project directory.
+//
 // After a sample, garbage is collected (collectGarbage) when GARBAGE_COLLECTION_INTERVAL_SECONDS have passed since the
 // last collection: herdr's replies arrive as GLib.Bytes, native memory that SpiderMonkey does not count towards a
 // collection, so without one the service's memory climbed by about 400 KB per sample until the unit's MemoryHigh
 // pushed it to swap. A collection cost about as much CPU as the rest of a full sample (about 7 ms; both measured
 // before snapshot ticks, which cost about 4 ms), so the watched pace (10 s) collects every fifth sample, and the
 // unwatched pace (60 s) after every sample.
-//
-// A pane's foreground process is the session when its argv[0] (else argv0, else the name) has the basename `claude`
-// or is a path under `/claude/versions/` (the versioned binary teammates run), or when the process is named `claude`.
-// Its cwd, when herdr gives one, names the transcript's project directory.
 import GLib from 'gi://GLib';
 import System from 'system';
 
+import {restingSinceUsecOf} from '../../lib/claudeSessionFiles.js';
 import {COCKPIT_LOG_PREFIX, HERDR_REQUEST_TIMEOUT_MS, MICROSECONDS_PER_SECOND} from '../../lib/constants.js';
 import {RateLimitedLogger, describeError} from '../../lib/errorLog.js';
 import {isPlainObject, stringOrNull} from '../../lib/jsonFields.js';
+import {isPid, procPidStatPath, procPidStatusPath, processIdentityFrom} from '../../lib/procPid.js';
 import {
     buildSessionsSource, historyStateOfAgent, memoryBytesFromProcStatus, sessionKeyOf, transcriptPathCandidates,
     workspaceLabelsByIdFromSnapshot,
@@ -47,7 +54,10 @@ import {
 import {SessionStateHistory, minuteIndexOfUsec} from '../../lib/sessionStateHistory.js';
 import {SESSION_STATES} from '../../lib/cockpitProtocol.js';
 import {HERDR_ERROR_CODES, HerdrSocketClient, herdrSocketPath} from '../herdrSocket.js';
-import {listEntryNames, modificationTimeUsecOrNull, readFileRefusingSecrets} from './sourceIo.js';
+import {ClaudeSessionFiles} from './claudeSessionFiles.js';
+import {
+    listEntryNames, listedFileModificationTimeUsecOrNull, modificationTimeUsecOrNull, readFileRefusingSecrets,
+} from './sourceIo.js';
 
 /** The source's name, as COCKPIT_SOURCE_NAMES lists it. */
 const SOURCE_NAME = 'sessions';
@@ -66,21 +76,9 @@ const CLAUTH_RUNTIME_DIRECTORY_PREFIX = 'runtime-';
 /** Under a clauth runtime directory, where its project directories are. */
 const CLAUTH_RUNTIME_PROJECTS_DIRECTORY_NAME = 'projects';
 const TRANSCRIPT_FILE_SUFFIX = '.jsonl';
-const PROC_ROOT = '/proc';
 /** /proc/stat: its btime line is the boot time, in seconds since the epoch. */
 const PROC_STAT_PATH = '/proc/stat';
-const PROC_PID_STATUS_FILE_NAME = 'status';
-const PROC_PID_STAT_FILE_NAME = 'stat';
 const BOOT_TIME_PATTERN = /^btime\s+(\d+)\s*$/m;
-/**
- * In /proc/<pid>/stat, the fields after the command's closing parenthesis start at field 3 (state); pgrp is field 5,
- * tpgid (the controlling terminal's foreground process group) field 8 and starttime field 22, so indexes 2, 5 and 19
- * among them. The command can hold spaces and parentheses, so the fields are split after the LAST closing parenthesis.
- */
-const PROCESS_GROUP_INDEX_AFTER_COMMAND = 2;
-const TERMINAL_FOREGROUND_GROUP_INDEX_AFTER_COMMAND = 5;
-const START_TIME_INDEX_AFTER_COMMAND = 19;
-const PROC_PID_STAT_FIELD_SEPARATOR = /\s+/;
 /** The clock ticks per second of /proc/<pid>/stat's starttime: USER_HZ, 100 on every Linux this runs on. */
 const CLOCK_TICKS_PER_SECOND = 100;
 /**
@@ -131,23 +129,6 @@ function claudeProcessAmong(foregroundProcesses) {
 }
 
 /**
- * @param {*} pid - A process_info entry's pid.
- * @returns {boolean} Whether it is a pid: a positive integer.
- */
-function isPid(pid) {
-    return Number.isInteger(pid) && pid > 0;
-}
-
-/**
- * @param {number} pid - A pid.
- * @param {string} fileName - A file under /proc/<pid>/.
- * @returns {string} Its path.
- */
-function procPidPath(pid, fileName) {
-    return `${PROC_ROOT}/${pid}/${fileName}`;
-}
-
-/**
  * @param {string} procStatText - The text of /proc/stat.
  * @returns {number|null} The boot time in seconds since the epoch; null when the btime line is missing.
  */
@@ -157,25 +138,23 @@ function bootTimeSecondsFrom(procStatText) {
 }
 
 /**
- * @param {string} pidStatText - The text of /proc/<pid>/stat.
- * @returns {{startTimeTicks: number, isInTerminalForeground: boolean}|null} The process's starttime in clock ticks
- *     after boot, and whether its process group is its terminal's foreground group (the group herdr's
- *     `foreground_processes` lists); null when the line is not that shape.
+ * @param {object} agent - A claude agent of herdr's snapshot.
+ * @returns {string|null} Its Claude session id; null when herdr has none for it.
  */
-function processIdentityFrom(pidStatText) {
-    const commandEndIndex = pidStatText.lastIndexOf(')');
-    if (commandEndIndex < 0)
-        return null;
-    const fieldsAfterCommand = pidStatText.slice(commandEndIndex + 1).trim().split(PROC_PID_STAT_FIELD_SEPARATOR);
-    const startTimeTicks = Number(fieldsAfterCommand[START_TIME_INDEX_AFTER_COMMAND]);
-    if (!Number.isSafeInteger(startTimeTicks) || startTimeTicks < 0)
-        return null;
-    const processGroupId = Number(fieldsAfterCommand[PROCESS_GROUP_INDEX_AFTER_COMMAND]);
-    const terminalForegroundGroupId = Number(fieldsAfterCommand[TERMINAL_FOREGROUND_GROUP_INDEX_AFTER_COMMAND]);
-    // A process with no controlling terminal has tpgid -1, which no group id equals.
-    const isInTerminalForeground = Number.isSafeInteger(processGroupId) && processGroupId > 0 &&
-        processGroupId === terminalForegroundGroupId;
-    return {startTimeTicks, isInTerminalForeground};
+function claudeSessionIdOf(agent) {
+    return isPlainObject(agent.agent_session) ? stringOrNull(agent.agent_session.value) : null;
+}
+
+/**
+ * @param {Map<string, *>} rememberedByKey - Something remembered across samples.
+ * @param {Set<string>} keysSeen - The keys this sample found.
+ * @returns {void}
+ */
+function forgetKeysOtherThan(rememberedByKey, keysSeen) {
+    for (const key of [...rememberedByKey.keys()]) {
+        if (!keysSeen.has(key))
+            rememberedByKey.delete(key);
+    }
 }
 
 /** The sessions source: the Claude sessions herdr runs, as lib/sessions.js builds them. */
@@ -183,20 +162,23 @@ export class SessionsSource {
     /**
      * @param {object} [dependencies] - The IO; each defaults to the real one.
      * @param {string} [dependencies.configHome] - The user's config home, where herdr's socket is.
-     * @param {string} [dependencies.homeDirectory] - The user's home, under which the transcripts are.
+     * @param {string} [dependencies.homeDirectory] - The user's home, under which the session files and the
+     *     transcripts are.
      * @param {{request: (method: string, params?: object) => Promise<object>}} [dependencies.herdrClient] - herdr's
      *     API; rejections carry a HERDR_ERROR_CODES `code`.
      * @param {(path: string) => string} [dependencies.readFile] - Reads a file; throws when it cannot.
      * @param {(path: string) => (number|null)} [dependencies.statFile] - A file's modification time in microseconds
      *     since the epoch; null when it does not exist.
+     * @param {(path: string) => (number|null)} [dependencies.statListedFile] - statFile for a file a listing just
+     *     named.
      * @param {(path: string) => string[]} [dependencies.listDirectory] - A directory's entry names; throws when it
      *     cannot list it.
      * @param {() => number} [dependencies.nowUsec] - Wall-clock microseconds since the epoch (transcript mtimes are).
      * @param {(line: string) => void} [dependencies.logWriter] - Where this source's own journal lines go.
      * @param {() => void} [dependencies.collectGarbage] - Runs a full garbage collection; called after a sample at
      *     most once per GARBAGE_COLLECTION_INTERVAL_SECONDS.
-     * @param {() => number} [dependencies.monotonicUsec] - Monotonic microseconds, which time the collections and the
-     *     age of the last full sample's facts.
+     * @param {() => number} [dependencies.monotonicUsec] - Monotonic microseconds, which time the collections, the age
+     *     of the last full sample's facts and the session files' checks of their processes.
      */
     constructor({
         configHome = GLib.get_user_config_dir(),
@@ -206,6 +188,7 @@ export class SessionsSource {
         }),
         readFile = readFileRefusingSecrets,
         statFile = modificationTimeUsecOrNull,
+        statListedFile = listedFileModificationTimeUsecOrNull,
         listDirectory = listEntryNames,
         nowUsec = () => GLib.get_real_time(),
         logWriter = line => console.warn(line),
@@ -229,6 +212,9 @@ export class SessionsSource {
         /** Each Claude session's state over the last hour, a cell a minute, by sessionKeyOf: kept for the service's
          *  life, recorded at every sample that resolves with rows, and kept while herdr is not running. */
         this._stateHistory = new SessionStateHistory();
+        /** Where a search found a session's transcript, by session id, so it is searched for once; pruned
+         *  to the sessions of each full sample that gathers its facts to the end. */
+        this._foundTranscriptPathBySessionId = new Map();
         this._homeDirectory = homeDirectory;
         this._herdrClient = herdrClient;
         this._readFile = readFile;
@@ -236,6 +222,10 @@ export class SessionsSource {
         this._listDirectory = listDirectory;
         this._nowUsec = nowUsec;
         this._errorLog = new RateLimitedLogger({nowUsec, write: logWriter, prefix: COCKPIT_LOG_PREFIX});
+        this._claudeSessionFiles = new ClaudeSessionFiles({
+            homeDirectory, readFile, statListedFile, listDirectory, monotonicUsec, errorLog: this._errorLog,
+            readProcessStartTicks: pid => this._readProcessIdentity(pid)?.startTimeTicks ?? null,
+        });
     }
 
     /** @returns {string} 'sessions'. */
@@ -311,15 +301,19 @@ export class SessionsSource {
         const agents = isPlainObject(snapshot) && Array.isArray(snapshot.agents) ? snapshot.agents : [];
         const claudeAgents = agents.filter(agent => isPlainObject(agent) && agent.agent === CLAUDE_AGENT_NAME);
         const nowMonotonicUsec = this._monotonicUsec();
+        const sessionFileBySessionId = this._readSessionFiles(claudeAgents);
         const fullSample = this._reusableFullSample(claudeAgents, nowMonotonicUsec) ??
-            await this._takeFullSample(claudeAgents, nowUsec, nowMonotonicUsec);
+            await this._takeFullSample(claudeAgents, {sessionFileBySessionId, nowUsec, nowMonotonicUsec});
         // Recorded once the facts are in, so a sample that rejects records nothing and its minute is repeated later. A
-        // session waiting on you by either half records the waiting letter, whatever herdr's state.
-        this._stateHistory.record(minuteIndexOfUsec(nowUsec), new Map(claudeAgents.map(agent =>
-            [sessionKeyOf(agent), historyStateOfAgent(agent)])));
+        // session waiting on you records the waiting letter, whatever herdr's state.
+        this._stateHistory.record(minuteIndexOfUsec(nowUsec), new Map(claudeAgents.map(agent => {
+            const sessionFile = sessionFileBySessionId.get(claudeSessionIdOf(agent)) ?? null;
+            return [sessionKeyOf(agent), historyStateOfAgent(agent, sessionFile)];
+        })));
         return buildSessionsSource({
             agents,
             workspaceLabelsById: workspaceLabelsByIdFromSnapshot(snapshot),
+            sessionFileBySessionId,
             ...fullSample.facts,
             stateHistoryBySessionKey: this._stateHistory.lettersBySessionKey(),
             // Idle ages count to the full sample's time: a tick between full samples leaves them as drawn.
@@ -328,6 +322,26 @@ export class SessionsSource {
             intervalSeconds: PLACEHOLDER_INTERVAL_SECONDS,
             herdrRunning: true,
         });
+    }
+
+    /**
+     * Brings the session files up to date, and finds the one of each of herdr's sessions.
+     *
+     * @param {Array<object>} claudeAgents - The snapshot's claude agents; with none, no file is looked at.
+     * @returns {Map<string, import('../../lib/claudeSessionFiles.js').ClaudeSessionFile>} The file of each agent's
+     *     session whose process lives, by session id; a session without one is not in it.
+     */
+    _readSessionFiles(claudeAgents) {
+        const sessionFileBySessionId = new Map();
+        if (claudeAgents.length === 0)
+            return sessionFileBySessionId;
+        this._claudeSessionFiles.refresh();
+        for (const sessionId of claudeAgents.map(claudeSessionIdOf)) {
+            const sessionFile = this._claudeSessionFiles.liveFileOf(sessionId);
+            if (sessionFile !== null)
+                sessionFileBySessionId.set(sessionId, sessionFile);
+        }
+        return sessionFileBySessionId;
     }
 
     /**
@@ -367,8 +381,8 @@ export class SessionsSource {
      * @param {Array<object>} claudeAgents - The snapshot's claude agents.
      * @param {number} nowMonotonicUsec - When the sample started, on the monotonic clock.
      * @returns {object|null} The last full sample, when a snapshot tick can reuse it: younger than
-     *     SESSION_FACTS_MAX_AGE_SECONDS, and holding facts for every one of these agents (the same pane and session id).
-     *     Null when this sample must read the facts.
+     *     SESSION_FACTS_MAX_AGE_SECONDS, and holding facts for every one of these agents (the same pane and session
+     *     id). Null when this sample must read the facts.
      */
     _reusableFullSample(claudeAgents, nowMonotonicUsec) {
         const lastFullSample = this._lastFullSample;
@@ -385,13 +399,16 @@ export class SessionsSource {
      * Reads every claude session's facts and keeps them as the last full sample.
      *
      * @param {Array<object>} claudeAgents - The snapshot's claude agents.
-     * @param {number} nowUsec - When the sample started, on the wall clock.
-     * @param {number} nowMonotonicUsec - When the sample started, on the monotonic clock.
+     * @param {object} sample - The sample under way.
+     * @param {Map<string, object>} sample.sessionFileBySessionId - _readSessionFiles's result; a session whose process
+     *     turns out to be gone is taken out of it.
+     * @param {number} sample.nowUsec - When it started, on the wall clock.
+     * @param {number} sample.nowMonotonicUsec - When it started, on the monotonic clock.
      * @returns {Promise<object>} The new last full sample (see the constructor).
      * @throws {Error} (as a rejection) _gatherSessionFacts's rejections; the last full sample is then left as it was.
      */
-    async _takeFullSample(claudeAgents, nowUsec, nowMonotonicUsec) {
-        const facts = await this._gatherSessionFacts(claudeAgents, nowUsec);
+    async _takeFullSample(claudeAgents, {sessionFileBySessionId, nowUsec, nowMonotonicUsec}) {
+        const facts = await this._gatherSessionFacts(claudeAgents, sessionFileBySessionId, nowUsec);
         this._lastFullSample = {
             facts,
             factsNowUsec: nowUsec,
@@ -402,43 +419,94 @@ export class SessionsSource {
     }
 
     /**
-     * Finds each claude pane's process (remembered, or asked of herdr one pane at a time) and reads the rest of each
-     * session's facts; then forgets the remembered processes of panes this sample did not see.
+     * Reads each session's facts, from its session file's process where it has one, otherwise from its pane's; then
+     * forgets what it remembers of the panes and sessions this sample did not see.
      *
      * @param {Array<object>} claudeAgents - The snapshot's claude agents.
+     * @param {Map<string, object>} sessionFileBySessionId - _takeFullSample's.
      * @param {number} nowUsec - When the sample started.
      * @returns {Promise<object>} `{transcriptMtimeUsecBySessionId, processInfoByPaneId, memoryBytesByPaneId}`, as
      *     buildSessionsSource takes them.
      * @throws {Error} (as a rejection) A herdr failure other than a remote error.
      */
-    async _gatherSessionFacts(claudeAgents, nowUsec) {
+    async _gatherSessionFacts(claudeAgents, sessionFileBySessionId, nowUsec) {
         const listingsByPath = new Map();
-        const listOncePerSample = directoryPath => this._listDirectoryOnce(directoryPath, listingsByPath);
-        const bootTime = {seconds: undefined};
+        const reads = {
+            listOncePerSample: directoryPath => this._listDirectoryOnce(directoryPath, listingsByPath),
+            bootTime: {seconds: undefined},
+            nowUsec,
+        };
         const transcriptMtimeUsecBySessionId = {};
         const processInfoByPaneId = {};
         const memoryBytesByPaneId = {};
         for (const agent of claudeAgents) {
             const paneId = stringOrNull(agent.pane_id);
-            const sessionId = isPlainObject(agent.agent_session) ? stringOrNull(agent.agent_session.value) : null;
-            // Awaited inside the loop on purpose: herdr is asked one thing at a time.
-            const {claudeProcess, startTimeTicks} =
-                paneId === null ? NO_CLAUDE_PROCESS : await this._claudeProcessOfPane(paneId, nowUsec);
-            const claudePid = isPid(claudeProcess?.pid) ? claudeProcess.pid : null;
-            const cwd = stringOrNull(claudeProcess?.cwd) ?? stringOrNull(agent.cwd);
-            const transcriptMtimeUsec = this._findTranscriptMtimeUsec({cwd, sessionId}, listOncePerSample);
+            const sessionId = claudeSessionIdOf(agent);
+            let facts = this._factsFromSessionFile(sessionFileBySessionId.get(sessionId) ?? null, reads);
+            if (facts === null) {
+                sessionFileBySessionId.delete(sessionId);
+                // Awaited inside the loop on purpose: herdr is asked one thing at a time.
+                facts = await this._factsFromPane(agent, reads);
+            }
             if (sessionId !== null)
-                transcriptMtimeUsecBySessionId[sessionId] = transcriptMtimeUsec;
+                transcriptMtimeUsecBySessionId[sessionId] = facts.transcriptMtimeUsec;
             if (paneId === null)
                 continue;
-            // The start time is only the idle age's fallback, so it is used only when no transcript was found.
-            const startedAtUsec = claudePid !== null && transcriptMtimeUsec === null
-                ? this._processStartedAtUsec(startTimeTicks, bootTime) : null;
-            processInfoByPaneId[paneId] = {pid: claudePid, startedAtUsec};
-            memoryBytesByPaneId[paneId] = claudePid === null ? null : this._processMemoryBytes(claudePid);
+            processInfoByPaneId[paneId] = {pid: facts.pid, startedAtUsec: facts.startedAtUsec};
+            memoryBytesByPaneId[paneId] = facts.memoryBytes;
         }
-        this._forgetPanesOtherThan(new Set(Object.keys(processInfoByPaneId)));
+        forgetKeysOtherThan(this._rememberedClaudeProcessByPaneId, new Set(Object.keys(processInfoByPaneId)));
+        forgetKeysOtherThan(this._foundTranscriptPathBySessionId, new Set(claudeAgents.map(claudeSessionIdOf)));
         return {transcriptMtimeUsecBySessionId, processInfoByPaneId, memoryBytesByPaneId};
+    }
+
+    /**
+     * The facts of a session that has a file: its process is the file's, so herdr is not asked, and its transcript is
+     * looked for only when the file does not say since when it rests.
+     *
+     * @param {import('../../lib/claudeSessionFiles.js').ClaudeSessionFile|null} sessionFile - The session's file.
+     * @param {object} reads - The sample's: its `listOncePerSample`.
+     * @returns {{pid: number, startedAtUsec: null, memoryBytes: number, transcriptMtimeUsec: number|null}|null} The
+     *     facts; null without a file, or when its process is gone, which the files are told.
+     */
+    _factsFromSessionFile(sessionFile, {listOncePerSample}) {
+        if (sessionFile === null)
+            return null;
+        const {pid, cwd, sessionId} = sessionFile;
+        const memoryBytes = this._processMemoryBytes(pid);
+        this._claudeSessionFiles.noteProcessRead(pid, memoryBytes !== null);
+        if (memoryBytes === null)
+            return null;
+        const isTranscriptNeeded = restingSinceUsecOf(sessionFile) === null;
+        const transcriptMtimeUsec =
+            isTranscriptNeeded ? this._findTranscriptMtimeUsec({cwd, sessionId}, listOncePerSample) : null;
+        return {pid, startedAtUsec: null, memoryBytes, transcriptMtimeUsec};
+    }
+
+    /**
+     * The facts of a session without a file: its pane's claude process (remembered, or asked of herdr) and its
+     * transcript.
+     *
+     * @param {object} agent - The session's claude agent.
+     * @param {object} reads - The sample's: its `listOncePerSample`, its `bootTime` (_processStartedAtUsec) and its
+     *     `nowUsec`.
+     * @returns {Promise<{pid: number|null, startedAtUsec: number|null, memoryBytes: number|null,
+     *     transcriptMtimeUsec: number|null}>} The facts, each null when not known.
+     * @throws {Error} (as a rejection) A herdr failure other than a remote error.
+     */
+    async _factsFromPane(agent, {listOncePerSample, bootTime, nowUsec}) {
+        const paneId = stringOrNull(agent.pane_id);
+        const {claudeProcess, startTimeTicks} =
+            paneId === null ? NO_CLAUDE_PROCESS : await this._claudeProcessOfPane(paneId, nowUsec);
+        const pid = isPid(claudeProcess?.pid) ? claudeProcess.pid : null;
+        const cwd = stringOrNull(claudeProcess?.cwd) ?? stringOrNull(agent.cwd);
+        const transcriptMtimeUsec =
+            this._findTranscriptMtimeUsec({cwd, sessionId: claudeSessionIdOf(agent)}, listOncePerSample);
+        // The start time is only the idle age's fallback, so it is used only when no transcript was found.
+        const startedAtUsec = pid !== null && transcriptMtimeUsec === null
+            ? this._processStartedAtUsec(startTimeTicks, bootTime) : null;
+        const memoryBytes = pid === null ? null : this._processMemoryBytes(pid);
+        return {pid, startedAtUsec, memoryBytes, transcriptMtimeUsec};
     }
 
     /**
@@ -484,17 +552,6 @@ export class SessionsSource {
     }
 
     /**
-     * @param {Set<string>} paneIdsSeen - The panes this sample found.
-     * @returns {void}
-     */
-    _forgetPanesOtherThan(paneIdsSeen) {
-        for (const paneId of [...this._rememberedClaudeProcessByPaneId.keys()]) {
-            if (!paneIdsSeen.has(paneId))
-                this._rememberedClaudeProcessByPaneId.delete(paneId);
-        }
-    }
-
-    /**
      * @param {string} paneId - A herdr pane.
      * @returns {Promise<object|null>} The pane's Claude process (a process_info foreground entry); null when herdr
      *     knows no such pane any more or none of its foreground processes is Claude.
@@ -514,9 +571,10 @@ export class SessionsSource {
     }
 
     /**
-     * Finds a session's transcript and stats it: the exact path first, and only when that misses,
-     * `<root>/*\/<id>.jsonl` under Claude's projects, then `<root>/*\/runtime-*\/projects/*\/<id>.jsonl` under
-     * clauth's profiles; the first match in name order wins.
+     * Finds a session's transcript and stats it: the exact path first; when that misses, the path a search last found
+     * it at; and only when that misses too, a search of `<root>/*\/<id>.jsonl` under Claude's projects, then
+     * `<root>/*\/runtime-*\/projects/*\/<id>.jsonl` under clauth's profiles, whose first match in name order wins and
+     * is remembered.
      *
      * @param {object} session - The session.
      * @param {string|null} session.cwd - Its working directory.
@@ -529,16 +587,23 @@ export class SessionsSource {
         if (candidates.length === 0)
             return null;
         const [exactPath, claudeProjectsRoot, clauthProfilesRoot] = candidates;
-        const exactMtimeUsec = this._statFile(exactPath);
-        if (Number.isFinite(exactMtimeUsec))
-            return exactMtimeUsec;
+        const foundPath = this._foundTranscriptPathBySessionId.get(sessionId);
+        for (const knownPath of foundPath === undefined ? [exactPath] : [exactPath, foundPath]) {
+            const mtimeUsec = this._statFile(knownPath);
+            if (Number.isFinite(mtimeUsec))
+                return mtimeUsec;
+        }
+        this._foundTranscriptPathBySessionId.delete(sessionId);
         const transcriptFileName = `${sessionId}${TRANSCRIPT_FILE_SUFFIX}`;
         const projectDirectories =
             transcriptProjectDirectories(claudeProjectsRoot, clauthProfilesRoot, listOncePerSample);
         for (const projectDirectory of projectDirectories) {
-            const mtimeUsec = this._statFile(`${projectDirectory}/${transcriptFileName}`);
-            if (Number.isFinite(mtimeUsec))
+            const transcriptPath = `${projectDirectory}/${transcriptFileName}`;
+            const mtimeUsec = this._statFile(transcriptPath);
+            if (Number.isFinite(mtimeUsec)) {
+                this._foundTranscriptPathBySessionId.set(sessionId, transcriptPath);
                 return mtimeUsec;
+            }
         }
         return null;
     }
@@ -569,9 +634,9 @@ export class SessionsSource {
      */
     _processMemoryBytes(pid) {
         try {
-            return memoryBytesFromProcStatus(this._readFile(procPidPath(pid, PROC_PID_STATUS_FILE_NAME)));
+            return memoryBytesFromProcStatus(this._readFile(procPidStatusPath(pid)));
         } catch {
-            // The process exited between herdr's answer and this read: its memory is unknown, the row stays.
+            // The process exited since herdr or its session file named it: its memory is unknown, the row stays.
             return null;
         }
     }
@@ -584,7 +649,7 @@ export class SessionsSource {
     _readProcessIdentity(pid) {
         let pidStatText;
         try {
-            pidStatText = this._readFile(procPidPath(pid, PROC_PID_STAT_FILE_NAME));
+            pidStatText = this._readFile(procPidStatPath(pid));
         } catch {
             // The process exited: it has no identity left to recognise.
             return null;

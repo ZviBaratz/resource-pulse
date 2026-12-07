@@ -305,6 +305,7 @@ COCKPIT_REPLY_DECODER_JS='
 const {GLib} = imports.gi;
 const [replyKind, gdbusReplyText, ...fieldNames] = ARGV;
 const SOURCE_NAMES = ["sessions", "network", "mounts"];
+const SECONDS_PER_HOUR = 3600;
 const SINGLE_STRING_TYPE = new GLib.VariantType("(s)");
 const FAKE_CLIENT_CANDIDATES_TAG = "fake-client-then-script";
 const INIT_PID = 1;
@@ -343,6 +344,10 @@ function stateFieldTexts(state) {
         captions: (state.layout?.groups ?? []).map(group => group.caption).join("/"),
         sessionIds: (sessions.rows ?? []).map(row => row.id).join(","),
         stateHistories: (sessions.rows ?? []).map(row => row.stateHistory).join(","),
+        waits: (sessions.rows ?? []).filter(row => row.isWaitingOnYou).map(row => {
+            const waitedHours = Math.floor(row.waitedSeconds / SECONDS_PER_HOUR);
+            return `${row.id} ${row.state}: ${row.waitingFor}, ${waitedHours}h`;
+        }).join(","),
         vpn: String(network.vpn?.isUp),
         sshMasters: String(network.sshMasterCount),
         mountRowCount: String(sources.mounts?.rows?.length),
@@ -376,11 +381,26 @@ print(decoded);
 # pane.focus it rejects as herdr does a pane that is gone; p3, in no
 # workspace; and one with no pane at all, whose row id is its session id. A
 # request whose method is in the optional third argument (comma-separated) is
-# logged and never answered: its connection is held open, unanswered.
+# logged and never answered: its connection is held open, unanswered. In the
+# optional fourth, a directory, it writes the session file Claude Code would
+# write for the session of p3, which it calls idle: the session has waited for a
+# permission for over two hours, and its process is the fake herdr's own.
 # shellcheck disable=SC2016  # JavaScript source: $ and backticks are gjs's, not bash's.
 COCKPIT_FAKE_HERDR_JS='
 const {Gio, GLib} = imports.gi;
-const [socketPath, requestLogPath, silentMethodList = ""] = ARGV;
+const [socketPath, requestLogPath, silentMethodList = "", sessionFilesDirectory = ""] = ARGV;
+const WAITED_MS = 2.5 * 3600 * 1000;
+const SESSION_FILES_DIRECTORY_MODE = 0o700;
+// The place of starttime among the fields of /proc/<pid>/stat after the command.
+const START_TIME_INDEX_AFTER_COMMAND = 19;
+if (sessionFilesDirectory !== "") {
+    const pid = new Gio.Credentials().get_unix_pid();
+    const statText = new TextDecoder().decode(GLib.file_get_contents(`/proc/${pid}/stat`)[1]);
+    const procStart = statText.slice(statText.lastIndexOf(")") + 1).trim().split(" ")[START_TIME_INDEX_AFTER_COMMAND];
+    GLib.mkdir_with_parents(sessionFilesDirectory, SESSION_FILES_DIRECTORY_MODE);
+    GLib.file_set_contents(`${sessionFilesDirectory}/${pid}.json`, JSON.stringify({pid, procStart, sessionId: "s3",
+        status: "waiting", waitingFor: "permission prompt", statusUpdatedAt: Date.now() - WAITED_MS}));
+}
 const PANE_HERDR_REJECTS = "p2";
 const SILENT_METHODS = new Set(silentMethodList.split(",").filter(methodName => methodName !== ""));
 const heldConnections = [];
@@ -689,7 +709,8 @@ printf "renamed-in=%s\n" "$(probe_state 3 "groups=2" layout groups configError)"
 stop_process serve-exit "$serve_pid"
 
 herdr_socket="$run_dir/focus-config/herdr/herdr.sock"
-gjs -c "$fake_herdr_js" "$herdr_socket" "$request_log" >>"$fake_herdr_log" 2>&1 &
+gjs -c "$fake_herdr_js" "$herdr_socket" "$request_log" "" "$run_dir/focus-home/.claude/sessions" \
+  >>"$fake_herdr_log" 2>&1 &
 fake_herdr_pid=$!
 for (( attempt = 0; attempt < 50; attempt++ )); do
   [[ -S "$herdr_socket" ]] && break
@@ -702,6 +723,7 @@ focus_environment=(env -u RESOURCE_PULSE_COCKPIT_FIXTURE HOME="$run_dir/focus-ho
 "${focus_environment[@]}" gjs -m "$cockpit_main" >>"$focus_log" 2>&1 &
 focus_pid=$!
 printf "focus-ready=%s\n" "$(probe_state 15 "sessionRows=4" herdrRunning sessionRows stateHistories)"
+printf "session-file=%s\n" "$(probe_state 3 "waits=p3" waits)"
 for session_id in w1:p1 p3 w1:p2 w1:p9 s4; do
   focus_session "$session_id"
 done
@@ -840,9 +862,11 @@ check "service/cockpit.js logged no gjs or GLib warning, critical or uncaught er
 # (script's) right after it, and no pid 1. The host's real herdr clients may
 # add their own chains around it, so nothing else in the list is asked for;
 # lib/processTree.js's rows pin the order, the repeats and the bounds.
-check "FocusSession, with RESOURCE_PULSE_COCKPIT_FIXTURE unset, focuses the row's own workspace, then its pane, over the herdr socket: focused true, windowPid null, and window candidates naming the fake herdr client, then its terminal, and never pid 1; before it, each of the four sessions publishes a state history of one cell, its own state" \
+check "FocusSession, with RESOURCE_PULSE_COCKPIT_FIXTURE unset, focuses the row's own workspace, then its pane, over the herdr socket: focused true, windowPid null, and window candidates naming the fake herdr client, then its terminal, and never pid 1; before it, each of the four sessions publishes a state history of one cell, its own state, or the waiting letter for the one that waits" \
   "ready=${cockpit_driver_said[focus-ready]-} ${cockpit_driver_said[focus w1:p1]-}" \
-  'ready=herdrRunning=true sessionRows=4 stateHistories=w,i,i,i reply={"focused":true,"windowPid":null,"error":null,"windowPidCandidates":"fake-client-then-script"} requests=[workspace.focus {"workspace_id":"w1"}|pane.focus {"pane_id":"p1"}]'
+  'ready=herdrRunning=true sessionRows=4 stateHistories=b,w,i,i reply={"focused":true,"windowPid":null,"error":null,"windowPidCandidates":"fake-client-then-script"} requests=[workspace.focus {"workspace_id":"w1"}|pane.focus {"pane_id":"p1"}]'
+check "a session herdr calls idle, whose Claude Code session file says it waits, is published waiting on you, with what for and since when the file says" \
+  "${cockpit_driver_said[session-file]-}" "waits=p3 idle: permission prompt, 2h"
 check "FocusSession on a row in no workspace sends pane.focus alone, and names the fake herdr client, then its terminal, and never pid 1" \
   "${cockpit_driver_said[focus p3]-}" \
   'reply={"focused":true,"windowPid":null,"error":null,"windowPidCandidates":"fake-client-then-script"} requests=[pane.focus {"pane_id":"p3"}]'
@@ -918,7 +942,7 @@ if (( FAIL > cockpit_fail_count_before )); then
 fi
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=66
+EXPECTED_ROWS=67
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

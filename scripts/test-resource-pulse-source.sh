@@ -934,16 +934,19 @@ check "closure: on the real tree, extension.js gives exactly the modules it impo
   "$(sorted_closure "$EXT_DIR" extension.js)" "${EXPECTED_SHELL_CLOSURE}exit=0"
 # resource-pulse-cockpit.service's closure decides its own restarts: its entry, its
 # D-Bus face (service/cockpitDbusService.js), its sources (service/cockpitSources.js,
-# service/herdrSocket.js and service/sources/'s mounts, network, sessions and
-# sourceIo), the file helpers (service/fileIo.js), and lib/'s cockpitConfig,
-# mounts, nameGuard, network, processTree, sessions and sessionStateHistory, with the five it shares
+# service/herdrSocket.js and service/sources/'s claudeSessionFiles, mounts,
+# network, sessions and sourceIo), the file helpers (service/fileIo.js), and
+# lib/'s claudeSessionFiles, cockpitConfig, mounts, nameGuard, network,
+# processTree, procPid, sessions and sessionStateHistory, with the five it shares
 # with the shell. A module that joins or leaves it changes what restarts the
 # cockpit, so it is pinned whole, like the shell's.
-EXPECTED_COCKPIT_CLOSURE='lib/cockpitConfig.js lib/cockpitProtocol.js lib/constants.js lib/errorLog.js '
-EXPECTED_COCKPIT_CLOSURE+='lib/jsonFields.js lib/mounts.js lib/nameGuard.js lib/network.js lib/processTree.js '
-EXPECTED_COCKPIT_CLOSURE+='lib/sessionStateHistory.js lib/sessions.js lib/teardown.js service/cockpit.js '
-EXPECTED_COCKPIT_CLOSURE+='service/cockpitDbusService.js '
+EXPECTED_COCKPIT_CLOSURE='lib/claudeSessionFiles.js '
+EXPECTED_COCKPIT_CLOSURE+='lib/cockpitConfig.js lib/cockpitProtocol.js lib/constants.js lib/errorLog.js '
+EXPECTED_COCKPIT_CLOSURE+='lib/jsonFields.js lib/mounts.js lib/nameGuard.js lib/network.js lib/procPid.js '
+EXPECTED_COCKPIT_CLOSURE+='lib/processTree.js lib/sessionStateHistory.js lib/sessions.js lib/teardown.js '
+EXPECTED_COCKPIT_CLOSURE+='service/cockpit.js service/cockpitDbusService.js '
 EXPECTED_COCKPIT_CLOSURE+='service/cockpitSources.js service/fileIo.js service/herdrSocket.js '
+EXPECTED_COCKPIT_CLOSURE+='service/sources/claudeSessionFiles.js '
 EXPECTED_COCKPIT_CLOSURE+='service/sources/mounts.js service/sources/network.js service/sources/sessions.js '
 EXPECTED_COCKPIT_CLOSURE+='service/sources/sourceIo.js '
 check "closure: on the real tree, service/cockpit.js gives exactly the modules it imports, directly or not" \

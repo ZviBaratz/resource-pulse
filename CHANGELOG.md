@@ -7,6 +7,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The tooltip says what a session waits for: "waiting on you, 12m: permission prompt". The cockpit service now also
+  reads the file Claude Code keeps on each running session (`~/.claude/sessions/<pid>.json`), so a session waiting for a
+  permission, an answer or a dialog shows under "Waiting on you" even when herdr does not call it blocked, with the wait
+  counted from when it began. A session without such a file, or whose file does not read, is shown as before.
+
+### Changed
+
+- The cockpit service does less to read the sessions. With 42 of them, 14 busy, in a home of over a thousand Claude Code
+  projects, a full sample reads 43 files where it read 84, and looks for a transcript in 16 places where it looked in
+  353. The files say which process is a session's and since when it rests, so only a busy session's transcript is looked
+  for, and one in another project's directory is looked for there first. herdr is asked for a pane's process only when
+  its session has no file.
+
+### Fixed
+
+- A session's idle time no longer starts again when something other than the session writes to its transcript: a session
+  at rest counts from when it came to rest. One idle for days could read as idle for minutes.
+
 ## [0.3.7] - 2026-12-06
 
 ### Added

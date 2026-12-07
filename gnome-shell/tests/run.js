@@ -71,6 +71,7 @@ import './cockpitLayerParts.test.js';
 import './processTree.test.js';
 import './nameGuard.test.js';
 import './sessions.test.js';
+import './claudeSessionFiles.test.js';
 import './sessionOrder.test.js';
 import './sessionStateHistory.test.js';
 import './sessionsTileContent.test.js';

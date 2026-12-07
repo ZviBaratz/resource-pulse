@@ -214,7 +214,7 @@ export function rowAgeText(idleSeconds, isFromProcessAge) {
 }
 
 /**
- * What one session's row shows. A session waiting on you, by herdr's blocked state or by need_since, is drawn as a
+ * What one session's row shows. A session waiting on you is drawn as a
  * waiting row whatever its state: its group's mark, its wait as its age (lib/sessionOrder.js waitAgeOf), never dimmed.
  *
  * @param {object} row - A session row, as parseSessionsSource reads it.
