@@ -109,11 +109,12 @@ jobs:
       # The card-width row measures the card's text with Pango (gjs does not
       # pull its typelibs in) in the card's own font, Ubuntu Sans. jq: the
       # four nested tables exit 2 without it. ripgrep: the source and status
-      # tables exit 2 without it.
-      - name: Install gjs, dbus-daemon, gdbus, Pango's typelibs, Ubuntu Sans, jq and ripgrep
+      # tables exit 2 without it. strace: the cockpit work table counts the
+      # service's system calls with it, and exits 2 without it.
+      - name: Install gjs, dbus-daemon, gdbus, Pango's typelibs, Ubuntu Sans, jq, ripgrep and strace
         uses: ./.github/actions/apt-install
         with:
-          packages: gjs dbus-daemon libglib2.0-bin gir1.2-pango-1.0 fonts-ubuntu jq ripgrep
+          packages: gjs dbus-daemon libglib2.0-bin gir1.2-pango-1.0 fonts-ubuntu jq ripgrep strace
 
       # Each table runs even when an earlier one failed, so one red table hides no other's rows.
       - name: Run the Resource Pulse gjs unit-test table (run.js)
@@ -135,6 +136,10 @@ jobs:
       - name: Run the Resource Pulse cockpit memory state table
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-cockpit-memory.sh
+
+      - name: Run the Resource Pulse cockpit work state table
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-resource-pulse-cockpit-work.sh
 
       # CI is set by Actions: without it, a missing systemd-analyze leaves the unit rows passing with nothing verified.
       - name: Run the Resource Pulse units state table
@@ -173,14 +178,15 @@ jobs:
       # dbus-daemon ships /usr/bin/dbus-run-session, which the bus table runs the program under, on a
       # private bus of its own, never on a session bus the runner may have; libglib2.0-bin brings gdbus.
       # cargo, rustfmt, clippy and rustdoc come with ubuntu-latest; the first build downloads the crates from crates.io.
-      # ripgrep: every table but the release table searches with rg and exits 2 without it.
+      # ripgrep: every table but the release and work tables searches with rg and exits 2 without it.
+      # strace: the work table counts the program's system calls with it, and exits 2 without it.
       # tzdata: the clock-label row runs the program under TZ=Asia/Tokyo and needs that zone's file.
       # zsh: the build step runs the --build-limits-module module under it for its job cap, so every build row links
       # it, and the build table's job-cap row runs a fixture module under it.
-      - name: Install gjs, dbus-daemon, gdbus, ripgrep and zsh
+      - name: Install gjs, dbus-daemon, gdbus, ripgrep, zsh and strace
         uses: ./.github/actions/apt-install
         with:
-          packages: gjs dbus-daemon libglib2.0-bin ripgrep tzdata zsh
+          packages: gjs dbus-daemon libglib2.0-bin ripgrep tzdata zsh strace
 
       - name: Check the crate's formatting
         run: cargo fmt --check --manifest-path resource-pulse-sampler/Cargo.toml
@@ -221,6 +227,10 @@ jobs:
       - name: Run the Resource Pulse sampler release program state table
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-sampler-release.sh
+
+      - name: Run the Resource Pulse sampler work state table
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-resource-pulse-sampler-work.sh
 
   repo-checks-test:
     name: Repository Checks State Table
