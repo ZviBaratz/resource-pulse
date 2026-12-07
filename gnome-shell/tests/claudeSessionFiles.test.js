@@ -59,8 +59,11 @@ test('claudeSessionFiles: a file that does not parse, or lacks its session, stat
 test('claudeSessionFiles: a missing or impossible status time is not known, the rest of the file still read', () => {
     const statusSinceOf = statusUpdatedAt => claudeSessionFiles.parseSessionFile(JSON.stringify({pid: 1001,
         sessionId: 's', procStart: '4000', status: 'idle', statusUpdatedAt})).statusSinceUsec;
-    assertEqual([statusSinceOf(undefined), statusSinceOf('1'), statusSinceOf(-1), statusSinceOf(0)],
-        [null, null, null, null]);
+    const statusSinceSeconds = STATUS_SINCE_MS / 1000;
+    const statusSinceUsec = STATUS_SINCE_MS * 1000;
+    assertEqual([undefined, String(STATUS_SINCE_MS), -STATUS_SINCE_MS, 0, statusSinceSeconds, statusSinceUsec]
+        .map(statusSinceOf), new Array(6).fill(null), 'a time in another unit is as impossible as a negative one');
+    assertEqual(statusSinceOf(STATUS_SINCE_MS), statusSinceUsec);
 });
 
 test('claudeSessionFiles: a session rests since its status began, when idle, waiting, or idle with a command still ' +
@@ -157,6 +160,20 @@ test('ClaudeSessionFiles: a file that still says nothing at the second read is d
     assertEqual(setup.loggedLines[0].includes('1001.json'), true, setup.loggedLines[0]);
 });
 
+test('ClaudeSessionFiles: a file written again before each refresh, and saying nothing each time, is dropped and ' +
+    'logged at the second', () => {
+    const setup = readerOverOneFile(IDLE_SESSION);
+    const path = sessionFilePath(1001);
+    setup.reader.refresh();
+    setup.files[path] = '{"format":"another"}';
+    const statusPerRefresh = [1, 2, 3].map(writeNumber => {
+        setup.mtimesUsec[path] = FIRST_MTIME_USEC + writeNumber;
+        setup.reader.refresh();
+        return setup.reader.liveFileOf('sess-one')?.status ?? null;
+    });
+    assertEqual([statusPerRefresh, setup.loggedLines.length], [['idle', null, null], 1]);
+});
+
 test('ClaudeSessionFiles: a missing folder is no session at all, logged once each time it goes missing', () => {
     const setup = readerOverOneFile(IDLE_SESSION);
     setup.reader.refresh();
@@ -194,6 +211,24 @@ test('ClaudeSessionFiles: a file is believed only while its pid names the proces
     setup.startTicksByPid.set(1001, LATER_START_TICKS);
     setup.reader.noteProcessRead(1001, false);
     assertEqual([setup.reader.liveFileOf('sess-one'), setup.startTicksReads.length], [null, 3], 'the pid was reused');
+    setup.reader.refresh();
+    assertEqual([setup.reader.liveFileOf('sess-one'), setup.startTicksReads.length], [null, 3],
+        'a process that is gone stays gone: its file is not checked again while it says the same');
+});
+
+test('ClaudeSessionFiles: a file written again by another process of the same pid is checked against that one', () => {
+    const setup = readerOverOneFile(IDLE_SESSION);
+    const path = sessionFilePath(1001);
+    setup.reader.refresh();
+    setup.reader.liveFileOf('sess-one');
+    setup.files[path] = sessionFileText({...IDLE_SESSION, startTicks: LATER_START_TICKS});
+    setup.mtimesUsec[path] = SECOND_MTIME_USEC;
+    setup.reader.refresh();
+    assertEqual(setup.reader.liveFileOf('sess-one'), null, 'the process of that pid is still the first one');
+    setup.startTicksByPid.set(1001, LATER_START_TICKS);
+    setup.mtimesUsec[path] = SECOND_MTIME_USEC + 1;
+    setup.reader.refresh();
+    assertEqual(setup.reader.liveFileOf('sess-one')?.startTimeTicks, LATER_START_TICKS);
 });
 
 test('ClaudeSessionFiles: a process is forgotten with its file, so one listed again is checked again', () => {
@@ -207,8 +242,8 @@ test('ClaudeSessionFiles: a process is forgotten with its file, so one listed ag
     assertEqual(setup.startTicksReads, [1001, 1001]);
 });
 
-test('ClaudeSessionFiles: of two files of one session, the one whose status is the newest and whose process lives is ' +
-    'taken', () => {
+test('ClaudeSessionFiles: of a session\'s two files, the one whose process lives is taken, as after a crash and a ' +
+    'resume; with both alive neither is, since the session id does not tell them apart', () => {
     const setup = readerOverOneFile({...IDLE_SESSION, status: 'waiting'});
     const resumedPath = sessionFilePath(2002);
     setup.files[resumedPath] = sessionFileText({...IDLE_SESSION, pid: 2002, startTicks: LATER_START_TICKS,
@@ -217,8 +252,8 @@ test('ClaudeSessionFiles: of two files of one session, the one whose status is t
     setup.directories[FAKE_CLAUDE_SESSIONS_FOLDER] = ['1001.json', '2002.json'];
     setup.startTicksByPid.set(2002, LATER_START_TICKS);
     setup.reader.refresh();
-    assertEqual(setup.reader.liveFileOf('sess-one').pid, 2002);
-    setup.startTicksByPid.delete(2002);
-    setup.reader.noteProcessRead(2002, false);
-    assertEqual(setup.reader.liveFileOf('sess-one').pid, 1001);
+    const withBothAlive = setup.reader.liveFileOf('sess-one');
+    setup.startTicksByPid.delete(1001);
+    setup.reader.noteProcessRead(1001, false);
+    assertEqual([withBothAlive, setup.reader.liveFileOf('sess-one')?.pid], [null, 2002]);
 });

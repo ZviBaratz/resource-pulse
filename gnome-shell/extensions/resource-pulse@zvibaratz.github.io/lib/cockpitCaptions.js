@@ -1,9 +1,8 @@
 // The cockpit's captions, beside the machine's (lib/machineCaptions.js), and the one order every surface names them
 // in: the top bar's mark, its hover label and the dropdown's first line.
 //
-// - "N waiting on you" is lit while the sessions source counts a session waiting on you, by herdr's blocked state or by
-//   need_since (its `waitingCount`; from a service older than that, its blocked count), and carries the count; no
-//   hold, it follows the count.
+// - "N waiting on you" is lit while the sessions source counts a session waiting on you (its `waitingCount`; from a
+//   service older than that, its blocked count), and carries the count; no hold, it follows the count.
 // - Offline is lit while the network source's uplink says no connectivity (`unknown` and no reading light nothing).
 // - Mount is lit while a mount is at fault (lib/mountFaults.js isMountSizeFault: its size query failed or did not
 //   answer, a local disk's too, never an automount point's).

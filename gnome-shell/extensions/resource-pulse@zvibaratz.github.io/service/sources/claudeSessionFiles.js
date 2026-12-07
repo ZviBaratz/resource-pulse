@@ -3,15 +3,15 @@
 //
 // refresh(), at every sample, lists the folder, stats each session file and reads those whose modification time
 // changed. Claude Code writes a file in place, so the folder's own time says nothing, and a read can catch a file half
-// written: a file that says nothing keeps its last reading and is read once more at the next refresh, and only then is
-// it dropped and logged. A desk of 37 sessions took about 0.4 ms a refresh, against about 4 ms for a snapshot tick.
-// There is no file monitor: the source's cadence alone drives it, so a session's status changing does not wake the
-// service.
+// written: a file that says nothing keeps its last reading until the next refresh reads it again, and is dropped and
+// logged only when that read says nothing either. A desk of 37 sessions took about 0.4 ms a refresh, against about 4 ms
+// for a snapshot tick. There is no file monitor: the source's cadence alone drives it, so a session's status changing
+// does not wake the service.
 //
 // A file outlives a Claude Code that crashed, and its pid may then name another process, so liveFileOf believes a file
 // only while its pid names a process with the file's start time. That is read from /proc once for a process, and stands
 // while the source goes on reading that process's memory (noteProcessRead): an exit fails such a read, and a pid is not
-// reused between two of them.
+// reused between two of them. A process found gone stays gone, so its file is not checked again until it is rewritten.
 import {
     CLAUDE_SESSIONS_RELATIVE_PATH, isSessionFileName, parseSessionFile,
 } from '../../lib/claudeSessionFiles.js';
@@ -33,23 +33,13 @@ const UNREADABLE_FILE_LOG_KEY = 'sessions: unreadable session file';
  * @typedef {object} RememberedFile
  * @property {number|null} readMtimeUsec - The modification time its reading stands for; null to read it again at the
  *     next refresh, whatever its time.
- * @property {number|null} failedMtimeUsec - The modification time at which a read last said nothing; null when the last
- *     read succeeded.
+ * @property {boolean} didLastReadFail - Whether the last read said nothing.
  * @property {ClaudeSessionFile|null} sessionFile - Its last good reading; null when there is none to believe.
  */
 
 /**
- * @param {ClaudeSessionFile} sessionFile - A session's file.
- * @param {ClaudeSessionFile} otherFile - Another file of the same session.
- * @returns {number} Negative when `sessionFile`'s status is the newer; a time not known sorts last.
- */
-function compareByNewestStatus(sessionFile, otherFile) {
-    return (otherFile.statusSinceUsec ?? 0) - (sessionFile.statusSinceUsec ?? 0);
-}
-
-/**
- * @param {ClaudeSessionFile[]} sessionFiles - Session files, in order.
- * @returns {Map<string, ClaudeSessionFile[]>} Those of each session id, in that order.
+ * @param {ClaudeSessionFile[]} sessionFiles - Session files.
+ * @returns {Map<string, ClaudeSessionFile[]>} Those of each session id.
  */
 function groupedBySessionId(sessionFiles) {
     const sessionFilesBySessionId = new Map();
@@ -89,13 +79,15 @@ export class ClaudeSessionFiles {
         this._errorLog = errorLog;
         this._monotonicUsec = monotonicUsec;
         /** Whether the last listing failed: a host without the folder logs that once, not at every sample. */
-        this._isFolderMissing = false;
+        this._didLastListingFail = false;
         /** @type {Map<string, RememberedFile>} By file name; holds only the files of the last listing. */
         this._rememberedFileByName = new Map();
-        /** @type {Map<string, ClaudeSessionFile[]>} The files that read, by session id, the newest status first. */
+        /** @type {Map<string, ClaudeSessionFile[]>} The files that read, by session id. */
         this._sessionFilesBySessionId = new Map();
         /** The processes found to be their file's: `{startTimeTicks, confirmedAtUsec}` by pid. */
         this._confirmedProcessByPid = new Map();
+        /** @type {WeakSet<ClaudeSessionFile>} The readings whose process was found gone. */
+        this._readingsOfGoneProcesses = new WeakSet();
     }
 
     /**
@@ -114,18 +106,20 @@ export class ClaudeSessionFiles {
         this._rememberedFileByName = rememberedFileByName;
         const sessionFiles = [...rememberedFileByName.values()]
             .map(({sessionFile}) => sessionFile).filter(sessionFile => sessionFile !== null);
-        this._sessionFilesBySessionId = groupedBySessionId(sessionFiles.sort(compareByNewestStatus));
+        this._sessionFilesBySessionId = groupedBySessionId(sessionFiles);
         this._forgetProcessesWithoutFile(new Set(sessionFiles.map(({pid}) => pid)));
     }
 
     /**
      * @param {string|null} sessionId - A Claude session id.
-     * @returns {ClaudeSessionFile|null} The session's file as of the last refresh: of those whose process lives, the
-     *     one whose status is the newest (a session resumed after a crash has two files); null when there is none.
+     * @returns {ClaudeSessionFile|null} The session's file as of the last refresh: the one whose process lives (a
+     *     session resumed after a crash also has the crashed one's); null when there is none, and when two live, as
+     *     when a session is resumed while it still runs: its id does not say which is which.
      */
     liveFileOf(sessionId) {
         const sessionFiles = this._sessionFilesBySessionId.get(sessionId) ?? [];
-        return sessionFiles.find(sessionFile => this._isProcessLive(sessionFile)) ?? null;
+        const liveFiles = sessionFiles.filter(sessionFile => this._isProcessLive(sessionFile));
+        return liveFiles.length === 1 ? liveFiles[0] : null;
     }
 
     /**
@@ -151,14 +145,14 @@ export class ClaudeSessionFiles {
         try {
             entryNames = this._listDirectory(this._folderPath);
         } catch (error) {
-            if (!this._isFolderMissing) {
+            if (!this._didLastListingFail) {
                 this._errorLog.log(`sessions: Claude Code's session files cannot be listed, so the sessions are read ` +
                     `without them: ${describeError(error)}`);
             }
-            this._isFolderMissing = true;
+            this._didLastListingFail = true;
             return [];
         }
-        this._isFolderMissing = false;
+        this._didLastListingFail = false;
         return entryNames.filter(isSessionFileName);
     }
 
@@ -177,14 +171,14 @@ export class ClaudeSessionFiles {
             return rememberedFile;
         const sessionFile = this._readSessionFile(path);
         if (sessionFile !== null)
-            return {readMtimeUsec: mtimeUsec, failedMtimeUsec: null, sessionFile};
-        if (rememberedFile?.failedMtimeUsec !== mtimeUsec) {
+            return {readMtimeUsec: mtimeUsec, didLastReadFail: false, sessionFile};
+        if (!rememberedFile?.didLastReadFail) {
             // Perhaps caught half written: its last reading stands for one more sample.
-            return {readMtimeUsec: null, failedMtimeUsec: mtimeUsec, sessionFile: rememberedFile?.sessionFile ?? null};
+            return {readMtimeUsec: null, didLastReadFail: true, sessionFile: rememberedFile?.sessionFile ?? null};
         }
         this._errorLog.log(`sessions: a Claude Code session file says nothing this version reads: ${path}`,
             UNREADABLE_FILE_LOG_KEY);
-        return {readMtimeUsec: mtimeUsec, failedMtimeUsec: mtimeUsec, sessionFile: null};
+        return {readMtimeUsec: mtimeUsec, didLastReadFail: true, sessionFile: null};
     }
 
     /**
@@ -207,7 +201,10 @@ export class ClaudeSessionFiles {
      * @returns {boolean} Whether its pid names the process that wrote it: confirmed within
      *     PROCESS_CONFIRMATION_MAX_AGE_SECONDS, or found so in /proc now, which confirms it.
      */
-    _isProcessLive({pid, startTimeTicks}) {
+    _isProcessLive(sessionFile) {
+        if (this._readingsOfGoneProcesses.has(sessionFile))
+            return false;
+        const {pid, startTimeTicks} = sessionFile;
         const nowUsec = this._monotonicUsec();
         const confirmedProcess = this._confirmedProcessByPid.get(pid);
         const isConfirmed = confirmedProcess !== undefined && confirmedProcess.startTimeTicks === startTimeTicks &&
@@ -215,8 +212,10 @@ export class ClaudeSessionFiles {
         if (isConfirmed)
             return true;
         this._confirmedProcessByPid.delete(pid);
-        if (this._readProcessStartTicks(pid) !== startTimeTicks)
+        if (this._readProcessStartTicks(pid) !== startTimeTicks) {
+            this._readingsOfGoneProcesses.add(sessionFile);
             return false;
+        }
         this._confirmedProcessByPid.set(pid, {startTimeTicks, confirmedAtUsec: nowUsec});
         return true;
     }

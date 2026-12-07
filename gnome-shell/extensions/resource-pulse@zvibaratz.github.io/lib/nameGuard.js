@@ -1,9 +1,10 @@
 // The display-name guard: every short name the cockpit draws (a workspace label or directory naming a session, a
 // mount label, a config card id) passes through guardDisplayName first. A name that is not a string of 1 to
 // COCKPIT_NAME_MAX_CHARS characters, that carries a control character, or that has the shape of a credential is drawn
-// as COCKPIT_REDACTED_NAME. Free text the cockpit draws (a session's ask) passes through guardFreeText, which keeps the
-// same two rules, also refuses the controls that can hide or reorder text, looks for the shapes with every format
-// character, mark and Hangul filler taken out, and leaves the length to its caller. Pure: no Gio and no Shell import.
+// as COCKPIT_REDACTED_NAME. Free text the cockpit draws (a session's ask, and what it waits for) passes through
+// guardFreeText, which keeps the same two rules, also refuses the controls that can hide or reorder text, looks for the
+// shapes with every format character, mark and Hangul filler taken out, and leaves the length to its caller. Pure: no
+// Gio and no Shell import.
 //
 // SECRET_SHAPE_PATTERNS lists common credential shapes. Only the shapes are listed, not the by-name rules
 // (`…TOKEN=value`): a name has no `VAR=value` context. A rule that redacts a match inside a longer line would keep the

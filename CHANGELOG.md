@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The cockpit service does less to read the sessions. With 42 of them, 14 busy, in a home of over a thousand Claude Code
   projects, a full sample reads 43 files where it read 84, and looks for a transcript in 16 places where it looked in
   353. The files say which process is a session's and since when it rests, so only a busy session's transcript is looked
-  for, and one in another project's directory is looked for there first. herdr is asked for a pane's process only when
+  for, and one in another project's directory is searched for once. herdr is asked for a pane's process only when
   its session has no file.
 
 ### Fixed

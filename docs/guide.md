@@ -614,12 +614,14 @@ publishes the `configError` `missing`. The sources are served either way.
   - Every sample, full or tick, lists the folder, stats each file and reads only those whose modification time changed.
     Nothing watches the folder, so a session's change never wakes the service.
   - Claude Code writes a file in place, so a read can catch it half written. Such a file keeps its last reading until
-    the next sample reads it again; only a second failure drops it and logs a line. A folder that cannot be listed logs
-    one line until it can be again.
-  - A file is believed only while its process lives: its pid must name a process that started when the file says.
+    the next sample reads it again; a second failure in a row drops it and logs a line. A folder that cannot be listed
+    logs one line until it can be again.
+  - A file is believed only while its process lives: its pid must name a process that started when the file says. Where
+    two live processes or two panes have one session id, as when a session is resumed while it still runs, its files are
+    not used: the id does not say which pane is whose.
   - The folder's other files are never opened: only a name made of digits and `.json` is read.
-- A session without a file is read from herdr, `/proc` and its transcript alone. That is a teammate of an agent team,
-  for which Claude Code writes none, and every session of a Claude Code whose files do not read.
+- A session without a file to believe is read from herdr, `/proc` and its transcript alone. So is a teammate of an agent
+  team, for which Claude Code writes none, and every session of a Claude Code whose files do not read.
 - `sessions` asks herdr for the Claude process (`pane.process_info`) only of a pane whose session has no file. It asks
   once and remembers the process while it lives, for at most 10 minutes. It asks again at once in four cases, each read
   from the process's `/proc/<pid>/stat`:
@@ -632,13 +634,14 @@ publishes the `configError` `missing`. The sources are served either way.
   with one `session.snapshot` request and a look at the session files:
   - **A full sample** reads every session's facts: its memory (`/proc/<pid>/status`), its transcript's age when it is
     busy or has no file, and its Claude process when it has no file.
-  - **A snapshot tick** reads nothing more. It rebuilds the rows from the snapshot (state, name, account, context), the
-    session files (so a wait shows at the next tick) and the last full sample's facts, so memory and a busy session's
-    idle age are as that full sample found them. It counts idle ages to that full sample's time, not to now, so a tick
-    that changes nothing drawn publishes nothing, unless it starts a minute: that adds a cell to every state history
-    (`stateHistory`, below).
+  - **A snapshot tick** reads nothing more, but for `/proc/<pid>/stat` when a session file is new. It rebuilds the rows
+    from the snapshot (state, name, account, context), the session files (so a wait shows at the next tick) and the last
+    full sample's facts, so memory and a busy session's idle age are as that full sample found them. It counts idle ages
+    to that full sample's time, not to now, so a tick that changes nothing drawn publishes nothing, unless it starts a
+    minute: that adds a cell to every state history (`stateHistory`, below).
   - **Which one runs:** a sample is a tick while the last full sample is younger than 25 s and has facts for
-    every Claude session the snapshot shows (the same pane and session id); otherwise it is full. So a watch
+    every Claude session the snapshot shows (the same pane and session id), and each session it read from a file still
+    has one; otherwise it is full. So a watch
     gets a full sample every third tick (about every 30 s), the unwatched pace gets one at every sample, and a
     new session or a Claude restarted in its pane is read at once. A Claude resumed in the same pane under the
     same session id keeps the old process's facts until the next full sample. herdr not running forgets the
@@ -1032,7 +1035,7 @@ is lit (`litCaptionsOf`), as the extension hands it on at each change.
   threshold never reads as at it, so 24.6 says 24%),
   `Offline: NetworkManager reports limited; lights at none`, `Mount: every mount answered; lights while one does not`,
   or the mounts that did not answer. "Waiting on you" lit lists the sessions waiting, longest first, each with its
-  wait and, where its pane publishes one, its `ask` (`api · pane p2, 12m: Pick A or B?`), then
+  wait and its `ask` where its pane publishes one (`api · pane p2, 12m: Pick A or B?`), else its `waitingFor`, then
   `A click goes to the first.`; a Stale names the sources it stands for on that plate and when each stopped. The
   group's own caption has none. A click on a lit "Waiting on you" takes you to the session that has waited longest
   ("Take me there", below); no other cell takes a click. A covered plate shows no tooltip, and one covered under the
@@ -2042,12 +2045,13 @@ an hour each held about 23,000 objects. Two other things were:
   `GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536`. The first gives every thread the one
   arena. The second maps a block of 64 KiB or more apart when the heap has no room for it, so freeing it gives it back.
   A fixed threshold also stops glibc raising it, and the trim threshold with it, as large blocks are freed.
-- **What the search for a transcript left to each collection.** A transcript that is not where the sessions source looks
-  first is looked for in every project directory, at every full sample. That is the case of a session working in
+- **What the search for a transcript left to each collection.** A transcript that was not where the sessions source
+  looks first was looked for in every project directory, at every full sample. That was the case of a session working in
   another directory than it was started in, and of one that has not been prompted yet. Each directory without the
   transcript cost a file object and an error, and the list of them an object an entry: native memory that waits for the
   next collection, and the main heap stays as large as the most that ever waited. The source now tests whether the file
-  exists and reads the directory's names, which makes no object for either.
+  exists and reads the directory's names, which makes no object for either. Since it reads Claude Code's session files
+  it also searches less ([The work of one sample](#the-work-of-one-sample)).
 
 A copy of the service sampled 42 changing sessions at ten times its watched pace for an hour, about ten hours of
 sampling at the watched pace, on an 8-core laptop. Its home held 1245 idle project directories, one session's transcript
@@ -2207,7 +2211,7 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1816 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1822 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

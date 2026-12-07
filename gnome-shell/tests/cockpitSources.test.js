@@ -962,7 +962,8 @@ test('SessionsSource: a pid with no claude process gives memoryBytes null and ke
     assertEqual(cockpitProtocol.parseSessionsSource(sessions), sessions);
 });
 
-test('SessionsSource: nothing under ~/.ssh or ~/.aws is ever opened; reads are /proc only', async () => {
+test('SessionsSource: nothing under ~/.ssh or ~/.aws is opened; without session files, reads are /proc only',
+    async () => {
     const fixture = sessionsFixture();
     await sessionsSourceOver(fixture).sample();
     const unexpectedReads = fixture.fileSystem.readPaths.filter(path => !path.startsWith('/proc/'));
@@ -1531,7 +1532,7 @@ test('SessionsSource: a session without a file, beside others that have one, is 
 });
 
 test('SessionsSource: a file whose process exited, or whose pid names another process now, is not believed: its ' +
-    'session is read without it in the same sample', async () => {
+    'session is read without it in the same sample, and at the ticks after it', async () => {
     const exited = sessionFilesFixture({p1: 'waiting'});
     const exitedSource = rememberingSourceOver(exited);
     const beforeExit = rowOfPane(await exitedSource.sample(), 'p1').isWaitingOnYou;
@@ -1539,14 +1540,71 @@ test('SessionsSource: a file whose process exited, or whose pid names another pr
     delete exited.files['/proc/1001/stat'];
     ageTheFacts(exited);
     const afterExit = rowOfPane(await exitedSource.sample(), 'p1');
+    const atNextTick = rowOfPane(await exitedSource.sample(), 'p1');
     const reused = sessionFilesFixture({p1: 'waiting'});
     reused.files['/proc/1001/stat'] = procPidStatText(1001, LATER_START_TICKS);
     const reusedRow = rowOfPane(await rememberingSourceOver(reused).sample(), 'p1');
     assertEqual({beforeExit, afterExit: [afterExit.isWaitingOnYou, afterExit.idleSeconds, afterExit.memoryBytes],
+        isWaitingAtNextTick: atNextTick.isWaitingOnYou,
         asked: [panesAskedSince(exited.herdrClient, 0), panesAskedSince(reused.herdrClient, 0)],
         reused: [reusedRow.isWaitingOnYou, reusedRow.idleSeconds]},
-    {beforeExit: true, afterExit: [false, TRANSCRIPT_AGE_SECONDS, null], asked: [['p1'], ['p1']],
-        reused: [false, TRANSCRIPT_AGE_SECONDS]});
+    {beforeExit: true, afterExit: [false, TRANSCRIPT_AGE_SECONDS, null], isWaitingAtNextTick: false,
+        asked: [['p1'], ['p1']], reused: [false, TRANSCRIPT_AGE_SECONDS]});
+});
+
+test('SessionsSource: two panes of one session, as when it is resumed while it still runs, are each read from their ' +
+    'own process, not from the session\'s files', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle', p2: 'waiting'});
+    fixture.files['/proc/1002/status'] = procPidStatusText(5000, 0);
+    const [firstAgent, secondAgent] = fixture.snapshot.agents;
+    secondAgent.agent_session = firstAgent.agent_session;
+    fixture.writeSessionFile('p2', {status: 'waiting', sessionId: 'sess-p1'});
+    const readPanes = sessions => ['p1', 'p2'].map(paneId => rowOfPane(sessions, paneId))
+        .map(row => [row.memoryBytes / BYTES_PER_KIB, row.isWaitingOnYou]);
+    const withTwoFiles = readPanes(await rememberingSourceOver(fixture).sample());
+    // The second process's file is gone, and herdr still shows two panes: the one file is the first pane's alone.
+    fixture.directories[FAKE_CLAUDE_SESSIONS_FOLDER] = ['1001.json'];
+    const withOneFile = readPanes(await rememberingSourceOver(fixture).sample());
+    assertEqual({withTwoFiles, withOneFile},
+        {withTwoFiles: [[1024, false], [5000, false]], withOneFile: [[1024, false], [5000, false]]});
+});
+
+test('SessionsSource: a session whose file goes between full samples has its facts read again at once, so its age is ' +
+    'never unknown; the sample after that is a tick again', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle'});
+    const source = rememberingSourceOver(fixture);
+    const withFile = rowOfPane(await source.sample(), 'p1').idleSeconds;
+    fixture.directories[FAKE_CLAUDE_SESSIONS_FOLDER] = [];
+    const withoutFile = rowOfPane(await source.sample(), 'p1').idleSeconds;
+    const beforeTick = ioCounts(fixture);
+    const atNextTick = rowOfPane(await source.sample(), 'p1').idleSeconds;
+    assertEqual([withFile, withoutFile, atNextTick, ioSince(fixture, beforeTick).read],
+        [FILE_STATUS_AGE_SECONDS, TRANSCRIPT_AGE_SECONDS, TRANSCRIPT_AGE_SECONDS, []]);
+});
+
+test('SessionsSource: a session whose file dates no status, and which has no transcript, is as old as its process, ' +
+    'flagged as that', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle'});
+    fixture.writeSessionFile('p1', {status: 'idle', statusSinceMs: undefined});
+    delete fixture.mtimesUsec[`${CLAUDE_PROJECTS_ROOT}/-srv-p1/sess-p1.jsonl`];
+    const row = rowOfPane(await rememberingSourceOver(fixture).sample(), 'p1');
+    // Now (1_800_000_000 s) less boot (1_799_990_000 s) and FIRST_START_TICKS (4000 ticks, 40 s).
+    assertEqual([row.idleSeconds, row.idleFromProcessAge], [9960, true]);
+});
+
+test('SessionsSource: a full sample herdr rejects midway leaves no facts behind: the next reads them all', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle', p2: null});
+    const source = rememberingSourceOver(fixture);
+    const {request} = fixture.herdrClient;
+    fixture.herdrClient.request = method => method === PROCESS_INFO_METHOD
+        ? Promise.reject(Object.assign(new Error('no answer'), {code: 'timeout'}))
+        : request.call(fixture.herdrClient, method, {});
+    const rejection = await source.sample().then(() => null, error => error.message);
+    fixture.herdrClient.request = request;
+    const {rows} = await source.sample();
+    const readFacts = rows.map(row => [row.paneId, row.idleSeconds, row.memoryBytes / BYTES_PER_KIB]);
+    assertEqual([rejection, readFacts], ['no answer',
+        [['p1', FILE_STATUS_AGE_SECONDS, 1024], ['p2', TRANSCRIPT_AGE_SECONDS, 1024]]]);
 });
 
 test('SessionsSource: with no claude agent in the snapshot the session files are not looked at', async () => {
@@ -1585,7 +1643,8 @@ test('SessionsSource: a transcript outside its exact path is searched for once a
     fixture.snapshot.agents = agents;
     const beforeReturn = ioCounts(fixture);
     await source.sample();
-    assertEqual(ioSince(fixture, beforeReturn).listed.includes(CLAUDE_PROJECTS_ROOT), true, 'forgotten with its session');
+    assertEqual(ioSince(fixture, beforeReturn).listed.includes(CLAUDE_PROJECTS_ROOT), true,
+        'forgotten with its session');
 });
 
 test('SessionsSource: a remembered answer is asked again once it is PROCESS_INFO_MAX_AGE_SECONDS old', async () => {

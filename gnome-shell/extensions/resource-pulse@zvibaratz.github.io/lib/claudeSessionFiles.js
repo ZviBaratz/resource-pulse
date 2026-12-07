@@ -15,6 +15,12 @@ const SESSION_FILE_NAME_PATTERN = /^[1-9]\d*\.json$/;
 /** `procStart`, when the process started, as Claude Code writes it: /proc/<pid>/stat's starttime, as text. */
 const PROCESS_START_PATTERN = /^\d+$/;
 const MICROSECONDS_PER_MILLISECOND = 1000;
+/**
+ * The times `statusUpdatedAt` can be, in milliseconds since the epoch: 13 digits, so from 2001 to 2286. A time in
+ * seconds or microseconds has another number of digits, and reads as not known instead of as an absurd age.
+ */
+const EARLIEST_STATUS_TIME_MS = 1e12;
+const STATUS_TIMES_END_MS = 1e13;
 /** The status of a session that waits for an answer: a permission, a question, a dialog. */
 const WAITING_STATUS = 'waiting';
 /**
@@ -59,8 +65,8 @@ export function parseSessionFile(text) {
     const processStart = stringOrNull(value.procStart) ?? '';
     if (sessionId === '' || status === '' || !isPid(value.pid) || !PROCESS_START_PATTERN.test(processStart))
         return null;
-    // A zero or a missing time is no time: a status began at some moment since the epoch.
-    const statusSinceMs = nonNegativeNumberOrNull(value.statusUpdatedAt) || null;
+    const statusUpdatedAtMs = nonNegativeNumberOrNull(value.statusUpdatedAt) ?? 0;
+    const isStatusDated = statusUpdatedAtMs >= EARLIEST_STATUS_TIME_MS && statusUpdatedAtMs < STATUS_TIMES_END_MS;
     const waitingFor = status === WAITING_STATUS ? stringOrNull(value.waitingFor) : null;
     return {
         sessionId,
@@ -68,7 +74,7 @@ export function parseSessionFile(text) {
         startTimeTicks: Number(processStart),
         cwd: stringOrNull(value.cwd),
         status,
-        statusSinceUsec: statusSinceMs === null ? null : statusSinceMs * MICROSECONDS_PER_MILLISECOND,
+        statusSinceUsec: isStatusDated ? statusUpdatedAtMs * MICROSECONDS_PER_MILLISECOND : null,
         waitingFor: waitingFor === '' ? null : waitingFor,
     };
 }
