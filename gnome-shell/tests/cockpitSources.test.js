@@ -719,15 +719,16 @@ function processInfoWithClaude(pid, {argv, name}, cwd) {
  * @param {number} pid - A pid; also its process group, as a job's leader has. Its session is its shell's, pid - 1
  *     (processInfoWithClaude's shell_pid), so the two fields differ as they do live.
  * @param {number} startTicks - Its start time, in clock ticks after boot.
- * @param {object} [terminal] - Its terminal.
- * @param {number} [terminal.foregroundGroupId] - The terminal's foreground process group (tpgid); the process's own
+ * @param {object} [condition] - Its condition.
+ * @param {number} [condition.foregroundGroupId] - Its terminal's foreground process group (tpgid); the process's own
  *     group (it is in the foreground) unless given.
+ * @param {string} [condition.state] - Its state's letter; S, sleeping, unless given.
  * @returns {string} A /proc/<pid>/stat line whose command holds spaces and a parenthesis, as a renamed process can.
  */
-function procPidStatText(pid, startTicks, {foregroundGroupId = pid} = {}) {
+function procPidStatText(pid, startTicks, {foregroundGroupId = pid, state = 'S'} = {}) {
     const shellSessionId = pid - 1;
     // Fields 3 to 21 (state, ppid, pgrp, session, tty_nr, tpgid, ...), then starttime (field 22), then the rest.
-    const fieldsBeforeStartTime = ['S', String(shellSessionId), String(pid), String(shellSessionId), '34816',
+    const fieldsBeforeStartTime = [state, String(shellSessionId), String(pid), String(shellSessionId), '34816',
         String(foregroundGroupId),
         '4194560', '100', '0', '0', '0', '50', '10', '0', '0', '20', '0', '12', '0'];
     return `${pid} (claude (x) y) ${fieldsBeforeStartTime.join(' ')} ${startTicks} 1000000 2000 18446744073709551615\n`;
@@ -1550,6 +1551,37 @@ test('SessionsSource: a file whose process exited, or whose pid names another pr
         reused: [reusedRow.isWaitingOnYou, reusedRow.idleSeconds]},
     {beforeExit: true, afterExit: [false, TRANSCRIPT_AGE_SECONDS, null], isWaitingAtNextTick: false,
         asked: [['p1'], ['p1']], reused: [false, TRANSCRIPT_AGE_SECONDS]});
+});
+
+test('SessionsSource: a session resumed after a crash, before a full sample finds the crashed process gone, is read ' +
+    'from its new file at once', async () => {
+    const fixture = sessionFilesFixture({p1: 'idle'});
+    const source = rememberingSourceOver(fixture);
+    const beforeCrash = rowOfPane(await source.sample(), 'p1').isWaitingOnYou;
+    delete fixture.files['/proc/1001/status'];
+    delete fixture.files['/proc/1001/stat'];
+    const resumedPath = sessionFilePath(2001);
+    fixture.files['/proc/2001/stat'] = procPidStatText(2001, LATER_START_TICKS);
+    fixture.files['/proc/2001/status'] = procPidStatusText(1024, 0);
+    fixture.files[resumedPath] = sessionFileText({pid: 2001, sessionId: 'sess-p1', startTicks: LATER_START_TICKS,
+        cwd: '/srv/p1', status: 'waiting', statusSinceMs: fixture.clock.nowUsec / 1000});
+    fixture.mtimesUsec[resumedPath] = FAKE_START_USEC;
+    fixture.directories[FAKE_CLAUDE_SESSIONS_FOLDER].push('2001.json');
+    const afterResume = rowOfPane(await source.sample(), 'p1').isWaitingOnYou;
+    assertEqual([beforeCrash, afterResume], [false, true]);
+});
+
+test('SessionsSource: a process that exited and is not reaped yet is gone: its file is believed neither at the full ' +
+    'sample nor at the ticks after it', async () => {
+    const fixture = sessionFilesFixture({p1: 'waiting'});
+    const source = rememberingSourceOver(fixture);
+    const isWaitingPerSample = [rowOfPane(await source.sample(), 'p1').isWaitingOnYou];
+    fixture.files['/proc/1001/stat'] = procPidStatText(1001, FIRST_START_TICKS, {state: 'Z'});
+    fixture.files['/proc/1001/status'] = 'Name:\tclaude\nState:\tZ (zombie)\n';
+    ageTheFacts(fixture);
+    for (let sampleNumber = 0; sampleNumber < 3; sampleNumber++)
+        isWaitingPerSample.push(rowOfPane(await source.sample(), 'p1').isWaitingOnYou);
+    assertEqual(isWaitingPerSample, [true, false, false, false]);
 });
 
 test('SessionsSource: two panes of one session, as when it is resumed while it still runs, are each read from their ' +

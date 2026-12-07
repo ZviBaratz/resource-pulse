@@ -11,7 +11,9 @@
 // A file outlives a Claude Code that crashed, and its pid may then name another process, so liveFileOf believes a file
 // only while its pid names a process with the file's start time. That is read from /proc once for a process, and stands
 // while the source goes on reading that process's memory (noteProcessRead): an exit fails such a read, and a pid is not
-// reused between two of them. A process found gone stays gone, so its file is not checked again until it is rewritten.
+// reused between two of them. Where two of a session's files look live, neither is given, so neither process is read:
+// both are checked at every sample, since one may have crashed. A process found gone stays gone, so its file is not
+// checked again until it is rewritten.
 import {
     CLAUDE_SESSIONS_RELATIVE_PATH, isSessionFileName, parseSessionFile,
 } from '../../lib/claudeSessionFiles.js';
@@ -92,8 +94,8 @@ export class ClaudeSessionFiles {
 
     /**
      * Brings the files up to date with the folder (see the header). Nothing it cannot list or read throws: a missing
-     * folder leaves no file, logged once until it is there again. Most refreshes find nothing changed, and those make
-     * no table anew: what each left would wait for the next garbage collection.
+     * folder leaves no file, logged once until it is there again. Most refreshes find nothing changed, and leave the
+     * sessions' table as it is: one made anew at each would wait for the next garbage collection.
      *
      * @returns {void}
      */
@@ -136,7 +138,12 @@ export class ClaudeSessionFiles {
      */
     liveFileOf(sessionId) {
         const sessionFiles = this._sessionFilesBySessionId.get(sessionId) ?? [];
-        const liveFiles = sessionFiles.filter(sessionFile => this._isProcessLive(sessionFile));
+        let liveFiles = sessionFiles.filter(sessionFile => this._isProcessLive(sessionFile));
+        if (liveFiles.length > 1) {
+            // One may have exited since it was confirmed: with neither file given, the source reads neither process.
+            liveFiles.forEach(({pid}) => this._confirmedProcessByPid.delete(pid));
+            liveFiles = liveFiles.filter(sessionFile => this._isProcessLive(sessionFile));
+        }
         return liveFiles.length === 1 ? liveFiles[0] : null;
     }
 

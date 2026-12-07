@@ -132,6 +132,15 @@ test('ClaudeSessionFiles: a file gone from the folder is forgotten, and a sessio
     assertEqual(setup.reader.liveFileOf('sess-cleared'), null);
 });
 
+test('ClaudeSessionFiles: a file removed between the listing that names it and its stat is forgotten', () => {
+    const setup = readerOverOneFile(IDLE_SESSION);
+    setup.reader.refresh();
+    const beforeRemoval = setup.reader.liveFileOf('sess-one')?.pid;
+    delete setup.mtimesUsec[sessionFilePath(1001)];
+    setup.reader.refresh();
+    assertEqual([beforeRemoval, setup.reader.liveFileOf('sess-one')], [1001, null]);
+});
+
 test('ClaudeSessionFiles: a file caught half written keeps its last reading and is read again at the next refresh, ' +
     'with no line in the journal', () => {
     const setup = readerOverOneFile(IDLE_SESSION);
@@ -253,7 +262,7 @@ test('ClaudeSessionFiles: of a session\'s two files, the one whose process lives
     setup.startTicksByPid.set(2002, LATER_START_TICKS);
     setup.reader.refresh();
     const withBothAlive = setup.reader.liveFileOf('sess-one');
+    // Its memory is not read while neither file is given, so nothing but liveFileOf can find that it exited.
     setup.startTicksByPid.delete(1001);
-    setup.reader.noteProcessRead(1001, false);
     assertEqual([withBothAlive, setup.reader.liveFileOf('sess-one')?.pid], [null, 2002]);
 });
