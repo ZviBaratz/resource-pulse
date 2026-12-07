@@ -365,6 +365,24 @@ test('cockpitTooltipLines: a session waiting on you by need_since alone says so 
         {stateLine: 'waiting on you, 12m', isAskShown: false});
 });
 
+test('cockpitTooltipLines: a waiting session\'s own tooltip says what Claude Code says it waits for, with or without ' +
+    'its wait; a session waiting on nobody never does', () => {
+    const stateLineOf = facts => tooltipLines.sessionTooltipLines(sessionRow('api', 'idle',
+        {idleSeconds: null, waitedSeconds: null, ask: null, waitingFor: 'permission prompt', ...facts}))[1];
+    assertEqual([stateLineOf({isWaitingOnYou: true, waitedSeconds: 750}), stateLineOf({isWaitingOnYou: true}),
+        stateLineOf({isWaitingOnYou: false, idleSeconds: 750})],
+    ['waiting on you, 12m: permission prompt', 'waiting on you: permission prompt', 'idle, idle 12m']);
+});
+
+test('cockpitTooltipLines: a lit "N waiting on you" says what Claude Code says a session waits for where the session ' +
+    'has no ask, and its ask where it has both', () => {
+    const waiting = {isWaitingOnYou: true, waitedSeconds: 900, waitingFor: 'input needed'};
+    assertEqual(tooltipLines.waitingSessionsTooltipLines([
+        sessionRow('asks', 'idle', {...waiting, ask: 'Ship it?'}),
+        sessionRow('silent', 'idle', {...waiting, waitedSeconds: 60, ask: null}),
+    ]).slice(0, 2), ['asks · pane p1, 15m: Ship it?', 'silent · pane p1, 1m: input needed']);
+});
+
 test('cockpitTooltipLines: a lit "N waiting on you" lists the sessions waiting by either half, the longest wait ' +
     'first, each name and wait followed by its ask where it has one', () =>
     assertEqual(tooltipLines.waitingSessionsTooltipLines([

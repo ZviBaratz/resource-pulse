@@ -13,8 +13,10 @@
 # runs at its watched pace: a sample every 100 ms, where the shipped service takes one every 10 s. The fake herdr
 # (gnome-shell/tests/fakeHerdrDesk.js) changes a session's status every third snapshot and replaces a session every
 # twentieth, answers no foreground process, so herdr's replies come as often as the source asks, and sends snapshots of
-# the size herdr sends for a desk this full, about 90 KB. The home's projects directory holds over a thousand idle
-# projects, which the source searches for a transcript that is not where it looks first: one or two of the sessions'.
+# the size herdr sends for a desk this full, about 90 KB. Claude Code's session files are those of 42 sessions herdr
+# does not show: the source stats them all and can use none, so a sample is the work of both its ways of reading a
+# session. The home's projects directory holds over a thousand idle projects, which the source searches for a transcript
+# that is not where it looks first: one or two of the sessions'.
 #
 # The copy runs twice at once, each on a private bus of its own (dbus-run-session, a bus config of this run, no
 # service directory), under a HOME and XDG directories of its run and a system bus address that names nothing, as the
@@ -84,12 +86,12 @@ READING_INTERVAL_SECONDS=1
 # 0.5 s), at an interval that falls on a different point of each.
 UNNAMED_READING_COUNT=21
 UNNAMED_READING_INTERVAL_SECONDS=0.12
-# The bounds, against what this table read on an 8-core laptop, in KiB:
-#   - the unnamed mappings held 1304 with the unit's settings and 6464 with glibc's defaults;
-#   - the whole anonymous memory over the last window was 15208, and 30528 when a search for a transcript still left an
-#     object and an error for each directory without it;
-#   - the growth was 132, and 440 in another run. Over 900 samples, from the middle of one window to the middle of the
-#     other, its bound is about 1.1 a sample.
+# The bounds, against what this table read in three runs on an 8-core laptop, in KiB:
+#   - the unnamed mappings held 544 to 672 with the unit's settings and 8580 to 11972 with glibc's defaults;
+#   - the whole anonymous memory over the last window was 16080 to 17804, and 29316 with a search for a transcript that
+#     leaves an object and an error for each directory without it;
+#   - the growth was 28 to 456. Over 900 samples, from the middle of one window to the middle of the other, its bound is
+#     about 1.1 a sample.
 UNNAMED_ANON_MAX_KIB=2048
 ANON_GROWTH_MAX_KIB=1024
 ANON_MAX_KIB=20480

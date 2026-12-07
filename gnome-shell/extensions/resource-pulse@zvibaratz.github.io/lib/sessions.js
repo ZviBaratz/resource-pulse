@@ -1,12 +1,15 @@
-// The sessions source, pure: turns herdr's agent snapshot, transcript mtimes and process facts (all read by the IO
-// layer, service/cockpit.js) into the object parseSessionsSource in lib/cockpitProtocol.js rebuilds. No Gio, no GLib
-// and no Shell import, so it runs under plain gjs.
+// The sessions source, pure: turns herdr's agent snapshot, Claude Code's session files, transcript mtimes and process
+// facts (all read by the IO layer, service/sources/sessions.js) into the object parseSessionsSource in
+// lib/cockpitProtocol.js rebuilds. No Gio, no GLib and no Shell import, so it runs under plain gjs.
 //
 // Names, ids and the mangling of a transcript path follow how Claude Code names its project directories; the sidebar
-// tokens `acct` and `ctx_ok` / `ctx_warn` / `ctx_crit` are the card's own interface, read from a herdr pane's sidebar when the pane publishes them.
-// So are `need_since` and `ask`: a session waits on you when herdr says it is blocked, or when its pane carries
-// `need_since` (a question in prose waiting for an answer, since that time); `ask` is the question's first line. A
-// pane without them is read by herdr's state alone, as before they were published.
+// tokens `acct` and `ctx_ok` / `ctx_warn` / `ctx_crit` are the card's own interface, read from a herdr pane's sidebar
+// when the pane publishes them. So are `need_since` and `ask`. A session waits on you when any of three says so:
+// herdr's state is blocked; its pane carries `need_since` (a question in prose waiting for an answer, since that time;
+// `ask` is the question's first line); or its session file's status is waiting (a permission, a question or a dialog,
+// since that status began; `waitingFor` says which). What a session lacks, a token or its file, is read from the others
+// alone.
+import {isSessionFileWaiting, restingSinceUsecOf} from './claudeSessionFiles.js';
 import {guardDisplayName, guardFreeText} from './nameGuard.js';
 import {COCKPIT_REDACTED_NAME, MICROSECONDS_PER_SECOND, SECONDS_PER_DAY} from './constants.js';
 import {SESSION_STATES} from './cockpitProtocol.js';
@@ -30,10 +33,10 @@ const NEED_SINCE_FUTURE_SKEW_SECONDS = 120;
 const NEED_SINCE_OLDEST_SECONDS = 7 * SECONDS_PER_DAY;
 /** The marker an ask may open with, stripped before it is published. */
 const ASK_MARKER = '▸ ';
-/** The longest ask published, in characters (code points); a longer one is cut to one less, then ASK_ELLIPSIS. */
-const ASK_MAX_CHARS = 48;
-/** What ends an ask cut at ASK_MAX_CHARS. */
-const ASK_ELLIPSIS = '…';
+/** The longest ask or waitingFor published, in characters (code points); a longer one is cut to fit CUT_MARK. */
+const SHORT_TEXT_MAX_CHARS = 48;
+/** What ends a text cut at SHORT_TEXT_MAX_CHARS. */
+const CUT_MARK = '…';
 /** herdr's state for a session blocked on you; the state history records its letter for any minute waited on you. */
 const BLOCKED_STATE = 'blocked';
 /** The number in a context token's value, as the hook formats it: a bar glyph, a space and "62%". */
@@ -51,6 +54,8 @@ const VM_SWAP_PATTERN = /^VmSwap:\s+(\d+)\s*kB\s*$/m;
 /** /proc/<pid>/status counts memory in kibibytes. */
 const BYTES_PER_KIB = 1024;
 
+/** @typedef {import('./claudeSessionFiles.js').ClaudeSessionFile} ClaudeSessionFile */
+
 /**
  * @param {*} agentStatus - The `agent_status` of a herdr snapshot agent; absent for an agent herdr has not classified.
  * @returns {string} The status itself when it is one of working, blocked, idle or done; otherwise 'unknown'.
@@ -61,15 +66,16 @@ export function sessionStateFromAgentStatus(agentStatus) {
 }
 
 /**
- * Whether a session waits on you: herdr says it is blocked (a dialog to answer), or its pane carries a non-empty
- * `need_since` (a question in prose, which herdr reads as idle or done).
+ * Whether a session waits on you: herdr says it is blocked (a dialog to answer), its pane carries a non-empty
+ * `need_since` (a question in prose, which herdr reads as idle or done), or its session file says it waits.
  *
  * @param {object} agent - A claude agent of herdr's snapshot.
- * @returns {boolean} True when it waits on you by either half.
+ * @param {ClaudeSessionFile|null} sessionFile - The session's file; null when it has none.
+ * @returns {boolean} True when it waits on you by any of the three.
  */
-function isAgentWaitingOnYou(agent) {
+function isAgentWaitingOnYou(agent, sessionFile) {
     const isBlocked = sessionStateFromAgentStatus(agent.agent_status) === BLOCKED_STATE;
-    return isBlocked || hasNeedSince(agent.tokens);
+    return isBlocked || hasNeedSince(agent.tokens) || isSessionFileWaiting(sessionFile);
 }
 
 /**
@@ -85,11 +91,12 @@ function hasNeedSince(tokens) {
  * The state a minute of a session's state history records (lib/sessionStateHistory.js).
  *
  * @param {object} agent - A claude agent of herdr's snapshot.
- * @returns {string} 'blocked', the waiting letter's state, when the session waits on you by either half
- *     (isAgentWaitingOnYou); otherwise its own state (sessionStateFromAgentStatus).
+ * @param {ClaudeSessionFile|null} sessionFile - The session's file; null when it has none.
+ * @returns {string} 'blocked', the waiting letter's state, when the session waits on you (isAgentWaitingOnYou);
+ *     otherwise its own state (sessionStateFromAgentStatus).
  */
-export function historyStateOfAgent(agent) {
-    return isAgentWaitingOnYou(agent) ? BLOCKED_STATE : sessionStateFromAgentStatus(agent.agent_status);
+export function historyStateOfAgent(agent, sessionFile) {
+    return isAgentWaitingOnYou(agent, sessionFile) ? BLOCKED_STATE : sessionStateFromAgentStatus(agent.agent_status);
 }
 
 /**
@@ -116,26 +123,53 @@ function waitedSecondsFromTokens(tokens, nowUsec) {
 }
 
 /**
+ * How long a session has waited on you: the longer of the two waits that are dated, by its pane's `need_since` and by
+ * its session file, when it waits by both.
+ *
+ * @param {object} agent - A claude agent of herdr's snapshot.
+ * @param {ClaudeSessionFile|null} sessionFile - The session's file; null when it has none.
+ * @param {number} nowUsec - The time the wait counts to, in microseconds since the epoch.
+ * @returns {number|null} Whole seconds; null when neither dates a wait, so that a reader takes the idle age.
+ */
+function waitedSecondsOf(agent, sessionFile, nowUsec) {
+    const isFileWaitDated = isSessionFileWaiting(sessionFile) && sessionFile.statusSinceUsec !== null;
+    const waits = [
+        waitedSecondsFromTokens(agent.tokens, nowUsec),
+        isFileWaitDated ? secondsSince(sessionFile.statusSinceUsec, nowUsec) : null,
+    ].filter(waitedSeconds => waitedSeconds !== null);
+    return waits.length === 0 ? null : Math.max(...waits);
+}
+
+/**
+ * A short text of another program's, as it is published: through guardFreeText, then cut at SHORT_TEXT_MAX_CHARS
+ * characters.
+ *
+ * @param {string} text - The text.
+ * @returns {string} The text; COCKPIT_REDACTED_NAME whole when it carries a control character or a secret shape
+ *     anywhere, past the cut too.
+ */
+function guardedShortText(text) {
+    const guardedText = guardFreeText(text);
+    const characters = [...guardedText];
+    if (characters.length <= SHORT_TEXT_MAX_CHARS)
+        return guardedText;
+    const keptCharacters = characters.slice(0, SHORT_TEXT_MAX_CHARS - 1).join('');
+    return `${keptCharacters}${CUT_MARK}`;
+}
+
+/**
  * The first line of a session's question, as it is published: its `ask` token with a leading ASK_MARKER stripped,
- * through guardFreeText, then cut at ASK_MAX_CHARS characters.
+ * through guardedShortText.
  *
  * @param {*} tokens - A snapshot agent's sidebar tokens.
- * @returns {string|null} The ask; COCKPIT_REDACTED_NAME whole when it carries a control character or a secret shape
- *     anywhere, past the cut too; null when the token is absent, not text, or empty once its marker is stripped.
+ * @returns {string|null} The ask; null when the token is absent, not text, or empty once its marker is stripped.
  */
 function askFromTokens(tokens) {
     const askToken = tokenText(tokens, ASK_TOKEN_NAME);
     if (askToken === null)
         return null;
     const askText = askToken.startsWith(ASK_MARKER) ? askToken.slice(ASK_MARKER.length) : askToken;
-    if (askText === '')
-        return null;
-    const guardedAsk = guardFreeText(askText);
-    const askCharacters = [...guardedAsk];
-    if (askCharacters.length <= ASK_MAX_CHARS)
-        return guardedAsk;
-    const keptCharacters = askCharacters.slice(0, ASK_MAX_CHARS - 1).join('');
-    return `${keptCharacters}${ASK_ELLIPSIS}`;
+    return askText === '' ? null : guardedShortText(askText);
 }
 
 /**
@@ -154,21 +188,29 @@ export function displayNameForSession({workspaceLabel, cwd}) {
 }
 
 /**
- * How long a session has been idle: the age of its transcript (Claude appends to it while it works), else the age of
- * its process, which is an upper bound and so flagged.
+ * How long a session has been idle. Its session file says it, for a session that does nothing of its own: since its
+ * status began (restingSinceUsecOf), and not since its transcript was last written, which a backup or another tool can
+ * do to a session idle for days. For a busy session it is the time since its last output, its transcript's age (Claude
+ * appends to it while it works), or since it became busy where that is later. Without a session file it is the
+ * transcript's age, else the age of its process, which is an upper bound and so flagged.
  *
  * @param {object} times - What is known about the session's activity.
+ * @param {ClaudeSessionFile|null} [times.sessionFile] - The session's file; null when it has none.
  * @param {number|null} times.transcriptMtimeUsec - The transcript's modification time, in microseconds since the
- *     epoch; null when no transcript was found.
+ *     epoch; null when no transcript was found, or none was looked for.
  * @param {number|null} times.processStartedAtUsec - When the session's process started, in microseconds since the
  *     epoch; null when unknown.
  * @param {number} times.nowUsec - The current time, in microseconds since the epoch.
  * @returns {{idleSeconds: number|null, idleFromProcessAge: boolean}} Whole seconds, rounded down and at least 0;
- *     null seconds (and false) when neither time is known.
+ *     null seconds (and false) when no time is known.
  */
-export function idleAgeForSession({transcriptMtimeUsec, processStartedAtUsec, nowUsec}) {
-    if (Number.isFinite(transcriptMtimeUsec))
-        return {idleSeconds: secondsSince(transcriptMtimeUsec, nowUsec), idleFromProcessAge: false};
+export function idleAgeForSession({sessionFile = null, transcriptMtimeUsec, processStartedAtUsec, nowUsec}) {
+    const restingSinceUsec = restingSinceUsecOf(sessionFile);
+    const lastOutputTimesUsec = [transcriptMtimeUsec, sessionFile?.statusSinceUsec].filter(Number.isFinite);
+    const lastOutputUsec = lastOutputTimesUsec.length === 0 ? null : Math.max(...lastOutputTimesUsec);
+    const lastActiveUsec = restingSinceUsec ?? lastOutputUsec;
+    if (lastActiveUsec !== null)
+        return {idleSeconds: secondsSince(lastActiveUsec, nowUsec), idleFromProcessAge: false};
     if (Number.isFinite(processStartedAtUsec))
         return {idleSeconds: secondsSince(processStartedAtUsec, nowUsec), idleFromProcessAge: true};
     return {idleSeconds: null, idleFromProcessAge: false};
@@ -247,6 +289,8 @@ export function sessionKeyOf(agent) {
  * @param {Array<object>} inputs.agents - The `agents` of herdr's snapshot; those whose `agent` is not 'claude' are
  *     skipped.
  * @param {Object<string, string>} inputs.workspaceLabelsById - herdr workspace labels by workspace id.
+ * @param {Map<string, ClaudeSessionFile>} [inputs.sessionFileBySessionId] - Each session's file (Claude Code's, read by
+ *     lib/claudeSessionFiles.js) by session id; a session it does not hold, or no map at all, is read without one.
  * @param {Object<string, number|null>} inputs.transcriptMtimeUsecBySessionId - Transcript modification times by
  *     session id, in microseconds; a session with no transcript is missing or null.
  * @param {Object<string, {pid: number|null, startedAtUsec: number|null}>} inputs.processInfoByPaneId - The pane's
@@ -261,7 +305,7 @@ export function sessionKeyOf(agent) {
  * @param {boolean} inputs.herdrRunning - Whether herdr answered.
  * @returns {object} `{sampledAtUsec, intervalSeconds, herdrRunning, totalMemoryBytes, counts, waitingCount, rows}`:
  *     one row per claude agent, largest memory first (unknown memory last, ties by name); `counts` per SESSION_STATES
- *     entry; `waitingCount` the rows waiting on you, by either half; `totalMemoryBytes` the sum of the known memory.
+ *     entry; `waitingCount` the rows waiting on you; `totalMemoryBytes` the sum of the known memory.
  */
 export function buildSessionsSource(inputs) {
     const {agents, sampledAtUsec, intervalSeconds, herdrRunning} = inputs;
@@ -284,22 +328,25 @@ export function buildSessionsSource(inputs) {
 /**
  * @param {object} agent - One claude agent of herdr's snapshot.
  * @param {object} inputs - The inputs of buildSessionsSource.
- * @returns {object} The agent's row. Its waiting facts: `isWaitingOnYou` (isAgentWaitingOnYou); `waitedSeconds`, the
- *     wait read from need_since (waitedSecondsFromTokens), null when the session does not wait on you or its
- *     need_since does not read, so that a reader takes the idle age; and `ask` (askFromTokens), null while the pane
- *     carries no need_since.
+ * @returns {object} The agent's row. Its waiting facts: `isWaitingOnYou` (isAgentWaitingOnYou); `waitedSeconds`
+ *     (waitedSecondsOf), null when the session does not wait on you or nothing dates its wait, so that a reader takes
+ *     the idle age; `ask` (askFromTokens), null while the pane carries no need_since; and `waitingFor`, what its
+ *     session file says it waits for (guardedShortText), which only a row that has it carries.
  */
 function buildSessionRow(agent, inputs) {
     const workspaceId = stringOrNull(agent.workspace_id);
     const paneId = stringOrNull(agent.pane_id);
     const sessionId = isPlainObject(agent.agent_session) ? stringOrNull(agent.agent_session.value) : null;
+    const sessionFile = inputs.sessionFileBySessionId?.get(sessionId) ?? null;
     const processInfo = ownValue(inputs.processInfoByPaneId, paneId);
     const idleAge = idleAgeForSession({
+        sessionFile,
         transcriptMtimeUsec: ownValue(inputs.transcriptMtimeUsecBySessionId, sessionId) ?? null,
         processStartedAtUsec: isPlainObject(processInfo) ? processInfo.startedAtUsec ?? null : null,
         nowUsec: inputs.nowUsec,
     });
-    const isWaitingOnYou = isAgentWaitingOnYou(agent);
+    const isWaitingOnYou = isAgentWaitingOnYou(agent, sessionFile);
+    const waitingFor = sessionFile?.waitingFor ?? null;
     return {
         id: sessionRowId(workspaceId, paneId, sessionId),
         name: displayNameForSession({
@@ -316,9 +363,11 @@ function buildSessionRow(agent, inputs) {
         contextPercent: contextPercentFromTokens(agent.tokens),
         stateHistory: inputs.stateHistoryBySessionKey?.get(sessionKeyOf(agent)) ?? null,
         isWaitingOnYou,
-        waitedSeconds: isWaitingOnYou ? waitedSecondsFromTokens(agent.tokens, inputs.nowUsec) : null,
+        waitedSeconds: isWaitingOnYou ? waitedSecondsOf(agent, sessionFile, inputs.nowUsec) : null,
         // An ask belongs to the question need_since dates: one left on a pane without it is not published.
         ask: hasNeedSince(agent.tokens) ? askFromTokens(agent.tokens) : null,
+        // Few rows wait at once, so the field is left out of the others, not sent as null in each.
+        ...waitingFor === null ? {} : {waitingFor: guardedShortText(waitingFor)},
     };
 }
 

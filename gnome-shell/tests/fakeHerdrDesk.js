@@ -3,7 +3,8 @@
 // scripts/test-resource-pulse-cockpit-work.sh, which counts what the service does for each sample. Both run the
 // service's sessions source at a hundred times its watched pace.
 //
-// Usage: gjs -m gnome-shell/tests/fakeHerdrDesk.js <socket path> <home directory> <snapshot count file> [<claude pid>]
+// Usage: gjs -m gnome-shell/tests/fakeHerdrDesk.js <socket path> <home directory> <snapshot count file> \
+//          [<claude pid> <session pids>]
 //
 // It speaks herdr's socket framing (service/herdrSocket.js's header): one JSON request line, one reply line, then the
 // connection closes. It answers `session.snapshot` and `pane.process_info`; any other method is an invalid_request.
@@ -17,11 +18,18 @@
 //   for a transcript that is not at the path it tries first. Two kinds are not: MOVED_TRANSCRIPT_AGENT_INDEX's, which
 //   is in one of those directories, and that of a session which replaced another, written only
 //   TRANSCRIPT_DELAY_SNAPSHOTS snapshots after it, as when a session is opened and not prompted yet.
-// - `pane.process_info` answers, for a desk pane:
-//   - without <claude pid>, no foreground process, so the source asks again at every sample that reads its sessions'
-//     facts: herdr's replies, the native memory a collection frees, come as often as they can;
-//   - with it, a claude process of that pid, the same for every pane. While the pid names a process in its terminal's
-//     foreground, the source remembers each answer, as it does on a desk in use, and asks only for a new pane.
+// - Claude Code's session files are under <home>/.claude/sessions, one a session, each written again when its session's
+//   status moves on.
+//   - Without <claude pid>, they are the files of sessions herdr does not show. The source stats them all and reads
+//     each changed one, and still reads the desk's own sessions from herdr and their transcripts alone; and
+//     `pane.process_info` answers with no foreground process, so it asks again at every sample that reads its sessions'
+//     facts. The work that leaves memory to a collection comes as often as it can.
+//   - With it, they are the desk's sessions' own, each with a live process of its own: the next of <session pids>, a
+//     list separated by commas. Only FILELESS_AGENT_INDEX's session has none, as a teammate of an agent team has none;
+//     `pane.process_info` answers for its pane with a claude process of <claude pid>. While that pid names a process in
+//     its terminal's foreground, the source remembers the answer, as it does on a desk in use.
+// - Each snapshot's desk goes to <snapshot count file>.desk, a line each: `<snapshot> <busy sessions with a file>
+//   <session files written since the snapshot before>`, so that a reader can tell the work the desk's changes make.
 // - The snapshot count goes to <snapshot count file> every SNAPSHOT_COUNT_WRITE_EVERY_SNAPSHOTS snapshots, as
 //   `<snapshots> <process_info requests> <session churns>`, written whole and renamed into place. A count of snapshots
 //   takes in the one being answered; a count of process_info requests, those before it.
@@ -31,12 +39,20 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
-import {DESK_SESSION_COUNT, REPOSITORY_PATH_PREFIX, deskAgent, deskSnapshot, deskStatusOf} from './herdrDesk.js';
+import {
+    DESK_SESSION_COUNT, REPOSITORY_PATH_PREFIX, deskAgent, deskSessionFileText, deskSnapshot, deskStatusOf,
+    isSessionFileBusy,
+} from './herdrDesk.js';
 
 const IDLE_PROJECT_DIRECTORY_COUNT = 1200;
 /** The agent whose transcript is elsewhere, and the idle project directory it is in, by number. */
 const MOVED_TRANSCRIPT_AGENT_INDEX = DESK_SESSION_COUNT - 1;
 const MOVED_TRANSCRIPT_DIRECTORY_NUMBER = 160;
+/** With <claude pid>, the agent whose session has no file. */
+const FILELESS_AGENT_INDEX = DESK_SESSION_COUNT - 2;
+/** Without <claude pid>, the first pid of the session files': no process is looked for by it. */
+const FIRST_UNSEEN_SESSION_PID = 4_000_001;
+const UNSEEN_SESSION_START_TICKS = 5000;
 const TRANSCRIPT_DELAY_SNAPSHOTS = 12;
 const STATUS_CHANGE_EVERY_SNAPSHOTS = 3;
 const SESSION_CHURN_EVERY_SNAPSHOTS = 20;
@@ -45,19 +61,31 @@ const MILLISECONDS_PER_SECOND = 1000;
 const TRANSCRIPT_DIRECTORY_MODE = 0o700;
 /** A pid on the command line: a positive whole number. */
 const PID_PATTERN = /^[1-9][0-9]*$/;
+const PID_SEPARATOR = ',';
+/** In /proc/<pid>/stat, starttime's place among the fields after the command's closing parenthesis. */
+const START_TIME_INDEX_AFTER_COMMAND = 19;
 /** As lib/sessions.js's transcriptPathCandidates names a project directory: every `/` and `.` of the cwd a `-`. */
 const PROJECT_DIRECTORY_MANGLE_PATTERN = /[/.]/g;
 const EXIT_STATUS_USAGE = 2;
 
-const [socketPath, homeDirectory, snapshotCountPath, claudePidText] = ARGV;
-const isClaudePidValid = claudePidText === undefined || PID_PATTERN.test(claudePidText);
-if (!socketPath || !homeDirectory || !snapshotCountPath || !isClaudePidValid) {
-    printerr('usage: gjs -m fakeHerdrDesk.js <socket path> <home directory> <snapshot count file> [<claude pid>]');
+const [socketPath, homeDirectory, snapshotCountPath, claudePidText, sessionPidsText] = ARGV;
+const sessionPidTexts = sessionPidsText?.split(PID_SEPARATOR) ?? [];
+const hasValidPids = sessionPidTexts.length >= DESK_SESSION_COUNT &&
+    [claudePidText, ...sessionPidTexts].every(pidText => PID_PATTERN.test(pidText));
+const arePidsValid = claudePidText === undefined || hasValidPids;
+if (!socketPath || !homeDirectory || !snapshotCountPath || !arePidsValid) {
+    printerr('usage: gjs -m fakeHerdrDesk.js <socket path> <home directory> <snapshot count file> ' +
+        `[<claude pid> <session pids, at least ${DESK_SESSION_COUNT}, separated by commas>]`);
     System.exit(EXIT_STATUS_USAGE);
 }
 
-/** The pid every desk pane's claude process is said to have; null when no pane has one. */
+/** The pid the claude process of a pane is said to have; null when no pane has one. */
 const claudePid = claudePidText === undefined ? null : Number(claudePidText);
+/** The processes the desk's next sessions take, one each. */
+const unusedSessionPids = sessionPidTexts.map(Number);
+/** Each session's process, as its file names it: `{pid, startTicks}` by session id; none for one without a file. */
+const processBySessionId = new Map();
+let writtenSessionFileCount = 0;
 let nextPaneNumber = 1;
 let nextSessionNumber = 1;
 let snapshotCount = 0;
@@ -99,9 +127,63 @@ function writeTranscriptOf(agent) {
 }
 
 /**
+ * @param {number} pid - A live process.
+ * @returns {number} When it started, in clock ticks after boot.
+ * @throws {GLib.Error} When there is no such process: the desk cannot be served as described.
+ */
+function startTicksOf(pid) {
+    const [, statBytes] = GLib.file_get_contents(`/proc/${pid}/stat`);
+    const statText = new TextDecoder().decode(statBytes);
+    const fieldsAfterCommand = statText.slice(statText.lastIndexOf(')') + 1).trim().split(' ');
+    return Number(fieldsAfterCommand[START_TIME_INDEX_AFTER_COMMAND]);
+}
+
+/**
+ * @param {number} agentIndex - An agent's place on the desk.
+ * @returns {{pid: number, startTicks: number}|null} The process its new session's file names (see the header); null for
+ *     a session without a file.
+ */
+function processForSessionFile(agentIndex) {
+    if (claudePid === null)
+        return {pid: FIRST_UNSEEN_SESSION_PID + agentIndex, startTicks: UNSEEN_SESSION_START_TICKS};
+    if (agentIndex === FILELESS_AGENT_INDEX)
+        return null;
+    const pid = unusedSessionPids.shift();
+    return {pid, startTicks: startTicksOf(pid)};
+}
+
+/**
+ * @param {object} agent - A desk agent.
+ * @returns {string|null} Its session file's path; null when it has none.
+ */
+function sessionFilePathOf(agent) {
+    const sessionProcess = processBySessionId.get(agent.agent_session.value);
+    return sessionProcess === undefined ? null : `${sessionFilesDirectory}/${sessionProcess.pid}.json`;
+}
+
+/**
+ * Writes a session's file, when it has one, its status beginning now.
+ *
+ * @param {object} agent - A desk agent.
+ * @returns {void}
+ * @throws {GLib.Error} When the file cannot be written: the desk cannot be served as described.
+ */
+function writeSessionFileOf(agent) {
+    const sessionFilePath = sessionFilePathOf(agent);
+    if (sessionFilePath === null)
+        return;
+    const sessionId = agent.agent_session.value;
+    GLib.file_set_contents(sessionFilePath, deskSessionFileText(agent, {
+        ...processBySessionId.get(sessionId), statusSinceMs: Date.now(),
+        sessionId: claudePid === null ? `unseen-${sessionId}` : sessionId,
+    }));
+    writtenSessionFileCount++;
+}
+
+/**
  * @param {number} agentIndex - The agent's place on the desk.
  * @returns {object} A new claude agent for that place, in herdr's snapshot shape, with a pane and a session never
- *     used before. Its transcript has a path and is not written yet.
+ *     used before. Its session file, when it has one, is written; its transcript has a path and is not written yet.
  */
 function newAgent(agentIndex) {
     const openedAtSeconds = Math.floor(Date.now() / MILLISECONDS_PER_SECOND);
@@ -112,9 +194,15 @@ function newAgent(agentIndex) {
         ? idleProjectDirectory(MOVED_TRANSCRIPT_DIRECTORY_NUMBER) : projectDirectoryOf(agent.cwd);
     const sessionId = agent.agent_session.value;
     transcriptPathBySessionId.set(sessionId, `${projectDirectory}/${sessionId}.jsonl`);
+    const sessionProcess = processForSessionFile(agentIndex);
+    if (sessionProcess !== null)
+        processBySessionId.set(sessionId, sessionProcess);
+    writeSessionFileOf(agent);
     return agent;
 }
 
+const sessionFilesDirectory = `${homeDirectory}/.claude/sessions`;
+GLib.mkdir_with_parents(sessionFilesDirectory, TRANSCRIPT_DIRECTORY_MODE);
 for (let directoryNumber = 1; directoryNumber <= IDLE_PROJECT_DIRECTORY_COUNT; directoryNumber++)
     GLib.mkdir_with_parents(idleProjectDirectory(directoryNumber), TRANSCRIPT_DIRECTORY_MODE);
 const deskAgents = Array.from({length: DESK_SESSION_COUNT}, (_unused, agentIndex) => newAgent(agentIndex));
@@ -142,8 +230,25 @@ function writeSnapshotCount() {
 }
 
 /**
- * Moves the desk on by one snapshot: a status change, a session churn and a delayed transcript when each is due, and
- * the count written when due. Once the home directory is gone it writes nothing and ends the program instead.
+ * Adds the desk as this snapshot shows it to the desk's lines (see the header).
+ *
+ * @returns {void}
+ * @throws {GLib.Error} When the line cannot be written.
+ */
+function writeDeskLine() {
+    const busySessionCount =
+        deskAgents.filter(agent => sessionFilePathOf(agent) !== null && isSessionFileBusy(agent)).length;
+    const deskLine = `${snapshotCount} ${busySessionCount} ${writtenSessionFileCount}\n`;
+    const deskLines = Gio.File.new_for_path(`${snapshotCountPath}.desk`).append_to(Gio.FileCreateFlags.NONE, null);
+    deskLines.write_all(new TextEncoder().encode(deskLine), null);
+    deskLines.close(null);
+    writtenSessionFileCount = 0;
+}
+
+/**
+ * Moves the desk on by one snapshot: a status change, a session churn and a delayed transcript when each is due, the
+ * desk's line, and the count written when due. Once the home directory is gone it writes nothing and ends the program
+ * instead.
  *
  * @returns {void}
  */
@@ -158,6 +263,7 @@ function advanceDesk() {
         const changedAgent = deskAgents[changedAgentIndex];
         changedAgent.state_change_seq++;
         changedAgent.agent_status = deskStatusOf(changedAgentIndex, changedAgent.state_change_seq);
+        writeSessionFileOf(changedAgent);
         const isTranscriptDelayed = delayedTranscripts.some(delayed => delayed.agent === changedAgent);
         if (!isTranscriptDelayed)
             writeTranscriptOf(changedAgent);
@@ -165,8 +271,12 @@ function advanceDesk() {
     if (snapshotCount % SESSION_CHURN_EVERY_SNAPSHOTS === 0) {
         const churnedAgentIndex = sessionChurnCount % DESK_SESSION_COUNT;
         const endedSessionId = deskAgents[churnedAgentIndex].agent_session.value;
+        const endedSessionFilePath = sessionFilePathOf(deskAgents[churnedAgentIndex]);
         GLib.unlink(transcriptPathBySessionId.get(endedSessionId));
         transcriptPathBySessionId.delete(endedSessionId);
+        if (endedSessionFilePath !== null)
+            GLib.unlink(endedSessionFilePath);
+        processBySessionId.delete(endedSessionId);
         const openedAgent = newAgent(churnedAgentIndex);
         deskAgents[churnedAgentIndex] = openedAgent;
         delayedTranscripts.push({agent: openedAgent, dueSnapshotCount: snapshotCount + TRANSCRIPT_DELAY_SNAPSHOTS});
@@ -174,6 +284,7 @@ function advanceDesk() {
     }
     while (delayedTranscripts.length > 0 && delayedTranscripts[0].dueSnapshotCount <= snapshotCount)
         writeTranscriptOf(delayedTranscripts.shift().agent);
+    writeDeskLine();
     if (snapshotCount % SNAPSHOT_COUNT_WRITE_EVERY_SNAPSHOTS === 0)
         writeSnapshotCount();
 }

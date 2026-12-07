@@ -1,5 +1,5 @@
-// The monitor tile's agents track, recorded: how many sessions were working, and which were waiting on you (by herdr's
-// blocked state or by need_since, lib/sessionOrder.js isWaitingOnYou), at each Sample of the last five minutes. Pure:
+// The monitor tile's agents track, recorded: how many sessions were working, and which were waiting on you
+// (lib/sessionOrder.js isWaitingOnYou), at each Sample of the last five minutes. Pure:
 // no GObject, no signal, no timer, so it can be kept across a disable as plain data.
 //
 // - One slot per Sample, as the pulse client's histories gain them, told what the histories did

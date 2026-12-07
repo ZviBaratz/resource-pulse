@@ -10,13 +10,17 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {COCKPIT_LOG_PREFIX, STAT_ONLY_LOCAL_DOTFILE_PATTERN, STAT_ONLY_PATH_FRAGMENTS} from '../../lib/constants.js';
+import {
+    COCKPIT_LOG_PREFIX, MICROSECONDS_PER_SECOND, STAT_ONLY_LOCAL_DOTFILE_PATTERN, STAT_ONLY_PATH_FRAGMENTS,
+} from '../../lib/constants.js';
 import {readFileToEnd} from '../fileIo.js';
 
 /** GLib.Dir.open's flags, which GLib reserves: always none. */
 const NO_DIRECTORY_FLAGS = 0;
-/** The attributes a modification-time stat asks for: seconds and their microseconds. */
-const MODIFICATION_TIME_ATTRIBUTES = 'time::modified,time::modified-usec';
+/** The attributes a modification-time stat asks for: whole seconds since the epoch, and the microseconds past them. */
+const MODIFIED_SECONDS_ATTRIBUTE = 'time::modified';
+const MODIFIED_MICROSECONDS_ATTRIBUTE = 'time::modified-usec';
+const MODIFICATION_TIME_ATTRIBUTES = `${MODIFIED_SECONDS_ATTRIBUTE},${MODIFIED_MICROSECONDS_ATTRIBUTE}`;
 
 /**
  * readFileRefusingSecrets's refusal of a stat-only path, typed so that a caller can tell it from a fault: its message
@@ -88,8 +92,18 @@ export function listEntryNames(directoryPath) {
  * @returns {number|null} Microseconds since the epoch; null when the file does not exist or cannot be stat'ed.
  */
 export function modificationTimeUsecOrNull(path) {
-    if (!GLib.file_test(path, GLib.FileTest.EXISTS))
-        return null;
+    return GLib.file_test(path, GLib.FileTest.EXISTS) ? listedFileModificationTimeUsecOrNull(path) : null;
+}
+
+/**
+ * modificationTimeUsecOrNull for a file a listing just named, which is there but for one removed since: the stat alone,
+ * with no existence test before it.
+ *
+ * @param {string} path - Absolute path.
+ * @returns {number|null} Microseconds since the epoch, a link's own when its target is missing; null when the file is
+ *     gone or cannot be stat'ed.
+ */
+export function listedFileModificationTimeUsecOrNull(path) {
     let fileInfo;
     try {
         fileInfo = Gio.File.new_for_path(path)
@@ -99,7 +113,10 @@ export function modificationTimeUsecOrNull(path) {
             return null;
         throw error;
     }
-    return fileInfo.get_modification_date_time()?.to_unix_usec() ?? null;
+    // The two attributes, not get_modification_date_time: its GLib.DateTime is one more object to collect for each
+    // file.
+    return fileInfo.get_attribute_uint64(MODIFIED_SECONDS_ATTRIBUTE) * MICROSECONDS_PER_SECOND +
+        fileInfo.get_attribute_uint32(MODIFIED_MICROSECONDS_ATTRIBUTE);
 }
 
 /**

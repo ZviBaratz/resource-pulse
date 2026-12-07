@@ -1,12 +1,15 @@
 // A desk of Claude Code sessions as herdr's `session.snapshot` describes it: the agents, and the rest of a snapshot,
 // which the cockpit service hardly reads. fakeHerdrDesk.js serves it on a socket and moves it on;
-// cockpitChangedSize.test.js gives it to the sessions source as it stands. Pure: no socket, no file, no clock.
+// cockpitChangedSize.test.js gives it to the sessions source as it stands. And the session file Claude Code would write
+// for an agent, as text. Pure: no socket, no file, no clock.
 //
 // - The desk holds DESK_SESSION_COUNT claude agents over DESK_WORKSPACE_COUNT labelled workspaces, each with an
 //   account token and a context token, every NEED_SINCE_EVERY_NTH_AGENT-th waiting on you by `need_since` and `ask`.
 // - A snapshot also carries what herdr sends and the service does not read: the workspaces' worktrees, the tabs, the
 //   panes (the agents' and PLAIN_PANE_COUNT others) and the tabs' layouts. With them a reply is about 90 KB, the size
 //   herdr 0.9.1 sends for a desk this full, so the service reads it in two chunks, as it does there.
+
+import {sessionFileText} from './claudeSessionFileTexts.js';
 
 /** How many Claude Code sessions the desk holds. */
 export const DESK_SESSION_COUNT = 42;
@@ -21,6 +24,10 @@ const CONTEXT_PERCENT_STEP = 7;
 const SESSION_NUMBER_DIGITS = 12;
 /** The statuses an agent goes through, in order; agentIndex + state_change_seq is its place in the cycle. */
 const STATUS_CYCLE = ['working', 'idle', 'blocked', 'idle', 'done', 'working'];
+/** What a session's file says its status is, by herdr's for its pane. */
+const SESSION_FILE_STATUS_BY_AGENT_STATUS = {working: 'busy', idle: 'idle', blocked: 'waiting', done: 'shell'};
+/** The session file's status of a session at work: the sessions source looks for that session's transcript. */
+const BUSY_SESSION_FILE_STATUS = SESSION_FILE_STATUS_BY_AGENT_STATUS.working;
 /** A worktree's path up to its branch, and a repository's up to its number: as long as they run on a desk in use. */
 const WORKTREE_PATH_PREFIX = '/home/someone/.worktrees/a-repository-name';
 export const REPOSITORY_PATH_PREFIX = '/home/someone/Projects/a-repository-name';
@@ -71,6 +78,29 @@ export function deskAgent({agentIndex, paneNumber, sessionNumber, openedAtSecond
         terminal_title: `✳ ${terminalTitle}`, terminal_title_stripped: terminalTitle, tokens,
         workspace_id: workspaceId,
     };
+}
+
+/**
+ * @param {object} agent - A desk agent.
+ * @returns {boolean} Whether its session's file says it is at work.
+ */
+export function isSessionFileBusy(agent) {
+    return SESSION_FILE_STATUS_BY_AGENT_STATUS[agent.agent_status] === BUSY_SESSION_FILE_STATUS;
+}
+
+/**
+ * @param {object} agent - A desk agent.
+ * @param {object} process - Its claude process, and the rest of what its file says.
+ * @param {number} process.pid - The process.
+ * @param {number} process.startTicks - When it started, in clock ticks after boot.
+ * @param {number} process.statusSinceMs - When the agent's status began, in milliseconds since the epoch.
+ * @param {string} [process.sessionId] - The session the file is of, when it is not the agent's own.
+ * @returns {string} The text of the session file Claude Code would write for it.
+ */
+export function deskSessionFileText(agent, {pid, startTicks, statusSinceMs, sessionId = agent.agent_session.value}) {
+    const status = SESSION_FILE_STATUS_BY_AGENT_STATUS[agent.agent_status];
+    const waitingFor = status === 'waiting' ? 'permission prompt' : undefined;
+    return sessionFileText({pid, sessionId, startTicks, status, statusSinceMs, waitingFor, cwd: agent.cwd});
 }
 
 const deskWorkspaces = Array.from({length: DESK_WORKSPACE_COUNT}, (_unused, workspaceIndex) => ({

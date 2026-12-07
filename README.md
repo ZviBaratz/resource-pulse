@@ -33,10 +33,12 @@ The cockpit's Sessions tile, the layout's `sessions` card, lists the Claude Code
 [herdr](https://github.com/herdrdev/herdr), a terminal workspace manager for coding agents. It reads herdr's socket,
 `~/.config/herdr/herdr.sock`. Without herdr the tile says `herdr not running`, and the rest of the cockpit works.
 
-A session's name is its herdr workspace's label, else the last part of its directory. Its idle time is the age of
-its transcript, found under `~/.claude/projects`, and also under [clauth](https://github.com/uwuclxdy/clauth)'s
-profiles (`~/.clauth/profiles`) for those who use it. Without a transcript the tile shows the age of the
-session's Claude process instead.
+A session's name is its herdr workspace's label, else the last part of its directory. Since when it has been idle, and
+what it waits for when it waits on you, come from the file Claude Code keeps on each running session, under
+`~/.claude/sessions`. For a session at work, and for one without such a file, the idle time is the age of its
+transcript, found under `~/.claude/projects`, and also under [clauth](https://github.com/uwuclxdy/clauth)'s profiles
+(`~/.clauth/profiles`) for those who use it. Without either the tile shows the age of the session's Claude process
+instead.
 
 Two herdr sidebar tokens on a session's agent add a line each to its row's tooltip, when something publishes
 them:

@@ -302,5 +302,90 @@ test('sessions: an ask with a secret shape, anywhere in it and past the cut too,
 });
 test('sessions: a minute of the state history records the waiting letter for a session waiting on you by either ' +
     'half, and every other session\'s own state', () =>
-    assertEqual(fixtureInputs().agents.filter(agent => agent.agent === 'claude').map(sessions.historyStateOfAgent),
-        ['working', 'blocked', 'blocked', 'done', 'unknown']));
+    assertEqual(fixtureInputs().agents.filter(agent => agent.agent === 'claude')
+        .map(agent => sessions.historyStateOfAgent(agent, null)),
+    ['working', 'blocked', 'blocked', 'done', 'unknown']));
+
+/**
+ * @param {string} status - What the session's file says it does.
+ * @param {number} statusAgeSeconds - For how long.
+ * @param {object} [changes] - Other fields of the file's reading.
+ * @returns {object} A session file's reading (lib/claudeSessionFiles.js parseSessionFile).
+ */
+function sessionFileReading(status, statusAgeSeconds, changes = {}) {
+    return {sessionId: 'unused', pid: 1, startTimeTicks: 1, cwd: null, status, waitingFor: null,
+        statusSinceUsec: NOW_USEC - statusAgeSeconds * SECONDS_TO_USEC, ...changes};
+}
+
+/**
+ * @param {Object<string, object>} sessionFilesBySessionId - The fixture's sessions that have a file, and its reading.
+ * @param {(inputs: object) => void} [changeInputs] - Changes the fixture's other inputs.
+ * @returns {object} The sessions source built from the fixture with those files.
+ */
+function sourceWithSessionFiles(sessionFilesBySessionId, changeInputs = () => {}) {
+    const inputs = {...fixtureInputs(), sessionFileBySessionId: new Map(Object.entries(sessionFilesBySessionId))};
+    changeInputs(inputs);
+    return sessions.buildSessionsSource(inputs);
+}
+
+/**
+ * @param {object} source - A sessions source.
+ * @param {string} name - A session's name.
+ * @returns {object} Its row.
+ */
+function rowNamed(source, name) {
+    return source.rows.find(row => row.name === name);
+}
+
+test('sessions: a session at rest is idle since its file\'s status began, whatever wrote its transcript since', () => {
+    const idleSecondsWith = status => rowNamed(
+        sourceWithSessionFiles({'sess-ddd': sessionFileReading(status, 300_000)}), 'notes').idleSeconds;
+    assertEqual(['idle', 'shell', 'waiting'].map(idleSecondsWith), [300_000, 300_000, 300_000]);
+});
+test('sessions: a busy session is idle since its last output, its transcript\'s age, or since it became busy where ' +
+    'that is later or no transcript is known; so is one in a status not known here', () => {
+    const transcriptAges = {'sess-aaa': NOW_USEC - 5 * SECONDS_TO_USEC};
+    const idleSecondsWith = (status, statusAgeSeconds, transcriptMtimeUsecBySessionId) => rowNamed(
+        sourceWithSessionFiles({'sess-aaa': sessionFileReading(status, statusAgeSeconds)},
+        inputs => Object.assign(inputs, {transcriptMtimeUsecBySessionId})), 'Home sync').idleSeconds;
+    assertEqual([idleSecondsWith('busy', 480, transcriptAges), idleSecondsWith('busy', 2, transcriptAges),
+        idleSecondsWith('busy', 480, {}), idleSecondsWith('compacting', 480, transcriptAges)], [5, 2, 480, 5]);
+});
+test('sessions: a session whose file dates no status is read by its transcript, as one without a file', () =>
+    assertEqual(rowNamed(sourceWithSessionFiles(
+        {'sess-ccc': sessionFileReading('idle', 0, {statusSinceUsec: null})}), 'Reports').idleSeconds, 7200));
+test('sessions: a session whose file says it waits, waits on you whatever herdr\'s state, since that status began, ' +
+    'and its row says what for; the row keeps herdr\'s state, and its minute records the waiting letter', () => {
+    const waitingFile = sessionFileReading('waiting', 75, {waitingFor: 'permission prompt'});
+    const source = sourceWithSessionFiles({'sess-aaa': waitingFile});
+    const homeSync = rowNamed(source, 'Home sync');
+    const [homeSyncAgent] = fixtureInputs().agents;
+    assertEqual({state: homeSync.state, facts: waitingFactsOf(homeSync), waitingFor: homeSync.waitingFor,
+        waitingCount: source.waitingCount, minute: sessions.historyStateOfAgent(homeSyncAgent, waitingFile)},
+    {state: 'working', facts: [true, 75, null], waitingFor: 'permission prompt', waitingCount: 3, minute: 'blocked'});
+});
+test('sessions: a session waiting by need_since and by its file has waited since the earlier of the two; one whose ' +
+    'file dates no wait, since need_since', () => {
+    const waitedSecondsWith = sessionFile => rowNamed(
+        sourceWithSessionFiles({'sess-ccc': sessionFile}), 'Reports').waitedSeconds;
+    assertEqual([waitedSecondsWith(sessionFileReading('waiting', 60)),
+        waitedSecondsWith(sessionFileReading('waiting', 1000)),
+        waitedSecondsWith(sessionFileReading('waiting', 0, {statusSinceUsec: null})),
+        waitedSecondsWith(sessionFileReading('idle', 1000))],
+    [FIXTURE_NEED_SINCE_AGE_SECONDS, 1000, FIXTURE_NEED_SINCE_AGE_SECONDS, FIXTURE_NEED_SINCE_AGE_SECONDS]);
+});
+test('sessions: what a session waits for is guarded and cut as an ask is, and a row that waits for nothing said has ' +
+    'no such field', () => {
+    const waitingForWith = waitingFor => rowNamed(sourceWithSessionFiles(
+        {'sess-aaa': sessionFileReading('waiting', 1, {waitingFor})}), 'Home sync');
+    const secret = 'ghp_' + 'A1'.repeat(18);
+    assertEqual(['x'.repeat(49), `allow ${secret}`, 'a\u001bb'].map(text => waitingForWith(text).waitingFor),
+        [`${'x'.repeat(47)}…`, REDACTED, REDACTED]);
+    assertEqual([Object.hasOwn(waitingForWith(null), 'waitingFor'),
+        sessions.buildSessionsSource(fixtureInputs()).rows.some(row => Object.hasOwn(row, 'waitingFor'))],
+    [false, false]);
+});
+test('sessions: a row that says what its session waits for passes the protocol reader unchanged', () => {
+    const source = sourceWithSessionFiles({'sess-aaa': sessionFileReading('waiting', 1, {waitingFor: 'input needed'})});
+    assertEqual(cockpitProtocol.parseSessionsSource(JSON.parse(JSON.stringify(source))), source);
+});
