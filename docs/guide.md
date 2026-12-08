@@ -660,7 +660,8 @@ publishes the `configError` `missing`. The sources are served either way.
   whole size).
 - After a `sessions` sample the service runs a full garbage collection, at most once in 50 s: after every
   sample at the 60 s pace, and every fifth at the 10 s pace. herdr's replies are native memory the engine
-  does not count, so without it they pile up between collections.
+  does not count, so without it they pile up between collections. Once an hour the collection that is due also
+  drops the engine's compiled code ([The cockpit service's memory](#the-cockpit-services-memory)).
 
 **The secrets rule.** The service hands the drawing side only fields it chose:
 
@@ -2071,21 +2072,55 @@ of one core: the allocator's settings cost nothing that shows, and the search's 
 service's CPU. The copy with both held 10.9 to 13.7 MiB of anonymous memory from its fifth minute on, where the one as
 0.3.6 went from 15.9 to 20.0.
 
+**Compiled code** still piled up after that, slowly. SpiderMonkey, the JS engine, keeps all the code it has compiled,
+and the caches of its call sites, through a garbage collection that compiled code asked for; it drops them in one that
+runs with no compiled code on the stack. The sessions source asks for the service's collections and is soon compiled
+itself, so its collections kept everything. GJS has collections of its own that drop the code, but on some starts they
+come every 10 s and on others they all but stop after the first minute or so. So once an hour the source hands the
+collection that is due to the main loop, which runs it with no compiled code on the stack. Copies of the service side by
+side on an 8-core laptop, at a hundred times the watched pace for 14,400 samples, which is 40 hours at the watched pace:
+
+| The copy | Compiled code and unnamed mappings, samples 1,800 to 3,600 | The last 1,800 samples | CPU time |
+|---|---|---|---|
+| never drops its code (two) | 2.1 and 2.3 MiB | 2.8 and 3.6 MiB, still rising | 232 and 234 s |
+| drops it once an hour (three) | 1.7 to 1.8 MiB | 1.6 to 1.8 MiB | 234 to 237 s |
+| drops it every ten minutes (two) | 1.7 and 1.8 MiB | 1.5 and 1.7 MiB | 256 and 257 s |
+
+The main heap is another matter: it rose more in the copies that dropped their code more often. Between the same samples
+it rose by 0 and 0.3 MiB in those that never did, by 0.3 to 0.7 in those that did once an hour, and by 0.8 and 1.4 in
+those that did every ten minutes. Seven copies are too few to say that the drops cause it. The whole anonymous memory,
+the JS heap included, rose by 1.1 MiB in each of the first two and by 0.4 to 0.7 in the hourly ones: the drop about
+halves the climb, and does not end it. All seven were starts where GJS's own collections had all but stopped. Where they
+come every 10 s the code was dropped already, and what the hourly drop changes there was not measured.
+
 `scripts/test-resource-pulse-cockpit-memory.sh` holds it there. It runs a copy of the service whose scheduler runs a
-hundred times faster for 1800 sessions samples of such a desk, with the unit's settings and, as a control, with glibc's
-defaults. The desk is the costliest there is: its session files match none of its sessions, so the source stats them all
-and still asks herdr for every pane's process. With the unit's settings:
+hundred times faster for 1900 sessions samples of such a desk, with the unit's settings, with those and without the JS
+engine's compilers, and, as a control, with glibc's defaults. The desk is the costliest there is: its session files
+match none of its sessions, so the source stats them all and still asks herdr for every pane's process. With the unit's
+settings:
 
 - the unnamed mappings must hold at most 2048 KiB, which one arena keeps and glibc's defaults break;
 - the whole anonymous memory must be at most 20480 KiB over the last 300 samples, which a search that leaves objects
   behind for each directory without the transcript breaks;
-- it must grow by at most 1024 KiB from the 300 samples after the first 600 to the last 300, which bounds a leak of any
-  other kind. Over a run this short glibc's defaults can pass this one.
+- at least 4 of the service's own collections must leave no compiled code, and most of them some. The engine's log
+  shows which: one that drops the code leaves at most 430 KiB of native memory, and one that keeps it about 500 or more;
+- without the compilers, the memory in use must grow by at most 512 KiB from the 300 samples after the first 600 to the
+  last 300, which bounds a leak. That is 2.8 hours at the watched pace, so about 180 KiB an hour for memory outside the
+  JS heap.
+
+The memory in use is the anonymous memory outside the JS heap and what the JS heap holds after a collection. The whole
+anonymous memory moves by more than such a bound with nothing leaked: the engine keeps or gives back empty chunks of
+1008 KiB of the JS heap, one or two at a time, and with the compilers the main heap can move by 2 MiB or more at a time.
+Of a leak in JS arrays the growth shows less than half, because their elements are native memory inside the JS heap's
+mappings. The row on the drops sees that memory: about 100 KiB of it left behind hides a drop. What grows only with the
+compilers, other than compiled code, and a JS heap that fragments are held by the 20480 KiB alone.
 
 With glibc's defaults the unnamed mappings must hold over 2048 KiB, which shows that the first bound can see the
-retention on the host that runs the table. In three runs on an 8-core laptop the unnamed mappings held 544 to 672 KiB
-with the unit's settings and 8580 to 11972 with glibc's defaults, and the whole anonymous memory with the unit's
-settings was 16080 to 17804 KiB over the last window, with a growth of 28 to 456.
+retention on the host that runs the table. In eight runs on an 8-core laptop, four of them of 1800 samples, the unnamed
+mappings held 492 to 1416 KiB with the unit's settings and 7280 to 9368 with glibc's defaults, the whole anonymous
+memory with the unit's settings was 15580 to 17748 KiB over the last window, and the memory in use grew by -200 to 80
+without the compilers. In three runs each, an array of 128 numbers left behind at each sample, about 2 KiB of native
+memory by the engine's count, made that growth 720 to 904 KiB, and 1 KiB of GLib's memory 1276 to 3636.
 
 On a desk whose sessions have files of their own, four such copies held 14.2 MiB on average over the last window, from
 13.4 to 14.6, and four of the version before the session files 14.6, from 14.3 to 15.3: the files take no more memory
@@ -2217,7 +2252,7 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1825 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1827 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -2226,10 +2261,11 @@ CI's steps, to every table.
   over a fake `/proc` and `/sys`.
 - `scripts/test-resource-pulse-bus.sh` (67 checks): the D-Bus rows on a private bus: the sampler's test double, the
   cockpit's D-Bus face and entry point, and the clients of both.
-- `scripts/test-resource-pulse-cockpit-memory.sh` (6 checks): the cockpit service's memory over 1800 sessions
+- `scripts/test-resource-pulse-cockpit-memory.sh` (7 checks): the cockpit service's memory over 1900 sessions
   samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
-  with its unit's allocator settings, and with glibc's defaults as the control
-  ([The cockpit service's memory](#the-cockpit-services-memory)). It runs for about three minutes.
+  with its unit's allocator settings, with those and without the JS engine's compilers, where growth is judged, and
+  with glibc's defaults as the control ([The cockpit service's memory](#the-cockpit-services-memory)). It runs for
+  about three minutes.
 - `scripts/test-resource-pulse-cockpit-work.sh` (8 checks): what the cockpit service does for one sessions sample of the
   same desk, counted under `strace`: its herdr requests, the files it reads, tests, stats and lists, and the processes
   it starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace` and util-linux's `script`, and a

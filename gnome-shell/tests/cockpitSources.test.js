@@ -1743,6 +1743,64 @@ test('SessionsSource: garbage is collected after a sample\'s herdr requests, at 
         'after the first sample, not a second short of the interval, then at the interval');
 });
 
+test('SessionsSource: once per COMPILED_CODE_DROP_INTERVAL_SECONDS the collection due is the one that drops compiled ' +
+    'code, counted from the first collection, then from the last drop', async () => {
+    const fixture = rememberedProcessFixture(['p1']);
+    const monotonic = {usec: 5 * MICROSECONDS_PER_SECOND};
+    const dropSeconds = sessionsSource.COMPILED_CODE_DROP_INTERVAL_SECONDS;
+    const collectionSeconds = sessionsSource.GARBAGE_COLLECTION_INTERVAL_SECONDS;
+    let collected = 'nothing';
+    const source = sessionsSourceOver(fixture, {
+        nowUsec: () => fixture.clock.nowUsec, monotonicUsec: () => monotonic.usec,
+        collectGarbage: () => {
+            collected = 'garbage';
+        },
+        collectGarbageAndCode: () => {
+            collected = 'garbage and code';
+        },
+    });
+    const steps = [
+        [dropSeconds, 'garbage', 'the first, a whole interval after the source was made'],
+        [dropSeconds - 1, 'garbage', 'a second short of the interval'],
+        [1, 'nothing', 'the interval has passed, but no collection is due'],
+        [collectionSeconds - 1, 'garbage and code', 'the first collection due after it'],
+        [1, 'nothing', 'the drop was a collection, so the next is not due'],
+        [collectionSeconds - 1, 'garbage', 'the next one due'],
+        [dropSeconds - collectionSeconds - 1, 'garbage', 'a second short of an interval after the drop'],
+        [collectionSeconds, 'garbage and code', 'the first collection due after that'],
+        [dropSeconds, 'garbage and code', 'exactly an interval after the last drop'],
+    ];
+    for (const [advanceSeconds, expected, when] of steps) {
+        monotonic.usec += advanceSeconds * MICROSECONDS_PER_SECOND;
+        collected = 'nothing';
+        await source.sample();
+        assertEqual(collected, expected, when);
+    }
+});
+
+test('SessionsSource: a collection that drops compiled code and throws is logged, and the next one is an ordinary one',
+    async () => {
+    const fixture = rememberedProcessFixture(['p1']);
+    const monotonic = {usec: 0};
+    const loggedLines = [];
+    const collections = [];
+    const source = sessionsSourceOver(fixture, {
+        nowUsec: () => fixture.clock.nowUsec, monotonicUsec: () => monotonic.usec,
+        logWriter: line => loggedLines.push(line), collectGarbage: () => collections.push('garbage'),
+        collectGarbageAndCode: () => {
+            throw new Error('no idle source');
+        },
+    });
+    await source.sample();
+    monotonic.usec += sessionsSource.COMPILED_CODE_DROP_INTERVAL_SECONDS * MICROSECONDS_PER_SECOND;
+    const sessions = await source.sample();
+    monotonic.usec += sessionsSource.GARBAGE_COLLECTION_INTERVAL_SECONDS * MICROSECONDS_PER_SECOND;
+    await source.sample();
+    assertEqual(sessions.rows.map(row => row.paneId), ['p1']);
+    assertEqual(collections, ['garbage', 'garbage']);
+    assertEqual(loggedLines, ['cockpit: sessions: garbage collection failed: no idle source']);
+});
+
 test('SessionsSource: a collection that throws is logged, and the sample still resolves with its rows', async () => {
     const fixture = rememberedProcessFixture(['p1']);
     const loggedLines = [];
