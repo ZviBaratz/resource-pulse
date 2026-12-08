@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Added
 
 - The tooltip says what a session waits for: "waiting on you, 12m: permission prompt". The cockpit service now also
@@ -582,7 +584,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.7...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.7...v0.4.0
 [0.3.7]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.4...v0.3.5
