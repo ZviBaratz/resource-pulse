@@ -41,6 +41,13 @@
 // pushed it to swap. A collection cost about as much CPU as the rest of a full sample (about 7 ms; both measured
 // before snapshot ticks, which cost about 4 ms), so the watched pace (10 s) collects every fifth sample, and the
 // unwatched pace (60 s) after every sample.
+//
+// Once per COMPILED_CODE_DROP_INTERVAL_SECONDS the collection due also drops SpiderMonkey's compiled code
+// (collectGarbageAndCode). SpiderMonkey keeps all of it, and the caches of its call sites, through a collection that
+// compiled code asked for, and drops both in one that runs with no compiled code on the stack. sample() is soon
+// compiled, so the collections it asks for keep them, and they piled up: by about 1 MiB over 14,400 samples of a copy
+// at a hundred times the watched pace, as many as 40 hours of watching take. What is still in use has to be compiled
+// again after a drop: in that copy one an hour cost about 1 % more CPU, and one every ten minutes 10 %.
 import GLib from 'gi://GLib';
 import System from 'system';
 
@@ -104,6 +111,9 @@ const SESSION_FACTS_MAX_AGE_USEC = SESSION_FACTS_MAX_AGE_SECONDS * MICROSECONDS_
  */
 export const GARBAGE_COLLECTION_INTERVAL_SECONDS = 50;
 const GARBAGE_COLLECTION_INTERVAL_USEC = GARBAGE_COLLECTION_INTERVAL_SECONDS * MICROSECONDS_PER_SECOND;
+/** The least time between two of the source's collections that also drop compiled code (see the header). */
+export const COMPILED_CODE_DROP_INTERVAL_SECONDS = 3600;
+const COMPILED_CODE_DROP_INTERVAL_USEC = COMPILED_CODE_DROP_INTERVAL_SECONDS * MICROSECONDS_PER_SECOND;
 /** _claudeProcessOfPane's answer for a pane it cannot ask about: no process and so no start time. */
 const NO_CLAUDE_PROCESS = Object.freeze({claudeProcess: null, startTimeTicks: null});
 /** buildSessionsSource's interval input: the scheduler stamps the effective interval over it. */
@@ -111,6 +121,18 @@ const PLACEHOLDER_INTERVAL_SECONDS = 0;
 /** Template keys of this source's log lines, so each logs once per ERROR_LOG_REPEAT_INTERVAL_USEC whatever its text. */
 const CONNECT_REFUSED_LOG_KEY = 'sessions: herdr: connect-refused';
 const GARBAGE_COLLECTION_LOG_KEY = 'sessions: garbage collection';
+
+/**
+ * Has the main loop run, once, a full garbage collection that also drops compiled code. The callback is the native
+ * System.gc itself, not a function that calls it, so no compiled code is on the stack when it runs (see the header):
+ * only the script that started the main loop, which ran once and was never compiled. System.gc returns nothing, which
+ * removes the source.
+ *
+ * @returns {void}
+ */
+function collectGarbageAndCodeFromMainLoop() {
+    GLib.idle_add(GLib.PRIORITY_DEFAULT, System.gc);
+}
 
 /**
  * @param {Array<object>} foregroundProcesses - process_info's `foreground_processes`.
@@ -179,6 +201,8 @@ export class SessionsSource {
      * @param {(line: string) => void} [dependencies.logWriter] - Where this source's own journal lines go.
      * @param {() => void} [dependencies.collectGarbage] - Runs a full garbage collection; called after a sample at
      *     most once per GARBAGE_COLLECTION_INTERVAL_SECONDS.
+     * @param {() => void} [dependencies.collectGarbageAndCode] - Runs, or has the main loop run, one that also drops
+     *     compiled code; called in place of collectGarbage once per COMPILED_CODE_DROP_INTERVAL_SECONDS.
      * @param {() => number} [dependencies.monotonicUsec] - Monotonic microseconds, which time the collections, the age
      *     of the last full sample's facts and the session files' checks of their processes.
      */
@@ -195,12 +219,17 @@ export class SessionsSource {
         nowUsec = () => GLib.get_real_time(),
         logWriter = line => console.warn(line),
         collectGarbage = () => System.gc(),
+        collectGarbageAndCode = collectGarbageAndCodeFromMainLoop,
         monotonicUsec = () => GLib.get_monotonic_time(),
     } = {}) {
         this._collectGarbage = collectGarbage;
+        this._collectGarbageAndCode = collectGarbageAndCode;
         this._monotonicUsec = monotonicUsec;
         /** When the last collection ran, in monotonic microseconds; null before the first. */
         this._lastCollectionMonotonicUsec = null;
+        /** When a collection that drops compiled code was last asked for, or, until one was, when the first collection
+         *  ran, in monotonic microseconds; null before that. */
+        this._lastCodeDropMonotonicUsec = null;
         /** Each pane's last claude process answer that can be recognised again: `{claudeProcess, startTimeTicks,
          *  askedAtUsec}` by pane id. Pruned to the panes of each sample that gathers its facts to the end; a sample
          *  that stops earlier (herdr not running, a rejected request) prunes nothing, which is safe because every
@@ -257,9 +286,10 @@ export class SessionsSource {
     }
 
     /**
-     * Collects the garbage when GARBAGE_COLLECTION_INTERVAL_SECONDS have passed since the last collection, or none
-     * ran yet. A collection that fails is logged (rate-limited) and never thrown, as the sampler's is: it runs after
-     * the sample, whose result or rejection must stand.
+     * Collects the garbage when GARBAGE_COLLECTION_INTERVAL_SECONDS have passed since the last collection, or none ran
+     * yet, and the compiled code with it when COMPILED_CODE_DROP_INTERVAL_SECONDS have passed since that was last asked
+     * for, or since the first collection. A collection that fails is logged (rate-limited) and never thrown, as the
+     * sampler's is: it runs after the sample, whose result or rejection must stand.
      *
      * @returns {void}
      */
@@ -270,8 +300,16 @@ export class SessionsSource {
         if (!isCollectionDue)
             return;
         this._lastCollectionMonotonicUsec = nowMonotonicUsec;
+        this._lastCodeDropMonotonicUsec ??= nowMonotonicUsec;
+        const isCodeDropDue =
+            nowMonotonicUsec - this._lastCodeDropMonotonicUsec >= COMPILED_CODE_DROP_INTERVAL_USEC;
+        if (isCodeDropDue)
+            this._lastCodeDropMonotonicUsec = nowMonotonicUsec;
         try {
-            this._collectGarbage();
+            if (isCodeDropDue)
+                this._collectGarbageAndCode();
+            else
+                this._collectGarbage();
         } catch (error) {
             this._errorLog.log(`sessions: garbage collection failed: ${describeError(error)}`,
                 GARBAGE_COLLECTION_LOG_KEY);

@@ -13,8 +13,8 @@
 # every 100 ms for END_SNAPSHOTS samples, under the allocator settings resource-pulse-cockpit.service gives it (with
 # more than one arena glibc opens files of its own).
 #   - Two of the source's ages are divided as its timeouts are, the facts' and the garbage collection's, so every third
-#     sample is a full one, as shipped. The third age, the process answers', is left as shipped: no answer gets old
-#     enough in a run of seconds to be asked for again.
+#     sample is a full one, as shipped. The other two, the process answers' and the compiled code's, are left as
+#     shipped: in a run of seconds no answer gets old enough to be asked for again, and no code to be dropped.
 #   - Every session but one has a session file of Claude Code's and a live process of its own, as on a desk in use. The
 #     one without is read through herdr, as a teammate of an agent team is: the fake herdr
 #     (gnome-shell/tests/fakeHerdrDesk.js) answers its pane with a live process in the foreground of a terminal of its
@@ -74,7 +74,7 @@ COCKPIT_RUN_LIB="$HERE/resource-pulse-cockpit-run-lib.sh"
 source "$COCKPIT_RUN_LIB" || fatal "cannot source $COCKPIT_RUN_LIB"
 
 DESK_SHAPE_MODULE="$REPO_ROOT/gnome-shell/tests/herdrDesk.js"
-# The sessions source's ages (service/sources/sessions.js) the copy divides: see the header for the one it does not.
+# The sessions source's ages (service/sources/sessions.js) the copy divides: see the header for the two it does not.
 DIVIDED_AGE_NAMES=(SESSION_FACTS_MAX_AGE_SECONDS GARBAGE_COLLECTION_INTERVAL_SECONDS)
 # The run's length, in sessions samples: past the first replaced session and its transcript, short of the second.
 END_SNAPSHOTS=40

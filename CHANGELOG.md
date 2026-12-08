@@ -28,6 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A session's idle time no longer starts again when something other than the session writes to its transcript: a session
   at rest counts from when it came to rest. One idle for days could read as idle for minutes.
+- On many starts the cockpit service's memory now climbs about half as fast. Its JS engine kept all the code it compiled
+  there, and what goes with it: about 1 MiB more over a test of 14,400 samples, as many as 40 hours of a watched cockpit
+  take, and still rising. The service now has it dropped once an hour, for about 1 % more CPU in the same test.
 
 ## [0.3.7] - 2026-12-06
 
