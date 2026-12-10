@@ -1,7 +1,7 @@
 //! The sampler's constants, in two groups.
 //!
-//! The first group is what both languages hold: each is named as `lib/constants.js` or
-//! `lib/protocol.js` names it, `--print-constants` prints it, and the state table's
+//! The first group is what both languages hold: each is named as `lib/constants.js`,
+//! `lib/protocol.js` or `lib/cockpitProtocol.js` names it, `--print-constants` prints it, and the state table's
 //! `sampler-constants.js` rows compare each one with the JavaScript, so neither side can change one
 //! alone. The second group is the sampler's own: no JavaScript reads them, so they are neither
 //! printed nor compared, and this module is their only definition.
@@ -37,6 +37,8 @@ pub const WATCH_DETAIL_METHOD_NAME: &str = "WatchDetail";
 pub const UNWATCH_DETAIL_METHOD_NAME: &str = "UnwatchDetail";
 /// Signal that carries each sample.
 pub const SAMPLE_SIGNAL_NAME: &str = "Sample";
+/// How many minutes a session row's state history holds at most: an hour (`lib/cockpitProtocol.js`).
+pub const SESSION_STATE_HISTORY_CELLS: usize = 60;
 
 // The sampler's own.
 
@@ -113,6 +115,7 @@ pub fn constant_lines() -> Vec<String> {
         format!("WATCH_DETAIL_METHOD_NAME={WATCH_DETAIL_METHOD_NAME}"),
         format!("UNWATCH_DETAIL_METHOD_NAME={UNWATCH_DETAIL_METHOD_NAME}"),
         format!("SAMPLE_SIGNAL_NAME={SAMPLE_SIGNAL_NAME}"),
+        format!("SESSION_STATE_HISTORY_CELLS={SESSION_STATE_HISTORY_CELLS}"),
     ]
 }
 

@@ -5,7 +5,11 @@
 #
 # State table for the compiled Resource Pulse sampler (resource-pulse-sampler/): its cargo tests, and the program's
 # flags. It counts each cargo test as a row (the sum of cargo's `test result:` lines; tests/golden.rs holds the program
-# to gnome-shell/tests/golden/, the definition of what the sampler computes, edited by hand), then builds the program and checks:
+# to gnome-shell/tests/golden/, the definition of what the sampler computes, edited by hand; tests/sessions_golden.rs holds
+# the sessions model to gnome-shell/tests/golden/sessions/, which the JavaScript writes), then checks:
+#   - a row that writes the sessions goldens again from the JavaScript (gnome-shell/tests/write-sessions-goldens.js) and
+#     fails on any difference from the committed files, so the two cannot drift apart;
+#   and builds the program and checks:
 #   - a row that fails if zbus is built with its object server (`service`);
 #   - the program's flags and exit statuses, and the journal priority of a usage error's line when JOURNAL_STREAM
 #     names its stderr (and no priority when it names another file);
@@ -24,11 +28,11 @@
 # bus address nobody listens on, in this run's directory, and a runtime directory of its own), so a program that tried
 # to connect there could reach no bus at all. Nothing reads a process's command line.
 #
-# "Could not run" is exit 2, never a pass: a missing cargo, rg, awk, sed, stat or head, or a build that left no
+# "Could not run" is exit 2, never a pass: a missing cargo, gjs, diff, rg, awk, sed, stat or head, or a build that left no
 # program, is fatal; a cargo run that prints no `test result:` line, or a build that fails, is a failed row. The table
 # asserts its own row total.
 #
-# Requires: bash, cargo, rg, awk, sed, stat and head. Needs the network the first time (crates.io). Refuses to run as
+# Requires: bash, cargo, gjs, diff, rg, awk, sed, stat and head. Needs the network the first time (crates.io). Refuses to run as
 # root (exit 2): root ignores the directory permissions some rows deny.
 #
 # Usage: scripts/test-resource-pulse-sampler.sh
@@ -47,7 +51,7 @@ SAMPLER_TABLE_LIB="$HERE/resource-pulse-sampler-table-lib.sh"
 # shellcheck source=SCRIPTDIR/resource-pulse-sampler-table-lib.sh
 source "$SAMPLER_TABLE_LIB" || { printf '\033[1;31mFATAL\033[0m: cannot source %s\n' "$SAMPLER_TABLE_LIB" >&2; exit 2; }
 start_sampler_table
-require_tools cargo rg awk sed stat head
+require_tools cargo gjs diff rg awk sed stat head
 
 printf 'cargo test: one row per test\n'
 # Behind the barrier: a test that reached for a bus here, outside the #[ignore]d private-bus tests (the bus
@@ -55,6 +59,18 @@ printf 'cargo test: one row per test\n'
 CARGO_TEST_OUTPUT="$(off_bus cargo test --locked --manifest-path "$MANIFEST_PATH" 2>&1)"
 count_cargo_test_rows "cargo test" "$CARGO_TEST_OUTPUT" "$?"
 
+printf '\nthe sessions goldens, written again from the JavaScript\n'
+SESSIONS_GOLDEN_DIRECTORY="$REPO_ROOT/gnome-shell/tests/golden/sessions"
+REWRITTEN_SESSIONS_GOLDENS="$WORK_DIR/sessions-goldens"
+off_bus gjs -m "$REPO_ROOT/gnome-shell/tests/write-sessions-goldens.js" "$REWRITTEN_SESSIONS_GOLDENS" \
+  >"$WORK_DIR/sessions-goldens.log" 2>&1
+sessions_goldens_write_exit=$?
+SESSIONS_GOLDENS_DIFFERENCE="$(diff -r "$SESSIONS_GOLDEN_DIRECTORY" "$REWRITTEN_SESSIONS_GOLDENS" 2>&1)"
+sessions_goldens_diff_exit=$?
+[[ "$sessions_goldens_write_exit:$sessions_goldens_diff_exit" == "0:0" ]] || \
+  { cat "$WORK_DIR/sessions-goldens.log"; printf '%s\n' "$SESSIONS_GOLDENS_DIFFERENCE" | head -20; }
+check "the JavaScript writes the sessions goldens again, and they are the committed files exactly" \
+  "$sessions_goldens_write_exit:$sessions_goldens_diff_exit" "0:0"
 printf '\nthe program\n'
 if cargo build --locked --manifest-path "$MANIFEST_PATH" >"$WORK_DIR/build.log" 2>&1; then
   ok "cargo build --locked builds the program"
@@ -122,7 +138,7 @@ env -u DBUS_SESSION_BUS_ADDRESS GSETTINGS_BACKEND=memory "XDG_RUNTIME_DIR=$BARRI
 check "no bus to reach, at an address or in the runtime directory: no line on stderr holds either path" \
   "$(rg -c -F -e "$BARRIER_BUS_ADDRESS" -e "$WORK_DIR" "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | wc -l | tr -d ' '):$(cat "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | rg -c -F "$CANNOT_OWN_LINE")" "0:2"
 
-# 432 cargo tests (2 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
+# 456 cargo tests (2 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
 # insertion-ordered map, 67 of app naming and ranking, 37 of the scan cadence, 33 of app names from `.desktop` files, 11
 # of the real reader and lister, 6 of the real clocks, 2 of the rate-limited log, 7 of the panic hook and the catch (3
 # of them a panic nothing caught, in a child process: under the journal, its backtrace there, and outside it), 61 of the
@@ -131,15 +147,18 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # of the service face, 4 of the tick schedule, 3 of the watchdog, 11 of the call routing, 8 of the bus link without a
 # bus (its receiving thread, the kind of its failures, the stream's three ends and an end given again), 35 of the
 # program's tick loop (3 of them its missed ticks), calls, flags, endings, bus outlet and the priority of its lines, 4
-# of the journal's line priority (log_line.rs), 2 of the program run whole with --print, 33 of the golden test)
+# of the journal's line priority (log_line.rs), 2 of the program run whole with --print, 33 of the golden test, 2
+# of JavaScript's number text, 17 of the sessions model (7 of its JSON readers, 5 of the session files, 5 of the
+# state history) and 5 of its golden files)
 # + 9 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
 #   answers and of which files are hashed; 1 of the print-and-exit precedence)
-# + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a line's journal priority under JOURNAL_STREAM
-# = 452: 441 cargo tests (432 + 9) + 11. Of the six rows a mutation sweep added, five are cargo tests here
+# + 1 row of the sessions goldens written again + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a
+#   line's journal priority under JOURNAL_STREAM
+# = 477: 465 cargo tests (456 + 9) + 12. Of the six rows a mutation sweep added, five are cargo tests here
 # (the listing's UTF-16 order, the probe cap, the name cache's bound, a refused reply's log line, a call with arguments
 # and no interface); the sixth, the reply methods' "no reply expected", is a bus_link test of
 # scripts/test-resource-pulse-sampler-bus.sh.
-EXPECTED_ROWS=452
+EXPECTED_ROWS=477
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

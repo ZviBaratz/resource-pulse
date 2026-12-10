@@ -13,8 +13,11 @@ zbus = { version = "6.2", default-features = false, features = ["default-rt"] }
 # tree as a dependency of `zbus`, with the same features.
 futures-core = "0.3"
 libc = "0.2"
-
-[dev-dependencies]
+# The `Deserialize` trait the sessions model's JSON readers implement; already in the tree as a
+# dependency of `zbus`.
+serde = "1"
+# Reads herdr's replies and Claude Code's session files. `float_roundtrip` rounds every number
+# correctly, as `JSON.parse` does.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [profile.release]

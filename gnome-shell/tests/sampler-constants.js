@@ -1,12 +1,13 @@
 // Compares the constants both languages hold, as the compiled sampler prints them (resource-pulse-sampler
-// --print-constants), with lib/constants.js and lib/protocol.js. The sampler's own tunables, which no JavaScript reads,
-// are in neither. Run by scripts/test-resource-pulse-sampler-constants.sh, which gives the program's path:
+// --print-constants), with lib/constants.js, lib/protocol.js and lib/cockpitProtocol.js. The sampler's own tunables,
+// which no JavaScript reads, are in none of them. Run by scripts/test-resource-pulse-sampler-constants.sh, which gives the program's path:
 //   gjs -m gnome-shell/tests/sampler-constants.js <path to resource-pulse-sampler>
 // It prints one `CONSTANT-ROW <pass|fail> <NAME> <detail>` line per name, from either side, and a final
 // `CONSTANT-TALLY names=<n>` line; an exit other than 0 and 1 means it could not run.
 import Gio from 'gi://Gio';
 import * as constants from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 import * as protocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js';
+import * as cockpitProtocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
 
 const COULD_NOT_RUN_EXIT_CODE = 2;
 const FAILED_EXIT_CODE = 1;
@@ -28,13 +29,14 @@ const JAVASCRIPT_CONSTANTS = {
     WATCH_DETAIL_METHOD_NAME: protocol.WATCH_DETAIL_METHOD_NAME,
     UNWATCH_DETAIL_METHOD_NAME: protocol.UNWATCH_DETAIL_METHOD_NAME,
     SAMPLE_SIGNAL_NAME: protocol.SAMPLE_SIGNAL_NAME,
+    SESSION_STATE_HISTORY_CELLS: cockpitProtocol.SESSION_STATE_HISTORY_CELLS,
 };
 
 /**
  * Renders a JavaScript constant as the program prints it: a string as it is, a list as compact JSON, any other scalar
  * through String().
  *
- * @param {*} value - A constant of lib/constants.js or lib/protocol.js.
+ * @param {*} value - A constant of lib/constants.js, lib/protocol.js or lib/cockpitProtocol.js.
  * @returns {string} The text the program must print after the `=`.
  */
 function renderAsProgramPrints(value) {

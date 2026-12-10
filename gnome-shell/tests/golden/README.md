@@ -76,3 +76,32 @@ a final newline, which is how `generate.js` wrote them. Keep that layout so a di
 
 Several fixture roots under `gnome-shell/tests/fixtures/` are read only through a scenario. Before you delete a
 root, search the scenarios for its name.
+
+## The sessions model's files: `sessions/`
+
+The files under `sessions/` hold the compiled sampler's sessions model (`resource-pulse-sampler/src/sessions/`) to the
+extension's JavaScript, which it ports. Unlike the files above, these are **written by the JavaScript, never by hand**:
+`gnome-shell/tests/write-sessions-goldens.js` builds each case from the inputs of a module's gjs tests, runs the module,
+and writes the inputs with the text the module gives for them:
+
+```sh
+gjs -m gnome-shell/tests/write-sessions-goldens.js gnome-shell/tests/golden/sessions
+```
+
+- `claude-session-files.json` (`lib/claudeSessionFiles.js`): `fileNames`, each folder entry with whether it is a
+  session file; `files`, each file's text with what `parseSessionFile` reads in it and what `isSessionFileWaiting` and
+  `restingSinceUsecOf` say of that reading.
+- `session-state-history.json` (`lib/sessionStateHistory.js`): `histories`, each run of samples (a minute and each
+  session key's state, `null` for a state that is not text) with the letters by session key after the last, in the
+  history's order; `minutes`, each wall-clock time with its minute.
+
+Each case's `outputText` is the module's result as `JSON.stringify` writes it, and **equal means equal as text**, byte
+for byte: the same keys in the same order, and every number spelt as JavaScript spells it.
+
+What reads them:
+
+- `resource-pulse-sampler/tests/sessions_golden.rs` runs the Rust port over each case and compares its text with
+  `outputText`. One of its tests fails when the directory holds a file it does not read.
+- `scripts/test-resource-pulse-sampler.sh` runs the script again into a directory of its own and fails on any
+  difference from the committed files, so a change to a module, or to its inputs, shows in the diff of the pull request
+  that makes it. After such a change, run the script and commit what it writes.

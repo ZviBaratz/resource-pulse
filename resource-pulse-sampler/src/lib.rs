@@ -25,6 +25,7 @@ pub mod desktop_names;
 mod gio_texts;
 pub mod history;
 pub mod insertion_ordered_map;
+pub mod js_number;
 pub mod js_string;
 pub mod log_line;
 pub mod memory;
@@ -39,6 +40,7 @@ pub mod rate_limited_log;
 pub mod real_ports;
 pub mod sampler;
 pub mod service;
+pub mod sessions;
 #[cfg(test)]
 mod test_support;
 pub mod tick_schedule;

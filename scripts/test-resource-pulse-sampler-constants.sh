@@ -5,8 +5,8 @@
 #
 # State table for what the compiled Resource Pulse sampler (resource-pulse-sampler/) must agree on with the gjs side and
 # with GLib:
-#   - one row per constant, comparing the program's `--print-constants` with the gjs lib/constants.js and
-#     lib/protocol.js (gnome-shell/tests/sampler-constants.js), a row that those are every name both languages hold,
+#   - one row per constant, comparing the program's `--print-constants` with the gjs lib/constants.js,
+#     lib/protocol.js and lib/cockpitProtocol.js (gnome-shell/tests/sampler-constants.js), a row that those are every name both languages hold,
 #     and rows proving that comparison fails when a value changes on one side;
 #   - the app names (src/desktop_names.rs): GLib's own answers, from the installed GLib through
 #     gnome-shell/tests/desktop-names-reference.js under gjs, for every id in the fixtures, once per language setting,
@@ -39,12 +39,13 @@ CONSTANTS_COMPARISON="$REPO_ROOT/gnome-shell/tests/sampler-constants.js"
 # The JavaScript modules the comparison reads, and the crate's module of constants: a name one of the two exports and
 # the crate's module defines is a name both languages hold.
 JAVASCRIPT_CONSTANT_MODULES=("$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/constants.js"
-  "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js")
+  "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js"
+  "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js")
 RUST_CONSTANTS_MODULE="$CRATE_DIR/src/constants.rs"
 DESKTOP_NAMES_REFERENCE="$REPO_ROOT/gnome-shell/tests/desktop-names-reference.js"
 DESKTOP_FIXTURES="$CRATE_DIR/tests/fixtures/desktop"
 # How many constant names the program prints and the gjs comparison tallies: the names both languages hold.
-EXPECTED_CONSTANT_NAME_COUNT=14
+EXPECTED_CONSTANT_NAME_COUNT=15
 # A constant's name where the JavaScript exports it and where the crate defines it, one to a line as the house style and
 # rustfmt write each: `export const NAME =` and `pub const NAME:`.
 JAVASCRIPT_CONSTANT_EXPORT_PATTERN='^export const ([A-Za-z_][A-Za-z0-9_]*) ='
@@ -64,7 +65,7 @@ run_constants_comparison() {
   COMPARISON_OUTPUT="$(off_bus gjs -m "$CONSTANTS_COMPARISON" "$1" 2>&1)"
   COMPARISON_EXIT=$?
 }
-printf '\nthe constants, one row per name, against lib/constants.js and lib/protocol.js\n'
+printf '\nthe constants, one row per name, against lib/constants.js, lib/protocol.js and lib/cockpitProtocol.js\n'
 run_constants_comparison "$PROGRAM_PATH"
 while IFS= read -r comparison_line; do
   case "$comparison_line" in
@@ -75,9 +76,9 @@ done <<<"$COMPARISON_OUTPUT"
 check "the comparison printed its tally of $EXPECTED_CONSTANT_NAME_COUNT names and exited 0" \
   "$(printf '%s\n' "$COMPARISON_OUTPUT" | rg -c -x "CONSTANT-TALLY names=$EXPECTED_CONSTANT_NAME_COUNT"):$COMPARISON_EXIT" "1:0"
 # The comparison covers every constant both languages hold, so that neither side can change one alone: a name kept on
-# both sides and left out of the comparison would drift unseen. So the names lib/constants.js or lib/protocol.js
-# exports and src/constants.rs defines are exactly the names --print-constants prints, as many as the tally. A module
-# that cannot be read holds no name here, which fails the row.
+# both sides and left out of the comparison would drift unseen. So the names lib/constants.js, lib/protocol.js or
+# lib/cockpitProtocol.js exports and src/constants.rs defines are exactly the names --print-constants prints, as many
+# as the tally. A module that cannot be read holds no name here, which fails the row.
 # names_in <pattern> <file>...: the first group of each line matching <pattern>, sorted bytewise, one to a line.
 names_in() {
   local name_pattern="$1"; shift
@@ -88,7 +89,7 @@ NAMES_HELD_BY_BOTH_LANGUAGES="$(LC_ALL=C comm -12 \
   <(names_in "$JAVASCRIPT_CONSTANT_EXPORT_PATTERN" "${JAVASCRIPT_CONSTANT_MODULES[@]}") \
   <(names_in "$RUST_CONSTANT_DEFINITION_PATTERN" "$RUST_CONSTANTS_MODULE") | tr '\n' ' ')"
 PRINTED_CONSTANT_NAMES="$(off_bus "$PROGRAM_PATH" --print-constants | cut -d= -f1 | LC_ALL=C sort | tr '\n' ' ')"
-check "the names both languages hold (exported by lib/constants.js or lib/protocol.js, defined by src/constants.rs) are the names --print-constants prints" \
+check "the names both languages hold (exported by lib/constants.js, lib/protocol.js or lib/cockpitProtocol.js, defined by src/constants.rs) are the names --print-constants prints" \
   "$(wc -w <<<"$NAMES_HELD_BY_BOTH_LANGUAGES" | tr -d ' '):$NAMES_HELD_BY_BOTH_LANGUAGES" \
   "$EXPECTED_CONSTANT_NAME_COUNT:$PRINTED_CONSTANT_NAMES"
 
@@ -174,10 +175,10 @@ run_desktop_names_reference "$WORK_DIR/no-such-ids.txt" en en_US.UTF-8 en_US.UTF
 check "a reference that cannot read its list of ids is exit 2 with nothing printed, never a pass" \
   "$REFERENCE_EXIT/${#REFERENCE_OUTPUT}" "2/0"
 
-# 14 constants + 1 comparison tally + 1 row of the names both languages hold + 5 comparison-fails rows
+# 15 constants + 1 comparison tally + 1 row of the names both languages hold + 5 comparison-fails rows
 # + 7 rows of the app names against the installed GLib (3 languages, 2 search paths, 1 that must differ, 1 that cannot run)
-# = 28.
-EXPECTED_ROWS=28
+# = 29.
+EXPECTED_ROWS=29
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
