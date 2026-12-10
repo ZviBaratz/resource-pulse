@@ -10,8 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - The extension can take the Claude Code sessions from the sampler as well as from the cockpit service: from the
-  sampler whenever it serves them, from the cockpit service otherwise. The sampler serves none yet, so nothing drawn
-  changes now; a later update can move the sessions source without a blank tile.
+  sampler whenever it serves them and has sampled them, from the cockpit service otherwise. The sampler serves none
+  yet, so nothing drawn changes now; a later update can move the sessions source without a blank tile.
 
 ### Changed
 

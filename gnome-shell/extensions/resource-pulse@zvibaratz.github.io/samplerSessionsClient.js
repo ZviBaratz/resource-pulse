@@ -1,7 +1,8 @@
 // The extension's client of the sessions the sampler serves (io.github.zvibaratz.ResourcePulse.Sessions1, under the
 // sampler's own bus name, on its own object: lib/sessionsProtocol.js). The cockpit client (cockpitClient.js) owns one,
 // forwards its own wants to it and draws the sessions from it while it says the sampler serves them; this file holds
-// the policy, so the cockpit client only routes. It keeps the latest sessions object it read and says whether the
+// the policy, so the cockpit client only routes. It keeps the latest sessions object it read that is not null (a sampler
+// answers null until its first sessions sample, so a null leaves the object held as it is) and says whether the
 // sampler serves them; it does no sampling, no file IO and no subprocess. Gio and GLib only (no Shell, St, Clutter or
 // Meta), so it runs under plain gjs, and its link is injectable.
 //
@@ -146,9 +147,10 @@ export class SamplerSessionsClient {
      *     client's, which outlives every client.
      * @param {() => void} options.onServingChanged - Called each time isServing changes, after the sessions it read are
      *     held.
-     * @param {(sessions: object|null, cause: string) => void} options.onSessions - Called with the sessions object of
-     *     each GetSessions answer and each applied SessionsChanged, while the sampler serves; cause is the
-     *     CockpitSourcesCause that brought it (READ, CHANGED, or PULL for a GetSessions readSessions asked for).
+     * @param {(sessions: object|null, cause: string) => void} options.onSessions - Called after each GetSessions answer
+     *     and each applied SessionsChanged, while the sampler serves, with the sessions object then held (unchanged by
+     *     a null); cause is the CockpitSourcesCause that brought it (READ, CHANGED, or PULL for a GetSessions
+     *     readSessions asked for).
      */
     constructor(connection, {createLink = createSamplerSessionsLink, errorLog, onServingChanged, onSessions}) {
         this._errorLog = errorLog;
@@ -162,7 +164,7 @@ export class SamplerSessionsClient {
         // The unique name owning the sampler's bus name, as last seen; null while nobody does.
         this._nameOwner = null;
         this._isServing = false;
-        // The latest sessions object read from the sampler; null before any.
+        // The latest sessions object read from the sampler that is not null; null before any.
         this._sessions = null;
         // True once a GetSessions of the current owner was read; until then a SessionsChanged asks for one instead.
         this._hasSessionsFromOwner = false;
@@ -188,7 +190,10 @@ export class SamplerSessionsClient {
         return this._isServing;
     }
 
-    /** @returns {object|null} The latest sessions object read from the sampler; null before any. */
+    /**
+     * @returns {object|null} The latest sessions object read from the sampler that is not null, from this owner or an
+     *     earlier one; null before any.
+     */
     get sessions() {
         return this._sessions;
     }
@@ -449,16 +454,16 @@ export class SamplerSessionsClient {
     }
 
     /**
-     * Takes a GetSessions answer whole: the current owner was read from, its sessions are held, the sampler serves
-     * (onServingChanged told if that is new), onSessions is told, and a wanted watch goes out.
+     * Takes a GetSessions answer whole: the current owner was read from, its sessions are held unless null, the
+     * sampler serves (onServingChanged told if that is new), onSessions is told, and a wanted watch goes out.
      *
-     * @param {object|null} sessions - The sessions object.
+     * @param {object|null} sessions - The sessions object; null before the sampler's first sessions sample.
      * @param {string} cause - Why the GetSessions was called (a CockpitSourcesCause).
      * @returns {void}
      */
     _applySessions(sessions, cause) {
         this._hasSessionsFromOwner = true;
-        this._sessions = sessions;
+        this._holdSessions(sessions);
         this._setServing(true);
         // A callback may have destroyed the client.
         if (this._isDestroyed)
@@ -466,6 +471,18 @@ export class SamplerSessionsClient {
         this._onSessions(this._sessions, cause);
         if (!this._isDestroyed)
             this._sendWatchSessionsIfDue();
+    }
+
+    /**
+     * Holds a sessions object the sampler sent, unless it is null: a null (none sampled yet, as from a sampler that
+     * has only just started) leaves the object held as it is.
+     *
+     * @param {object|null} sessions - The sessions object read.
+     * @returns {void}
+     */
+    _holdSessions(sessions) {
+        if (sessions !== null)
+            this._sessions = sessions;
     }
 
     /**
@@ -495,9 +512,10 @@ export class SamplerSessionsClient {
     }
 
     /**
-     * Applies one SessionsChanged: one of signature '(s)' holding a JSON object replaces the sessions and is told as
-     * CockpitSourcesCause.CHANGED; a malformed one is logged and dropped. Before any GetSessions of this owner was read
-     * it asks for one instead (unless one is on its way): the answer holds this change.
+     * Applies one SessionsChanged: one of signature '(s)' holding a JSON object replaces the sessions held (a null
+     * leaves them as they are) and is told as CockpitSourcesCause.CHANGED; a malformed one is logged and dropped.
+     * Before any GetSessions of this owner was read it asks for one instead (unless one is on its way): the answer
+     * holds this change.
      *
      * @param {GLib.Variant} parameters - The SessionsChanged's parameters.
      * @returns {void}
@@ -520,7 +538,7 @@ export class SamplerSessionsClient {
                 this._requestSessions(CockpitSourcesCause.READ);
             return;
         }
-        this._sessions = change.sessions;
+        this._holdSessions(change.sessions);
         this._onSessions(this._sessions, CockpitSourcesCause.CHANGED);
     }
 

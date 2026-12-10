@@ -417,6 +417,27 @@ async () => {
     });
 });
 
+test('samplerSessionsClient: a null sessions object (none sampled yet), answered or in a SessionsChanged, leaves the ' +
+    'object held as it is: null before any, the latest one after, from this owner or one before it (a restart); the ' +
+    'sampler serves all the same', () => {
+    const {client, link, told} = makeSessionsClientFixture();
+    client.setConfigured();
+    answerSessions(link, null);
+    const afterNullAnswer = {isServing: client.isServing, sessions: client.sessions};
+    link.emitSessionsChanged(sessionsChangedParameters(SESSIONS));
+    link.emitSessionsChanged(sessionsChangedParameters(null));
+    const afterNullChange = client.sessions;
+    link.setNameOwner(NEXT_OWNER);
+    answerSessions(link, null);
+    assertEqual({afterNullAnswer, afterNullChange, afterRestart: client.sessions, told}, {
+        afterNullAnswer: {isServing: true, sessions: null}, afterNullChange: SESSIONS, afterRestart: SESSIONS,
+        told: [
+            {servingChanged: true}, {sessions: null, cause: READ}, {sessions: SESSIONS, cause: CHANGED},
+            {sessions: SESSIONS, cause: CHANGED}, {sessions: SESSIONS, cause: READ},
+        ],
+    });
+});
+
 test('samplerSessionsClient: destroy() releases a held watch uncancellable, cancels the calls in flight, destroys the ' +
     'link and settles reads; after it nothing is sent or told, focusSession answers a cancel at once, and a second ' +
     'destroy() does nothing', async () => {

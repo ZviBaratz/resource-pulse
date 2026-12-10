@@ -1930,3 +1930,34 @@ test('cockpitClient: the watch want reaches the sampler: WatchSessions once its 
         unwatchCancellables: ['the client\'s', 'none'], isSessionsLinkDestroyed: true,
     });
 });
+
+test('cockpitClient: a sampler that serves Sessions1 but answers null sessions (none sampled yet) leaves Cockpit1\'s ' +
+    'drawn and focused, telling nothing; its first sessions in a SessionsChanged switch to them, told once (cause ' +
+    'changed); a new sampler owner answering null (one just restarted) leaves them drawn, telling nothing', () => {
+    const {client, serviceStarter, link, sessionsLink, events} = makeClientFixture({
+        isSubscriptionWanted: true, samplerOwner: SAMPLER_OWNER,
+    });
+    serviceStarter.succeed();
+    answerState(link);
+    events.length = 0;
+    answerSessions(sessionsLink, null);
+    const drawnAfterNullAnswer = client.sourcesByName.sessions;
+    client.focusSession(FOCUSABLE_SESSION_ID);
+    const eventsAfterNullAnswer = [...events];
+    emitSessionsChanged(sessionsLink, SAMPLER_SESSIONS_SOURCE);
+    const eventsAfterFirstSessions = events.slice(eventsAfterNullAnswer.length);
+    sessionsLink.setNameOwner(NEXT_SAMPLER_OWNER);
+    answerSessions(sessionsLink, null);
+    client.focusSession(SAMPLER_SESSION_ID);
+    assertEqual({
+        drawnAfterNullAnswer, eventsAfterNullAnswer, eventsAfterFirstSessions,
+        drawnAfterRestart: client.sourcesByName.sessions, eventCount: events.length,
+        cockpitFocusIds: link.callsOf(FOCUS_SESSION).map(call => call.parameters.deepUnpack()[0]),
+        samplerFocusIds: sessionsLink.callsOf(FOCUS_SESSION).map(call => call.parameters.deepUnpack()[0]),
+    }, {
+        drawnAfterNullAnswer: SESSIONS_SOURCE, eventsAfterNullAnswer: [],
+        eventsAfterFirstSessions: [{type: 'sources', names: ['sessions'], cause: CHANGED}],
+        drawnAfterRestart: SAMPLER_SESSIONS_SOURCE, eventCount: 1, cockpitFocusIds: [FOCUSABLE_SESSION_ID],
+        samplerFocusIds: [SAMPLER_SESSION_ID],
+    });
+});

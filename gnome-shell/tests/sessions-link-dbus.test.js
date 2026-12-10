@@ -577,6 +577,45 @@ test('sessions link on a private bus: an extension from before Sessions1, a clie
         });
     }));
 
+test('sessions link on a private bus: a sampler that serves Sessions1 but has sampled no sessions yet (GetSessions ' +
+    'answers null), beside a cockpit with sessions: the cockpit\'s are drawn and focused and nothing more is told, ' +
+    'with the sampler\'s answer read (its watch held); its first sessions switch to them, told once (cause changed)', () =>
+    withDesk(async ({clientConnection, serveCockpit, serveSampler, startClient}) => {
+        const sampler = await serveSampler({isServingSessions: true, sessions: null});
+        const cockpitService = await serveCockpit(COCKPIT_SESSIONS);
+        const {client, events} = startClient(clientConnection);
+        client.setWatchWanted(true);
+        const isLive = await waitUntil(() => client.state === LIVE, BUS_ROUND_TRIP_TIMEOUT_MS);
+        // WatchSessions goes out only once the GetSessions answer was applied.
+        const isSamplerAnswerRead = await waitUntil(() => sampler.sessionsDouble.watchCount === 1,
+            BUS_ROUND_TRIP_TIMEOUT_MS);
+        const drawnBeforeFirstSessions = client.sourcesByName.sessions;
+        const focusBeforeFirstSessions = await client.focusSession(COCKPIT_SESSION_ID);
+        const eventsBeforeFirstSessions = sessionsEventsOf(events);
+        sampler.sessionsSampler.publish(SAMPLER_SESSIONS);
+        const isSamplerDrawn = await waitForDrawnSessions(client, SAMPLER_SESSIONS);
+        const focusAfterFirstSessions = await client.focusSession(SAMPLER_SESSION_ID);
+        assertEqual({
+            isLive, isSamplerAnswerRead, drawnBeforeFirstSessions, focusBeforeFirstSessions, eventsBeforeFirstSessions,
+            isSamplerDrawn, focusAfterFirstSessions, sessionsEvents: sessionsEventsOf(events),
+            cockpitFocusCalls: cockpitService.cockpit.focusSessionCalls,
+            samplerFocusCalls: sampler.sessionsSampler.focusSessionCalls,
+        }, {
+            isLive: true, isSamplerAnswerRead: true, drawnBeforeFirstSessions: COCKPIT_SESSIONS,
+            focusBeforeFirstSessions: COCKPIT_FOCUSED_REPLY,
+            eventsBeforeFirstSessions: [{names: [SESSIONS_SOURCE_NAME, 'network', 'mounts'], cause: 'read'}],
+            isSamplerDrawn: true,
+            focusAfterFirstSessions: {
+                focused: true, windowPid: null, error: null, windowPidCandidates: FAKE_SAMPLER_WINDOW_PID_CANDIDATES,
+            },
+            sessionsEvents: [
+                {names: [SESSIONS_SOURCE_NAME, 'network', 'mounts'], cause: 'read'},
+                {names: [SESSIONS_SOURCE_NAME], cause: 'changed'},
+            ],
+            cockpitFocusCalls: [COCKPIT_SESSION_ID], samplerFocusCalls: [SAMPLER_SESSION_ID],
+        });
+    }));
+
 test('sessions link on a private bus: a sampler that serves Sessions1 beside a cockpit that still has sessions: the ' +
     'sampler\'s are drawn; a cockpit Changed of its sessions is neither drawn nor told, a SessionsChanged is (cause ' +
     'changed), and FocusSession goes to the sampler', () =>
