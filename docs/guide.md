@@ -38,6 +38,16 @@ only once the service owns its bus name, within 15 s; until then the extension r
 30 s, then every 5 minutes. The extension never stops the service: disabling the extension leaves it running
 until logout, and `systemctl --user stop resource-pulse.service` stops it at once.
 
+**Where the sessions come from.** The extension takes the Claude Code sessions from the sampler whenever the sampler
+serves them, under its own bus name as `io.github.zvibaratz.ResourcePulse.Sessions1`, and from the cockpit service's
+`Cockpit1` otherwise ([The cockpit service](#the-cockpit-service)). A sampler that serves none refuses that interface,
+and the extension then reads the cockpit service's, silently. It asks the sampler nothing until the cockpit service is
+on the bus, so a desktop without the cockpit never asks, and it asks again only when the sampler's or the cockpit
+service's bus name gets a new owner: no timeout and no poll. While the sampler serves them, the Sessions tile, the
+dropdown's sessions, their staleness and a click on a session row all use the sampler's, and the cockpit service's
+sessions are ignored; should it stop, the cockpit service's latest are drawn at once. The sampler in
+`resource-pulse-sampler/` serves none yet, so for now the sessions come from the cockpit service, as before.
+
 **Updates.** After you pull a change, two steps bring the services up to date
 ([Updating](#updating)): `scripts/resource-pulse-sampler-build.sh` rebuilds and installs the sampler program when
 its sources changed, and `scripts/resource-pulse-service-refresh.sh` runs `systemctl --user daemon-reload` and
@@ -2259,7 +2269,7 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1836 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1852 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
