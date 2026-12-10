@@ -7,7 +7,7 @@
 // tried in order: every tile in one row, on a work area wider than the sizes' aspect; Sessions' column beside the
 // others'; every group stacked in one column; then one row once more, wherever it fits. A work area taller than it
 // is wide, on which side by side holds one column of Sessions at the most, tries the stack before side by side. The
-// first that fits is centred in the work area.
+// first that fits is centred across the work area, and stands up to MOST_RISE_ABOVE_CENTRE_PX above its middle.
 import {COCKPIT_TILE_CARD_ID, compositionGroupsOf} from './cockpitCompositionGroups.js';
 import {
     DEFAULT_COCKPIT_SIZES, MOST_SESSIONS_COLUMN_COUNT, compositionSizesFacts, plateLegendWidthPx,
@@ -20,6 +20,12 @@ export const COCKPIT_ARRANGEMENT = Object.freeze({ONE_ROW: 'one-row', SIDE_BY_SI
 export const COCKPIT_NOT_DRAWN_REASON = Object.freeze({TOO_SMALL: 'too-small', NO_TILE: 'no-tile', BAD_INPUT: 'bad-input'});
 /** The furthest a work area's edge may reach from the stage's origin, and the longest it may be: 2^24. */
 const MOST_COORDINATE_PX = 16777216;
+/**
+ * The most the composition stands above the middle of its work area, as long as its margin stays above it. A dock
+ * that reserves no room, as one that hides itself does, stands over the bottom of the work area: raised, the
+ * composition leaves it more room.
+ */
+export const MOST_RISE_ABOVE_CENTRE_PX = 24;
 
 /**
  * @param {*} value - A value from the caller.
@@ -82,7 +88,7 @@ function heldColumnCountOf(sessionsColumnCount) {
  * @param {object} room - The room (see cockpitCompositionArrangements.js).
  * @param {string|null} onlyArrangement - The one arrangement to try, or null for every one.
  * @returns {{arrangement: string, arranged: object}|null} The arrangement's name and its rectangles before they are
- *     centred, or null where none fits.
+ *     placed, or null where none fits.
  */
 function firstArrangementThatFits(room, onlyArrangement) {
     const isTried = arrangement => onlyArrangement === null || onlyArrangement === arrangement;
@@ -104,7 +110,7 @@ function firstArrangementThatFits(room, onlyArrangement) {
 }
 
 /**
- * The cockpit's composition on a work area: the first arrangement that fits, centred, or nothing drawn and why.
+ * The cockpit's composition on a work area: the first arrangement that fits, placed, or nothing drawn and why.
  * Every number it gives is a whole, finite number of logical pixels, in the stage's coordinates, in which the work
  * area is given. It throws nothing of its own; a getter of the caller's that throws is not caught. Each input is read
  * once. Each call gives a new object, not frozen, and changes nothing it is given.
@@ -129,15 +135,15 @@ function firstArrangementThatFits(room, onlyArrangement) {
  * @param {string|null} [inputs.onlyArrangement] - The one arrangement to try, for the least work areas: every one is
  *     tried where it is left out or null, and none, giving 'too-small', where it names no COCKPIT_ARRANGEMENT.
  * @returns {object} `{isDrawn: true, arrangement, bounds, plates, tiles, sessions}` or `{isDrawn: false, reason}`,
- *     the reason a COCKPIT_NOT_DRAWN_REASON. `bounds` is the rectangle that holds every plate and tile, centred in
- *     the work area. A plate is `{groupIndex, groupId, x, y, width, height, isLegendShort}`: as wide as its legend
- *     where the legend is no wider than its group, and otherwise as wide as its group. `isLegendShort` is true where
- *     the legend is wider: whoever draws the plate then shows the group's caption and its lit annunciators only,
- *     clipped at the plate's width. A tile is `{cardId, groupIndex, groupId, x, y, width, height}` with its form:
- *     `monitorForm`, `rankingRowCount`, `connectionsForm` or `columnCount`. `groupIndex` is the group's place in
- *     `groups`, and `groupId` its `id` as given: undefined for a group with none. Tiles come column by column from
- *     the left, each column from the top. `sessions` is `{columnCount, mostColumnCount, tileHeightPx}`, or null
- *     without Sessions.
+ *     the reason a COCKPIT_NOT_DRAWN_REASON. `bounds` is the rectangle that holds every plate and tile, centred
+ *     across the work area and up to MOST_RISE_ABOVE_CENTRE_PX above its middle (placedInWorkArea). A plate is
+ *     `{groupIndex, groupId, x, y, width, height, isLegendShort}`: as wide as its legend where the legend is no wider
+ *     than its group, and otherwise as wide as its group. `isLegendShort` is true where the legend is wider: whoever
+ *     draws the plate then shows the group's caption and its lit annunciators only, clipped at the plate's width. A
+ *     tile is `{cardId, groupIndex, groupId, x, y, width, height}` with its form: `monitorForm`, `rankingRowCount`,
+ *     `connectionsForm` or `columnCount`. `groupIndex` is the group's place in `groups`, and `groupId` its `id` as
+ *     given: undefined for a group with none. Tiles come column by column from the left, each column from the top.
+ *     `sessions` is `{columnCount, mostColumnCount, tileHeightPx}`, or null without Sessions.
  */
 export function cockpitComposition(inputs) {
     if (inputs === null || typeof inputs !== 'object')
@@ -166,7 +172,7 @@ export function cockpitComposition(inputs) {
     const firstThatFits = firstArrangementThatFits(room, onlyArrangement ?? null);
     if (firstThatFits === null)
         return {isDrawn: false, reason: COCKPIT_NOT_DRAWN_REASON.TOO_SMALL};
-    return centred(firstThatFits, wholeWorkArea, room.legendWidthsPx);
+    return placedInWorkArea(firstThatFits, wholeWorkArea, marginPx, room.legendWidthsPx);
 }
 
 /**
@@ -188,17 +194,22 @@ function placedPlates(plates, [originX, originY], legendWidthsPx) {
 }
 
 /**
- * Centres an arrangement in its work area, both ways, half of what is left over rounded down, and places its
- * plates and tiles there.
+ * Places an arrangement in its work area, and its plates and tiles there. Across, it is centred: half of what is
+ * left over, rounded down, on its left. Down, it is centred the same way and then raised by up to
+ * MOST_RISE_ABOVE_CENTRE_PX, as far as leaves the margin above it. Every arrangement is raised by the same rule,
+ * from the work area, the margin and its own height alone, so its width never moves it up or down.
  *
  * @param {{arrangement: string, arranged: object}} firstThatFits - The arrangement's name and its rectangles.
  * @param {{x: number, y: number, width: number, height: number}} workArea - The work area in whole pixels.
+ * @param {number} marginPx - The margin between the composition and each edge of the work area.
  * @param {*} legendWidthsPx - Each plate's legend width by its group's place, or null.
  * @returns {object} The drawn composition.
  */
-function centred({arrangement, arranged}, workArea, legendWidthsPx) {
+function placedInWorkArea({arrangement, arranged}, workArea, marginPx, legendWidthsPx) {
     const originX = workArea.x + Math.floor((workArea.width - arranged.widthPx) / 2);
-    const originY = workArea.y + Math.floor((workArea.height - arranged.heightPx) / 2);
+    const centredGapAbovePx = Math.floor((workArea.height - arranged.heightPx) / 2);
+    const riseAboveCentrePx = Math.min(MOST_RISE_ABOVE_CENTRE_PX, Math.max(0, centredGapAbovePx - marginPx));
+    const originY = workArea.y + centredGapAbovePx - riseAboveCentrePx;
     const tiles = arranged.tiles.map(tile => {
         const placedTile = {...tile, x: originX + tile.x, y: originY + tile.y};
         if (tile.cardId === COCKPIT_TILE_CARD_ID.SESSIONS)

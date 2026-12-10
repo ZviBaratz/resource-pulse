@@ -38,7 +38,7 @@ test('cockpitComposition readings: one group of the monitor, Heaviest, Sessions 
         plates: composition.plates.map(plate => plate.width),
     }, {
         tiles: ['side-by-side', 'system 760x384 wide', 'apps 476x232 6', 'connections 260x232 list', 'sessions 534x640 1'],
-        sessionsAt: [808, 65], plates: [1318],
+        sessionsAt: [808, 58], plates: [1318],
     });
 });
 
@@ -138,15 +138,27 @@ test('cockpitComposition readings: the template on a work area at x 0.5, 1300 x 
 });
 
 test('cockpitComposition readings: the template on a work area at y 0.5, 1300 x 1300.6, is side by side: in whole ' +
-    'pixels it runs from y 1 to 1301, 1300 high, which is not taller than it is wide', () => {
+    'pixels it runs from y 1 to 1301, 1300 high, which is not taller than it is wide; 834 high, it stands at y 210, ' +
+    '24 px over its centred place, 1 + 233', () => {
     const composition = cockpitComposition({workArea: {x: 0, y: 0.5, width: 1300, height: 1300.6}, groups: TEMPLATE_GROUPS});
-    const centredTopPx = 1 + Math.floor((1300 - composition.bounds.height) / 2);
-    assertEqual([composition.arrangement, composition.bounds.y], ['side-by-side', centredTopPx]);
+    assertEqual([composition.arrangement, composition.bounds.y, composition.bounds.height], ['side-by-side', 210, 834]);
+});
+
+test('cockpitComposition readings: the template on 1536 x 928 under its top bar, 834 high, rises 24 px, or only as ' +
+    'far as its margin above allows: centred it would have 47 px above it, and it has 23 with no margin, 24 with 24 ' +
+    'and 40 with 40', () => {
+    const topBarHeightPx = 32;
+    const gapsAbove = [0, 24, 40].map(marginPx => {
+        const sizes = {...copyOfDefaultSizes(), marginPx};
+        const {bounds} = composeAt(1536, 928, {y: topBarHeightPx, sizes});
+        return [marginPx, bounds.height, bounds.y - topBarHeightPx];
+    });
+    assertEqual(gapsAbove, [[0, 834, 23], [24, 834, 24], [40, 834, 40]]);
 });
 
 test('cockpitComposition readings: the template on 1920 x 1081 leaves the odd pixel below it: its plates stand at ' +
-    'y 123, as on 1920 x 1080', () => {
-    assertEqual(composeAt(1920, 1081).plates.map(plate => plate.y), [123, 123]);
+    'y 99, as on 1920 x 1080', () => {
+    assertEqual(composeAt(1920, 1081).plates.map(plate => plate.y), [99, 99]);
 });
 
 test('cockpitComposition readings: the template on 1672 x 1700 with one column held is side by side, 984, 48, 564: ' +
@@ -176,9 +188,9 @@ test('cockpitComposition readings: Connections beside a group of the monitor, He
 });
 
 test('cockpitComposition readings: the template with its Sessions group first on 1920 x 1080 lists Sessions\' tile ' +
-    'first, at 24, 157, and the monitor at 1136, 157', () => {
+    'first, at 24, 133, and the monitor at 1136, 133', () => {
     const {tiles} = composeAt(1920, 1080, {groups: LAYOUTS.sessionsGroupFirst, heldColumnCount: 2});
-    assertEqual(tiles.slice(0, 2).map(tile => `${tile.cardId} ${tile.x},${tile.y}`), ['sessions 24,157', 'system 1136,157']);
+    assertEqual(tiles.slice(0, 2).map(tile => `${tile.cardId} ${tile.x},${tile.y}`), ['sessions 24,133', 'system 1136,133']);
 });
 
 test('cockpitComposition readings: the system card and Heaviest in two groups stand in one row on 1464 x 665, 666 ' +

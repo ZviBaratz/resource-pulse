@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The cockpit stands up to 24 px above the middle of the room the top bar and any dock that reserves room leave it,
+  as far as its 24 px margin above allows, where it was centred in that room. A dock at the bottom that reserves no
+  room, as one that hides itself does, so covers less of it: on a 1920 × 1200 screen at 125 % it has 24 px above it
+  and 70 below, where it had 47 and 47. How high it stands still depends on nothing but that room and its own height.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

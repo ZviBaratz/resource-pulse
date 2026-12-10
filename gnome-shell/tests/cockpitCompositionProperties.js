@@ -10,7 +10,7 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionGroups.js';
 import {MOST_SESSIONS_COLUMN_COUNT} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
 import {
-    COCKPIT_ARRANGEMENT, COCKPIT_NOT_DRAWN_REASON, cockpitComposition,
+    COCKPIT_ARRANGEMENT, COCKPIT_NOT_DRAWN_REASON, MOST_RISE_ABOVE_CENTRE_PX, cockpitComposition,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
 
 /** The three trades inside one arrangement, by what each takes and gives. */
@@ -321,14 +321,17 @@ function platesFaults({plates, tiles}, {sizes, legendWidthsPx}) {
 }
 
 /**
- * The faults of a composition's bounds: not the rectangle that holds every plate and tile, or not centred to the
- * pixel, half of what is left over on each axis rounded down.
+ * The faults of a composition's bounds: not the rectangle that holds every plate and tile, or not placed to the
+ * pixel. Across, it is centred, half of what is left over rounded down on its left. Down, it stands
+ * MOST_RISE_ABOVE_CENTRE_PX above where it would be centred so, but no nearer the work area's top than the margin,
+ * and never lower than centred.
  *
  * @param {object} composition - A drawn composition.
  * @param {{x: number, y: number, width: number, height: number}} workArea - Its work area in whole pixels.
+ * @param {number} marginPx - The margin it was made with.
  * @returns {string[]} The faults found.
  */
-function boundsFaults({bounds, plates, tiles}, workArea) {
+function boundsFaults({bounds, plates, tiles}, workArea, marginPx) {
     const rectangles = [...plates, ...tiles];
     const leftPx = Math.min(...rectangles.map(rectangle => rectangle.x));
     const topPx = Math.min(...rectangles.map(rectangle => rectangle.y));
@@ -341,9 +344,11 @@ function boundsFaults({bounds, plates, tiles}, workArea) {
     if (JSON.stringify(bounds) !== JSON.stringify(union))
         faults.push(`the bounds ${JSON.stringify(bounds)} are not the plates' and tiles' ${JSON.stringify(union)}`);
     const centredX = workArea.x + Math.floor((workArea.width - bounds.width) / 2);
-    const centredY = workArea.y + Math.floor((workArea.height - bounds.height) / 2);
-    if (bounds.x !== centredX || bounds.y !== centredY)
-        faults.push(`the composition is at ${bounds.x},${bounds.y}, and centred would be at ${centredX},${centredY}`);
+    const centredGapAbovePx = Math.floor((workArea.height - bounds.height) / 2);
+    const raisedGapAbovePx = centredGapAbovePx - MOST_RISE_ABOVE_CENTRE_PX;
+    const placedY = workArea.y + Math.max(raisedGapAbovePx, Math.min(centredGapAbovePx, marginPx));
+    if (bounds.x !== centredX || bounds.y !== placedY)
+        faults.push(`the composition is at ${bounds.x},${bounds.y}, and placed it would be at ${centredX},${placedY}`);
     return faults;
 }
 
@@ -374,7 +379,7 @@ function sessionsFaults({sessions, tiles}, heldColumnCount) {
  * The faults of one composition by itself. One that is not drawn must give a COCKPIT_NOT_DRAWN_REASON. A drawn one
  * must name an arrangement; draw the tiles its layout draws, in order, each whole, inside the margin, at its least
  * size or over it, in a form its height and box allow, and no nearer another than the gap between bands; place a
- * plate over each group; have bounds that hold every plate and tile, centred to the pixel; and give Sessions the
+ * plate over each group; have bounds that hold every plate and tile, placed to the pixel; and give Sessions the
  * columns held up to the most.
  *
  * @param {object} composition - The composition.
@@ -396,7 +401,7 @@ export function compositionFaults(composition, {workArea, groups, sizes, heldCol
         : [`drawn in an arrangement no caller knows: ${composition.arrangement}`];
     if (!isWholeRectangle(composition.bounds))
         faults.push('the bounds are not a whole rectangle');
-    faults.push(...boundsFaults(composition, checked.workArea));
+    faults.push(...boundsFaults(composition, checked.workArea, sizes.marginPx));
     faults.push(...tilesFaults(composition, checked));
     faults.push(...platesFaults(composition, checked));
     faults.push(...sessionsFaults(composition, heldColumnCount));
