@@ -28,12 +28,12 @@
 # bus address nobody listens on, in this run's directory, and a runtime directory of its own), so a program that tried
 # to connect there could reach no bus at all. Nothing reads a process's command line.
 #
-# "Could not run" is exit 2, never a pass: a missing cargo, gjs, diff, rg, awk, sed, stat or head, or a build that left no
-# program, is fatal; a cargo run that prints no `test result:` line, or a build that fails, is a failed row. The table
-# asserts its own row total.
+# "Could not run" is exit 2, never a pass: a missing cargo, gjs, diff, rg, awk, sed, stat or head, or a build that left
+# no program, is fatal; a cargo run that prints no `test result:` line, or a build that fails, is a failed row. The
+# table asserts its own row total.
 #
-# Requires: bash, cargo, gjs, diff, rg, awk, sed, stat and head. Needs the network the first time (crates.io). Refuses to run as
-# root (exit 2): root ignores the directory permissions some rows deny.
+# Requires: bash, cargo, gjs, diff, rg, awk, sed, stat and head. Needs the network the first time (crates.io). Refuses
+# to run as root (exit 2): root ignores the directory permissions some rows deny.
 #
 # Usage: scripts/test-resource-pulse-sampler.sh
 #   CARGO_TARGET_DIR   cargo's build directory. The default is this checkout's own, which

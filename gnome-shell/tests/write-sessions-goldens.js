@@ -1,7 +1,8 @@
 // Writes the sessions model's golden files: each case's inputs, and the text the JavaScript gives for them. The cases
 // copy the inputs of claudeSessionFiles.test.js and sessionStateHistory.test.js (a row added there needs its case added
-// here too), with a few more that pin where JSON.parse and the compiled sampler's JSON reader could differ. The
-// sampler's port of those modules (resource-pulse-sampler/src/sessions/) is held to them byte for byte by
+// here too), with cases beyond them: texts that pin where JSON.parse and the compiled sampler's JSON reader could
+// differ, file names that pin the name's pattern, and runs of samples that pin the history's order. The sampler's port
+// of those modules (resource-pulse-sampler/src/sessions/) is held to them byte for byte by
 // resource-pulse-sampler/tests/sessions_golden.rs, and scripts/test-resource-pulse-sampler.sh writes them again and
 // fails on any difference, so the JavaScript and the committed files cannot drift apart.
 // gnome-shell/tests/golden/README.md says what each file holds.
@@ -49,7 +50,8 @@ function fileTextWithStatusTime(statusUpdatedAt) {
 }
 
 /**
- * @returns {string[]} Every session file text the rows of claudeSessionFiles.test.js parse.
+ * @returns {string[]} Every session file text the rows of claudeSessionFiles.test.js parse, and the texts beyond them
+ *     (rawSessionFileTexts).
  */
 function sessionFileTexts() {
     const waitingFields = {pid: 1001, sessionId: 's', startTicks: START_TICKS, statusSinceMs: STATUS_SINCE_MS};
@@ -78,8 +80,8 @@ function sessionFileTexts() {
 
 /**
  * @returns {string[]} Texts JSON.stringify would not write, each where JSON.parse and the sampler's reader could
- *     differ: a name given twice, number spellings, whitespace, the ends of the status times, values of another type, and
- *     what a field nobody reads may hold.
+ *     differ: a name given twice, number spellings, whitespace, the ends of the status times, values of another type,
+ *     and what a field nobody reads may hold.
  */
 function rawSessionFileTexts() {
     const required = '"pid":1001,"sessionId":"s","procStart":"4000","status":"idle"';
@@ -111,7 +113,9 @@ function rawSessionFileTexts() {
  */
 function claudeSessionFilesGolden() {
     const names = ['1001.json', '1001.0a1b2c.key', '1001.json.tmp', '.1001.json', 'abc.json', '0.json', '01.json',
-        'json', '2002.json', '1001.0a1b.key', '1.json\n', '\uff11.json', '.json'];
+        'json', '2002.json', '1001.0a1b.key',
+        // Beyond the tests: a name's end is the text's end, its digits are ASCII, and it has at least one.
+        '1.json\n', '\uff11.json', '.json'];
     return {
         description: 'lib/claudeSessionFiles.js: which folder entries are session files, and what each text says',
         fileNames: names.map(name => ({name, outputText: JSON.stringify(claudeSessionFiles.isSessionFileName(name))})),
@@ -145,7 +149,8 @@ function stateHistoryCase(samples) {
 }
 
 /**
- * @returns {object} The state history's golden: each test's samples and the letters after them, and each minute.
+ * @returns {object} The state history's golden: each test's samples, and two runs beyond them, with the letters after
+ *     them; and each minute.
  */
 function sessionStateHistoryGolden() {
     const hourOfSamples = Array.from({length: CELLS_PER_HOUR + 1},

@@ -3,10 +3,12 @@
 //! data for that field alone. A value of another type is consumed and dropped, never kept.
 //!
 //! Where `serde_json` and `JSON.parse` differ, a document `JSON.parse` reads is refused whole: a
-//! string escape that is half of a surrogate pair, in a key or in a field the model reads, and a
-//! number too large for a double (which `JSON.parse` reads as `Infinity`) in a field the model
-//! reads. A field the model does not read is skipped however it is nested, and whatever it holds.
-//! Neither is valid output of the programs the model reads.
+//! string escape that is half of a surrogate pair, as a key of the document or of an object a read
+//! field holds, or as a read field's own value; and a number too large for a double (which
+//! `JSON.parse` reads as `Infinity`) as a read field's own value. Neither is valid output of the
+//! programs the model reads. Anything else, a field the model does not read, a list a read field
+//! holds, or the values of an object it holds, is skipped however it is nested and whatever it
+//! holds.
 
 use serde::de::{Deserialize, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;

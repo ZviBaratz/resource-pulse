@@ -80,8 +80,8 @@ impl SessionState {
 
 /// A wall-clock time's minute (`minuteIndexOfUsec`): whole minutes since the epoch, rounded down.
 /// A time beyond what an `i64` of minutes holds is held to its ends, and one that is not a number
-/// is minute 0, where the JavaScript's `NaN` minute would add a cell at every later sample. No real
-/// clock comes near either.
+/// is minute 0. In the JavaScript a `NaN` minute adds a cell, and so does the sample after it,
+/// whatever their minutes. No real clock comes near either.
 pub fn minute_index_of_usec(usec: f64) -> i64 {
     // A float-to-integer cast saturates, and gives 0 for NaN.
     (usec / MICROSECONDS_PER_MINUTE).floor() as i64

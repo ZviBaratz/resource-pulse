@@ -120,8 +120,8 @@ impl ObjectFields for SessionFileFields {
 /// process's start time. `procStart` is digits alone, as Claude Code writes `/proc/<pid>/stat`'s
 /// starttime. A pid above `u32::MAX`, or a start time above `u64::MAX`, names no process there can
 /// be, and also says nothing: the JavaScript keeps such a file and then finds no process to believe
-/// it by. A start time from 2^53 up to `u64::MAX` is kept exactly, where the JavaScript rounds it to
-/// a double; no clock of a running machine comes near 2^53 ticks.
+/// it by. A start time above 2^53, up to `u64::MAX`, is kept exactly, where the JavaScript rounds
+/// it to a double; no clock of a running machine comes near 2^53 ticks.
 pub fn parse_session_file(text: &str) -> Option<ClaudeSessionFile> {
     let fields = parse_json_object::<SessionFileFields>(text)?;
     let session_id = non_empty_text(fields.session_id)?;
@@ -158,7 +158,7 @@ fn non_empty_text(field: TextOrNull) -> Option<String> {
 }
 
 /// Whether `value` is a pid as `isPid` (`lib/procPid.js`) says: a positive whole number.
-pub fn is_pid(value: f64) -> bool {
+fn is_pid(value: f64) -> bool {
     value.fract() == 0.0 && value > 0.0
 }
 
