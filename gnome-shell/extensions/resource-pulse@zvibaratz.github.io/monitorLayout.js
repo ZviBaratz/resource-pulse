@@ -12,8 +12,9 @@
 //   (lib/plotMomentPlaces.js plotMomentWaitingOnBox), so an area with no room has none, which no pointer reaches.
 //   Each lane's present area is allocated at its present in the now column (lib/monitorPresentBoxes.js).
 // - Where each label row's words stand (rowWordsPx), between which the moment stands its chips, is measured at its
-//   first read after an allocation, not at the allocation: an allocation follows every Sample's new figures, so with
-//   nobody pointing no word is measured.
+//   first read after a new layout or an allocation, not at either: an allocation follows every Sample's new figures,
+//   so with nobody pointing no word is measured. A new layout marks them too, since a frame's motion events come
+//   before its relayout.
 // - A trace drawn at half resolution (the layout's isTraceHalfResolution) is allocated half its box and scaled back
 //   up from its top left (lib/halfResolutionTrace.js traceAllocation); otherwise its own box, at scale 1.
 //
@@ -128,14 +129,16 @@ class MonitorLayout extends Clutter.LayoutManager {
         this._presentBoxes = [];
         /** @type {import('./lib/monitorGeometry.js').MonitorBox} "Waiting on"'s plot area, with the geometry. */
         this._waitingOnPlotBox = NO_ROOM_BOX;
-        /** @type {MonitorRowsWords|null} Each label row's words, as last measured; null before the first allocation. */
+        /** @type {MonitorRowsWords|null} Each label row's words, as last measured; null before the first layout. */
         this._rowWordsPx = null;
-        /** An allocation came after the words were last measured: they are measured again at their next read. */
+        /** A layout or an allocation came after the words were last measured: they are measured at their next read. */
         this._areRowWordsStale = false;
     }
 
     /**
-     * Takes a new layout, and queues a relayout when it differs from the one held.
+     * Takes a new layout, and queues a relayout when it differs from the one held. It marks the rows' words stale
+     * too: a frame's motion events come before its relayout, so a step between this and the next allocation reads
+     * words measured where the new geometry places them, never the old layout's.
      *
      * @param {MonitorLayoutState} state - The layout.
      * @returns {boolean} Whether it changed.
@@ -151,6 +154,7 @@ class MonitorLayout extends Clutter.LayoutManager {
             geometry: this._geometry, lineBoxesPx: state.lineBoxesPx, nowColumnWidthPx: state.nowColumnWidthPx,
         });
         this._waitingOnPlotBox = plotMomentWaitingOnBox(this._geometry) ?? NO_ROOM_BOX;
+        this._areRowWordsStale = true;
         this.layout_changed();
         return true;
     }
@@ -175,9 +179,9 @@ class MonitorLayout extends Clutter.LayoutManager {
     }
 
     /**
-     * Where each label row's words stand, as last allocated: measured here, at the first read after an allocation, and
-     * kept until the next, so an allocation nobody reads the words after measures nothing; null before the first
-     * allocation.
+     * Where each label row's words stand: measured here, at the first read after a new layout or an allocation, and
+     * kept until the next, so a layout or an allocation nobody reads the words after measures nothing; null before the
+     * first layout.
      *
      * @returns {MonitorRowsWords|null} The rows' words.
      */

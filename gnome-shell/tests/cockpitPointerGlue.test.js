@@ -569,6 +569,37 @@ test('monitorLayout.js: an allocation, which follows every Sample\'s new figures
     });
 });
 
+test('monitorLayout.js: a new layout marks the rows\' words stale with its geometry, so a motion handled before the ' +
+    'next allocation measures them where the new geometry places them, never reads the old layout\'s; the same ' +
+    'layout again marks nothing', () => {
+    const measuredForms = [];
+    const layoutStandIn = {
+        _state: null, _geometry: null, _rowWordsPx: null, _areRowWordsStale: false,
+        _rowsWords(geometry) {
+            measuredForms.push(geometry.form);
+            return {measuredForForm: geometry.form};
+        },
+        layout_changed() {},
+    };
+    const setLayoutState = compiledMethodOf(MONITOR_LAYOUT_SOURCE_FILE, 'setLayoutState(state) {', ['state'], {
+        monitorGeometry: state => ({form: state.form}), monitorPresentBoxes: () => [],
+        plotMomentWaitingOnBox: () => null, NO_ROOM_BOX: 'no room',
+    });
+    const rowWordsPx = compiledMethodOf(MONITOR_LAYOUT_SOURCE_FILE, 'rowWordsPx() {', []);
+    const layoutChanges = [];
+    const readsAfterEachLayout = ['wide', 'medium', 'medium'].map(form => {
+        layoutChanges.push(setLayoutState.call(layoutStandIn, {form}));
+        return rowWordsPx.call(layoutStandIn);
+    });
+    assertEqual({layoutChanges, readsAfterEachLayout, measuredForms}, {
+        layoutChanges: [true, true, false],
+        readsAfterEachLayout: [
+            {measuredForForm: 'wide'}, {measuredForForm: 'medium'}, {measuredForForm: 'medium'},
+        ],
+        measuredForms: ['wide', 'medium'],
+    });
+});
+
 test('monitorTile.js: a release on a lane goes on to the tile, whose own release opens what its maker gave: the ' +
     'base\'s row handler passes on a row with no id, and the tile\'s handler takes the primary button', () => {
     const activations = [];
