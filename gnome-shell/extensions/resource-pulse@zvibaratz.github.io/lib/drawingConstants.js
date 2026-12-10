@@ -404,3 +404,11 @@ export const WAIT_EDGE_WIDTH_PX = 3;
 export const WAITING_AGE_CELL_PADDING_INLINE_PX = 7;
 /** The room above and below a waiting session's age, inside its amber cell. */
 export const WAITING_AGE_CELL_PADDING_BLOCK_PX = 2;
+/** Width of the line through the monitor's lanes at the moment under the pointer. */
+export const PLOT_MOMENT_LINE_WIDTH_PX = 1;
+/** Diameter of the moment's dot on a trace, its ring included: odd, so it centres on the 1 px line. */
+export const PLOT_MOMENT_DOT_DIAMETER_PX = 9;
+/** The least room between a moment's chip and its row's own words (the lane's name, the scale's label). */
+export const PLOT_MOMENT_CHIP_GAP_PX = 8;
+/** How far before the plot's right edge the moment's time chip ends at most, clear of the axis's "now". */
+export const PLOT_MOMENT_TIME_CHIP_END_INSET_PX = 7;
