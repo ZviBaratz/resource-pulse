@@ -1348,7 +1348,8 @@ check "nested: perf --pointer's sweep crosses the CPU plot a third of a slot a s
 
 # perf's pointer verdict, a pure function of the disabled state's two counts, visible-busy's count record (as
 # perf_count_verdict's), and each pointer state's record: its count record, its cockpit record (as
-# perf_cockpit_verdict's), then the steps its pointer made within the window and the slots of the CPU plot it crossed.
+# perf_cockpit_verdict's), then the steps its pointer made within the window, the slots of the CPU plot it crossed and
+# the steps the moment under it made ('-' for the two states off the cockpit, where they are not counted).
 # In perf's order: pointer-away, pointer-parked, pointer-sweep-control, pointer-sweep. Each is held to every count and
 # cockpit budget an enabled state is, and three to a bound against a reference state of the same run, on the frames
 # each drew beyond its Samples: pointer-away's at most visible-busy's plus 1, pointer-parked's at most pointer-away's
@@ -1360,14 +1361,14 @@ check "nested: perf --pointer's sweep crosses the CPU plot a third of a slot a s
 PERF_POINTER_WANTED_COCKPIT="$PERF_COCKPIT_DESIGNED_REDIRECTS none"
 PERF_POINTER_VISIBLE_BUSY_EDGE_RECORD="$PERF_VERDICT_EDGE_MAJORS 30 30 60 ALWAYS $PERF_VERDICT_NO_FADES"
 PERF_POINTER_VERDICT_VISIBLE_BUSY_RECORD="$PERF_POINTER_VISIBLE_BUSY_EDGE_RECORD"
-# pointer_record_of <frames> <steps made> <slots crossed> [<fade words>]: a pointer state's record with 30 Samples, 60
-# top-bar paints, the card's redirect and the cockpit's parts as wanted, and no fade unless given.
+# pointer_record_of <frames> <steps made> <slots crossed> <moment steps> [<fade words>]: a pointer state's record with
+# 30 Samples, 60 top-bar paints, the card's redirect and the cockpit's parts as wanted, and no fade unless given.
 pointer_record_of() {
-  printf '%s %s 30 60 ALWAYS %s %s %s %s' "$PERF_VERDICT_EDGE_MAJORS" "$1" "${4:-$PERF_VERDICT_NO_FADES}" \
-    "$PERF_POINTER_WANTED_COCKPIT" "$2" "$3"
+  printf '%s %s 30 60 ALWAYS %s %s %s %s %s' "$PERF_VERDICT_EDGE_MAJORS" "$1" "${5:-$PERF_VERDICT_NO_FADES}" \
+    "$PERF_POINTER_WANTED_COCKPIT" "$2" "$3" "$4"
 }
-PERF_POINTER_EDGE_RECORDS=("$(pointer_record_of 31 0 0)" "$(pointer_record_of 33 0 0)"
-  "$(pointer_record_of 479 445 0)" "$(pointer_record_of 628 445 149)")
+PERF_POINTER_EDGE_RECORDS=("$(pointer_record_of 31 0 0 -)" "$(pointer_record_of 33 0 0 0)"
+  "$(pointer_record_of 479 445 0 -)" "$(pointer_record_of 628 445 149 149)")
 PERF_POINTER_PASS_LINE='perf: pointer: PASS: every budget held with the pointer away, parked, sweeping off the cockpit'
 PERF_POINTER_PASS_LINE+=' and sweeping the CPU plot'
 # perf_pointer_verdict_run <records...>: the verdict on the edge disabled counts, PERF_POINTER_VERDICT_VISIBLE_BUSY_RECORD
@@ -1397,13 +1398,13 @@ perf_pointer_verdict_run "${PERF_POINTER_EDGE_RECORDS[@]}"
 pointer_frames_summary="edge=$PERF_POINTER_VERDICT_EXIT/$(wc -l <<<"$PERF_POINTER_VERDICT_OUTPUT")"
 pointer_frames_summary+="/$(grep -c -x -F "$PERF_POINTER_PASS_LINE" <<<"$PERF_POINTER_VERDICT_OUTPUT")"
 PERF_POINTER_FRAMES_NEEDLE_TAIL="Samples plus the disabled state's 2 frames plus 2"
-pointer_frames_summary+=" away=$(perf_pointer_breach_of 0 "$(pointer_record_of 32 0 0)" \
+pointer_frames_summary+=" away=$(perf_pointer_breach_of 0 "$(pointer_record_of 32 0 0 -)" \
   "frames-over-visible-busy: pointer-away drew 2 frames beyond its 30 Samples, more than visible-busy's 0 plus 1")"
-pointer_frames_summary+=" parked=$(perf_pointer_breach_of 1 "$(pointer_record_of 34 0 0)" \
+pointer_frames_summary+=" parked=$(perf_pointer_breach_of 1 "$(pointer_record_of 34 0 0 0)" \
   "frames-over-pointer-away: pointer-parked drew 4 frames beyond its 30 Samples, more than pointer-away's 1 plus 2")"
-pointer_frames_summary+=" control=$(perf_pointer_breach_of 2 "$(pointer_record_of 480 445 0)" \
+pointer_frames_summary+=" control=$(perf_pointer_breach_of 2 "$(pointer_record_of 480 445 0 -)" \
   "frames-per-sample: pointer-sweep-control drew 480 frames, more than its 30 $PERF_POINTER_FRAMES_NEEDLE_TAIL plus 445 for the 445 steps its pointer made")"
-pointer_frames_summary+=" sweep=$(perf_pointer_breach_of 3 "$(pointer_record_of 629 445 149)" \
+pointer_frames_summary+=" sweep=$(perf_pointer_breach_of 3 "$(pointer_record_of 629 445 149 149)" \
   "frames-over-pointer-sweep-control: pointer-sweep drew 599 frames beyond its 30 Samples, more than pointer-sweep-control's 449 plus 149 for the 149 slots of the CPU plot its pointer crossed")"
 check "nested: perf's pointer verdict passes (exit 0, one line) the pointer states on every bound's edge: pointer-away's frames beyond its Samples at most visible-busy's plus 1, pointer-parked's at most pointer-away's plus 2, the control's frame bound raised by one frame a step its pointer made, and pointer-sweep's frames beyond its Samples at most the control's plus one a slot crossed, in place of its own frame bound; one frame more in any state fails (exit 1), naming the state and its bound" \
   "$pointer_frames_summary" "edge=0/1/1 away=1/1/1 parked=1/1/1 control=1/1/1 sweep=1/1/1"
@@ -1411,53 +1412,93 @@ check "nested: perf's pointer verdict passes (exit 0, one line) the pointer stat
 # pointer-away and pointer-parked keep an enabled state's own frame bound (30 Samples + 2 + 2 = 34) beside the one
 # against their reference: with visible-busy drawing 4 frames beyond its Samples, pointer-away's 35 frames are within
 # visible-busy's plus 1 and over its own bound; so are pointer-parked's 35 after a pointer-away of 34. A fade a state
-# counted raises its bound against the reference too, by PERF_FADE_FRAMES_ALLOWANCE: a pointer-away with one plate fade
-# may draw 1 + 13 frames beyond its Samples (44 frames), and one more fails.
+# counted beyond its reference's raises its bound against the reference too, by PERF_FADE_FRAMES_ALLOWANCE: a
+# pointer-away with one plate fade may draw 1 + 13 frames beyond its Samples (44 frames), and one more fails. The
+# reference's own fades are in its frames already, so only the fades beyond them are allowed for: a pointer-parked
+# with the same one fade as that pointer-away (14 beyond its Samples) may draw 14 + 2 beyond its own (46 frames), and
+# one more fails with no fade clause; with two fades it may draw 13 more for the one beyond (59 frames), and one more
+# fails, naming the fade beyond the reference's.
 PERF_POINTER_ONE_PLATE_FADE='0 0 0 1 1 12 0 0 0 0'
 PERF_POINTER_VERDICT_VISIBLE_BUSY_RECORD="$PERF_VERDICT_EDGE_MAJORS 34 30 60 ALWAYS $PERF_VERDICT_NO_FADES"
-pointer_own_bound_summary="away-own-bound=$(perf_pointer_breach_of 0 "$(pointer_record_of 35 0 0)" \
+pointer_own_bound_summary="away-own-bound=$(perf_pointer_breach_of 0 "$(pointer_record_of 35 0 0 -)" \
   "frames-per-sample: pointer-away drew 35 frames, more than its 30 $PERF_POINTER_FRAMES_NEEDLE_TAIL")"
 pointer_own_bound_summary+=" parked-own-bound=$(perf_pointer_breach_in \
   "frames-per-sample: pointer-parked drew 35 frames, more than its 30 $PERF_POINTER_FRAMES_NEEDLE_TAIL" \
-  "$(pointer_record_of 34 0 0)" "$(pointer_record_of 35 0 0)" "${PERF_POINTER_EDGE_RECORDS[@]:2}")"
+  "$(pointer_record_of 34 0 0 -)" "$(pointer_record_of 35 0 0 0)" "${PERF_POINTER_EDGE_RECORDS[@]:2}")"
 PERF_POINTER_VERDICT_VISIBLE_BUSY_RECORD="$PERF_POINTER_VISIBLE_BUSY_EDGE_RECORD"
-perf_pointer_verdict_run "$(pointer_record_of 44 0 0 "$PERF_POINTER_ONE_PLATE_FADE")" \
+perf_pointer_verdict_run "$(pointer_record_of 44 0 0 - "$PERF_POINTER_ONE_PLATE_FADE")" \
   "${PERF_POINTER_EDGE_RECORDS[@]:1}"
 pointer_own_bound_summary+=" away-fade-edge=$PERF_POINTER_VERDICT_EXIT"
 pointer_own_bound_summary+=" away-fade-one-more=$(perf_pointer_breach_of 0 \
-  "$(pointer_record_of 45 0 0 "$PERF_POINTER_ONE_PLATE_FADE")" \
+  "$(pointer_record_of 45 0 0 - "$PERF_POINTER_ONE_PLATE_FADE")" \
   "frames-over-visible-busy: pointer-away drew 15 frames beyond its 30 Samples, more than visible-busy's 0 plus 1 plus 13 for each of its 1 fades (1 of the caption plates)")"
-check "nested: perf's pointer verdict keeps pointer-away's and pointer-parked's own frame bound beside the one against their reference, one frame over it failing (exit 1) though within the reference's; and a fade a state counted raises its bound against the reference by 13 frames" \
-  "$pointer_own_bound_summary" "away-own-bound=1/1/1 parked-own-bound=1/1/1 away-fade-edge=0 away-fade-one-more=1/1/1"
+PERF_POINTER_TWO_PLATE_FADES='0 0 0 2 2 12 0 0 0 0'
+PERF_POINTER_AWAY_FADE_EDGE_RECORD="$(pointer_record_of 44 0 0 - "$PERF_POINTER_ONE_PLATE_FADE")"
+# perf_pointer_parked_fade_of <frames> <fade words> <whole FAIL line, or empty for a pass>: the verdict on the faded
+# pointer-away's edge, this pointer-parked and the edge sweeps, as exit/whether its one line is the one given.
+perf_pointer_parked_fade_of() {
+  perf_pointer_verdict_run "$PERF_POINTER_AWAY_FADE_EDGE_RECORD" "$(pointer_record_of "$1" 0 0 0 "$2")" \
+    "${PERF_POINTER_EDGE_RECORDS[@]:2}"
+  printf '%s/%s' "$PERF_POINTER_VERDICT_EXIT" "$(grep -c -x -F "${3:-$PERF_POINTER_PASS_LINE}" \
+    <<<"$PERF_POINTER_VERDICT_OUTPUT")"
+}
+PERF_POINTER_PARKED_FAIL_LEAD='perf: pointer: FAIL: 1 pointer budget broken: frames-over-pointer-away: pointer-parked'
+pointer_own_bound_summary+=" parked-same-fade-edge=$(perf_pointer_parked_fade_of 46 "$PERF_POINTER_ONE_PLATE_FADE")"
+pointer_own_bound_summary+=" parked-same-fade-one-more=$(perf_pointer_parked_fade_of 47 "$PERF_POINTER_ONE_PLATE_FADE" \
+  "$PERF_POINTER_PARKED_FAIL_LEAD drew 17 frames beyond its 30 Samples, more than pointer-away's 14 plus 2")"
+pointer_own_bound_summary+=" parked-fade-beyond-edge=$(perf_pointer_parked_fade_of 59 "$PERF_POINTER_TWO_PLATE_FADES")"
+pointer_own_bound_summary+=" parked-fade-beyond-one-more=$(perf_pointer_parked_fade_of 60 \
+  "$PERF_POINTER_TWO_PLATE_FADES" \
+  "$PERF_POINTER_PARKED_FAIL_LEAD drew 30 frames beyond its 30 Samples, more than pointer-away's 14 plus 2 plus 13 for each of its 1 fades beyond pointer-away's 1")"
+expected_pointer_own_bound_summary="away-own-bound=1/1/1 parked-own-bound=1/1/1 away-fade-edge=0"
+expected_pointer_own_bound_summary+=" away-fade-one-more=1/1/1 parked-same-fade-edge=0/1 parked-same-fade-one-more=1/1"
+expected_pointer_own_bound_summary+=" parked-fade-beyond-edge=0/1 parked-fade-beyond-one-more=1/1"
+check "nested: perf's pointer verdict keeps pointer-away's and pointer-parked's own frame bound beside the one against their reference, one frame over it failing (exit 1) though within the reference's; and a fade a state counted beyond its reference's raises its bound against the reference by 13 frames, the reference's own fades being in its frames already" \
+  "$pointer_own_bound_summary" "$expected_pointer_own_bound_summary"
 
 # The pointer states are held to the other budgets of an enabled state as well, the control among them: its major
 # collections, its fades, the card's redirect, each part's redirect of the cockpit and no armed fallback.
 pointer_budgets_summary="collections=$(perf_pointer_breach_of 1 \
-  "6 33 30 60 ALWAYS $PERF_VERDICT_NO_FADES $PERF_POINTER_WANTED_COCKPIT 0 0" \
+  "6 33 30 60 ALWAYS $PERF_VERDICT_NO_FADES $PERF_POINTER_WANTED_COCKPIT 0 0 0" \
   "collections: pointer-parked had 6 major collections, more than the disabled state's 4 plus 1")"
 pointer_budgets_summary+=" control-collections=$(perf_pointer_breach_of 2 \
-  "6 479 30 60 ALWAYS $PERF_VERDICT_NO_FADES $PERF_POINTER_WANTED_COCKPIT 445 0" \
+  "6 479 30 60 ALWAYS $PERF_VERDICT_NO_FADES $PERF_POINTER_WANTED_COCKPIT 445 0 -" \
   "collections: pointer-sweep-control had 6 major collections, more than the disabled state's 4 plus 1")"
-pointer_budgets_summary+=" unmatched-fade=$(perf_pointer_breach_of 1 "$(pointer_record_of 46 0 0 '0 0 0 1 0 12 0 0 0 0')" \
+pointer_budgets_summary+=" unmatched-fade=$(perf_pointer_breach_of 1 "$(pointer_record_of 46 0 0 0 '0 0 0 1 0 12 0 0 0 0')" \
   'unmatched-fades: pointer-parked counted 1 fades of the caption plates')"
 pointer_budgets_summary+=" card-redirect=$(perf_pointer_breach_of 0 \
-  "$PERF_VERDICT_EDGE_MAJORS 31 30 60 0 $PERF_VERDICT_NO_FADES $PERF_POINTER_WANTED_COCKPIT 0 0" \
+  "$PERF_VERDICT_EDGE_MAJORS 31 30 60 0 $PERF_VERDICT_NO_FADES $PERF_POINTER_WANTED_COCKPIT 0 0 -" \
   "card-redirect: pointer-away found the card's offscreen redirect 0, not ALWAYS")"
 pointer_budgets_summary+=" tile-redirect=$(perf_pointer_breach_of 3 \
-  "$PERF_VERDICT_EDGE_MAJORS 628 30 60 ALWAYS $PERF_VERDICT_NO_FADES layer:NONE,system:1,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none 445 149" \
+  "$PERF_VERDICT_EDGE_MAJORS 628 30 60 ALWAYS $PERF_VERDICT_NO_FADES layer:NONE,system:1,apps:ALWAYS,connections:ALWAYS,sessions:ALWAYS,$PERF_COCKPIT_PLATE_REDIRECTS none 445 149 149" \
   "cockpit-redirect: pointer-sweep found system's offscreen redirect 1, not ALWAYS")"
 pointer_budgets_summary+=" fallback=$(perf_pointer_breach_of 0 \
-  "$PERF_VERDICT_EDGE_MAJORS 31 30 60 ALWAYS $PERF_VERDICT_NO_FADES $PERF_COCKPIT_DESIGNED_REDIRECTS cover-fallback 0 0" \
+  "$PERF_VERDICT_EDGE_MAJORS 31 30 60 ALWAYS $PERF_VERDICT_NO_FADES $PERF_COCKPIT_DESIGNED_REDIRECTS cover-fallback 0 0 -" \
   'fallback-timers: pointer-away found cover-fallback armed while Samples flowed')"
 check "nested: perf's pointer verdict fails (exit 1) a pointer state's major collections (the control's too), a fade the extension's rule does not make, the card's or a tile's offscreen redirect not as wanted, and a fallback armed, each naming the state" \
   "$pointer_budgets_summary" \
   "collections=1/1/1 control-collections=1/1/1 unmatched-fade=1/1/1 card-redirect=1/1/1 tile-redirect=1/1/1 fallback=1/1/1"
 
+# The moment under the pointer steps only as the pointer crosses into another slot of the plot: pointer-parked's, whose
+# pointer stays on one slot, never (a draw at each Sample leaves its line where it stood), and pointer-sweep's at most
+# once for each of the 149 slots its pointer crossed. A step more in either fails (exit 1), naming the state and its
+# steps; one step on the sweep passes, as does a step for each slot (the edge records).
+pointer_moment_summary="parked-stepped=$(perf_pointer_breach_of 1 "$(pointer_record_of 33 0 0 1)" \
+  "moment-steps: pointer-parked's moment stepped 1 times, where its pointer stayed on one slot of the CPU plot")"
+pointer_moment_summary+=" sweep-one-more=$(perf_pointer_breach_of 3 "$(pointer_record_of 628 445 149 150)" \
+  "moment-steps: pointer-sweep's moment stepped 150 times, more than the 149 slots of the CPU plot its pointer crossed")"
+perf_pointer_verdict_run "${PERF_POINTER_EDGE_RECORDS[@]:0:3}" "$(pointer_record_of 628 445 149 1)"
+pointer_moment_summary+=" sweep-one-step=$PERF_POINTER_VERDICT_EXIT"
+check "nested: perf's pointer verdict fails (exit 1) a pointer-parked whose moment stepped at all and a pointer-sweep whose moment stepped more often than the slots its pointer crossed, naming the state and its steps; a sweep's moment that stepped once, or once a slot, passes" \
+  "$pointer_moment_summary" "parked-stepped=1/1/1 sweep-one-more=1/1/1 sweep-one-step=0"
+
 # What the pointer verdict cannot judge is exit 2 and one line, never a pass or a breach: a state missing, a record of
 # the wrong length, a count, the steps or the slots not a whole number, the disabled state's counts not whole numbers,
 # visible-busy's record one the count verdict cannot judge, a pointer state's window with no frame, Sample or paint
 # (the probe not counting), a cockpit record that reads no layer, a still pointer that made a step or crossed a slot, a
-# control that made no step or crossed a slot of the plot, and a sweep that made no step or crossed no slot.
+# control that made no step or crossed a slot of the plot, a sweep that made no step or crossed no slot, the moment's
+# steps not a whole number on the plot or counted off the cockpit, and a sweep whose moment never stepped (its line
+# found, but no step counted as the pointer crossed the plot: what was counted is not the moment's stepping).
 # perf_pointer_unjudgeable_of <records...>: exit/whether it said it could not judge.
 perf_pointer_unjudgeable_of() {
   perf_pointer_verdict_run "$@"
@@ -1473,18 +1514,24 @@ perf_pointer_unjudgeable_with() {
 }
 pointer_unjudgeable_summary="state-missing=$(perf_pointer_unjudgeable_of "${PERF_POINTER_EDGE_RECORDS[@]:0:3}")"
 pointer_unjudgeable_summary+=" short-record=$(perf_pointer_unjudgeable_with 3 "${PERF_POINTER_EDGE_RECORDS[3]% 149}")"
-pointer_unjudgeable_summary+=" steps-not-a-number=$(perf_pointer_unjudgeable_with 2 "$(pointer_record_of 479 4x5 0)")"
-pointer_unjudgeable_summary+=" slots-not-a-number=$(perf_pointer_unjudgeable_with 3 "$(pointer_record_of 628 445 1x9)")"
-pointer_unjudgeable_summary+=" frames-not-a-number=$(perf_pointer_unjudgeable_with 0 "$(pointer_record_of x 0 0)")"
-pointer_unjudgeable_summary+=" no-frame=$(perf_pointer_unjudgeable_with 1 "$(pointer_record_of 0 0 0)")"
+pointer_unjudgeable_summary+=" steps-not-a-number=$(perf_pointer_unjudgeable_with 2 "$(pointer_record_of 479 4x5 0 -)")"
+pointer_unjudgeable_summary+=" slots-not-a-number=$(perf_pointer_unjudgeable_with 3 "$(pointer_record_of 628 445 1x9 149)")"
+pointer_unjudgeable_summary+=" frames-not-a-number=$(perf_pointer_unjudgeable_with 0 "$(pointer_record_of x 0 0 -)")"
+pointer_unjudgeable_summary+=" no-frame=$(perf_pointer_unjudgeable_with 1 "$(pointer_record_of 0 0 0 0)")"
 pointer_unjudgeable_summary+=" no-layer=$(perf_pointer_unjudgeable_with 3 \
-  "$PERF_VERDICT_EDGE_MAJORS 628 30 60 ALWAYS $PERF_VERDICT_NO_FADES no-layer none 445 149")"
-pointer_unjudgeable_summary+=" parked-stepped=$(perf_pointer_unjudgeable_with 1 "$(pointer_record_of 33 5 0)")"
-pointer_unjudgeable_summary+=" away-crossed-some=$(perf_pointer_unjudgeable_with 0 "$(pointer_record_of 31 0 5)")"
-pointer_unjudgeable_summary+=" control-no-step=$(perf_pointer_unjudgeable_with 2 "$(pointer_record_of 34 0 0)")"
-pointer_unjudgeable_summary+=" control-crossed-some=$(perf_pointer_unjudgeable_with 2 "$(pointer_record_of 479 445 3)")"
-pointer_unjudgeable_summary+=" sweep-no-step=$(perf_pointer_unjudgeable_with 3 "$(pointer_record_of 628 0 149)")"
-pointer_unjudgeable_summary+=" sweep-crossed-none=$(perf_pointer_unjudgeable_with 3 "$(pointer_record_of 628 445 0)")"
+  "$PERF_VERDICT_EDGE_MAJORS 628 30 60 ALWAYS $PERF_VERDICT_NO_FADES no-layer none 445 149 149")"
+pointer_unjudgeable_summary+=" parked-stepped=$(perf_pointer_unjudgeable_with 1 "$(pointer_record_of 33 5 0 0)")"
+pointer_unjudgeable_summary+=" away-crossed-some=$(perf_pointer_unjudgeable_with 0 "$(pointer_record_of 31 0 5 -)")"
+pointer_unjudgeable_summary+=" control-no-step=$(perf_pointer_unjudgeable_with 2 "$(pointer_record_of 34 0 0 -)")"
+pointer_unjudgeable_summary+=" control-crossed-some=$(perf_pointer_unjudgeable_with 2 "$(pointer_record_of 479 445 3 -)")"
+pointer_unjudgeable_summary+=" sweep-no-step=$(perf_pointer_unjudgeable_with 3 "$(pointer_record_of 628 0 149 149)")"
+pointer_unjudgeable_summary+=" sweep-crossed-none=$(perf_pointer_unjudgeable_with 3 "$(pointer_record_of 628 445 0 1)")"
+pointer_unjudgeable_summary+=" moment-not-a-number=$(perf_pointer_unjudgeable_with 1 "$(pointer_record_of 33 0 0 1x)")"
+pointer_unjudgeable_summary+=" parked-moment-not-counted=$(perf_pointer_unjudgeable_with 1 \
+  "$(pointer_record_of 33 0 0 -)")"
+pointer_unjudgeable_summary+=" away-moment-counted=$(perf_pointer_unjudgeable_with 0 "$(pointer_record_of 31 0 0 0)")"
+pointer_unjudgeable_summary+=" sweep-moment-still=$(perf_pointer_unjudgeable_with 3 \
+  "$(pointer_record_of 628 445 149 0)")"
 PERF_POINTER_VERDICT_VISIBLE_BUSY_RECORD="$PERF_VERDICT_EDGE_MAJORS 0 30 60 ALWAYS $PERF_VERDICT_NO_FADES"
 pointer_unjudgeable_summary+=" visible-busy-no-frame=$(perf_pointer_unjudgeable_of "${PERF_POINTER_EDGE_RECORDS[@]}")"
 PERF_POINTER_VERDICT_VISIBLE_BUSY_RECORD="$PERF_POINTER_VISIBLE_BUSY_EDGE_RECORD"
@@ -1495,8 +1542,10 @@ expected_pointer_unjudgeable_summary="state-missing=2/1 short-record=2/1 steps-n
 expected_pointer_unjudgeable_summary+=" slots-not-a-number=2/1 frames-not-a-number=2/1 no-frame=2/1 no-layer=2/1"
 expected_pointer_unjudgeable_summary+=" parked-stepped=2/1 away-crossed-some=2/1 control-no-step=2/1"
 expected_pointer_unjudgeable_summary+=" control-crossed-some=2/1 sweep-no-step=2/1 sweep-crossed-none=2/1"
+expected_pointer_unjudgeable_summary+=" moment-not-a-number=2/1 parked-moment-not-counted=2/1 away-moment-counted=2/1"
+expected_pointer_unjudgeable_summary+=" sweep-moment-still=2/1"
 expected_pointer_unjudgeable_summary+=" visible-busy-no-frame=2/1 disabled-frames-empty=2/1"
-check "nested: perf's pointer verdict cannot judge (exit 2, never 0 or 1) a missing state, a record of the wrong length, a count, the steps or the slots not a whole number, a window with no frame, a cockpit record with no layer, a still pointer that moved, a control that made no step or crossed the plot, a sweep that made no step or crossed no slot, visible-busy's record one it cannot judge, or empty disabled counts" \
+check "nested: perf's pointer verdict cannot judge (exit 2, never 0 or 1) a missing state, a record of the wrong length, a count, the steps or the slots not a whole number, a window with no frame, a cockpit record with no layer, a still pointer that moved, a control that made no step or crossed the plot, a sweep that made no step or crossed no slot, the moment's steps not a whole number on the plot or counted off it, a sweep whose moment never stepped, visible-busy's record one it cannot judge, or empty disabled counts" \
   "$pointer_unjudgeable_summary" "$expected_pointer_unjudgeable_summary"
 
 # The pointer states are set up as visible-busy is: the card counting as visible, the top bar shown, and every tile
@@ -1532,13 +1581,15 @@ check "nested: perf takes a pointer state as set up only as visible-busy is (the
 # where the state names and waited for there (pointer-away at the rest point; pointer-parked at the middle of the
 # monitor tile's CPU plot, as check cockpit's pointer-part gives it; the control at the top of its column, its steps
 # the sweep's, taken from the plot; pointer-sweep a third of a slot in from the plot's left edge); after the warm-up,
-# the CPU lane's hover read as the state names (hovered on the plot, not hovered off the cockpit); the probe attached;
-# for the two sweeps alone, the sweep started then, before the window, down or to the right; the window; the probe's
-# two reads; the pointer's end read (still where it was put, or the sweep done, every step within the window, at its
-# last point); and the lane's hover again. The pointer's line names where it was, its steps and the slots it crossed,
-# and for pointer-sweep its CPU over the control's.
+# the CPU plot's hover read as the state names (hovered on the plot, not hovered off the cockpit); on the plot alone
+# (pointer-parked, pointer-sweep), the moment's steps counted from then (moment-probe.js), before the probe is
+# attached; for the two sweeps alone, the sweep started then, before the window, down or to the right; the window; the
+# probe's two reads; on the plot, the moment's steps read; the pointer's end read (still where it was put, or the
+# sweep done, every step within the window, at its last point); and the plot's hover again. The pointer's line names
+# where it was, its steps and the slots it crossed, on the plot its moment's steps, and for pointer-sweep its CPU over
+# the control's. A count read ends perf's need to end it at its exit (moment-attached=false).
 PERF_POINTER_MEASURE_REQUESTS="$WIRING_TMP/perf-pointer-measure-requests"
-PERF_POINTER_PART_ANSWER='{"verdict":"ok","detail":"the CPU lane","x":1575,"y":440,"isShown":true,"sessionId":null,'
+PERF_POINTER_PART_ANSWER='{"verdict":"ok","detail":"the CPU plot","x":1575,"y":440,"isShown":true,"sessionId":null,'
 PERF_POINTER_PART_ANSWER+='"rect":{"x":1200,"y":400,"width":750,"height":80}}'
 PERF_POINTER_READ_ANSWER="{$PERF_SETUP_ANSWER_COUNTS,\"isCardVisible\":true,\"isIndicatorMapped\":true}"
 PERF_POINTER_READ_COCKPIT_ANSWER="{\"mode\":\"enabled\",\"visibleCardIds\":$PERF_DRAWN_CARD_IDS_JSON,"
@@ -1546,17 +1597,21 @@ PERF_POINTER_READ_COCKPIT_ANSWER+="\"layerCardIds\":$PERF_DRAWN_CARD_IDS_JSON,"
 PERF_POINTER_READ_COCKPIT_ANSWER+="\"cockpitRedirects\":$PERF_COCKPIT_DESIGNED_REDIRECTS_JSON,\"armedCockpitTimers\":[]}"
 PERF_POINTER_SWEEP_DONE_ANSWER='{"verdict":"ok","detail":"done","stepsMade":445,"stepCount":445,"isDone":true,'
 PERF_POINTER_SWEEP_DONE_ANSWER+='"lastStepAfterStartMs":44500}'
+PERF_POINTER_MOMENT_STILL_ANSWER='{"verdict":"ok","detail":"the line moved 0 times","momentSteps":0}'
+PERF_POINTER_MOMENT_SWEPT_ANSWER='{"verdict":"ok","detail":"the line moved 149 times","momentSteps":149}'
 # perf_pointer_measure_of <state> [<request>[.<call number>]=<answer>...]: measure_perf_pointer_state with every other
 # step stubbed and every in-shell request answered ok (pointer-part with the plot above, sweep-read with the sweep
-# done within the window), but those given, the control's CPU kept at 0.750 % and each state's at 1.000 %; prints
-# exit=<status> requests=[...] motion=[<steps> <slots>] records=<count records>/<cockpit records>, then its output's
-# lines.
+# done within the window, read-moment with no step), but those given, the control's CPU kept at 0.750 % and each
+# state's at 1.000 %; prints exit=<status> requests=[...] motion=[<steps> <slots> <moment steps>]
+# moment-attached=<whether perf's exit is to end the count> records=<count records>/<cockpit records>, then its
+# output's lines.
 perf_pointer_measure_of() {
   : >"$PERF_POINTER_MEASURE_REQUESTS"
   # shellcheck disable=SC2016  # Expanded by the child bash.
   PERF_POINTER_PART_ANSWER="$PERF_POINTER_PART_ANSWER" PERF_POINTER_READ_ANSWER="$PERF_POINTER_READ_ANSWER" \
     PERF_POINTER_READ_COCKPIT_ANSWER="$PERF_POINTER_READ_COCKPIT_ANSWER" \
-    PERF_POINTER_SWEEP_DONE_ANSWER="$PERF_POINTER_SWEEP_DONE_ANSWER" bash -c '
+    PERF_POINTER_SWEEP_DONE_ANSWER="$PERF_POINTER_SWEEP_DONE_ANSWER" \
+    PERF_POINTER_MOMENT_STILL_ANSWER="$PERF_POINTER_MOMENT_STILL_ANSWER" bash -c '
     source "$1" || exit 99
     requests_path="$2"
     state_name="$3"
@@ -1594,6 +1649,10 @@ perf_pointer_measure_of() {
           answer="{\"verdict\":\"ok\",\"detail\":\"started\",\"stepCount\":445}" ;;
         sweep-read) request_words="sweep-read"
           answer="$PERF_POINTER_SWEEP_DONE_ANSWER" ;;
+        attach-moment) request_words="attach-moment"
+          answer="{\"verdict\":\"ok\",\"detail\":\"counting the moment steps\"}" ;;
+        read-moment) request_words="read-moment"
+          answer="$PERF_POINTER_MOMENT_STILL_ANSWER" ;;
         *) request_words="$request($(jq -r "[.x, .y] | join(\",\")" <<<"$options_json"))"
           answer="{\"verdict\":\"ok\",\"detail\":\"as the stand-in answers\"}" ;;
       esac
@@ -1603,40 +1662,45 @@ perf_pointer_measure_of() {
       CHECK_VERDICT="$(jq -r ".verdict // empty" <<<"$answer")"
       CHECK_DETAIL="$(jq -r ".detail // empty" <<<"$answer")"
     }
-    trap '"'"'printf "exit=%s requests=[%s] motion=[%s] records=%s/%s\n" "$?" "$(<"$requests_path")" \
-      "${PERF_POINTER_MOTION_RECORDS[*]}" "${#PERF_POINTER_COUNT_RECORDS[@]}" "${#PERF_POINTER_COCKPIT_RECORDS[@]}"'"'"' EXIT
+    trap '"'"'printf "exit=%s requests=[%s] motion=[%s] moment-attached=%s records=%s/%s\n" "$?" \
+      "$(<"$requests_path")" "${PERF_POINTER_MOTION_RECORDS[*]}" "$PERF_IS_MOMENT_ATTACHED" \
+      "${#PERF_POINTER_COUNT_RECORDS[@]}" "${#PERF_POINTER_COCKPIT_RECORDS[@]}"'"'"' EXIT
     measure_perf_pointer_state /nonexistent-run unix:path=/nonexistent 1 "$state_name"
   ' perf-pointer-measure "$NESTED_SCRIPT" "$PERF_POINTER_MEASURE_REQUESTS" "$@" 2>&1
 }
-# perf_pointer_measure_summary_of <output> <line>: its exit/requests/motion/records line, and whether it printed the
-# pointer's line given.
+# perf_pointer_measure_summary_of <output> <line>: its exit/requests/motion/moment-attached/records line, and whether it
+# printed the pointer's line given.
 perf_pointer_measure_summary_of() {
   printf '%s line=%s' "$(grep -o -E '^exit=.*$' <<<"$1")" "$(grep -c -x -F "$2" <<<"$1")"
 }
 pointer_measure_summary="away: $(perf_pointer_measure_summary_of "$(perf_pointer_measure_of pointer-away)" \
   'pointer-away: pointer at (4, 960), off the cockpit; steps=0 slots-crossed=0')"
 pointer_measure_summary+=" parked: $(perf_pointer_measure_summary_of "$(perf_pointer_measure_of pointer-parked)" \
-  "pointer-parked: pointer at (1575, 440), the middle of the monitor tile's CPU plot, 750x80 at (1200, 400); steps=0 slots-crossed=0")"
+  "pointer-parked: pointer at (1575, 440), the middle of the monitor tile's CPU plot, 750x80 at (1200, 400); steps=0 slots-crossed=0 moment-steps=0")"
 pointer_measure_summary+=" control: $(perf_pointer_measure_summary_of \
   "$(perf_pointer_measure_of pointer-sweep-control)" \
   "pointer-sweep-control: pointer swept down from (4, 586.645) to (4, 1333.355), off the cockpit, 445 steps of 1.678 px one every 100 ms, as pointer-sweep's; steps=445 slots-crossed=0")"
-pointer_measure_summary+=" sweep: $(perf_pointer_measure_summary_of "$(perf_pointer_measure_of pointer-sweep)" \
-  "pointer-sweep: pointer swept the monitor tile's CPU plot, 750x80 at (1200, 400), left to right from (1201.678, 440) to (1948.388, 440), 445 steps of 1.678 px (a third of a slot) one every 100 ms; steps=445 slots-crossed=149 cpu-over-control=+0.250")"
-expected_pointer_measure_summary="away: exit=0 requests=[scenario-busy move(4,960) at(4,960) part-hover(cpu-lane,false)"
-expected_pointer_measure_summary+=" attach-enabled window read read-cockpit at(4,960) part-hover(cpu-lane,false) ]"
-expected_pointer_measure_summary+=" motion=[0 0] records=1/1 line=1"
-expected_pointer_measure_summary+=" parked: exit=0 requests=[scenario-busy pointer-part(cpu-lane) move(1575,440)"
-expected_pointer_measure_summary+=" at(1575,440) part-hover(cpu-lane,true) attach-enabled window read read-cockpit"
-expected_pointer_measure_summary+=" at(1575,440) part-hover(cpu-lane,true) ] motion=[0 0] records=1/1 line=1"
-expected_pointer_measure_summary+=" control: exit=0 requests=[scenario-busy pointer-part(cpu-lane) move(4,586.645)"
-expected_pointer_measure_summary+=" at(4,586.645) part-hover(cpu-lane,false) attach-enabled"
+pointer_measure_summary+=" sweep: $(perf_pointer_measure_summary_of "$(perf_pointer_measure_of pointer-sweep \
+  "read-moment=$PERF_POINTER_MOMENT_SWEPT_ANSWER")" \
+  "pointer-sweep: pointer swept the monitor tile's CPU plot, 750x80 at (1200, 400), left to right from (1201.678, 440) to (1948.388, 440), 445 steps of 1.678 px (a third of a slot) one every 100 ms; steps=445 slots-crossed=149 moment-steps=149 cpu-over-control=+0.250")"
+expected_pointer_measure_summary="away: exit=0 requests=[scenario-busy move(4,960) at(4,960) part-hover(cpu-plot,false)"
+expected_pointer_measure_summary+=" attach-enabled window read read-cockpit at(4,960) part-hover(cpu-plot,false) ]"
+expected_pointer_measure_summary+=" motion=[0 0 -] moment-attached=false records=1/1 line=1"
+expected_pointer_measure_summary+=" parked: exit=0 requests=[scenario-busy pointer-part(cpu-plot) move(1575,440)"
+expected_pointer_measure_summary+=" at(1575,440) part-hover(cpu-plot,true) attach-moment attach-enabled window read"
+expected_pointer_measure_summary+=" read-cockpit read-moment at(1575,440) part-hover(cpu-plot,true) ] motion=[0 0 0]"
+expected_pointer_measure_summary+=" moment-attached=false records=1/1 line=1"
+expected_pointer_measure_summary+=" control: exit=0 requests=[scenario-busy pointer-part(cpu-plot) move(4,586.645)"
+expected_pointer_measure_summary+=" at(4,586.645) part-hover(cpu-plot,false) attach-enabled"
 expected_pointer_measure_summary+=" sweep(4,586.645,1.678,445,100,down) window read read-cockpit sweep-read"
-expected_pointer_measure_summary+=" at(4,1333.355) part-hover(cpu-lane,false) ] motion=[445 0] records=1/1 line=1"
-expected_pointer_measure_summary+=" sweep: exit=0 requests=[scenario-busy pointer-part(cpu-lane) move(1201.678,440)"
-expected_pointer_measure_summary+=" at(1201.678,440) part-hover(cpu-lane,true) attach-enabled"
-expected_pointer_measure_summary+=" sweep(1201.678,440,1.678,445,100,right) window read read-cockpit sweep-read"
-expected_pointer_measure_summary+=" at(1948.388,440) part-hover(cpu-lane,true) ] motion=[445 149] records=1/1 line=1"
-check "nested: perf measures each pointer state after its busy scenario with the pointer put and waited for where the state names (the rest point; the middle of the CPU plot pointer-part gives; the top of the control's column; a third of a slot into the plot), the CPU lane's hover read as named, the probe attached, the sweep started before the window for the two sweeps alone, then its reads, the pointer's end and the lane's hover again, and prints where the pointer was, its steps, the slots it crossed and the sweep's CPU over the control's (needs jq)" \
+expected_pointer_measure_summary+=" at(4,1333.355) part-hover(cpu-plot,false) ] motion=[445 0 -] moment-attached=false"
+expected_pointer_measure_summary+=" records=1/1 line=1"
+expected_pointer_measure_summary+=" sweep: exit=0 requests=[scenario-busy pointer-part(cpu-plot) move(1201.678,440)"
+expected_pointer_measure_summary+=" at(1201.678,440) part-hover(cpu-plot,true) attach-moment attach-enabled"
+expected_pointer_measure_summary+=" sweep(1201.678,440,1.678,445,100,right) window read read-cockpit read-moment"
+expected_pointer_measure_summary+=" sweep-read at(1948.388,440) part-hover(cpu-plot,true) ] motion=[445 149 149]"
+expected_pointer_measure_summary+=" moment-attached=false records=1/1 line=1"
+check "nested: perf measures each pointer state after its busy scenario with the pointer put and waited for where the state names (the rest point; the middle of the CPU plot pointer-part gives; the top of the control's column; a third of a slot into the plot), the CPU plot's hover read as named, on the plot the moment's steps counted from before the probe is attached, the sweep started before the window for the two sweeps alone, then its reads, the moment's count read, the pointer's end and the plot's hover again, and prints where the pointer was, its steps, the slots it crossed, its moment's steps and the sweep's CPU over the control's (needs jq)" \
   "$pointer_measure_summary" "$expected_pointer_measure_summary"
 
 # A pointer state that cannot be set up, or whose pointer did not stay or sweep as named, stops perf with exit 2 and
@@ -1646,8 +1710,8 @@ check "nested: perf measures each pointer state after its busy scenario with the
 # it started (so it may have come after the window, where the probe counted no frame of it), and a parked pointer
 # found elsewhere after it.
 PERF_POINTER_STUCK_ANSWER='{"verdict":"bad","detail":"the pointer is at (0, 0), not (1575, 440)"}'
-PERF_POINTER_NO_LANE_ANSWER='{"verdict":"could-not-judge","detail":"the monitor tile has no CPU lane"}'
-PERF_POINTER_FLAT_PLOT_ANSWER='{"verdict":"ok","detail":"the CPU lane","x":1200,"y":440,"isShown":true,'
+PERF_POINTER_NO_PLOT_ANSWER='{"verdict":"could-not-judge","detail":"the monitor tile has no CPU plot area"}'
+PERF_POINTER_FLAT_PLOT_ANSWER='{"verdict":"ok","detail":"the CPU plot","x":1200,"y":440,"isShown":true,'
 PERF_POINTER_FLAT_PLOT_ANSWER+='"sessionId":null,"rect":{"x":1200,"y":400,"width":0,"height":80}}'
 PERF_POINTER_SWEEP_SHORT_ANSWER='{"verdict":"ok","detail":"made 400","stepsMade":400,"stepCount":445,"isDone":false,'
 PERF_POINTER_SWEEP_SHORT_ANSWER+='"lastStepAfterStartMs":40000}'
@@ -1665,13 +1729,14 @@ perf_pointer_failure_of() {
     "$(sed -n -E 's/.* motion=\[([^]]*)\] .*/\1/p' <<<"$failure_output")" \
     "$(sed -n -E 's/.* records=([0-9]+\/[0-9]+)$/\1/p' <<<"$failure_output")"
 }
-PERF_POINTER_SWEEP_START_REQUESTS="scenario-busy pointer-part(cpu-lane) move(1201.678,440) at(1201.678,440)"
-PERF_POINTER_SWEEP_START_REQUESTS+=" part-hover(cpu-lane,true) attach-enabled sweep(1201.678,440,1.678,445,100,right)"
+PERF_POINTER_SWEEP_START_REQUESTS="scenario-busy pointer-part(cpu-plot) move(1201.678,440) at(1201.678,440)"
+PERF_POINTER_SWEEP_START_REQUESTS+=" part-hover(cpu-plot,true) attach-moment attach-enabled"
+PERF_POINTER_SWEEP_START_REQUESTS+=" sweep(1201.678,440,1.678,445,100,right)"
 pointer_failure_summary="never-arrives=$(perf_pointer_failure_of \
   'perf could not put the pointer where pointer-parked names' pointer-parked "at=$PERF_POINTER_STUCK_ANSWER" \
   | sed -E 's/(at\(1575,440\) ?)+/at(1575,440)x/')"
 pointer_failure_summary+=" no-plot=$(perf_pointer_failure_of 'perf could not find the CPU plot for pointer-sweep' \
-  pointer-sweep "pointer-part=$PERF_POINTER_NO_LANE_ANSWER")"
+  pointer-sweep "pointer-part=$PERF_POINTER_NO_PLOT_ANSWER")"
 pointer_failure_summary+=" flat-plot=$(perf_pointer_failure_of 'perf could not find the CPU plot for pointer-sweep' \
   pointer-sweep "pointer-part=$PERF_POINTER_FLAT_PLOT_ANSWER")"
 pointer_failure_summary+=" sweep-refused=$(perf_pointer_failure_of 'perf could not start the sweep of pointer-sweep' \
@@ -1688,62 +1753,117 @@ pointer_failure_summary+=" control-late=$(perf_pointer_failure_of \
 pointer_failure_summary+=" parked-moved=$(perf_pointer_failure_of \
   'perf: could not measure pointer-parked: it was not set up as named: the pointer is at (0, 0), not (1575, 440)' \
   pointer-parked "at.2=$PERF_POINTER_STUCK_ANSWER")"
-expected_pointer_failure_summary="never-arrives=2/1/[scenario-busy pointer-part(cpu-lane) move(1575,440)"
+expected_pointer_failure_summary="never-arrives=2/1/[scenario-busy pointer-part(cpu-plot) move(1575,440)"
 expected_pointer_failure_summary+=" at(1575,440)x]/[]/0/0"
-expected_pointer_failure_summary+=" no-plot=2/1/[scenario-busy pointer-part(cpu-lane)]/[]/0/0"
-expected_pointer_failure_summary+=" flat-plot=2/1/[scenario-busy pointer-part(cpu-lane)]/[]/0/0"
+expected_pointer_failure_summary+=" no-plot=2/1/[scenario-busy pointer-part(cpu-plot)]/[]/0/0"
+expected_pointer_failure_summary+=" flat-plot=2/1/[scenario-busy pointer-part(cpu-plot)]/[]/0/0"
 expected_pointer_failure_summary+=" sweep-refused=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS]/[]/0/0"
 expected_pointer_failure_summary+=" sweep-short=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
-expected_pointer_failure_summary+=" sweep-read]/[]/0/0"
+expected_pointer_failure_summary+=" read-moment sweep-read]/[]/0/0"
 expected_pointer_failure_summary+=" sweep-late=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
-expected_pointer_failure_summary+=" sweep-read]/[]/0/0"
-expected_pointer_failure_summary+=" control-late=2/1/[scenario-busy pointer-part(cpu-lane) move(4,586.645)"
-expected_pointer_failure_summary+=" at(4,586.645) part-hover(cpu-lane,false) attach-enabled"
+expected_pointer_failure_summary+=" read-moment sweep-read]/[]/0/0"
+expected_pointer_failure_summary+=" control-late=2/1/[scenario-busy pointer-part(cpu-plot) move(4,586.645)"
+expected_pointer_failure_summary+=" at(4,586.645) part-hover(cpu-plot,false) attach-enabled"
 expected_pointer_failure_summary+=" sweep(4,586.645,1.678,445,100,down) window read read-cockpit sweep-read]/[]/0/0"
-expected_pointer_failure_summary+=" parked-moved=2/1/[scenario-busy pointer-part(cpu-lane) move(1575,440)"
-expected_pointer_failure_summary+=" at(1575,440) part-hover(cpu-lane,true) attach-enabled window read read-cockpit"
-expected_pointer_failure_summary+=" at(1575,440)]/[]/0/0"
+expected_pointer_failure_summary+=" parked-moved=2/1/[scenario-busy pointer-part(cpu-plot) move(1575,440)"
+expected_pointer_failure_summary+=" at(1575,440) part-hover(cpu-plot,true) attach-moment attach-enabled window read"
+expected_pointer_failure_summary+=" read-cockpit read-moment at(1575,440)]/[]/0/0"
 check "nested: a pointer state stops perf with exit 2, naming it, when its pointer never arrives, its plot cannot be found or has no width, the shell refuses its sweep, its sweep made fewer than 445 steps by the end of the window or its last step more than the window's length after it started, or its parked pointer was found elsewhere after it, and keeps nothing under its name (needs jq)" \
   "$pointer_failure_summary" "$expected_pointer_failure_summary"
 
-# The CPU lane's hover is read before each pointer state's window and after it, as the state names: hovered with the
+# The CPU plot's hover is read before each pointer state's window and after it, as the state names: hovered with the
 # pointer on the plot (pointer-parked, pointer-sweep), not hovered with it off the cockpit (pointer-away, the control).
-# A lane not hovered as named, before or after, stops perf with exit 2 naming the state and when, with nothing kept:
-# before, no probe attached; after, the window measured but no record kept.
-PERF_POINTER_NOT_HOVERED_ANSWER="{\"verdict\":\"bad\",\"detail\":\"the monitor tile's CPU lane is not hovered, where"
+# A plot not hovered as named, before or after, stops perf with exit 2 naming the state and when, with nothing kept:
+# before, no probe attached; after, the window measured but no record kept. A hover that cannot be read (the shell not
+# answering, the plot area missing) stops it too, said to be a hover it could not judge, not a state set up otherwise.
+PERF_POINTER_NOT_HOVERED_ANSWER="{\"verdict\":\"bad\",\"detail\":\"the monitor tile's CPU plot is not hovered, where"
 PERF_POINTER_NOT_HOVERED_ANSWER+=" the pointer is to be on it\"}"
-PERF_POINTER_HOVERED_ANSWER="{\"verdict\":\"bad\",\"detail\":\"the monitor tile's CPU lane is hovered, where the"
+PERF_POINTER_HOVERED_ANSWER="{\"verdict\":\"bad\",\"detail\":\"the monitor tile's CPU plot is hovered, where the"
 PERF_POINTER_HOVERED_ANSWER+=" pointer is to be off it\"}"
+PERF_POINTER_HOVER_UNJUDGED_ANSWER='{"verdict":"could-not-judge","detail":"the nested shell did not answer part-hover"}'
 pointer_hover_summary="parked-before=$(perf_pointer_failure_of \
-  "perf: could not measure pointer-parked: it was not set up as named: before its window, the monitor tile's CPU lane is not hovered, where the pointer is to be on it" \
+  "perf: could not measure pointer-parked: it was not set up as named: before its window, the monitor tile's CPU plot is not hovered, where the pointer is to be on it" \
   pointer-parked "part-hover.1=$PERF_POINTER_NOT_HOVERED_ANSWER")"
 pointer_hover_summary+=" sweep-after=$(perf_pointer_failure_of \
-  "perf: could not measure pointer-sweep: it was not set up as named: after its window, the monitor tile's CPU lane is not hovered, where the pointer is to be on it" \
+  "perf: could not measure pointer-sweep: it was not set up as named: after its window, the monitor tile's CPU plot is not hovered, where the pointer is to be on it" \
   pointer-sweep "part-hover.2=$PERF_POINTER_NOT_HOVERED_ANSWER")"
 pointer_hover_summary+=" away-before=$(perf_pointer_failure_of \
-  "perf: could not measure pointer-away: it was not set up as named: before its window, the monitor tile's CPU lane is hovered, where the pointer is to be off it" \
+  "perf: could not measure pointer-away: it was not set up as named: before its window, the monitor tile's CPU plot is hovered, where the pointer is to be off it" \
   pointer-away "part-hover.1=$PERF_POINTER_HOVERED_ANSWER")"
 pointer_hover_summary+=" control-after=$(perf_pointer_failure_of \
-  "perf: could not measure pointer-sweep-control: it was not set up as named: after its window, the monitor tile's CPU lane is hovered, where the pointer is to be off it" \
+  "perf: could not measure pointer-sweep-control: it was not set up as named: after its window, the monitor tile's CPU plot is hovered, where the pointer is to be off it" \
   pointer-sweep-control "part-hover.2=$PERF_POINTER_HOVERED_ANSWER")"
-expected_pointer_hover_summary="parked-before=2/1/[scenario-busy pointer-part(cpu-lane) move(1575,440)"
-expected_pointer_hover_summary+=" at(1575,440) part-hover(cpu-lane,true)]/[]/0/0"
+pointer_hover_summary+=" parked-unjudged=$(perf_pointer_failure_of \
+  "perf: could not measure pointer-parked: could not judge the CPU plot's hover before its window: the nested shell did not answer part-hover" \
+  pointer-parked "part-hover.1=$PERF_POINTER_HOVER_UNJUDGED_ANSWER")"
+pointer_hover_summary+=" sweep-unjudged-after=$(perf_pointer_failure_of \
+  "perf: could not measure pointer-sweep: could not judge the CPU plot's hover after its window: the nested shell did not answer part-hover" \
+  pointer-sweep "part-hover.2=$PERF_POINTER_HOVER_UNJUDGED_ANSWER")"
+pointer_hover_summary+=" not-set-up-wording=$(perf_pointer_measure_of pointer-parked \
+  "part-hover.1=$PERF_POINTER_HOVER_UNJUDGED_ANSWER" | grep -c -F 'it was not set up as named')"
+expected_pointer_hover_summary="parked-before=2/1/[scenario-busy pointer-part(cpu-plot) move(1575,440)"
+expected_pointer_hover_summary+=" at(1575,440) part-hover(cpu-plot,true)]/[]/0/0"
 expected_pointer_hover_summary+=" sweep-after=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
-expected_pointer_hover_summary+=" sweep-read at(1948.388,440) part-hover(cpu-lane,true)]/[]/0/0"
-expected_pointer_hover_summary+=" away-before=2/1/[scenario-busy move(4,960) at(4,960) part-hover(cpu-lane,false)]/[]/0/0"
-expected_pointer_hover_summary+=" control-after=2/1/[scenario-busy pointer-part(cpu-lane) move(4,586.645)"
-expected_pointer_hover_summary+=" at(4,586.645) part-hover(cpu-lane,false) attach-enabled"
+expected_pointer_hover_summary+=" read-moment sweep-read at(1948.388,440) part-hover(cpu-plot,true)]/[]/0/0"
+expected_pointer_hover_summary+=" away-before=2/1/[scenario-busy move(4,960) at(4,960) part-hover(cpu-plot,false)]/[]/0/0"
+expected_pointer_hover_summary+=" control-after=2/1/[scenario-busy pointer-part(cpu-plot) move(4,586.645)"
+expected_pointer_hover_summary+=" at(4,586.645) part-hover(cpu-plot,false) attach-enabled"
 expected_pointer_hover_summary+=" sweep(4,586.645,1.678,445,100,down) window read read-cockpit sweep-read"
-expected_pointer_hover_summary+=" at(4,1333.355) part-hover(cpu-lane,false)]/[]/0/0"
-check "nested: a pointer state whose CPU lane is not hovered as it names (hovered on the plot, not off the cockpit), before its window or after it, stops perf with exit 2 naming the state and when, and keeps nothing under its name (needs jq)" \
+expected_pointer_hover_summary+=" at(4,1333.355) part-hover(cpu-plot,false)]/[]/0/0"
+expected_pointer_hover_summary+=" parked-unjudged=2/1/[scenario-busy pointer-part(cpu-plot) move(1575,440)"
+expected_pointer_hover_summary+=" at(1575,440) part-hover(cpu-plot,true)]/[]/0/0"
+expected_pointer_hover_summary+=" sweep-unjudged-after=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
+expected_pointer_hover_summary+=" read-moment sweep-read at(1948.388,440) part-hover(cpu-plot,true)]/[]/0/0"
+expected_pointer_hover_summary+=" not-set-up-wording=0"
+check "nested: a pointer state whose CPU plot is not hovered as it names (hovered on the plot, not off the cockpit), before its window or after it, stops perf with exit 2 naming the state and when, and keeps nothing under its name; a hover it cannot read stops it the same way, worded as a hover it could not judge (needs jq)" \
   "$pointer_hover_summary" "$expected_pointer_hover_summary"
+
+# The moment's steps are counted on the plot alone, and a count perf cannot take stops it with exit 2 naming the state,
+# never a pass and never a count of 0: a line the probe cannot find at the attach (no pointer over the plot yet, the
+# extension's object or tile missing), a line gone by the read (the moment built again during the window), or a read
+# with no whole count. Nothing is kept under the state's name; until a read answers ok the count may be attached, so
+# perf's exit is left to end it (moment-attached=true), and once one has, it is not.
+PERF_POINTER_MOMENT_NO_LINE_ANSWER='{"verdict":"could-not-judge","detail":"cannot count the moment steps: no line"}'
+PERF_POINTER_MOMENT_GONE_ANSWER='{"verdict":"could-not-judge","detail":"the line counted from is gone"}'
+PERF_POINTER_MOMENT_NO_COUNT_ANSWER='{"verdict":"ok","detail":"the line moved","momentSteps":"many"}'
+# perf_pointer_moment_failure_of <needle> <state> [<request>=<answer>...]: exit/needle count/requests/motion/
+# moment-attached/records.
+perf_pointer_moment_failure_of() {
+  local failure_needle="$1" failure_output
+  shift
+  failure_output="$(perf_pointer_measure_of "$@")"
+  printf '%s/%s/[%s]/[%s]/%s/%s' "$(sed -n -E 's/^exit=([0-9]+) .*/\1/p' <<<"$failure_output")" \
+    "$(grep -c -F "$failure_needle" <<<"$failure_output")" \
+    "$(sed -n -E 's/^exit=[0-9]+ requests=\[(.*) \] motion=.*/\1/p' <<<"$failure_output")" \
+    "$(sed -n -E 's/.* motion=\[([^]]*)\] .*/\1/p' <<<"$failure_output")" \
+    "$(sed -n -E 's/.* moment-attached=([a-z]+) .*/\1/p' <<<"$failure_output")" \
+    "$(sed -n -E 's/.* records=([0-9]+\/[0-9]+)$/\1/p' <<<"$failure_output")"
+}
+PERF_POINTER_PARKED_SETTLED_REQUESTS="scenario-busy pointer-part(cpu-plot) move(1575,440) at(1575,440)"
+PERF_POINTER_PARKED_SETTLED_REQUESTS+=" part-hover(cpu-plot,true) attach-moment"
+pointer_moment_failure_summary="no-line=$(perf_pointer_moment_failure_of \
+  "perf: could not measure pointer-parked: could not count its moment's steps: cannot count the moment steps: no line" \
+  pointer-parked "attach-moment=$PERF_POINTER_MOMENT_NO_LINE_ANSWER")"
+pointer_moment_failure_summary+=" line-gone=$(perf_pointer_moment_failure_of \
+  "perf: could not measure pointer-sweep: could not count its moment's steps: the line counted from is gone" \
+  pointer-sweep "read-moment=$PERF_POINTER_MOMENT_GONE_ANSWER")"
+pointer_moment_failure_summary+=" no-count=$(perf_pointer_moment_failure_of \
+  "perf: could not measure pointer-parked: could not count its moment's steps: the count read is not a whole number: 'many'" \
+  pointer-parked "read-moment=$PERF_POINTER_MOMENT_NO_COUNT_ANSWER")"
+expected_pointer_moment_failure_summary="no-line=2/1/[$PERF_POINTER_PARKED_SETTLED_REQUESTS]/[]/true/0/0"
+expected_pointer_moment_failure_summary+=" line-gone=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
+expected_pointer_moment_failure_summary+=" read-moment]/[]/true/0/0"
+expected_pointer_moment_failure_summary+=" no-count=2/1/[$PERF_POINTER_PARKED_SETTLED_REQUESTS attach-enabled window"
+expected_pointer_moment_failure_summary+=" read read-cockpit read-moment]/[]/false/0/0"
+check "nested: a moment's count perf cannot take (no line to count at the attach, the line gone by the read, a read with no whole count) stops perf with exit 2 naming the state, never a pass, keeps nothing under its name, and leaves perf's exit to end the count until a read has answered (needs jq)" \
+  "$pointer_moment_failure_summary" "$expected_pointer_moment_failure_summary"
 
 # perf --pointer ends with three verdict lines, the pointer's last, and the worst status: a broken budget (1) before
 # one it could not judge (2), either before a pass (0). The pointer verdict takes visible-busy's record from the enabled
 # states' as perf kept them. A run without --pointer prints no pointer line.
 # perf_pointer_judgement_of <pointer run: true|false> <pointer records...>: judge_perf_run on the edge counts and the
-# cockpit records as wanted, and those pointer records, each split into its count record, cockpit record and the
-# steps and slots of its pointer; prints exit/PASS lines/pointer lines.
+# cockpit records as wanted, and those pointer records, each split into its count record, cockpit record and its
+# motion (the steps and slots of its pointer and its moment's steps); prints exit/PASS lines/pointer lines.
 perf_pointer_judgement_of() {
   local judgement_output
   # shellcheck disable=SC2016  # Expanded by the child bash.
@@ -1756,7 +1876,7 @@ perf_pointer_judgement_of() {
       read -r -a pointer_words <<<"$pointer_record"
       PERF_POINTER_COUNT_RECORDS+=("${pointer_words[*]:0:PERF_ENABLED_RECORD_WORD_COUNT}")
       PERF_POINTER_COCKPIT_RECORDS+=("${pointer_words[*]:PERF_ENABLED_RECORD_WORD_COUNT:PERF_COCKPIT_RECORD_WORD_COUNT}")
-      PERF_POINTER_MOTION_RECORDS+=("${pointer_words[*]: -2}")
+      PERF_POINTER_MOTION_RECORDS+=("${pointer_words[*]: -3}")
     done
     judge_perf_run' perf-pointer-judgement "$NESTED_SCRIPT" "$1" "$(printf '%s\n' "${PERF_VERDICT_EDGE_RECORDS[@]}")" \
     "$PERF_POINTER_WANTED_COCKPIT" "${@:2}" 2>&1)"
@@ -1766,7 +1886,7 @@ perf_pointer_judgement_of() {
 # visible-busy's edge record draws 4 frames beyond its 30 Samples, so a pointer-away of 35 is within it plus 1 and
 # breaks its own bound alone.
 PERF_POINTER_BREACH_RECORDS=("${PERF_POINTER_EDGE_RECORDS[@]}")
-PERF_POINTER_BREACH_RECORDS[0]="$(pointer_record_of 35 0 0)"
+PERF_POINTER_BREACH_RECORDS[0]="$(pointer_record_of 35 0 0 -)"
 pointer_judgement_summary="all-pass=$(perf_pointer_judgement_of true "${PERF_POINTER_EDGE_RECORDS[@]}")"
 pointer_judgement_summary+=" pointer-breach=$(perf_pointer_judgement_of true "${PERF_POINTER_BREACH_RECORDS[@]}")"
 pointer_judgement_summary+=" pointer-unjudgeable=$(perf_pointer_judgement_of true "${PERF_POINTER_EDGE_RECORDS[@]:0:3}")"
@@ -1811,25 +1931,31 @@ check "nested: perf --pointer rests the pointer off the cockpit before the disab
   "$expected_states_sequence"
 
 # perf's exit, once it has moved the pointer, rests it off the cockpit again at the rest point it kept (a move, which
-# also ends a sweep still running), after enabling the extension and showing the top bar; the busctl stub fails
-# every call, and each step still runs. Before perf moves the pointer it asks nothing of the pointer.
-# perf_pointer_put_back_of <rest point, or empty>: busctl calls/pointer moves to the rest point/end_perf_run's status.
+# also ends a sweep still running), after enabling the extension and showing the top bar; while a moment count may be
+# attached (moment-probe.js), it ends that first, before the extension is enabled again. The busctl stub fails every
+# call, and each step still runs. Before perf moves the pointer it asks nothing of the pointer, and with no count
+# attached nothing of the moment.
+# perf_pointer_put_back_of <rest point, or empty> [<whether a moment count may be attached: true|false>]: busctl
+# calls/pointer moves to the rest point/the moment counts ended/end_perf_run's status.
 perf_pointer_put_back_of() {
   local put_back_status
   : >"$NESTED_STUB_CALLS"
   # shellcheck disable=SC2016  # Expanded by the child bash, which plays perf.
   env "${LIVE_SETTINGS_BARRIER[@]}" PATH="$NESTED_STUB_BIN:$PATH" NESTED_STUB_CALLS="$NESTED_STUB_CALLS" \
-    bash -c 'source "$1" || exit 99; PERF_ADDRESS="$2"; PERF_POINTER_REST_POINT="$3"; end_perf_run 2>/dev/null' \
-    perf-pointer-put-back "$NESTED_SCRIPT" "$PERF_CLEANUP_ADDRESS" "$1"
+    bash -c 'source "$1" || exit 99; PERF_ADDRESS="$2"; PERF_POINTER_REST_POINT="$3"; PERF_IS_MOMENT_ATTACHED="$4"
+      end_perf_run 2>/dev/null' \
+    perf-pointer-put-back "$NESTED_SCRIPT" "$PERF_CLEANUP_ADDRESS" "$1" "${2:-false}"
   put_back_status=$?
-  printf '%s/%s/%s' "$(grep -c '^busctl ' "$NESTED_STUB_CALLS")" \
-    "$(grep -c -F "resourcePulseNestedPointer('move', {\"x\":4,\"y\":960});" "$NESTED_STUB_CALLS")" "$put_back_status"
+  printf '%s/%s/%s/%s' "$(grep -c '^busctl ' "$NESTED_STUB_CALLS")" \
+    "$(grep -c -F "resourcePulseNestedPointer('move', {\"x\":4,\"y\":960});" "$NESTED_STUB_CALLS")" \
+    "$(grep -c -F "resourcePulseMomentProbe('detach-moment', {});" "$NESTED_STUB_CALLS")" "$put_back_status"
 }
-check "nested: perf's exit rests the pointer at its rest point (one more request, a move, after the extension's two) once perf has moved it, and asks nothing of the pointer before" \
-  "moved=$(perf_pointer_put_back_of '4 960') not-moved=$(perf_pointer_put_back_of '')" "moved=3/1/0 not-moved=2/0/0"
+check "nested: perf's exit rests the pointer at its rest point (one more request, a move, after the extension's two) once perf has moved it, and ends a moment count that may be attached (one more, a detach); it asks nothing of the pointer before, nor of the moment with no count attached" \
+  "moved=$(perf_pointer_put_back_of '4 960') not-moved=$(perf_pointer_put_back_of '') counting=$(perf_pointer_put_back_of '4 960' true)" \
+  "moved=3/1/0/0 not-moved=2/0/0/0 counting=4/1/1/0"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=59
+EXPECTED_ROWS=61
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

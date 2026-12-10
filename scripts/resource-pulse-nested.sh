@@ -192,17 +192,21 @@
 #       in the sweep's own steps; pointer-sweep, across that plot from left to
 #       right through each of its 150 slots, a third of a slot a step, 445
 #       steps one every 100 ms, each sweep started once the probe is attached.
-#       The plot is the monitor tile's CPU lane, found as check cockpit finds
-#       it (pointer-part), and the lane's hover is read before and after each
-#       window: hovered on the plot, not hovered off the cockpit. Each prints
-#       its readings and cockpit lines and one more naming where its pointer
-#       was, its steps and the slots of the plot it crossed, and for
-#       pointer-sweep its CPU over the control's; a third verdict line holds
-#       each to every count and cockpit budget of an enabled state, and three
-#       to a frame bound against a state of the same run (exit 1). A pointer that
-#       cannot be rested or never arrives, a plot not found, a lane not
-#       hovered as named, or a pointer that did not stay or sweep as its state
-#       names within the window stops perf with exit 2.
+#       The plot is the monitor tile's area over the CPU trace, found as check
+#       cockpit finds it (pointer-part cpu-plot), and its hover is read before
+#       and after each window: hovered on the plot, not hovered off the
+#       cockpit. On the plot, the moment under the pointer is counted too: each
+#       step of its line over the window (tests/nested/moment-probe.js). Each
+#       prints its readings and cockpit lines and one more naming where its
+#       pointer was, its steps and the slots of the plot it crossed, on the
+#       plot the moment's steps, and for pointer-sweep its CPU over the
+#       control's; a third verdict line holds each to every count and cockpit
+#       budget of an enabled state, three to a frame bound against a state of
+#       the same run, and the moment to no step parked and at most one a slot
+#       crossed on the sweep (exit 1). A pointer that cannot be rested or never
+#       arrives, a plot not found, a plot not hovered as named, a moment whose
+#       steps cannot be counted, or a pointer that did not stay or sweep as its
+#       state names within the window stops perf with exit 2.
 #       Every exit once it acts on the run (a breach, a failure or a signal too)
 #       puts the run back: its window and its background measurement ended, the
 #       extension enabled and the top bar shown again, and once --pointer has
@@ -570,10 +574,11 @@ readonly PERF_POINTER_SWEEP_CONTROL_STATE='pointer-sweep-control'
 readonly PERF_POINTER_SWEEP_STATE='pointer-sweep'
 readonly -a PERF_POINTER_STATE_NAMES=("$PERF_POINTER_AWAY_STATE" "$PERF_POINTER_PARKED_STATE"
     "$PERF_POINTER_SWEEP_CONTROL_STATE" "$PERF_POINTER_SWEEP_STATE")
-# The CPU plot, as check cockpit's pointer-part names it: the monitor tile's CPU lane, which the tile lays over the CPU
-# trace's plot (the lane's box is the plot's), so pointer-part's rectangle is the plot's on the stage. The lane is
-# hover-tracked, so its hover (check cockpit's part-hover) says whether the pointer is on the plot.
-readonly PERF_PLOT_PART='cpu-lane'
+# The CPU plot, as check cockpit's pointer-part names it: the monitor tile's area over the CPU trace (monitorTile.js
+# _plotAreaRows' first), which takes the pointer for the moment under it, so pointer-part's rectangle is the plot's on
+# the stage. The area is hover-tracked, so its hover (check cockpit's part-hover) says whether the pointer is on the
+# plot. (The CPU lane's own area, cpu-lane, is its present in the now column, where its tooltip shows.)
+readonly PERF_PLOT_PART='cpu-plot'
 # The plot's Samples, lib/constants.js CARD_HISTORY_SAMPLES (a table holds the two equal), drawn a slot apart: the
 # plot's width over one fewer. A slot is a Sample's place as the extension reads the pointer over the plot: the Sample
 # nearest the pointer's x, round(x / width * (PERF_PLOT_SLOT_COUNT - 1)) from the plot's left edge, so the two end
@@ -599,8 +604,10 @@ readonly PERF_PLOT_NUMBER_PATTERN='^[0-9]+([.][0-9]+)?$'
 # The rest point, as pointer_rest_point prints it: two whole numbers.
 readonly PERF_POINTER_REST_POINT_PATTERN='^[0-9]+ [0-9]+$'
 # A pointer state's record for perf_pointer_verdict: its count record, its cockpit record and its motion record, the
-# steps its pointer made within the window and the slots of the CPU plot it crossed.
-readonly PERF_POINTER_MOTION_RECORD_WORD_COUNT=2
+# steps its pointer made within the window, the slots of the CPU plot it crossed and the steps the moment under it made
+# (PERF_MOMENT_NOT_COUNTED_WORD where they are not counted: off the cockpit).
+readonly PERF_POINTER_MOTION_RECORD_WORD_COUNT=3
+readonly PERF_MOMENT_NOT_COUNTED_WORD='-'
 readonly PERF_POINTER_RECORD_WORD_COUNT=$(( PERF_ENABLED_RECORD_WORD_COUNT + PERF_COCKPIT_RECORD_WORD_COUNT +
     PERF_POINTER_MOTION_RECORD_WORD_COUNT ))
 # How many more frames beyond its Samples a still pointer's state may draw than its reference state of the same run
@@ -703,6 +710,13 @@ text-scaling dropdown-spacer captions-room lock-path'
 readonly COCKPIT_CHECK_FUNCTION_NAME='resourcePulseCockpitCheck'
 readonly POINTER_SCRIPT_PATH="$NESTED_FILES_DIR/pointer.js"
 readonly POINTER_FUNCTION_NAME='resourcePulseNestedPointer'
+# perf --pointer's count of the steps of the moment under the pointer on the monitor tile's plots: attached before a
+# plot state's window, read after it, and ended by perf's exit while one may be attached.
+readonly MOMENT_PROBE_PATH="$NESTED_FILES_DIR/moment-probe.js"
+readonly MOMENT_PROBE_FUNCTION_NAME='resourcePulseMomentProbe'
+readonly MOMENT_PROBE_ATTACH_REQUEST='attach-moment'
+readonly MOMENT_PROBE_READ_REQUEST='read-moment'
+readonly MOMENT_PROBE_DETACH_REQUEST='detach-moment'
 readonly PROBE_WINDOW_SCRIPT_PATH="$NESTED_FILES_DIR/probe-window.js"
 # window: a title is a plain name; the run records each window it opened by pid and start time, under its title.
 readonly WINDOW_TITLE_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*$'
@@ -1151,8 +1165,8 @@ PERF_IS_CARD_ALONE=false
 PERF_CARD_ALONE_FALLBACK_RECORDS=()
 # Whether perf measures the pointer states too (perf --pointer).
 PERF_IS_POINTER_RUN=false
-# Each pointer state's count record, cockpit record and motion record ("<steps made> <slots crossed>"), in
-# PERF_POINTER_STATE_NAMES' order, for perf_pointer_verdict.
+# Each pointer state's count record, cockpit record and motion record ("<steps made> <slots crossed> <moment steps>"),
+# in PERF_POINTER_STATE_NAMES' order, for perf_pointer_verdict.
 PERF_POINTER_COUNT_RECORDS=()
 PERF_POINTER_COCKPIT_RECORDS=()
 PERF_POINTER_MOTION_RECORDS=()
@@ -1161,10 +1175,13 @@ PERF_POINTER_CONTROL_CPU_PERCENT=""
 # Where perf's exit rests the pointer (restore_perf_pointer), as "<x> <y>": set just before perf first moves it, so it
 # is empty while perf has not.
 PERF_POINTER_REST_POINT=""
+# Whether a count of the moment's steps may be attached in the nested shell, for perf's exit to end
+# (end_perf_moment_count): true from just before an attach is asked until a read has answered.
+PERF_IS_MOMENT_ATTACHED=false
 # The pointer state under way: where its pointer was put ("<x> <y>"), the middle of the CPU plot ("<x> <y>"), the
 # plot's rectangle ("<x> <y> <width> <height>"), its sweep's path ("<start x> <start y> <step px> <end x> <end y>":
-# perf_sweep_path, or perf_control_sweep_path for the control) and direction, and the steps its pointer made and the
-# slots of the plot it crossed.
+# perf_sweep_path, or perf_control_sweep_path for the control) and direction, the steps its pointer made and the
+# slots of the plot it crossed, and the steps of the moment under it (PERF_MOMENT_NOT_COUNTED_WORD off the cockpit).
 PERF_STATE_POINTER_POINT=""
 PERF_STATE_PLOT_MIDDLE=""
 PERF_STATE_PLOT_RECT=""
@@ -1172,6 +1189,7 @@ PERF_STATE_SWEEP_PATH=""
 PERF_STATE_SWEEP_DIRECTION=""
 PERF_STATE_STEPS_MADE=""
 PERF_STATE_SLOTS_CROSSED=""
+PERF_STATE_MOMENT_STEPS=""
 
 #######################################
 # Print a message to stderr.
@@ -3630,10 +3648,26 @@ restore_perf_pointer() {
 }
 
 #######################################
+# End the count of the moment's steps (tests/nested/moment-probe.js), while one
+# may be attached in the nested shell (PERF_IS_MOMENT_ATTACHED): one detach,
+# which disconnects its handlers and does nothing where none is attached. A
+# failure is only reported.
+#######################################
+end_perf_moment_count() {
+    [[ -n "$PERF_ADDRESS" && "$PERF_IS_MOMENT_ATTACHED" == true ]] || return 0
+    run_nested_request "$PERF_ADDRESS" "$MOMENT_PROBE_PATH" "$MOMENT_PROBE_FUNCTION_NAME" \
+        "$MOMENT_PROBE_DETACH_REQUEST" '{}' >/dev/null \
+        || note "perf could not end the count of the moment's steps in the nested shell"
+    PERF_IS_MOMENT_ATTACHED=false
+    return 0
+}
+
+#######################################
 # perf's exit, on every path once it has started acting on the run (the EXIT
-# trap): end the window it opened and its background measurement job, then
-# enable the extension and show the top bar again, then rest the pointer once
-# perf --pointer has moved it. Each step is guarded, so one
+# trap): end the window it opened and its background measurement job, then the
+# count of the moment's steps while one may be attached, then enable the
+# extension and show the top bar again, then rest the pointer once perf
+# --pointer has moved it. Each step is guarded, so one
 # that fails never skips the others, and none exits: it acts on the nested run
 # and perf's own children only. No TERM or INT can cut it short: on a signal's
 # path they are ignored before the exit (exit_with_signals_ignored), and on any
@@ -3643,6 +3677,7 @@ end_perf_run() {
     trap '' TERM INT
     end_perf_window
     end_perf_cost_job
+    end_perf_moment_count
     restore_perf_extension
     restore_perf_pointer
     return 0
@@ -3651,12 +3686,14 @@ end_perf_run() {
 #######################################
 # Say on stderr, as a signal stops perf, that it is putting the run back and
 # how long that can take (its two requests to the nested shell, a third once
-# perf --pointer has moved the pointer, up to EVAL_TIMEOUT_SECONDS each).
+# perf --pointer has moved the pointer, a fourth while a count of the moment's
+# steps may be attached, up to EVAL_TIMEOUT_SECONDS each).
 #######################################
 note_perf_stopping() {
-    note "perf is stopping: putting the run back first (its window and measurement ended, the extension enabled," \
-        "the top bar shown, the pointer rested once --pointer has moved it): seconds while the nested shell" \
-        "answers, up to about two minutes (three once the pointer has moved) when it does not;" \
+    note "perf is stopping: putting the run back first (its window and measurement ended, the moment's count ended," \
+        "the extension enabled, the top bar shown, the pointer rested once --pointer has moved it): seconds while the" \
+        "nested shell answers, up to about two minutes (three once the pointer has moved, four while the moment's" \
+        "steps are counted) when it does not;" \
         "until then it ignores TERM and INT (a HUP or a QUIT still ends it, so start it under nohup), and a KILL" \
         "would leave the run changed"
 }
@@ -4142,21 +4179,25 @@ print_unjudgeable_pointer() {
 # is_judgeable_cockpit_record), and a motion record of two whole numbers that
 # moves as the state names: no step and no slot crossed for a still pointer
 # (pointer-away, pointer-parked), steps and no slot for the control, steps and
-# slots for the sweep. Print why it cannot be judged (print_unjudgeable_pointer)
-# and fail; succeed, printing nothing, when it can. Pure.
+# slots for the sweep; then the moment's steps, a whole number on the plot
+# (is_perf_plot_pointer_state) and PERF_MOMENT_NOT_COUNTED_WORD off it, and on
+# the sweep at least one (a line counted that never moved while the pointer
+# crossed the plot's slots is not the moment's stepping). Print why it cannot
+# be judged (print_unjudgeable_pointer) and fail; succeed, printing nothing,
+# when it can. Pure.
 # Arguments:
 #   $1 - state name (one of PERF_POINTER_STATE_NAMES)
 #   $2 - its record, as perf_pointer_verdict takes one
 #######################################
 is_judgeable_pointer_record() {
-    local state_name="$1" pointer_record="$2" count_record cockpit_record steps_made slots_crossed
+    local state_name="$1" pointer_record="$2" count_record cockpit_record steps_made slots_crossed moment_steps
     local motion_word_index=$(( PERF_ENABLED_RECORD_WORD_COUNT + PERF_COCKPIT_RECORD_WORD_COUNT ))
     local unjudgeable_reason motion_words
     local -a record_words
     read -r -a record_words <<<"$pointer_record"
     if (( ${#record_words[@]} != PERF_POINTER_RECORD_WORD_COUNT )); then
-        unjudgeable_reason="$state_name's record is not its counts, its cockpit record, and the steps and the slots"
-        unjudgeable_reason+=" of its pointer ($PERF_POINTER_RECORD_WORD_COUNT words)"
+        unjudgeable_reason="$state_name's record is not its counts, its cockpit record, the steps and the slots of its"
+        unjudgeable_reason+=" pointer and its moment's steps ($PERF_POINTER_RECORD_WORD_COUNT words)"
         print_unjudgeable_pointer "$unjudgeable_reason: '$pointer_record'"
         return 1
     fi
@@ -4164,6 +4205,7 @@ is_judgeable_pointer_record() {
     cockpit_record="${record_words[*]:PERF_ENABLED_RECORD_WORD_COUNT:PERF_COCKPIT_RECORD_WORD_COUNT}"
     steps_made="${record_words[motion_word_index]}"
     slots_crossed="${record_words[motion_word_index + 1]}"
+    moment_steps="${record_words[motion_word_index + 2]}"
     if unjudgeable_reason="$(why_count_record_unjudgeable "$state_name" "$count_record")"; then
         print_unjudgeable_pointer "$unjudgeable_reason"
         return 1
@@ -4185,6 +4227,9 @@ is_judgeable_pointer_record() {
         *)
             (( steps_made == 0 && slots_crossed == 0 )) || unjudgeable_reason="$motion_words where it stays still" ;;
     esac
+    if [[ -z "$unjudgeable_reason" ]]; then
+        unjudgeable_reason="$(why_moment_steps_unjudgeable "$state_name" "$moment_steps" "$slots_crossed")"
+    fi
     if [[ -n "$unjudgeable_reason" ]]; then
         print_unjudgeable_pointer "$unjudgeable_reason"
         return 1
@@ -4192,11 +4237,39 @@ is_judgeable_pointer_record() {
 }
 
 #######################################
+# Print why a pointer state's moment steps cannot be judged, and nothing when
+# they can: on the plot (is_perf_plot_pointer_state) a whole number, and on the
+# sweep at least one once its pointer crossed a slot; off the cockpit
+# PERF_MOMENT_NOT_COUNTED_WORD, the moment not counted there. Pure.
+# Arguments:
+#   $1 - state name
+#   $2 - its moment steps, as its record holds them
+#   $3 - the slots of the CPU plot its pointer crossed (a whole number)
+#######################################
+why_moment_steps_unjudgeable() {
+    local state_name="$1" moment_steps="$2" slots_crossed="$3"
+    if ! is_perf_plot_pointer_state "$state_name"; then
+        [[ "$moment_steps" == "$PERF_MOMENT_NOT_COUNTED_WORD" ]] && return 0
+        printf "%s's moment steps are '%s', where its pointer is off the cockpit and they are not counted" \
+            "$state_name" "$moment_steps"
+        return 0
+    fi
+    if [[ ! "$moment_steps" =~ $WHOLE_NUMBER_PATTERN ]]; then
+        printf "%s's moment steps are not a whole number: '%s'" "$state_name" "$moment_steps"
+    elif [[ "$state_name" == "$PERF_POINTER_SWEEP_STATE" ]] && (( moment_steps == 0 && slots_crossed > 0 )); then
+        printf "%s's moment never stepped while its pointer crossed %s slots of the CPU plot, so what was counted" \
+            "$state_name" "$slots_crossed"
+        printf " is not the moment's stepping"
+    fi
+}
+
+#######################################
 # Print the breach of a pointer state's frame bound against a reference state
 # of the same run, and nothing within it: the frames the state drew beyond its
 # Samples, at most the reference's beyond its own plus an allowance, plus
-# PERF_FADE_FRAMES_ALLOWANCE for each fade the state counted. Pure; both
-# records are ones why_count_record_unjudgeable passes.
+# PERF_FADE_FRAMES_ALLOWANCE for each fade the state counted beyond the
+# reference's (whose own fades are in its frames already). Pure; both records
+# are ones why_count_record_unjudgeable passes.
 # Arguments:
 #   $1 - state name
 #   $2 - its count record
@@ -4208,19 +4281,29 @@ is_judgeable_pointer_record() {
 perf_frames_over_reference_breach() {
     local state_name="$1" state_record="$2" reference_name="$3" reference_record="$4" allowance_frames="$5"
     local allowance_clause="$6" frames samples reference_frames reference_samples fade_words_text fade_frames_allowed
+    local reference_fade_words_text state_fades reference_fades fades_beyond_reference
     local frames_beyond_samples reference_frames_beyond_samples frames_beyond_limit breach
-    local -a fade_words
+    local -a fade_words reference_fade_words
     read -r _ frames samples _ _ fade_words_text <<<"$state_record"
     read -r -a fade_words <<<"$fade_words_text"
-    read -r _ reference_frames reference_samples _ <<<"$reference_record"
+    read -r _ reference_frames reference_samples _ _ reference_fade_words_text <<<"$reference_record"
+    read -r -a reference_fade_words <<<"$reference_fade_words_text"
     frames_beyond_samples=$(( frames - samples ))
     reference_frames_beyond_samples=$(( reference_frames - reference_samples ))
-    fade_frames_allowed=$(( $(perf_all_fades "${fade_words[@]}") * PERF_FADE_FRAMES_ALLOWANCE ))
+    state_fades="$(perf_all_fades "${fade_words[@]}")"
+    reference_fades="$(perf_all_fades "${reference_fade_words[@]}")"
+    fades_beyond_reference=$(( state_fades > reference_fades ? state_fades - reference_fades : 0 ))
+    fade_frames_allowed=$(( fades_beyond_reference * PERF_FADE_FRAMES_ALLOWANCE ))
     frames_beyond_limit=$(( reference_frames_beyond_samples + allowance_frames + fade_frames_allowed ))
     (( frames_beyond_samples > frames_beyond_limit )) || return 0
     breach="frames-over-$reference_name: $state_name drew $frames_beyond_samples frames beyond its $samples Samples,"
     breach+=" more than $reference_name's $reference_frames_beyond_samples plus $allowance_frames$allowance_clause"
-    breach+="$(perf_fades_clause "${fade_words[@]}")"
+    if (( reference_fades == 0 )); then
+        breach+="$(perf_fades_clause "${fade_words[@]}")"
+    elif (( fades_beyond_reference > 0 )); then
+        breach+=" plus $PERF_FADE_FRAMES_ALLOWANCE for each of its $fades_beyond_reference fades beyond"
+        breach+=" $reference_name's $reference_fades"
+    fi
     printf '%s\n' "$breach"
 }
 
@@ -4239,15 +4322,20 @@ perf_frames_over_reference_breach() {
 # into a slot. The control's own frame bound is raised by one frame for each
 # step its pointer made, since a headless monitor may draw the cursor at every
 # motion; the sweep's is the one against the control alone, the cursor's frames
-# being in both.
+# being in both. Those frames cannot tell a moment that steps once a slot from
+# one that steps at every motion, so the moment's own steps are held too: none
+# for pointer-parked, whose pointer stays on one slot (a draw at a Sample
+# leaves its line where it stood), and for pointer-sweep at most one for each
+# slot its pointer crossed.
 # Arguments:
 #   $1 - the disabled state's major collections
 #   $2 - the disabled state's frames
 #   $3 - visible-busy's count record (as perf_count_verdict takes one)
 #   $4.. - each pointer state's record, in PERF_POINTER_STATE_NAMES' order:
 #          its count record, its cockpit record (as perf_cockpit_verdict takes
-#          one), then the steps its pointer made within the window and the
-#          slots of the CPU plot it crossed
+#          one), then the steps its pointer made within the window, the slots
+#          of the CPU plot it crossed and the steps of the moment under it
+#          (PERF_MOMENT_NOT_COUNTED_WORD off the cockpit)
 # Returns:
 #   0 every budget held; 1 a budget broken; 2 the records cannot be judged: a
 #   state missing, the disabled state's counts not whole numbers, visible-busy's
@@ -4256,7 +4344,7 @@ perf_frames_over_reference_breach() {
 #######################################
 perf_pointer_verdict() {
     local disabled_major_collections="${1:-}" disabled_frames="${2:-}" visible_busy_record="${3:-}" state_index
-    local state_name steps_made slots_crossed extra_frames_allowed extra_frames_clause reference_name
+    local state_name steps_made slots_crossed moment_steps extra_frames_allowed extra_frames_clause reference_name
     local reference_allowance reference_clause listed_breach joined_breaches budget_noun unjudgeable_reason
     local motion_word_index=$(( PERF_ENABLED_RECORD_WORD_COUNT + PERF_COCKPIT_RECORD_WORD_COUNT ))
     local expected_argument_count=$(( 3 + ${#PERF_POINTER_STATE_NAMES[@]} ))
@@ -4290,6 +4378,7 @@ perf_pointer_verdict() {
         read -r -a record_words <<<"${pointer_records[state_index]}"
         steps_made="${record_words[motion_word_index]}"
         slots_crossed="${record_words[motion_word_index + 1]}"
+        moment_steps="${record_words[motion_word_index + 2]}"
         extra_frames_allowed=0
         extra_frames_clause=""
         reference_clause=""
@@ -4329,6 +4418,8 @@ perf_pointer_verdict() {
         mapfile -t state_breaches < <(perf_cockpit_state_breaches "$state_name" \
             "${record_words[*]:PERF_ENABLED_RECORD_WORD_COUNT:PERF_COCKPIT_RECORD_WORD_COUNT}")
         breaches+=("${state_breaches[@]}")
+        mapfile -t state_breaches < <(perf_moment_steps_breach "$state_name" "$moment_steps" "$slots_crossed")
+        breaches+=("${state_breaches[@]}")
     done
     if (( ${#breaches[@]} == 0 )); then
         printf 'perf: pointer: PASS: every budget held with the pointer away, parked, sweeping off the cockpit and'
@@ -4343,6 +4434,34 @@ perf_pointer_verdict() {
     (( ${#breaches[@]} == 1 )) && budget_noun='budget'
     printf 'perf: pointer: FAIL: %s pointer %s broken: %s\n' "${#breaches[@]}" "$budget_noun" "$joined_breaches"
     return "$EXIT_REQUEST_FAILED"
+}
+
+#######################################
+# Print the breach of a pointer state's moment steps, and nothing within them:
+# pointer-parked's moment never steps, its pointer staying on one slot, and
+# pointer-sweep's steps at most once for each slot its pointer crossed. The
+# states off the cockpit count none. Pure; the steps are ones
+# why_moment_steps_unjudgeable passes.
+# Arguments:
+#   $1 - state name
+#   $2 - its moment steps
+#   $3 - the slots of the CPU plot its pointer crossed
+#######################################
+perf_moment_steps_breach() {
+    local state_name="$1" moment_steps="$2" slots_crossed="$3"
+    case "$state_name" in
+        "$PERF_POINTER_PARKED_STATE")
+            (( moment_steps == 0 )) && return 0
+            printf "moment-steps: %s's moment stepped %s times, where its pointer stayed on one slot of the" \
+                "$state_name" "$moment_steps"
+            printf ' CPU plot\n' ;;
+        "$PERF_POINTER_SWEEP_STATE")
+            (( moment_steps <= slots_crossed )) && return 0
+            printf "moment-steps: %s's moment stepped %s times, more than the %s slots of the CPU plot its pointer" \
+                "$state_name" "$moment_steps" "$slots_crossed"
+            printf ' crossed\n' ;;
+    esac
+    return 0
 }
 
 #######################################
@@ -4572,7 +4691,8 @@ is_perf_sweep_state() {
 
 #######################################
 # Succeed for a pointer state whose pointer is on the CPU plot, so that the
-# plot's lane is hovered: the parked pointer or the sweep.
+# plot's area is hovered and the moment under the pointer shows: the parked
+# pointer or the sweep.
 # Arguments:
 #   $1 - state name
 #######################################
@@ -4659,11 +4779,13 @@ place_perf_pointer() {
 }
 
 #######################################
-# Check that the CPU lane's hover is as a pointer state names (check cockpit's
-# part-hover, the lane actor's own hover): hovered with the pointer on the plot
+# Check that the CPU plot's hover is as a pointer state names (check cockpit's
+# part-hover, the plot area's own hover): hovered with the pointer on the plot
 # (is_perf_plot_pointer_state), not hovered with it off the cockpit. Otherwise
-# print why, naming the state and when, and exit 2, as a state not set up as
-# named. Needs CHECK_ADDRESS.
+# print why, naming the state and when, and exit 2: a hover read otherwise
+# (bad) as a state not set up as named, and one that could not be read (the
+# shell not answering, the plot's area missing) as a hover it could not judge.
+# Needs CHECK_ADDRESS.
 # Arguments:
 #   $1 - state name (one of PERF_POINTER_STATE_NAMES)
 #   $2 - when it is read: PERF_BEFORE_WINDOW_WORDS or PERF_AFTER_WINDOW_WORDS
@@ -4674,11 +4796,72 @@ check_perf_pointer_hover() {
     hover_options="$(jq -cn --arg surface "$LAYER_SURFACE" --arg part "$PERF_PLOT_PART" \
         --argjson is_hovered "$is_hover_wanted" '{surface: $surface, part: $part, isHovered: $is_hovered}')"
     ask_check part-hover "$hover_options"
+    case "$CHECK_VERDICT" in
+        "$CHECK_OK_VERDICT") return 0 ;;
+        "$CHECK_BAD_VERDICT")
+            printf 'perf: could not measure %s: it was not set up as named: %s, %s\n' "$state_name" "$when_words" \
+                "$CHECK_DETAIL" ;;
+        *)
+            printf "perf: could not measure %s: could not judge the CPU plot's hover %s: %s\n" "$state_name" \
+                "$when_words" "$CHECK_DETAIL" ;;
+    esac
+    exit "$EXIT_REFUSED"
+}
+
+#######################################
+# Ask a request of moment-probe.js (ask_nested).
+# Arguments:
+#   $1 - request
+#######################################
+ask_moment_probe() {
+    ask_nested "$MOMENT_PROBE_PATH" "$MOMENT_PROBE_FUNCTION_NAME" "$1" '{}'
+}
+
+#######################################
+# Start counting the moment's steps for a plot state (moment-probe.js
+# attach-moment), PERF_IS_MOMENT_ATTACHED set first, so that perf's exit ends
+# the count whatever the answer. A moment whose line the probe cannot find is
+# a count perf cannot take: print why, naming the state, and exit 2. Needs
+# CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name (pointer-parked or pointer-sweep)
+#######################################
+attach_perf_moment_count() {
+    local state_name="$1"
+    PERF_IS_MOMENT_ATTACHED=true
+    ask_moment_probe "$MOMENT_PROBE_ATTACH_REQUEST"
     if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
-        printf 'perf: could not measure %s: it was not set up as named: %s, %s\n' "$state_name" "$when_words" \
-            "$CHECK_DETAIL"
+        printf "perf: could not measure %s: could not count its moment's steps: %s\n" "$state_name" "$CHECK_DETAIL"
         exit "$EXIT_REFUSED"
     fi
+}
+
+#######################################
+# Read the moment's steps counted for a plot state (moment-probe.js
+# read-moment), which ends the count, into PERF_STATE_MOMENT_STEPS. A read
+# that does not answer a whole count (no count attached, the line gone during
+# the window, the shell not answering) is a count perf cannot take: print why,
+# naming the state, and exit 2; until a read answers, perf's exit is left to
+# end the count. Needs CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name (pointer-parked or pointer-sweep)
+#######################################
+read_perf_moment_steps() {
+    local state_name="$1" moment_steps
+    local cannot_count_lead="perf: could not measure $state_name: could not count its moment's steps:"
+    ask_moment_probe "$MOMENT_PROBE_READ_REQUEST"
+    if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
+        printf '%s %s\n' "$cannot_count_lead" "$CHECK_DETAIL"
+        exit "$EXIT_REFUSED"
+    fi
+    # The read answered, so it ended the count.
+    PERF_IS_MOMENT_ATTACHED=false
+    moment_steps="$(check_answer_field momentSteps)"
+    if [[ ! "$moment_steps" =~ $WHOLE_NUMBER_PATTERN ]]; then
+        printf "%s the count read is not a whole number: '%s'\n" "$cannot_count_lead" "$moment_steps"
+        exit "$EXIT_REFUSED"
+    fi
+    PERF_STATE_MOMENT_STEPS="$moment_steps"
 }
 
 #######################################
@@ -4712,7 +4895,7 @@ start_perf_sweep() {
 # after the sweep began (the window starts after it, so the step came within
 # the window, where the probe counted its frames), and the pointer at its last
 # point: PERF_SWEEP_STEP_COUNT steps, and for pointer-sweep
-# PERF_SWEEP_SLOTS_CROSSED slots crossed. Then the CPU lane's hover, as the
+# PERF_SWEEP_SLOTS_CROSSED slots crossed. Then the CPU plot's hover, as the
 # state names (check_perf_pointer_hover). Otherwise print why, naming the
 # state, and exit 2, as a state not set up as named. Needs CHECK_ADDRESS.
 # Arguments:
@@ -4761,9 +4944,9 @@ check_perf_pointer_end() {
 #######################################
 # Print a pointer state's own line: where its pointer was, the CPU plot it
 # pointed at (none off the cockpit) or the path it swept, the steps it made
-# and the slots of the plot it crossed, and for pointer-sweep its CPU over the
-# control's (PERF_POINTER_CONTROL_CPU_PERCENT; '-' when the control was not
-# measured).
+# and the slots of the plot it crossed, on the plot the moment's steps, and for
+# pointer-sweep its CPU over the control's (PERF_POINTER_CONTROL_CPU_PERCENT;
+# '-' when the control was not measured).
 # Arguments:
 #   $1 - state name (one of PERF_POINTER_STATE_NAMES)
 #######################################
@@ -4777,6 +4960,7 @@ print_perf_pointer_line() {
     path_words="from ($start_x, $start_y) to ($end_x, $end_y)"
     steps_words="$PERF_SWEEP_STEP_COUNT steps of $step_px px"
     motion_words="steps=$PERF_STATE_STEPS_MADE slots-crossed=$PERF_STATE_SLOTS_CROSSED"
+    is_perf_plot_pointer_state "$state_name" && motion_words+=" moment-steps=$PERF_STATE_MOMENT_STEPS"
     case "$state_name" in
         "$PERF_POINTER_AWAY_STATE")
             printf '%s: pointer at (%s, %s), off the cockpit; %s\n' "$state_name" "$pointer_x" "$pointer_y" \
@@ -4804,13 +4988,16 @@ print_perf_pointer_line() {
 #######################################
 # Measure one pointer state as measure_perf_state measures visible-busy, which
 # it follows: request its busy scenario, put the pointer where the state names
-# (place_perf_pointer), wait PERF_WARM_UP_SECONDS, check the CPU lane's hover
-# (check_perf_pointer_hover), attach the probe, start the sweep for the
+# (place_perf_pointer), wait PERF_WARM_UP_SECONDS, check the CPU plot's hover
+# (check_perf_pointer_hover), on the plot start counting the moment's steps
+# (attach_perf_moment_count, before the probe, so that no Eval of its own
+# falls in the probe's count), attach the probe, start the sweep for the
 # control and pointer-sweep alone, measure one window with no eval running,
-# read the probe and the cockpit's facts, check that the pointer stayed or
-# swept as named and the lane's hover again (check_perf_pointer_end), then keep
-# and print the readings, the cockpit's facts and a line of the pointer's own,
-# its motion in PERF_POINTER_MOTION_RECORDS, and for the control its CPU in
+# read the probe and the cockpit's facts, on the plot read the moment's steps
+# (read_perf_moment_steps), check that the pointer stayed or swept as named and
+# the plot's hover again (check_perf_pointer_end), then keep and print the
+# readings, the cockpit's facts and a line of the pointer's own, its motion in
+# PERF_POINTER_MOTION_RECORDS, and for the control its CPU in
 # PERF_POINTER_CONTROL_CPU_PERCENT. Exit 2 at the first step that fails, with
 # nothing kept under its name.
 # Arguments:
@@ -4829,6 +5016,10 @@ measure_perf_pointer_state() {
     place_perf_pointer "$state_name"
     sleep "$PERF_WARM_UP_SECONDS"
     check_perf_pointer_hover "$state_name" "$PERF_BEFORE_WINDOW_WORDS"
+    PERF_STATE_MOMENT_STEPS="$PERF_MOMENT_NOT_COUNTED_WORD"
+    if is_perf_plot_pointer_state "$state_name"; then
+        attach_perf_moment_count "$state_name"
+    fi
     run_perf_probe "$address" "$PERF_PROBE_ATTACH_ENABLED_REQUEST" "$PERF_PROBE_ENABLED_MODE" >/dev/null
     # Started once the probe is attached, so the probe counts every frame of the sweep.
     if is_perf_sweep_state "$state_name"; then
@@ -4839,10 +5030,13 @@ measure_perf_pointer_state() {
         || exit "$EXIT_REFUSED"
     cockpit_answer="$(run_perf_probe "$address" "$PERF_PROBE_READ_COCKPIT_REQUEST" "$PERF_PROBE_ENABLED_MODE")" \
         || exit "$EXIT_REFUSED"
+    if is_perf_plot_pointer_state "$state_name"; then
+        read_perf_moment_steps "$state_name"
+    fi
     check_perf_pointer_end "$state_name"
     record_perf_state "$state_name" "$probe_answer"
     record_perf_cockpit_state "$state_name" "$cockpit_answer"
-    PERF_POINTER_MOTION_RECORDS+=("$PERF_STATE_STEPS_MADE $PERF_STATE_SLOTS_CROSSED")
+    PERF_POINTER_MOTION_RECORDS+=("$PERF_STATE_STEPS_MADE $PERF_STATE_SLOTS_CROSSED $PERF_STATE_MOMENT_STEPS")
     if [[ "$state_name" == "$PERF_POINTER_SWEEP_CONTROL_STATE" ]]; then
         PERF_POINTER_CONTROL_CPU_PERCENT="$PERF_WINDOW_CPU_PERCENT"
     fi
@@ -6006,8 +6200,9 @@ own words for its session"
 # Step 4b: a pointer over each kind of part whose tooltip explains it shows the
 # extension's own words for it after the hover delay, above it, and changes
 # none of its look: the agents plate's "Waiting on you", the machine plate's
-# CPU wait, the monitor tile's CPU lane, and a "+N more" line where the
-# Sessions tile shows one (none is ok only while the tile lists every session).
+# CPU wait, the monitor tile's CPU lane (its present in the now column, where
+# the lane's tooltip shows), and a "+N more" line where the Sessions tile shows
+# one (none is ok only while the tile lists every session).
 #######################################
 check_cockpit_part_tooltip_steps() {
     check_part_tooltip_step plate-waiting-tooltip "$LAYER_SURFACE" waiting \

@@ -171,6 +171,11 @@ const MONITOR_LANE_COUNT = 6;
 const MONITOR_LANES_TOP_PX = 30;
 const MONITOR_LANE_PITCH_PX = 20;
 const MONITOR_LANE_HEIGHT_PX = 18;
+/**
+ * The monitor tile's plot areas (monitorTile.js _plotAreaRows: CPU's trace, memory's, "Waiting on"'s), in the tile's
+ * left half, each over as many lanes' rows as given: a trace's over its own, "Waiting on"'s over the other four.
+ */
+const MONITOR_PLOT_AREA_LANE_SPANS = Object.freeze([1, 1, 4]);
 /** The Sessions tile's groups, each with a "+N more" line of its own (lib/sessionOrder.js SESSION_GROUP_ORDER). */
 const SESSION_GROUP_STATES = Object.freeze(['blocked', 'working', 'done', 'idle', 'unknown']);
 /** Where the layer's Sessions tile shows a "+N more" line, below its first column's rows, in its own pixels. */
@@ -986,6 +991,27 @@ function makeMonitorLanes(tile) {
 }
 
 /**
+ * The monitor tile's plot areas as monitorTile.js lays them over its plot, where the moment under the pointer shows: a
+ * hover row each, in its data box, taking the pointer as the layer's interactive state makes it.
+ *
+ * @param {FakeActor} tile - The fake monitor tile.
+ * @returns {Array<{actor: FakeActor}>} The plot areas' hover rows, the CPU trace's first.
+ */
+function makeMonitorPlotAreas(tile) {
+    const {x, y, width} = tile.rect;
+    const plotWidthPx = Math.floor((width - 20) / 2);
+    let laneIndex = 0;
+    return MONITOR_PLOT_AREA_LANE_SPANS.map(laneSpan => {
+        const topPx = y + MONITOR_LANES_TOP_PX + laneIndex * MONITOR_LANE_PITCH_PX;
+        laneIndex += laneSpan;
+        const heightPx = (laneSpan - 1) * MONITOR_LANE_PITCH_PX + MONITOR_LANE_HEIGHT_PX;
+        return {actor: tile._dataBox.add_child(new FakeActor({
+            rect: {x: x + 10, y: topPx, width: plotWidthPx, height: heightPx}, reactive: true,
+        }))};
+    });
+}
+
+/**
  * The layer's Sessions tile's "+N more" lines (sessionsTileColumns.js _moreSlotByState), one a group, each hidden,
  * below the first column's rows: its actor, a hover row taking the pointer, and its label.
  *
@@ -1170,8 +1196,10 @@ function buildExtensionParts(shell) {
             tile._cpuColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.cpuNames);
             tile._memoryColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.memoryNames);
         }
-        if (cardId === 'system')
+        if (cardId === 'system') {
             tile._laneHoverRows = makeMonitorLanes(tile);
+            tile._plotAreaRows = makeMonitorPlotAreas(tile);
+        }
         partsById.set(cardId, layer.add_child(tile));
     }
     const plates = LAYOUT.groups.map((group, groupIndex) => {
@@ -2600,17 +2628,17 @@ test('cockpit check: pointer-part gives the middle of a part a pointer step hove
 });
 
 test('cockpit check: part-hover is ok when a part of the layer is hovered as asked, by its actor\'s hover (St\'s ' +
-    'track_hover; the monitor tile\'s CPU lane for perf --pointer), and answers it; bad when it is not, naming the ' +
-    'part and where the pointer was to be; could-not-judge for isHovered not true or false, a part not shown, an ' +
-    'unknown part or surface, or lanes it cannot read', async () => {
-    const cpuLaneOptions = isHovered => ({surface: 'layer', part: 'cpu-lane', isHovered});
-    const hoverCpuLane = shell => {
-        layerTileOf(shell, 'system')._laneHoverRows[0].actor.hover = true;
+    'track_hover; the monitor tile\'s CPU plot for perf --pointer), and answers it; bad when it is not, naming the ' +
+    'part and where the pointer was to be; could-not-judge for isHovered not true or false, a part not shown or not ' +
+    'there, an unknown part or surface, or plot areas it cannot read', async () => {
+    const cpuPlotOptions = isHovered => ({surface: 'layer', part: 'cpu-plot', isHovered});
+    const hoverCpuPlot = shell => {
+        layerTileOf(shell, 'system')._plotAreaRows[0].actor.hover = true;
     };
     const hoveredShell = makeHealthyShell();
-    hoverCpuLane(hoveredShell);
-    const hoveredAnswer = await check(hoveredShell, 'part-hover', cpuLaneOptions(true));
-    const notHoveredAnswer = await check(makeHealthyShell(), 'part-hover', cpuLaneOptions(false));
+    hoverCpuPlot(hoveredShell);
+    const hoveredAnswer = await check(hoveredShell, 'part-hover', cpuPlotOptions(true));
+    const notHoveredAnswer = await check(makeHealthyShell(), 'part-hover', cpuPlotOptions(false));
     assertEqual({
         hovered: [hoveredAnswer.verdict, hoveredAnswer.isHovered],
         notHovered: [notHoveredAnswer.verdict, notHoveredAnswer.isHovered],
@@ -2619,22 +2647,58 @@ test('cockpit check: part-hover is ok when a part of the layer is hovered as ask
         'cpu-wait-hovered': {breakShell: shell => {
             plateCellOf(shell, 'plate:0', MachineCaption.CPU_WAIT).hover = true;
         }, options: {surface: 'layer', part: 'cpu-wait', isHovered: true}},
-        'hovered-where-off': {breakShell: hoverCpuLane, options: cpuLaneOptions(false),
-            needle: "the monitor tile's CPU lane is hovered, where the pointer is to be off it"},
-        'not-hovered-where-on': {options: cpuLaneOptions(true),
-            needle: "the monitor tile's CPU lane is not hovered, where the pointer is to be on it"},
-        'not-a-boolean': {options: cpuLaneOptions('yes')},
+        'cpu-lane-not-hovered': {options: {surface: 'layer', part: 'cpu-lane', isHovered: false}},
+        'hovered-where-off': {breakShell: hoverCpuPlot, options: cpuPlotOptions(false),
+            needle: "the monitor tile's CPU plot is hovered, where the pointer is to be off it"},
+        'not-hovered-where-on': {options: cpuPlotOptions(true),
+            needle: "the monitor tile's CPU plot is not hovered, where the pointer is to be on it"},
+        'not-a-boolean': {options: cpuPlotOptions('yes')},
         'no-more-line': {options: {surface: 'layer', part: 'more', isHovered: false}},
         'unknown-part': {options: {surface: 'layer', part: 'heaviest', isHovered: false}},
         dropdown: {options: {surface: 'dropdown', part: 'waiting', isHovered: false}},
-        'lanes-unreadable': {breakShell: shell => {
-            delete layerTileOf(shell, 'system')._laneHoverRows;
-        }, options: cpuLaneOptions(false)},
+        'plot-unreadable': {breakShell: shell => {
+            delete layerTileOf(shell, 'system')._plotAreaRows;
+        }, options: cpuPlotOptions(false)},
+        'no-plot-area': {breakShell: shell => {
+            layerTileOf(shell, 'system')._plotAreaRows = [];
+        }, options: cpuPlotOptions(true), needle: 'the monitor tile has no CPU plot area'},
     }), {
-        'cpu-wait-hovered': OK, 'hovered-where-off': `${BAD}+needle`, 'not-hovered-where-on': `${BAD}+needle`,
-        'not-a-boolean': COULD_NOT_JUDGE, 'no-more-line': COULD_NOT_JUDGE, 'unknown-part': COULD_NOT_JUDGE,
-        dropdown: COULD_NOT_JUDGE, 'lanes-unreadable': COULD_NOT_JUDGE,
+        'cpu-wait-hovered': OK, 'cpu-lane-not-hovered': OK, 'hovered-where-off': `${BAD}+needle`,
+        'not-hovered-where-on': `${BAD}+needle`, 'not-a-boolean': COULD_NOT_JUDGE, 'no-more-line': COULD_NOT_JUDGE,
+        'unknown-part': COULD_NOT_JUDGE, dropdown: COULD_NOT_JUDGE, 'plot-unreadable': COULD_NOT_JUDGE,
+        'no-plot-area': `${COULD_NOT_JUDGE}+needle`,
     });
+});
+
+test('cockpit check: pointer-part gives the monitor tile\'s CPU plot, the area over its CPU trace where the moment ' +
+    'shows (monitorTile.js _plotAreaRows, not the CPU lane\'s present in the now column): its middle and its ' +
+    'rectangle on the stage, the plot perf --pointer points at; part-tooltip is could-not-judge there, the plot ' +
+    'showing no tooltip; plot areas it cannot read are could-not-judge, and a tile with none is bad', async () => {
+    const shell = makeHealthyShell();
+    const plotTarget = {surface: 'layer', part: 'cpu-plot'};
+    const {verdict, x, y, rect, isShown} = await check(shell, 'pointer-part', plotTarget);
+    const tooltipAnswer = await check(shell, 'part-tooltip', plotTarget);
+    const systemRect = TILE_RECTS_BY_CARD_ID.system;
+    // The fake plot areas stand 10 px in from the tile's left, its left half wide (makeMonitorPlotAreas).
+    const plotWidthPx = Math.floor((systemRect.width - 20) / 2);
+    assertEqual({cpuPlot: {verdict, x, y, rect, isShown}, tooltip: tooltipAnswer.verdict}, {
+        cpuPlot: {
+            verdict: OK, x: systemRect.x + 10 + plotWidthPx / 2,
+            y: systemRect.y + MONITOR_LANES_TOP_PX + MONITOR_LANE_HEIGHT_PX / 2,
+            rect: {x: systemRect.x + 10, y: systemRect.y + MONITOR_LANES_TOP_PX, width: plotWidthPx,
+                height: MONITOR_LANE_HEIGHT_PX},
+            isShown: true,
+        },
+        tooltip: COULD_NOT_JUDGE,
+    });
+    assertEqual(await verdictsOfCases('pointer-part', {
+        'plot-unreadable': {breakShell: shell_ => {
+            delete layerTileOf(shell_, 'system')._plotAreaRows;
+        }, options: plotTarget},
+        'no-plot-area': {breakShell: shell_ => {
+            layerTileOf(shell_, 'system')._plotAreaRows = [];
+        }, options: plotTarget, needle: 'the monitor tile has no CPU plot area'},
+    }), {'plot-unreadable': COULD_NOT_JUDGE, 'no-plot-area': `${BAD}+needle`});
 });
 
 /**

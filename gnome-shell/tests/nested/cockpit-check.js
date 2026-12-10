@@ -19,18 +19,21 @@
 //   tooltip-hidden {surface}            that surface's tooltip not shown
 //   pointer-part {surface, part}        the middle of a part a pointer step hovers or clicks, recorded with its look
 //                                       before the hover: on the layer a plate's 'waiting' or 'cpu-wait' cell, the
-//                                       monitor tile's 'cpu-lane', the Sessions tile's first shown 'more' line; on the
-//                                       open dropdown its 'waiting' cell. Answers x, y, rect (the part's rectangle
-//                                       on the stage: perf --pointer's plot), isShown and sessionId, the session a
-//                                       click on "Waiting on you" goes to (the waiting bay's first). No "+N more" line
-//                                       shown is isShown false: ok while the tile lists every session
+//                                       monitor tile's 'cpu-lane' (the CPU lane's present in its now column, where
+//                                       the lane's tooltip shows) or 'cpu-plot' (the area over the CPU trace, where
+//                                       the moment shows), the Sessions tile's first shown 'more' line; on the open
+//                                       dropdown its 'waiting' cell. Answers x, y, rect (the part's rectangle on the
+//                                       stage: for cpu-plot, perf --pointer's plot), isShown and sessionId, the
+//                                       session a click on "Waiting on you" goes to (the waiting bay's first). No
+//                                       "+N more" line shown is isShown false: ok while the tile lists every session
 //   part-tooltip {surface, part}        the tooltip of the part pointed at last shows the extension's own words for
 //                                       it now (lib/cockpitTooltipLines.js), on screen, above the part or the open
 //                                       menu, and the hover changed none of the part's look; 'session-row', with no
-//                                       point first, judges the first session row's tooltip by its words alone
+//                                       point first, judges the first session row's tooltip by its words alone;
+//                                       'cpu-plot', which shows the moment and no tooltip, is could-not-judge
 //   part-hover {surface, part,          that part of the layer (a part pointer-part names there) is hovered, or not,
 //     isHovered}                        as isHovered asks, by its actor's hover, which St keeps on a hover-tracked
-//                                       actor: perf --pointer's check that its pointer is on the CPU lane or off it.
+//                                       actor: perf --pointer's check that its pointer is on the CPU plot or off it.
 //                                       Answers isHovered
 //   window-count                        how many normal windows the nested session has
 //   window-shown {pid}                  a normal window of that pid exists
@@ -152,9 +155,11 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const WAITING_PART = 'waiting';
     const CPU_WAIT_PART = 'cpu-wait';
     const CPU_LANE_PART = 'cpu-lane';
+    const CPU_PLOT_PART = 'cpu-plot';
     const MORE_LINE_PART = 'more';
     const SESSION_ROW_PART = 'session-row';
-    const LAYER_POINTER_PARTS = Object.freeze([WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, MORE_LINE_PART]);
+    const LAYER_POINTER_PARTS =
+        Object.freeze([WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, CPU_PLOT_PART, MORE_LINE_PART]);
     /** lib/cockpitCaptions.js CockpitCaption.WAITING: the caption a click takes to the session waiting longest. */
     const WAITING_CAPTION = 'Waiting on you';
     /** lib/machineCaptions.js MachineCaption.CPU_WAIT. */
@@ -163,8 +168,16 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const CAPTION_OF_PART = Object.freeze({[WAITING_PART]: WAITING_CAPTION, [CPU_WAIT_PART]: CPU_WAIT_CAPTION});
     /** lib/constants.js COCKPIT_SYSTEM_CARD_ID: the monitor tile's card. */
     const SYSTEM_CARD_ID = 'system';
-    /** monitorTile.js _laneHoverRows: the tracks' lanes first, the CPU trace's the first of them. */
+    /**
+     * monitorTile.js _laneHoverRows: each lane's present in the now column, where its tooltip shows, the tracks' first,
+     * the CPU trace's the first of them.
+     */
     const CPU_LANE_INDEX = 0;
+    /**
+     * monitorTile.js _plotAreaRows: the plot's areas, where the moment under the pointer shows (monitorPlotMoment.js),
+     * the CPU trace's first, then memory's and "Waiting on"'s.
+     */
+    const CPU_PLOT_INDEX = 0;
     const TOOLTIP_LINES_MODULE_PATH_PARTS = ['lib', 'cockpitTooltipLines.js'];
     const CAPTION_READINGS_MODULE_PATH_PARTS = ['lib', 'captionTooltipReadings.js'];
     const SOURCE_DRAWING_MODULE_PATH_PARTS = ['cockpitSourceDrawing.js'];
@@ -514,11 +527,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
     }
 
     /**
-     * The layer's part pointer-part points at: a plate's caption cell, the monitor tile's CPU lane, or the first
-     * "+N more" line the Sessions tile shows (null with none, and how many sessions the tile does not list).
+     * The layer's part pointer-part points at: a plate's caption cell, the monitor tile's CPU lane (its present in
+     * the now column) or its CPU plot (the area over the CPU trace), or the first "+N more" line the Sessions tile
+     * shows (null with none, and how many sessions the tile does not list).
      *
      * @param {object} stateObj - The extension's object.
-     * @param {string} part - WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART or MORE_LINE_PART.
+     * @param {string} part - WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, CPU_PLOT_PART or MORE_LINE_PART.
      * @param {object} modules - From importPointerModules.
      * @returns {{actor: object|null, partWords?: string, sessionId?: string|null, moreLineState?: string,
      *     unlistedCount?: number}} The part.
@@ -543,6 +557,13 @@ function resourcePulseCockpitCheck(request, options = {}) {
             if (!laneActor)
                 throw new MissingPartError('the monitor tile has no CPU lane');
             return {actor: laneActor, partWords: "the monitor tile's CPU lane", sessionId: null};
+        }
+        case CPU_PLOT_PART: {
+            const plotAreas = listField(layerTile(layer, SYSTEM_CARD_ID), '_plotAreaRows', "the monitor tile's plot");
+            const plotActor = plotAreas[CPU_PLOT_INDEX]?.actor;
+            if (!plotActor)
+                throw new MissingPartError('the monitor tile has no CPU plot area');
+            return {actor: plotActor, partWords: "the monitor tile's CPU plot", sessionId: null};
         }
         case MORE_LINE_PART: {
             const columns = readField(layerTile(layer, SESSIONS_CARD_ID), '_columns', "the Sessions tile's columns");
@@ -671,6 +692,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const stateObj = extensionObject();
         if (part === SESSION_ROW_PART)
             return judgeSessionRowTooltip(stateObj, surface, modules);
+        if (part === CPU_PLOT_PART) {
+            throw new CouldNotJudgeError(
+                "the monitor tile's CPU plot has no tooltip: a pointer over it shows the moment");
+        }
         const pointedPart = checkState.pointedPart ?? null;
         if (pointedPart?.surface !== surface || pointedPart?.part !== part)
             throw new CouldNotJudgeError(`the ${surface}'s ${part} was not pointed at last: pointer-part comes first`);
@@ -703,14 +728,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * Judges whether a part of the layer is hovered as asked, by its actor's hover, which St keeps on a hover-tracked
-     * actor (the monitor tile's lanes are): perf --pointer's check that its pointer is on the CPU lane, or off it. The
-     * hover is the actor's own, whatever the tooltip shows or where it stands.
+     * actor (the monitor tile's lanes and plot areas are): perf --pointer's check that its pointer is on the CPU plot,
+     * or off it. The hover is the actor's own, whatever the tooltip or the moment shows.
      *
      * @param {{surface: string, part: string, isHovered: boolean}} target - The surface, its part, and whether the
      *     pointer is to be on the part.
      * @returns {Promise<object>} part-hover's answer, with isHovered, the part's hover now, when ok.
-     * @throws {CouldNotJudgeError|MissingPartError} For a surface other than the layer, isHovered not a boolean, an
-     *     unknown part, one not shown, or one that is not there.
+     * @throws {CouldNotJudgeError} For a surface other than the layer, isHovered not a boolean, an unknown part, one
+     *     not shown, or one that is not there: a part that is not there has no hover to judge.
      */
     async function judgePartHover({surface, part, isHovered}) {
         if (surface !== LAYER_SURFACE)
@@ -718,7 +743,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
         if (typeof isHovered !== 'boolean')
             throw new CouldNotJudgeError(`isHovered is true or false, got ${isHovered}`);
         const modules = await importPointerModules();
-        const target = layerPartTarget(extensionObject(), part, modules);
+        let target;
+        try {
+            target = layerPartTarget(extensionObject(), part, modules);
+        } catch (error) {
+            if (error instanceof MissingPartError)
+                throw new CouldNotJudgeError(error.message);
+            throw error;
+        }
         if (target.actor === null)
             throw new CouldNotJudgeError('no "+N more" line shows, so none can be hovered');
         const isHoveredNow = target.actor.hover === true;

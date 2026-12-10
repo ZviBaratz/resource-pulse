@@ -122,7 +122,7 @@ printf '%s\n' 'const message = `a first line' '// a line of the string that read
   "const continued = 'a string \\" "continued';" 'const oneLine = `whole on its line`;' >"$MULTI_LINE_STRING_SAMPLE"
 check "nested: no file ask_nested hands the nested shell's Eval (found from the script's calls) holds a string over several lines, a template literal or a string continued with a backslash, whose lines the comment stripper could take for comments; a planted file's are found" \
   "files=${eval_file_count}[$eval_file_summary ] planted=$(multi_line_string_lines "$MULTI_LINE_STRING_SAMPLE")" \
-  "files=4[ cockpit-check.js:0 cockpit-check-tools.js:0 cockpit-layout-check.js:0 pointer.js:0 ] planted=3"
+  "files=5[ cockpit-check.js:0 cockpit-check-tools.js:0 cockpit-layout-check.js:0 moment-probe.js:0 pointer.js:0 ] planted=3"
 
 # Refusals, each before the stand-in gjs starts or busctl is asked anything it
 # acts with. Each prints exit/its own message/busctl calls/windows started.
