@@ -6,22 +6,31 @@
 //
 // - Its actors stand in the tile's parent (the cockpit layer), just above the tile, bound to the tile's place and size:
 //   the tile draws through its own offscreen texture, so a part drawn inside it would cost the whole tile a redraw at
-//   each step. None takes the pointer, so every pick falls through to the tile's lanes.
-// - They are built at the first pointer over a lane, and kept: hidden at the leave and wherever the tile hides the
-//   shared tooltip (a freeze, the tile unmapped, a new layout, the tile no longer taking the pointer), and destroyed
-//   with the tile.
-// - A step comes only from a pointer over a lane whose slot or lane changed; a Sample while it is shown sets its words
-//   in the Sample's own render (refresh). It has no timer, poll, animation, fade or delay, and keeps no history: it
-//   reads the tile's own each time.
-// - The label row of the lane pointed at (CPU's, memory's, or "Waiting on"'s for the strips and the agents strip)
-//   turns white, by a class swapped at the enter and at a change of lane only.
+//   each step. None takes the pointer, so every pick falls through to the tile's own areas.
+// - The tile's plot has three areas for it (monitorTile.js): one over each trace, and one over "Waiting on"'s strips
+//   and agents strip, gaps and all, so a pointer moving down them never leaves it.
+// - They are built at the first pointer over a plot area, and kept: hidden at the leave and wherever the tile hides
+//   the shared tooltip (a freeze, the tile unmapped, a new layout, the tile no longer taking the pointer), and
+//   destroyed with the tile.
+// - A step comes only from a pointer over a plot area whose slot or area changed; a Sample while it is shown sets its
+//   words in the Sample's own render (refresh). It has no timer, poll, animation, fade or delay, and keeps no history:
+//   it reads one Sample of each of the tile's own, in place, each time.
+// - Each chip's words are set as markup in two tones and a destination (lib/chipMarkup.js): its values in the chip's
+//   own ink (the stylesheet's), its quiet words and where a click goes in the inks of lib/drawingConstants.js; and
+//   only where the markup changed.
+// - The label row of the area pointed at (CPU's, memory's, or "Waiting on"'s) turns white, by a class swapped at the
+//   enter and at a change of area only.
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {setActorVisible, setLabelText, styledNaturalWidthPx} from './cockpitTileBase.js';
+import {setActorVisible, styledNaturalWidthPx} from './cockpitTileBase.js';
+import {ChipTone, chipMarkup} from './lib/chipMarkup.js';
+import {
+    PLOT_MOMENT_CHIP_MUTED_INK_HEX, PLOT_MOMENT_TIME_CHIP_DESTINATION_INK_HEX, PLOT_MOMENT_TIME_CHIP_MUTED_INK_HEX,
+} from './lib/drawingConstants.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
-import {plotMomentReadings, plotMomentRowOfLane, plotMomentSlot} from './lib/plotMoment.js';
+import {plotMomentReadings, plotMomentSlot} from './lib/plotMoment.js';
 import {plotMomentPlaces} from './lib/plotMomentPlaces.js';
 
 const LINE_STYLE_CLASS = 'rp-plot-moment-line';
@@ -35,6 +44,13 @@ const HOVERED_LABEL_STYLE_CLASS = 'rp-plot-moment-hovered-label';
 const LINE_PIECE_COUNT = 3;
 /** For a width a natural height is asked at: any. */
 const ANY_WIDTH = -1;
+/** The inks the dark lane chips give their quiet words; a value keeps the chip's own white. */
+const LANE_CHIP_INK_BY_TONE = Object.freeze({[ChipTone.MUTED]: PLOT_MOMENT_CHIP_MUTED_INK_HEX});
+/** The inks the light time chip gives its quiet words and where a click goes; the age keeps the chip's own. */
+const TIME_CHIP_INK_BY_TONE = Object.freeze({
+    [ChipTone.MUTED]: PLOT_MOMENT_TIME_CHIP_MUTED_INK_HEX,
+    [ChipTone.DESTINATION]: PLOT_MOMENT_TIME_CHIP_DESTINATION_INK_HEX,
+});
 
 /**
  * @typedef {object} PlotMomentActors The moment's actors, all under one root.
@@ -43,6 +59,15 @@ const ANY_WIDTH = -1;
  * @property {{cpu: St.Widget, memory: St.Widget}} dots - The dots.
  * @property {{cpu: St.Label, memory: St.Label, strips: St.Label, time: St.Label}} chips - The chips.
  */
+
+/**
+ * Each chip's words as a chip just made has them: none.
+ *
+ * @returns {{cpu: string, memory: string, strips: string, time: string}} Each chip's markup, empty.
+ */
+function emptyChipMarkups() {
+    return {cpu: '', memory: '', strips: '', time: ''};
+}
 
 /**
  * Makes a chip: a label that never ellipsizes, so no word is cut.
@@ -60,10 +85,11 @@ function newChip(styleClass) {
  * A chip's size once its words are set, styled as it will be drawn; none for a chip with no words.
  *
  * @param {St.Label} chip - The chip, on the stage.
+ * @param {string} markup - Its words, as set.
  * @returns {import('./lib/plotMomentPlaces.js').PlotMomentChipSize|null} Its size; null for no words.
  */
-function chipSizePx(chip) {
-    if (chip.text === '')
+function chipSizePx(chip, markup) {
+    if (markup === '')
         return null;
     const widthPx = styledNaturalWidthPx(chip);
     const [, naturalHeightPx] = chip.get_preferred_height(ANY_WIDTH);
@@ -122,10 +148,12 @@ export class MonitorPlotMoment {
      */
     constructor(plotMomentTile) {
         this._plotMomentTile = plotMomentTile;
-        /** @type {PlotMomentActors|null} Built at the first pointer over a lane; null before, and once destroyed. */
+        /** @type {PlotMomentActors|null} Built at the first pointer over the plot; null before, and once destroyed. */
         this._actors = null;
-        /** The lane and slot pointed at while shown; null while hidden. */
-        this._pointedLane = null;
+        /** Each chip's words as last set, as markup: empty for none, and for every chip whenever they are built. */
+        this._chipMarkups = emptyChipMarkups();
+        /** The plot area's row (a PlotMomentRow value) and the slot pointed at while shown; null while hidden. */
+        this._pointedRow = null;
         this._pointedSlot = null;
         /** @type {St.Label|null} The label row lit while shown. */
         this._litLabel = null;
@@ -139,17 +167,17 @@ export class MonitorPlotMoment {
     }
 
     /**
-     * Shows the moment as a pointer enters or moves over a lane's area on the plot.
+     * Shows the moment as a pointer enters or moves over one of the plot's areas.
      *
-     * @param {St.Widget} laneArea - The lane's area, the plot's width.
-     * @param {string} lane - Its MonitorLane value.
+     * @param {St.Widget} plotArea - The area, the plot's width.
+     * @param {string} row - The PlotMomentRow value of the label row it lights.
      * @returns {void}
      */
-    watchLane(laneArea, lane) {
-        const onPointerOver = (_actor, event) => this._onPointerOver(laneArea, lane, event);
-        laneArea.connect('enter-event', onPointerOver);
-        laneArea.connect('motion-event', onPointerOver);
-        laneArea.connect('leave-event', () => {
+    watchPlotArea(plotArea, row) {
+        const onPointerOver = (_actor, event) => this._onPointerOver(plotArea, row, event);
+        plotArea.connect('enter-event', onPointerOver);
+        plotArea.connect('motion-event', onPointerOver);
+        plotArea.connect('leave-event', () => {
             this.dismiss();
             return Clutter.EVENT_PROPAGATE;
         });
@@ -162,7 +190,7 @@ export class MonitorPlotMoment {
      * @returns {void}
      */
     refresh() {
-        if (this._pointedLane === null)
+        if (this._pointedRow === null)
             return;
         if (!this._isShowable()) {
             this.dismiss();
@@ -177,7 +205,7 @@ export class MonitorPlotMoment {
      * @returns {void}
      */
     dismiss() {
-        this._pointedLane = null;
+        this._pointedRow = null;
         this._pointedSlot = null;
         this._lightLabel(null);
         if (this._actors !== null)
@@ -201,31 +229,31 @@ export class MonitorPlotMoment {
     }
 
     /**
-     * A pointer over a lane: a step only where the slot or the lane pointed at changed.
+     * A pointer over a plot area: a step only where the slot or the area pointed at changed.
      *
-     * @param {St.Widget} laneArea - The lane's area.
-     * @param {string} lane - Its MonitorLane value.
+     * @param {St.Widget} plotArea - The area.
+     * @param {string} row - The PlotMomentRow value of the label row it lights.
      * @param {Clutter.Event} event - The enter or the motion.
      * @returns {boolean} Clutter.EVENT_PROPAGATE: the tile's own handlers see it too.
      */
-    _onPointerOver(laneArea, lane, event) {
+    _onPointerOver(plotArea, row, event) {
         if (!this._isShowable()) {
             this.dismiss();
             return Clutter.EVENT_PROPAGATE;
         }
         const [stageXPx, stageYPx] = event.get_coords();
-        const [isTransformed, pointerXPx] = laneArea.transform_stage_point(stageXPx, stageYPx);
+        const [isTransformed, pointerXPx] = plotArea.transform_stage_point(stageXPx, stageYPx);
         const plotWidthPx = this._plotMomentTile.monitorLayout.geometry()?.plotWidthPx ?? 0;
         const slot = isTransformed ? plotMomentSlot(pointerXPx, plotWidthPx) : null;
         if (slot === null) {
             this.dismiss();
             return Clutter.EVENT_PROPAGATE;
         }
-        if (slot === this._pointedSlot && lane === this._pointedLane)
+        if (slot === this._pointedSlot && row === this._pointedRow)
             return Clutter.EVENT_PROPAGATE;
-        if (lane !== this._pointedLane)
-            this._lightLabel(this._plotMomentTile.rowLabels[plotMomentRowOfLane(lane)] ?? null);
-        this._pointedLane = lane;
+        if (row !== this._pointedRow)
+            this._lightLabel(this._plotMomentTile.rowLabels[row] ?? null);
+        this._pointedRow = row;
         this._pointedSlot = slot;
         this._draw();
         return Clutter.EVENT_PROPAGATE;
@@ -257,26 +285,40 @@ export class MonitorPlotMoment {
     }
 
     /**
-     * The moment's readings now, at the slot pointed at, from the histories the tile draws.
+     * The moment's readings now, at the slot pointed at, read in place from the histories the tile draws, one Sample
+     * of each.
      *
      * @returns {import('./lib/plotMoment.js').PlotMomentReadings} What it shows.
      */
     _readingsNow() {
         const {client, monitorLayout, drawnTraceLag, agentsCellsNow, isActivatable} = this._plotMomentTile;
-        const {cpuHistory, memoryHistory, pressureHistories, latestSnapshot, newestHistoryChange} = client;
+        const {cpuHistory, memoryHistory, latestSnapshot, newestHistoryChange} = client;
         const hasPressureHistory = monitorLayout.layoutState()?.hasPressureHistory === true;
-        const pressureValues = hasPressureHistory
-            ? {cpu: pressureHistories.cpu.values(), memory: pressureHistories.memory.values(),
-                io: pressureHistories.io.values()}
-            : null;
         return plotMomentReadings({
             slot: this._pointedSlot, traceLagSlotCount: drawnTraceLag.slotCount, isLive: client.isLive,
             lastGoodClockLabel: client.lastGoodClockLabel,
-            newestSampledAtUsec: newestHistoryChange?.sampledAtUsec ?? null,
-            cpuValues: cpuHistory.values(), memoryValues: memoryHistory.values(),
-            memoryTotalBytes: latestSnapshot?.memory?.totalBytes ?? null, pressureValues,
+            newestSampledAtUsec: newestHistoryChange?.sampledAtUsec ?? null, cpuHistory, memoryHistory,
+            memoryTotalBytes: latestSnapshot?.memory?.totalBytes ?? null,
+            pressureHistories: hasPressureHistory ? client.pressureHistories : null,
             agentsCells: monitorLayout.geometry().agentsTrack.isShown ? agentsCellsNow() : null, isActivatable,
         });
+    }
+
+    /**
+     * Sets a chip's words, as markup in their tones' inks, only where the markup changed: St lays a label out again at
+     * every markup it is given.
+     *
+     * @param {string} chipName - The chip: 'cpu', 'memory', 'strips' or 'time'.
+     * @param {Array<import('./lib/chipMarkup.js').ChipPiece>|null} pieces - Its words; null for none.
+     * @param {Object<string, string>} inkByTone - The inks the chip gives its tones.
+     * @returns {void}
+     */
+    _setChipWords(chipName, pieces, inkByTone) {
+        const markup = pieces === null ? '' : chipMarkup(pieces, inkByTone);
+        if (markup === this._chipMarkups[chipName])
+            return;
+        this._chipMarkups[chipName] = markup;
+        this._actors.chips[chipName].clutter_text.set_markup(markup);
     }
 
     /**
@@ -290,18 +332,19 @@ export class MonitorPlotMoment {
             return;
         const readings = this._readingsNow();
         const {chips} = actors;
-        setLabelText(chips.cpu, readings.cpu?.text ?? '');
-        setLabelText(chips.memory, readings.memory?.text ?? '');
-        setLabelText(chips.strips, readings.strips ?? '');
-        setLabelText(chips.time, readings.time);
+        this._setChipWords('cpu', readings.cpu?.pieces ?? null, LANE_CHIP_INK_BY_TONE);
+        this._setChipWords('memory', readings.memory?.pieces ?? null, LANE_CHIP_INK_BY_TONE);
+        this._setChipWords('strips', readings.strips, LANE_CHIP_INK_BY_TONE);
+        this._setChipWords('time', readings.time, TIME_CHIP_INK_BY_TONE);
+        const chipMarkups = this._chipMarkups;
         const {monitorLayout} = this._plotMomentTile;
         const places = plotMomentPlaces({
             geometry: monitorLayout.geometry(), rowWordsPx: monitorLayout.rowWordsPx(), slot: this._pointedSlot,
             isLineShown: readings.isLineShown,
             dotFractions: {cpu: readings.cpu?.fraction ?? null, memory: readings.memory?.fraction ?? null},
             chipSizesPx: {
-                cpu: chipSizePx(chips.cpu), memory: chipSizePx(chips.memory), strips: chipSizePx(chips.strips),
-                time: chipSizePx(chips.time),
+                cpu: chipSizePx(chips.cpu, chipMarkups.cpu), memory: chipSizePx(chips.memory, chipMarkups.memory),
+                strips: chipSizePx(chips.strips, chipMarkups.strips), time: chipSizePx(chips.time, chipMarkups.time),
             },
         });
         actors.linePieces.forEach((linePiece, pieceIndex) => placeBox(linePiece, places.lineBoxes[pieceIndex]));
@@ -348,6 +391,7 @@ export class MonitorPlotMoment {
         });
         tileParent.insert_child_above(root, tile);
         this._actors = actors;
+        this._chipMarkups = emptyChipMarkups();
         return actors;
     }
 }

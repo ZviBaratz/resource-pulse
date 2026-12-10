@@ -7,13 +7,17 @@
 //   was skipped they stand the slots appended since behind the histories (the lag, DrawnTraceLag). A moment's age is
 //   its slots from the histories' newest: the slots right of it on the plot, and the lag. So its dot stands on the
 //   line as drawn.
-// - Every lane reads the Sample of that age: the CPU and memory histories, the three pressure histories, and the
-//   agents track's cell that holds its slot (five slots a cell, grouped from the newest, lib/agentsTrack.js). A history
-//   shorter than the plot stands at its right end, so a moment older than its oldest Sample reads none; so does a gap.
+// - Every lane reads the Sample of that age, read in place from the histories (lib/history.js valueAtAge), so a step
+//   copies none: the CPU and memory histories, the three pressure histories, and the agents track's cell that holds
+//   its slot (five slots a cell, grouped from the newest, lib/agentsTrack.js). A history shorter than the plot stands
+//   at its right end, so a moment older than its oldest Sample reads none; so does a gap.
 // - Each lane's chip says what its lane read, or "no reading": CPU's percentage, memory's GiB of the memory installed
 //   (a percentage where that is not known), and in "Waiting on"'s row the three strips' percentages and, where the
 //   agents track is drawn, how many sessions were working. Without a pressure history the strips have no room, so that
 //   chip has the agents alone, or is not shown where the agents track is not drawn either.
+// - A chip's words come as pieces, each in a tone (lib/chipMarkup.js ChipTone): a reading is a value, in the chip's
+//   own ink; "no reading", a strip's name, a dash, the separators and the clock are quiet; where a click goes is the
+//   destination.
 // - The time chip says how long ago the moment was and its wall-clock time, the newest Sample's less 2 s a slot (no
 //   slot carries a time of its own; the sampler's missed ticks are pushed as gaps, so slots count time while it
 //   answers), and, on a tile a click opens, where a click goes.
@@ -25,7 +29,7 @@ import {
     CARD_HISTORY_SAMPLES, MICROSECONDS_PER_SECOND, SAMPLE_INTERVAL_SECONDS, SECONDS_PER_MINUTE,
 } from './constants.js';
 import {AGENTS_TRACK_SAMPLES_PER_CELL} from './agentsTrack.js';
-import {MonitorLane} from './cockpitTooltipLines.js';
+import {ChipTone} from './chipMarkup.js';
 import {formatGibibytes, formatWholePercent, noDataSince} from './format.js';
 
 /** The plot's last slot: the newest Sample's, at its right edge. */
@@ -55,25 +59,23 @@ const STRIP_NAMES_AND_RESOURCES = Object.freeze([
     Object.freeze({name: 'io', resource: 'io'}),
 ]);
 
-/** The label rows a lane lights: CPU's, memory's, and "Waiting on"'s for the strips and the agents strip. */
+/**
+ * The label rows the moment's plot areas light: CPU's for its trace, memory's for its trace, and "Waiting on"'s for
+ * its piece of the plot, the strips and the agents strip.
+ */
 export const PlotMomentRow = Object.freeze({
     CPU: 'cpu',
     MEMORY: 'memory',
     WAITING_ON: 'waitingOn',
 });
 
-const ROW_BY_LANE = Object.freeze({
-    [MonitorLane.CPU]: PlotMomentRow.CPU,
-    [MonitorLane.MEMORY]: PlotMomentRow.MEMORY,
-    [MonitorLane.CPU_WAIT]: PlotMomentRow.WAITING_ON,
-    [MonitorLane.MEM_WAIT]: PlotMomentRow.WAITING_ON,
-    [MonitorLane.IO_WAIT]: PlotMomentRow.WAITING_ON,
-    [MonitorLane.AGENTS]: PlotMomentRow.WAITING_ON,
-});
+/**
+ * @typedef {import('./chipMarkup.js').ChipPiece} ChipPiece
+ */
 
 /**
  * @typedef {object} PlotMomentLaneReading A traced lane's chip and dot at the moment.
- * @property {string} text - Its chip's words: '68%', '23.7 GiB', or NO_READING_TEXT.
+ * @property {ChipPiece[]} pieces - Its chip's words: '68%' or '23.7 GiB', a value, or NO_READING_TEXT, quiet.
  * @property {number|null} fraction - Its reading as a fraction of the plot's height, where its dot stands; null for
  *     no reading, and no dot.
  */
@@ -83,20 +85,23 @@ const ROW_BY_LANE = Object.freeze({
  * @property {boolean} isLineShown - The line and the lanes' chips are drawn: false while the sampler is silent.
  * @property {PlotMomentLaneReading|null} cpu - CPU's chip and dot; null while the sampler is silent.
  * @property {PlotMomentLaneReading|null} memory - Memory's; null while the sampler is silent.
- * @property {string|null} strips - The strips' chip, in "Waiting on"'s row; null while the sampler is silent, or
+ * @property {ChipPiece[]|null} strips - The strips' chip, in "Waiting on"'s row; null while the sampler is silent, or
  *     where neither the strips nor the agents track is drawn.
- * @property {string} time - The time chip, in the axis row.
+ * @property {ChipPiece[]} time - The time chip, in the axis row.
  */
 
 /**
- * The label row a lane lights while it is pointed at.
- *
- * @param {string} lane - A MonitorLane value.
- * @returns {string|null} A PlotMomentRow value; null for a lane it does not know.
+ * @typedef {object} HistoryReadByAge A history a moment reads one Sample of, in place (lib/history.js RingBuffer).
+ * @property {function(number): (number|null)} valueAtAge - Its Sample of an age, counted back from the newest; null
+ *     for a gap, or an age past its oldest.
  */
-export function plotMomentRowOfLane(lane) {
-    return Object.hasOwn(ROW_BY_LANE, lane) ? ROW_BY_LANE[lane] : null;
-}
+
+/**
+ * @typedef {object} PressureHistoriesReadByAge The pressure histories a moment reads, in place
+ *     (lib/pressureHistories.js PressureHistories).
+ * @property {function(number): {cpu: number|null, memory: number|null, io: number|null}} valuesAtAge - Their three
+ *     readings of an age, percents.
+ */
 
 /**
  * The slot under the pointer: its share of the plot's width over the plot's slots, rounded, clamped to the plot.
@@ -124,17 +129,28 @@ export function plotMomentAgeSlots(slot, traceLagSlotCount) {
 }
 
 /**
- * A history's reading at an age, counted from its newest Sample.
+ * A reading as a number, or none.
  *
- * @param {Array<number|null>} values - The history, oldest first.
- * @param {number} ageSlots - The age, in slots.
- * @returns {number|null} The reading; null for a gap, or a moment older than the history.
+ * @param {*} value - A Sample read from a history.
+ * @returns {number|null} The reading; null for a gap or anything that is not a finite number.
  */
-export function readingAtAge(values, ageSlots) {
-    const index = values.length - 1 - ageSlots;
-    const value = index >= 0 ? values[index] : null;
+function finiteReading(value) {
     return Number.isFinite(value) ? value : null;
 }
+
+/**
+ * A chip's words of one tone.
+ *
+ * @param {string} text - The words.
+ * @param {string} tone - A ChipTone value.
+ * @returns {ChipPiece} The piece.
+ */
+function chipPiece(text, tone) {
+    return {text, tone};
+}
+
+/** "no reading", quiet: the whole of a lane's chip at a moment it has no reading. */
+const NO_READING_PIECE = Object.freeze(chipPiece(NO_READING_TEXT, ChipTone.MUTED));
 
 /**
  * The agents track's cell that holds the slot of an age: the cells group five slots from the newest, so the last cell
@@ -189,12 +205,12 @@ export function momentClockLabel(newestSampledAtUsec, ageSlots) {
  *
  * @param {number|null} fraction - Its reading, 0 to 1; null for none.
  * @param {function(number): string} textOf - The reading's words.
- * @returns {PlotMomentLaneReading} The chip's words and the dot's fraction.
+ * @returns {PlotMomentLaneReading} The chip's words, a value or "no reading", and the dot's fraction.
  */
 function laneReading(fraction, textOf) {
     if (fraction === null)
-        return {text: NO_READING_TEXT, fraction: null};
-    return {text: textOf(fraction), fraction};
+        return {pieces: [NO_READING_PIECE], fraction: null};
+    return {pieces: [chipPiece(textOf(fraction), ChipTone.VALUE)], fraction};
 }
 
 /**
@@ -225,14 +241,38 @@ function agentsReadingText(agentsCells, ageSlots) {
 }
 
 /**
- * One strip's reading in the strips' chip: its name and its percentage, or a dash for none.
+ * One strip's reading in the strips' chip: its name, quiet, and its percentage, a value, or a quiet dash for none.
  *
  * @param {{name: string, percent: number|null}} stripReading - The strip's name and its reading.
- * @returns {string} 'cpu 32%', or 'cpu —'.
+ * @returns {ChipPiece[]} 'cpu ' and '32%', or 'cpu ' and '—'.
  */
-function stripReadingText({name, percent}) {
-    const percentText = percent === null ? NO_STRIP_READING_TEXT : formatWholePercent(percent);
-    return `${name} ${percentText}`;
+function stripReadingPieces({name, percent}) {
+    const namePiece = chipPiece(`${name} `, ChipTone.MUTED);
+    if (percent === null)
+        return [namePiece, chipPiece(NO_STRIP_READING_TEXT, ChipTone.MUTED)];
+    return [namePiece, chipPiece(formatWholePercent(percent), ChipTone.VALUE)];
+}
+
+/**
+ * The three strips' part of their chip: each strip's reading, quiet separators between them; 'no reading' where none
+ * has one.
+ *
+ * @param {PressureHistoriesReadByAge} pressureHistories - The pressure histories.
+ * @param {number} ageSlots - The moment's age.
+ * @returns {ChipPiece[]} The pieces.
+ */
+function stripsReadingPieces(pressureHistories, ageSlots) {
+    const percentsByResource = pressureHistories.valuesAtAge(ageSlots);
+    const stripReadings = STRIP_NAMES_AND_RESOURCES.map(({name, resource}) =>
+        ({name, percent: finiteReading(percentsByResource[resource])}));
+    if (!stripReadings.some(({percent}) => percent !== null))
+        return [NO_READING_PIECE];
+    return stripReadings.flatMap((stripReading, stripIndex) => {
+        const readingPieces = stripReadingPieces(stripReading);
+        if (stripIndex === 0)
+            return readingPieces;
+        return [chipPiece(STRIP_READING_SEPARATOR, ChipTone.MUTED), ...readingPieces];
+    });
 }
 
 /**
@@ -241,46 +281,53 @@ function stripReadingText({name, percent}) {
  * have no room, so the chip has the agents alone ('no reading' where their cell knows no count), or is not shown where
  * the agents track is not drawn either.
  *
- * @param {{cpu: Array<number|null>, memory: Array<number|null>, io: Array<number|null>}|null} pressureValues - The
- *     three pressure histories, percents, oldest first; null without a pressure history.
+ * @param {PressureHistoriesReadByAge|null} pressureHistories - The pressure histories; null without a pressure
+ *     history.
  * @param {import('./agentsTrack.js').AgentsCell[]|null} agentsCells - The agents track's cells; null where it is not
  *     drawn.
  * @param {number} ageSlots - The moment's age.
- * @returns {string|null} 'cpu 32%  mem 2%  io 13%  ·  9 working', 'no reading  ·  9 working', '9 working'; null for
- *     no chip.
+ * @returns {ChipPiece[]|null} 'cpu 32%  mem 2%  io 13%  ·  9 working', 'no reading  ·  9 working', '9 working' as
+ *     pieces; null for no chip.
  */
-function stripsChipText(pressureValues, agentsCells, ageSlots) {
+function stripsChipPieces(pressureHistories, agentsCells, ageSlots) {
     const agentsText = agentsReadingText(agentsCells, ageSlots);
-    if (pressureValues === null)
-        return agentsCells === null ? null : agentsText ?? NO_READING_TEXT;
-    const stripReadings = STRIP_NAMES_AND_RESOURCES.map(({name, resource}) =>
-        ({name, percent: readingAtAge(pressureValues[resource] ?? [], ageSlots)}));
-    const hasStripReading = stripReadings.some(({percent}) => percent !== null);
-    const stripsText = hasStripReading
-        ? stripReadings.map(stripReadingText).join(STRIP_READING_SEPARATOR)
-        : NO_READING_TEXT;
-    return agentsText === null ? stripsText : `${stripsText}${STRIPS_AGENTS_SEPARATOR}${agentsText}`;
+    const agentsPiece = agentsText === null ? null : chipPiece(agentsText, ChipTone.VALUE);
+    if (pressureHistories === null) {
+        if (agentsCells === null)
+            return null;
+        return [agentsPiece ?? NO_READING_PIECE];
+    }
+    const stripsPieces = stripsReadingPieces(pressureHistories, ageSlots);
+    if (agentsPiece === null)
+        return stripsPieces;
+    return [...stripsPieces, chipPiece(STRIPS_AGENTS_SEPARATOR, ChipTone.MUTED), agentsPiece];
 }
 
 /**
- * The time chip while the sampler answers: how long ago the moment was, its clock where the newest Sample's is known,
- * and where a click goes on a tile a click opens.
+ * The time chip while the sampler answers: how long ago the moment was, a value; its clock where the newest Sample's
+ * is known, quiet; and where a click goes on a tile a click opens, the destination.
  *
  * @param {number} ageSlots - The moment's age.
  * @param {number|null} newestSampledAtUsec - The newest Sample's wall clock, in microseconds; null when not known.
  * @param {boolean} isActivatable - A click on the tile opens the system monitor.
- * @returns {string} '1m 54s ago · 14:00:42  ↗ Resources'.
+ * @returns {ChipPiece[]} '1m 54s ago · 14:00:42  ↗ Resources' as pieces.
  */
-function timeChipText(ageSlots, newestSampledAtUsec, isActivatable) {
+function timeChipPieces(ageSlots, newestSampledAtUsec, isActivatable) {
     const clockLabel = momentClockLabel(newestSampledAtUsec, ageSlots);
-    const ageText = momentAgeText(ageSlots);
-    const whenText = clockLabel === null ? ageText : `${ageText}${AGE_CLOCK_SEPARATOR}${clockLabel}`;
-    return isActivatable ? `${whenText}${DESTINATION_SEPARATOR}${MONITOR_DESTINATION_TEXT}` : whenText;
+    const pieces = [chipPiece(momentAgeText(ageSlots), ChipTone.VALUE)];
+    if (clockLabel !== null)
+        pieces.push(chipPiece(AGE_CLOCK_SEPARATOR, ChipTone.MUTED), chipPiece(clockLabel, ChipTone.MUTED));
+    if (isActivatable) {
+        pieces.push(chipPiece(DESTINATION_SEPARATOR, ChipTone.MUTED),
+            chipPiece(MONITOR_DESTINATION_TEXT, ChipTone.DESTINATION));
+    }
+    return pieces;
 }
 
 /**
  * What the moment under the pointer shows: whether its line is drawn, each traced lane's chip and dot, the strips'
- * chip and the time chip, all at the one moment the slot and the traces' lag name.
+ * chip and the time chip, all at the one moment the slot and the traces' lag name. Every lane is read in place, one
+ * Sample each.
  *
  * @param {object} moment - The moment and what the tile draws now.
  * @param {number} moment.slot - The slot pointed at (plotMomentSlot).
@@ -289,31 +336,33 @@ function timeChipText(ageSlots, newestSampledAtUsec, isActivatable) {
  * @param {string|null} moment.lastGoodClockLabel - 'HH:MM' of the last Sample with data; null for none.
  * @param {number|null} moment.newestSampledAtUsec - The newest Sample's wall clock, in microseconds; null when not
  *     known.
- * @param {Array<number|null>} moment.cpuValues - The CPU history, fractions, oldest first.
- * @param {Array<number|null>} moment.memoryValues - The memory history, fractions, oldest first.
+ * @param {HistoryReadByAge} moment.cpuHistory - The CPU history, fractions.
+ * @param {HistoryReadByAge} moment.memoryHistory - The memory history, fractions.
  * @param {number|null} moment.memoryTotalBytes - The memory installed; null when not known.
- * @param {{cpu: Array<number|null>, memory: Array<number|null>, io: Array<number|null>}|null} moment.pressureValues -
- *     The pressure histories, percents, oldest first; null where the strips have no room (no pressure history).
+ * @param {PressureHistoriesReadByAge|null} moment.pressureHistories - The pressure histories, percents; null where
+ *     the strips have no room (no pressure history).
  * @param {import('./agentsTrack.js').AgentsCell[]|null} moment.agentsCells - The agents track's cells as last drawn;
  *     null where the track is not drawn (the medium and small forms, or no sessions card).
  * @param {boolean} moment.isActivatable - A click on the tile opens the system monitor.
  * @returns {PlotMomentReadings} What it shows.
  */
 export function plotMomentReadings({
-    slot, traceLagSlotCount, isLive, lastGoodClockLabel, newestSampledAtUsec, cpuValues, memoryValues,
-    memoryTotalBytes, pressureValues, agentsCells, isActivatable,
+    slot, traceLagSlotCount, isLive, lastGoodClockLabel, newestSampledAtUsec, cpuHistory, memoryHistory,
+    memoryTotalBytes, pressureHistories, agentsCells, isActivatable,
 }) {
-    if (!isLive)
-        return {isLineShown: false, cpu: null, memory: null, strips: null, time: noDataSince(lastGoodClockLabel)};
+    if (!isLive) {
+        const noDataPiece = chipPiece(noDataSince(lastGoodClockLabel), ChipTone.MUTED);
+        return {isLineShown: false, cpu: null, memory: null, strips: null, time: [noDataPiece]};
+    }
     const ageSlots = plotMomentAgeSlots(slot, traceLagSlotCount);
     return {
         isLineShown: true,
-        cpu: laneReading(readingAtAge(cpuValues, ageSlots),
+        cpu: laneReading(finiteReading(cpuHistory.valueAtAge(ageSlots)),
             fraction => formatWholePercent(fraction * PERCENT_PER_FRACTION)),
-        memory: laneReading(readingAtAge(memoryValues, ageSlots),
+        memory: laneReading(finiteReading(memoryHistory.valueAtAge(ageSlots)),
             fraction => memoryReadingText(fraction, memoryTotalBytes)),
-        strips: stripsChipText(pressureValues, agentsCells, ageSlots),
-        time: timeChipText(ageSlots, newestSampledAtUsec, isActivatable),
+        strips: stripsChipPieces(pressureHistories, agentsCells, ageSlots),
+        time: timeChipPieces(ageSlots, newestSampledAtUsec, isActivatable),
     };
 }
 

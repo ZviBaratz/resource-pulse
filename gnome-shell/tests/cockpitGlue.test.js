@@ -58,6 +58,8 @@ import {
 import {FADE_IN_DURATION_MS, mayMarkFade} from '../extensions/resource-pulse@zvibaratz.github.io/lib/markFace.js';
 import {LineKind, TILE_TEXT_CLASS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/measuredLengths.js';
 import {wrappedRowPlacements} from '../extensions/resource-pulse@zvibaratz.github.io/lib/wrappedRows.js';
+// Read through the namespace, so a missing export fails its row rather than the whole run.
+import * as chipMarkupModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/chipMarkup.js';
 import {
     COCKPIT_FOCUS_SESSION_METHOD_NAME, COCKPIT_GET_STATE_METHOD_NAME, COCKPIT_UNWATCH_METHOD_NAME,
     COCKPIT_WATCH_METHOD_NAME, SESSION_STATES as PROTOCOL_SESSION_STATES,
@@ -7178,8 +7180,9 @@ test('the monitor tile: nothing is shown or hidden by visibility, the no-data li
     }));
 
 test('monitorPlotMoment.js: the moment under the pointer makes its actors only as it is first drawn (_actorsBuilt, ' +
-    'and the chip maker it calls), never as it is made; it follows the tile\'s mapping and destroy, and a lane\'s ' +
-    'enter, motion and leave, and nothing else; nothing in it keeps a clock or a motion of its own: no timer, idle, ' +
+    'and the chip maker it calls), never as it is made; it follows the tile\'s mapping and destroy, and a plot ' +
+    'area\'s enter, motion and leave, and nothing else; nothing in it keeps a clock or a motion of its own: no ' +
+    'timer, idle, ' +
     'animation, fade or opacity; and the tile hides it where it hides the tooltip: at a freeze, when it stops taking ' +
     'the pointer, and at a new layout', () => {
     const momentCode = codeOf(MONITOR_PLOT_MOMENT_SOURCE_FILE);
@@ -7196,6 +7199,26 @@ test('monitorPlotMoment.js: the moment under the pointer makes its actors only a
         interactive: ['super.setInteractive(isInteractive);', 'if (!isInteractive)', 'this._plotMoment.dismiss();', '}'],
         tileHides: 3,
     });
+});
+
+test('monitorPlotMoment.js: a chip\'s words are set as markup, every text escaped and each piece in its tone\'s ink, ' +
+    'and only where the markup changed, since St lays a label out again at every markup it is given; a chip with no ' +
+    'words is set empty', () => {
+    const {VALUE, MUTED} = chipMarkupModule.ChipTone;
+    const setMarkups = [];
+    const momentStandIn = {
+        _chipMarkups: {cpu: ''},
+        _actors: {chips: {cpu: {clutter_text: {set_markup: markup => setMarkups.push(markup)}}}},
+    };
+    const markupOf = (...markupArguments) => chipMarkupModule.chipMarkup(...markupArguments);
+    const setChipWords = compiledMethodOf(MONITOR_PLOT_MOMENT_SOURCE_FILE,
+        '_setChipWords(chipName, pieces, inkByTone) {', ['chipName', 'pieces', 'inkByTone'], {chipMarkup: markupOf});
+    const quietInk = {[MUTED]: '#999899'};
+    const value = [{text: '68%', tone: VALUE}];
+    for (const pieces of [value, value, [{text: 'no <reading>', tone: MUTED}], null, null])
+        setChipWords.call(momentStandIn, 'cpu', pieces, quietInk);
+    assertEqual({setMarkups, kept: momentStandIn._chipMarkups.cpu},
+        {setMarkups: ['68%', '<span foreground="#999899">no &lt;reading&gt;</span>', ''], kept: ''});
 });
 
 test('monitorTile.js: every drawing paints through paintDrawing, which alone asks for a context and frees it in a ' +
@@ -7233,7 +7256,8 @@ test('monitorTile.js: an update and a layout go through the base\'s gate: every 
     }));
 
 test('monitorLayout.js: a layout is compared field by field, and only a change queues a relayout; its geometry, and ' +
-    'each lane\'s present from it, are computed there, once, and the geometry handed out as kept', () =>
+    'each lane\'s present and "Waiting on"\'s plot area from it, are computed there, once, and the geometry handed ' +
+    'out as kept', () =>
     assertEqual({
         setLayoutState: tileMethodBodyStatements(MONITOR_LAYOUT_SOURCE_FILE, 'setLayoutState(state) {'),
         geometry: tileMethodBodyStatements(MONITOR_LAYOUT_SOURCE_FILE, 'geometry() {'),
@@ -7245,7 +7269,8 @@ test('monitorLayout.js: a layout is compared field by field, and only a change q
             'if (isSameState)', 'return false;', 'this._state = {...state};',
             'this._geometry = monitorGeometry(this._state);', 'this._presentBoxes = monitorPresentBoxes({',
             'geometry: this._geometry, lineBoxesPx: state.lineBoxesPx, nowColumnWidthPx: state.nowColumnWidthPx,',
-            '});', 'this.layout_changed();', 'return true;', '}',
+            '});', 'this._waitingOnPlotBox = plotMomentWaitingOnBox(this._geometry) ?? NO_ROOM_BOX;',
+            'this.layout_changed();', 'return true;', '}',
         ],
         geometry: ['return this._geometry;', '}'],
         computed: 1,

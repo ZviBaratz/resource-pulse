@@ -7,7 +7,9 @@
 //   the width), 1 px wide and kept on the plot. It is drawn as three pieces, one for each plot: CPU's trace, memory's,
 //   and "Waiting on"'s, from the first strip's top to the agents strip's foot (the io strip's in the forms without the
 //   agents track; the agents strip alone without a pressure history, whose strips have no room), so it never cuts
-//   through a row's words.
+//   through a row's words. "Waiting on"'s piece of the plot is also where a pointer reads the moment there
+//   (plotMomentWaitingOnBox): one area over the strips, the gaps between them and the agents strip, so a pointer
+//   moving down them never leaves it.
 // - A dot is centred on the line at its trace's reading, as the trace draws one: up from the foot of the trace's box
 //   by the reading's share of its height. A lane with no reading has no dot.
 // - Each chip is centred on the line, and clamped between its row's own words, never flipped to the line's other
@@ -89,22 +91,34 @@ function linePiece(lineLeftPx, topPx, bottomPx) {
 }
 
 /**
- * "Waiting on"'s piece: from the first strip's top to the agents strip's foot where it is drawn, else the io strip's;
- * without a pressure history the agents strip alone, or none.
+ * "Waiting on"'s piece of the plot, the plot's width: from the first strip's top to the agents strip's foot where it
+ * is drawn, else the io strip's; without a pressure history the agents strip alone. A pointer anywhere in it, between
+ * two strips too, reads the moment there; the line's third piece spans its rows.
+ *
+ * @param {import('./monitorGeometry.js').MonitorGeometry} geometry - The tile's geometry.
+ * @returns {PlotMomentBox|null} The piece; null where neither the strips nor the agents strip has room.
+ */
+export function plotMomentWaitingOnBox(geometry) {
+    const {plotLeftPx, plotWidthPx, meterRows, agentsTrack} = geometry;
+    const firstStripBox = meterRows[0].stripBox;
+    const hasStrips = firstStripBox.height > 0;
+    if (!hasStrips && !agentsTrack.isShown)
+        return null;
+    const topPx = hasStrips ? firstStripBox.y : agentsTrack.stripBox.y;
+    const bottomPx = agentsTrack.isShown ? footOf(agentsTrack.stripBox) : footOf(meterRows.at(-1).stripBox);
+    return {x: plotLeftPx, y: topPx, width: plotWidthPx, height: Math.max(0, bottomPx - topPx)};
+}
+
+/**
+ * The line's piece down "Waiting on"'s piece of the plot (plotMomentWaitingOnBox), or none.
  *
  * @param {import('./monitorGeometry.js').MonitorGeometry} geometry - The tile's geometry.
  * @param {number} lineLeftPx - The line's left.
  * @returns {PlotMomentBox|null} The piece.
  */
 function waitingOnLinePiece(geometry, lineLeftPx) {
-    const {meterRows, agentsTrack} = geometry;
-    const firstStripBox = meterRows[0].stripBox;
-    const hasStrips = firstStripBox.height > 0;
-    const topPx = hasStrips ? firstStripBox.y : agentsTrack.stripBox.y;
-    const bottomPx = agentsTrack.isShown ? footOf(agentsTrack.stripBox) : footOf(meterRows.at(-1).stripBox);
-    if (!hasStrips && !agentsTrack.isShown)
-        return null;
-    return linePiece(lineLeftPx, topPx, bottomPx);
+    const waitingOnBox = plotMomentWaitingOnBox(geometry);
+    return waitingOnBox === null ? null : linePiece(lineLeftPx, waitingOnBox.y, footOf(waitingOnBox));
 }
 
 /**

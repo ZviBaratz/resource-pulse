@@ -412,3 +412,9 @@ export const PLOT_MOMENT_DOT_DIAMETER_PX = 9;
 export const PLOT_MOMENT_CHIP_GAP_PX = 8;
 /** How far before the plot's right edge the moment's time chip ends at most, clear of the axis's "now". */
 export const PLOT_MOMENT_TIME_CHIP_END_INSET_PX = 7;
+/** The quiet words on the moment's dark chips ("no reading", a strip's name, the separators), as markup's '#rrggbb'. */
+export const PLOT_MOMENT_CHIP_MUTED_INK_HEX = '#999899';
+/** The quiet words on the moment's light time chip (its clock and separators, "no data since"), as '#rrggbb'. */
+export const PLOT_MOMENT_TIME_CHIP_MUTED_INK_HEX = '#5e5e60';
+/** Where a click goes on the moment's time chip ("↗ Resources"): teal on its light ground, as '#rrggbb'. */
+export const PLOT_MOMENT_TIME_CHIP_DESTINATION_INK_HEX = '#0d5c6c';

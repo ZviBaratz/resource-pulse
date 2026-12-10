@@ -891,8 +891,9 @@ sorted_closure() {
 # monitorGeometry, whose widths and height need it measures the monitor with).
 # The layer brings the other three tiles and the caption plate: monitorTile.js
 # with monitorLayout.js, monitorGraph.js and lib/monitorText.js, and the moment
-# under the pointer on its plots (monitorPlotMoment.js, lib/plotMoment.js and
-# lib/plotMomentPlaces.js) with each lane's present in the now column
+# under the pointer on its plots (monitorPlotMoment.js, lib/plotMoment.js,
+# lib/plotMomentPlaces.js and its chips' markup, lib/chipMarkup.js) with each
+# lane's present in the now column
 # (lib/monitorPresentBoxes.js), heaviestTile.js,
 # connectionsTile.js with lib/connectionsLinks.js, and cockpitCaptionPlate.js
 # with lib/plateCells.js and lib/hoveredCaptionTooltip.js; and lib/cockpitLayerParts.js, which says what each is
@@ -907,7 +908,8 @@ EXPECTED_SHELL_CLOSURE='card.js cockpitCaptionPlate.js cockpitClient.js cockpitL
 EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
 EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
 EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js heaviestTile.js indicator.js '
-EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/captionTooltipReadings.js lib/cardRepaint.js lib/cockpitCaptions.js '
+EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/captionTooltipReadings.js lib/cardRepaint.js lib/chipMarkup.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionGroups.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js '

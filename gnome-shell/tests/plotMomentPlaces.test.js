@@ -125,6 +125,38 @@ test('plotMomentPlaces: the medium and small forms have no agents lane, so "Wait
     ]);
 });
 
+test('plotMomentPlaces: "Waiting on"\'s plot area is one box the plot\'s width over its whole piece, so a point ' +
+    'between two strips is in it and moving down the strips never leaves it: from the first strip\'s top to the ' +
+    'agents strip\'s foot, to the io strip\'s in the medium form, the agents strip alone without a pressure history, ' +
+    'none with neither; the line\'s piece spans the same rows', () => {
+    const contains = (box, xPx, yPx) =>
+        xPx >= box.x && xPx < box.x + box.width && yPx >= box.y && yPx < box.y + box.height;
+    const wide = geometryOf();
+    const wideBox = plotMomentPlaces.plotMomentWaitingOnBox(wide);
+    const betweenCpuAndMemoryStripsYPx = 274;
+    const medium = geometryOf({form: 'medium', heightPx: 355});
+    const ioStripBox = medium.meterRows[2].stripBox;
+    assertEqual({
+        wide: boxOf(wideBox),
+        isPointBetweenStripsInIt: contains(wideBox, 300, betweenCpuAndMemoryStripsYPx),
+        piece: boxOf(placesAt({}).lineBoxes[2]),
+        medium: boxOf(plotMomentPlaces.plotMomentWaitingOnBox(medium)),
+        agentsAlone: boxOf(plotMomentPlaces.plotMomentWaitingOnBox(geometryOf({hasPressureHistory: false}))),
+        neither: plotMomentPlaces.plotMomentWaitingOnBox(
+            geometryOf({hasPressureHistory: false, form: 'medium', heightPx: 355})),
+    }, {
+        wide: [24, 256, 500, 87],
+        isPointBetweenStripsInIt: true,
+        piece: [275, 256, 1, 87],
+        medium: [
+            medium.plotLeftPx, medium.meterRows[0].stripBox.y, medium.plotWidthPx,
+            ioStripBox.y + ioStripBox.height - medium.meterRows[0].stripBox.y,
+        ],
+        agentsAlone: [24, 272, 500, 14],
+        neither: null,
+    });
+});
+
 test('plotMomentPlaces: with no line (the sampler silent) there is no piece, no dot and no lane chip; the time chip ' +
     'alone stands on the axis row, centred on the pointer\'s slot', () => {
     const places = placesAt({isLineShown: false, chipSizesPx: {cpu: null, memory: null, strips: null,

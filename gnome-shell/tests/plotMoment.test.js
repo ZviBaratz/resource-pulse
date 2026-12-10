@@ -1,9 +1,12 @@
 // lib/plotMoment.js: the moment under the pointer on the monitor tile's plots. The pointer's slot in the traces as last
-// drawn, its age with the traces' lag, what each lane read at that age, and the four chips' words.
+// drawn, its age with the traces' lag, what each lane read at that age, read from the histories themselves, and the
+// four chips' words, each piece in its tone.
 import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as plotMoment from '../extensions/resource-pulse@zvibaratz.github.io/lib/plotMoment.js';
-import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import * as chipMarkup from '../extensions/resource-pulse@zvibaratz.github.io/lib/chipMarkup.js';
+import {RingBuffer} from '../extensions/resource-pulse@zvibaratz.github.io/lib/history.js';
+import {PressureHistories} from '../extensions/resource-pulse@zvibaratz.github.io/lib/pressureHistories.js';
 import {HistoryChangeKind} from '../extensions/resource-pulse@zvibaratz.github.io/lib/pulseSnapshots.js';
 
 const GIB = 1024 ** 3;
@@ -39,18 +42,67 @@ const AGENTS_CELLS = Array.from({length: 30}, (_unused, cellIndex) =>
     ({workingCount: cellIndex === 29 ? null : cellIndex, capState: 'none'}));
 
 /**
- * The readings at a slot of a live wide form with every lane, the given fields changed.
+ * A ring holding a history, as the pulse client's.
  *
- * @param {object} changes - What differs.
+ * @param {Array<number|null>} values - The history, oldest first.
+ * @returns {RingBuffer} The ring.
+ */
+function ringOf(values) {
+    const ring = new RingBuffer(SLOT_COUNT);
+    values.forEach(value => ring.push(value));
+    return ring;
+}
+
+/**
+ * The client's pressure histories, published, holding the given histories, as a state gives them.
+ *
+ * @param {{cpu: Array<number|null>, memory: Array<number|null>, io: Array<number|null>}} values - Each history.
+ * @returns {PressureHistories} The histories.
+ */
+function pressureHistoriesOf(values) {
+    const pressureHistories = new PressureHistories(SLOT_COUNT);
+    pressureHistories.replaceFromState(values);
+    return pressureHistories;
+}
+
+/**
+ * A chip's pieces as the words they make.
+ *
+ * @param {Array<{text: string, tone: string}>|null} pieces - The pieces; null for no chip.
+ * @returns {string|null} Their words; null for no chip.
+ */
+function wordsOf(pieces) {
+    return pieces === null ? null : pieces.map(({text}) => text).join('');
+}
+
+/**
+ * The readings at a slot of a live wide form with every lane, the given fields changed, each chip's pieces in tones.
+ *
+ * @param {object} changes - What differs: values as histories' contents (cpuValues, memoryValues, pressureValues,
+ *     null for no pressure history) or anything plotMomentReadings takes.
  * @returns {object} plotMomentReadings' answer.
  */
-function readingsAt(changes) {
+function tonedReadingsAt({cpuValues = CPU_VALUES, memoryValues = MEMORY_VALUES, pressureValues = PRESSURE_VALUES,
+    ...changes}) {
     return plotMoment.plotMomentReadings({
         slot: LAST_SLOT, traceLagSlotCount: 0, isLive: true, lastGoodClockLabel: '14:02',
-        newestSampledAtUsec: NEWEST_SAMPLED_AT_USEC, cpuValues: CPU_VALUES, memoryValues: MEMORY_VALUES,
-        memoryTotalBytes: 32 * GIB, pressureValues: PRESSURE_VALUES, agentsCells: AGENTS_CELLS, isActivatable: true,
-        ...changes,
+        newestSampledAtUsec: NEWEST_SAMPLED_AT_USEC, cpuHistory: ringOf(cpuValues), memoryHistory: ringOf(memoryValues),
+        memoryTotalBytes: 32 * GIB,
+        pressureHistories: pressureValues === null ? null : pressureHistoriesOf(pressureValues),
+        agentsCells: AGENTS_CELLS, isActivatable: true, ...changes,
     });
+}
+
+/**
+ * The readings at a slot, as tonedReadingsAt gives them, with each chip as its words.
+ *
+ * @param {object} changes - What differs (tonedReadingsAt).
+ * @returns {object} The readings: each lane's {text, fraction}, the strips' and the time chip's words.
+ */
+function readingsAt(changes) {
+    const {isLineShown, cpu, memory, strips, time} = tonedReadingsAt(changes);
+    const laneWords = lane => (lane === null ? null : {text: wordsOf(lane.pieces), fraction: lane.fraction});
+    return {isLineShown, cpu: laneWords(cpu), memory: laneWords(memory), strips: wordsOf(strips), time: wordsOf(time)};
 }
 
 test('plotMoment: the pointer\'s slot is its share of the plot\'s width over the 150 slots, rounded, as the traces ' +
@@ -188,13 +240,29 @@ test('plotMoment: memory reads in GiB of the memory installed, or as a share of 
     assertEqual([readingsAt({slot: 3}).memory, readingsAt({slot: 3, memoryTotalBytes: null}).memory],
         [{text: '16.0 GiB', fraction: 0.5}, {text: '50%', fraction: 0.5}]));
 
-test('plotMoment: a lane lights its own label row: CPU\'s, memory\'s, and "Waiting on"\'s for the three strips and ' +
-    'the agents strip; a lane it does not know lights none', () =>
-    assertEqual([...Object.values(MonitorLane), 'swap'].map(plotMoment.plotMomentRowOfLane), [
-        plotMoment.PlotMomentRow.CPU, plotMoment.PlotMomentRow.MEMORY, plotMoment.PlotMomentRow.WAITING_ON,
-        plotMoment.PlotMomentRow.WAITING_ON, plotMoment.PlotMomentRow.WAITING_ON, plotMoment.PlotMomentRow.WAITING_ON,
-        null,
-    ]));
+test('plotMoment: each chip\'s pieces in their tones: a value in the chip\'s own ink, "no reading", a strip\'s name, ' +
+    'a dash, the separators and the clock quiet, and where a click goes in the destination\'s ink', () => {
+    const {VALUE, MUTED, DESTINATION} = chipMarkup.ChipTone;
+    const piecesOf = pieces => pieces.map(({text, tone}) => [text, tone]);
+    const atSlot0 = tonedReadingsAt({slot: 0, pressureValues: {...PRESSURE_VALUES, cpu: historyOf(() => null)}});
+    const cpuWithGapAt74 = CPU_VALUES.map((value, index) => (index === 74 ? null : value));
+    const atGap = tonedReadingsAt({slot: 74, cpuValues: cpuWithGapAt74});
+    assertEqual({
+        cpu: piecesOf(atSlot0.cpu.pieces), gap: piecesOf(atGap.cpu.pieces), memory: piecesOf(atSlot0.memory.pieces),
+        strips: piecesOf(atSlot0.strips), time: piecesOf(atSlot0.time),
+        silent: piecesOf(tonedReadingsAt({isLive: false}).time),
+    }, {
+        cpu: [['0%', VALUE]], gap: [['no reading', MUTED]], memory: [['16.0 GiB', VALUE]],
+        strips: [
+            ['cpu ', MUTED], ['—', MUTED], ['  ', MUTED], ['mem ', MUTED], ['2%', VALUE], ['  ', MUTED],
+            ['io ', MUTED], ['13%', VALUE], ['  ·  ', MUTED], ['0 working', VALUE],
+        ],
+        time: [
+            ['4m 58s ago', VALUE], [' · ', MUTED], ['13:57:38', MUTED], ['  ', MUTED], ['↗ Resources', DESTINATION],
+        ],
+        silent: [['no data since 14:02', MUTED]],
+    });
+});
 
 /**
  * A history change of a Sample that appended the given slots.
