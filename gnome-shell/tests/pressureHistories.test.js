@@ -102,3 +102,17 @@ test('pressure histories: each keeps the newest CARD_HISTORY_SAMPLES values, as 
         isPublished: true, cpu: keptPercents, memory: keptPercents, io: keptPercents,
     });
 });
+
+test('pressure histories: valuesAtAge reads the three readings of one age back from the newest Sample, a gap and an ' +
+    'age past the oldest as null; before any state every reading is null', () => {
+    const pressureHistories = new PressureHistories(CARD_HISTORY_SAMPLES);
+    const beforeAnyState = pressureHistories.valuesAtAge(0);
+    pressureHistories.replaceFromState(STATE_PRESSURE_HISTORIES);
+    assertEqual([beforeAnyState, ...[0, 1, 2, 3].map(ageSlots => pressureHistories.valuesAtAge(ageSlots))], [
+        {cpu: null, memory: null, io: null},
+        {cpu: 30, memory: 0.25, io: 55},
+        {cpu: null, memory: null, io: null},
+        {cpu: 1.5, memory: 0, io: 0.25},
+        {cpu: null, memory: null, io: null},
+    ]);
+});

@@ -30,6 +30,19 @@ export class RingBuffer {
     }
 
     /**
+     * One sample by its age, counted back from the newest, read in place: no copy of the history is made.
+     *
+     * @param {number} ageSlots - How many samples older than the newest it is: 0 for the newest.
+     * @returns {number|null} The sample; null for a gap, and for an age that is not a whole number from 0 or is
+     *     past the oldest sample.
+     */
+    valueAtAge(ageSlots) {
+        if (!Number.isInteger(ageSlots) || ageSlots < 0 || ageSlots >= this._items.length)
+            return null;
+        return this._items[this._items.length - 1 - ageSlots];
+    }
+
+    /**
      * @param {number} count - How many of the newest samples to return.
      * @returns {Array<number|null>} The newest samples, oldest first.
      */
