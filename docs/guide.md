@@ -2276,8 +2276,9 @@ CI's steps, to every table.
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
-- `scripts/test-resource-pulse-bus.sh` (67 checks): the D-Bus rows on a private bus: the sampler's test double, the
-  cockpit's D-Bus face and entry point, and the clients of both.
+- `scripts/test-resource-pulse-bus.sh` (80 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
+  sessions' among them), the cockpit's D-Bus face and entry point, the clients of both, and where the extension takes
+  the sessions from.
 - `scripts/test-resource-pulse-cockpit-memory.sh` (7 checks): the cockpit service's memory over 1900 sessions
   samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
   with its unit's allocator settings, with those and without the JS engine's compilers, where growth is judged, and

@@ -4,8 +4,9 @@
 # ==================================
 #
 # State table for the Resource Pulse rows that need a message bus: the D-Bus
-# rows of gnome-shell/tests/run-private-bus.js (the sampler's test double,
-# gnome-shell/tests/serviceDouble.js, the cockpit's D-Bus face, and the clients
+# rows of gnome-shell/tests/run-private-bus.js (the sampler's test doubles,
+# gnome-shell/tests/serviceDouble.js and, for its sessions,
+# gnome-shell/tests/sessionsDouble.js, the cockpit's D-Bus face, and the clients
 # of both), and the cockpit's entry point (service/cockpit.js), run through the
 # real gdbus. Every one runs inside `dbus-run-session`, on a private bus of this
 # run, and refuses to run on any other: never on the live session bus. The
@@ -83,7 +84,7 @@ on_private_bus() {
     dbus-run-session --config-file="$PRIVATE_BUS_CONFIG" -- "$@"
 }
 
-printf '\nthe D-Bus rows on a private bus: the sampler'"'"'s test double, the cockpit'"'"'s face and their clients (gnome-shell/tests/run-private-bus.js)\n'
+printf '\nthe D-Bus rows on a private bus: the sampler'"'"'s test doubles, the cockpit'"'"'s face and their clients (gnome-shell/tests/run-private-bus.js)\n'
 # The runner's own guard, first: outside its private bus it must refuse (exit 2)
 # before a row runs. Every address below is a socket that does not exist, so
 # even a runner without the guard could reach nothing: (a) the barrier's dead
@@ -942,7 +943,7 @@ if (( FAIL > cockpit_fail_count_before )); then
 fi
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=67
+EXPECTED_ROWS=80
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
