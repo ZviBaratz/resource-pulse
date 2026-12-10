@@ -25,12 +25,18 @@
 //   Samples shows the agents track at once while the tile can draw; otherwise the next render shows it.
 // - A primary-button release on it calls onActivated, while the tile takes the pointer (the base's setInteractive:
 //   only while nothing covers the desktop). What that opens is its maker's: this file names no app.
-// - Each lane (the two traces, the three pressure strips, the agents strip) has an empty area of its own over it,
-//   hover-tracked, with no style class, so it draws nothing of its own, an enter changes no pixel and starts no
-//   fade, and no :hover rule matches it: a hover row of the base with a builder and no id. Hovered, it shows the
-//   lane's five-minute peak (lib/cockpitTooltipLines.js), or while the sampler is silent since when it has had no
-//   data, built from what the lane draws at the enter and at each render while it stays hovered, never for a lane
-//   nobody hovers. It takes no click: a release on it goes on to the tile's own.
+// - Each lane (the two traces, the three pressure strips, the agents strip) has two empty areas of its own,
+//   hover-tracked, with no style class, so neither draws anything of its own, an enter changes no pixel of the tile
+//   and starts no fade, and no :hover rule matches it. Both are hover rows of the base with no id, so neither takes a
+//   click: a release on either goes on to the tile's own.
+//   - Its area over the lane on the plot shows the moment under the pointer (monitorPlotMoment.js): one line through
+//     every lane, a dot on each trace and what each lane read then. It is hidden wherever the shared tooltip is,
+//     and its words are set again at each render while it is shown, at the traces' lag as last drawn
+//     (lib/plotMoment.js DrawnTraceLag).
+//   - Its present area in the now column (lib/monitorPresentBoxes.js: the figure and its lines, the meter's row, the
+//     agents present line), given a builder, shows the lane's five-minute peak (lib/cockpitTooltipLines.js), or
+//     while the sampler is silent since when it has had no data, built from what the lane draws at the enter and at
+//     each render while it stays hovered, never for a lane nobody hovers.
 // - Each drawing paints through paintDrawing, which frees its context whatever happens. A frozen tile is dimmed by the
 //   base, by its content's opacity, so no painter reads a frozen colour.
 import Clutter from 'gi://Clutter';
@@ -55,9 +61,11 @@ import {traceDrawing} from './lib/halfResolutionTrace.js';
 import {LineKind} from './lib/measuredLengths.js';
 import {MONITOR_CPU_DETAIL_LINE_COUNT, MONITOR_MEMORY_DETAIL_LINE_COUNT, NO_ROOM_BOX} from './lib/monitorGeometry.js';
 import {MONITOR_MINUTE_LABELS, agentsPresentText, hasTraceReading, monitorText} from './lib/monitorText.js';
+import {DrawnTraceLag, PlotMomentRow} from './lib/plotMoment.js';
 import {areCellBandsEqual, pressureStripsCellBands} from './lib/pressureStrip.js';
 import {TraceRepaintCounter, isTraceHalfResolution} from './lib/traceRaster.js';
 import {MonitorLayout} from './monitorLayout.js';
+import {MonitorPlotMoment} from './monitorPlotMoment.js';
 import {drawAgentsTrack, drawPresentEdge} from './monitorGraph.js';
 import {drawTrace} from './traceGraph.js';
 
@@ -177,6 +185,7 @@ function newTraceTrackParts(detailLineCount) {
         unit: newUncutLabel(UNIT_STYLE_CLASS),
         detailLines: Array.from({length: detailLineCount}, () => newUncutLabel(DETAIL_STYLE_CLASS)),
         laneArea: newLaneArea(),
+        nowArea: newLaneArea(),
     };
 }
 
@@ -192,12 +201,13 @@ function newMeterParts() {
         name: newUncutLabel(METER_NAME_STYLE_CLASS),
         percent: newUncutLabel(METER_PERCENT_STYLE_CLASS),
         laneArea: newLaneArea(),
+        nowArea: newLaneArea(),
     };
 }
 
 /**
- * Every actor of the tile, in the order they are added to its canvas: the lanes' areas last, so each stands over its
- * lane and takes the pointer there.
+ * Every actor of the tile, in the order they are added to its canvas: the lanes' areas last, those on the plot and then
+ * those in the now column, so each stands over its lane or its present and takes the pointer there.
  *
  * @param {import('./monitorLayout.js').MonitorParts} parts - The parts.
  * @returns {Clutter.Actor[]} Its actors.
@@ -208,8 +218,9 @@ function allPartActors({tracks, presentEdge, minuteLabels, axisNow, waitingOn, m
     const meterActors = meters.flatMap(({strip, meter, name, percent}) => [strip, meter, name, percent]);
     const laneAreas = [...tracks.map(({laneArea}) => laneArea), ...meters.map(({laneArea}) => laneArea),
         agents.laneArea];
+    const nowAreas = [...tracks.map(({nowArea}) => nowArea), ...meters.map(({nowArea}) => nowArea), agents.nowArea];
     return [...trackActors, presentEdge, ...minuteLabels, axisNow, waitingOn, ...meterActors, agents.strip,
-        agents.present, ...laneAreas];
+        agents.present, ...laneAreas, ...nowAreas];
 }
 
 /**
@@ -275,6 +286,8 @@ class MonitorTile extends CockpitTileBase {
         this._stripCellBands = Array.from({length: PRESSURE_RESOURCE_COUNT}, () => []);
         /** Renders since the traces last repainted, and whether one with a reading drew them (lib/traceRaster.js). */
         this._traceRepaintCounter = new TraceRepaintCounter();
+        /** The slots the histories took since the traces were last drawn, which the moment under the pointer reads. */
+        this._drawnTraceLag = new DrawnTraceLag();
         /**
          * True only while update draws a render with a reading (hasTraceReading) as its Sample comes: not no data's, nor
          * one drawn at a reveal, a mapping or a layout.
@@ -303,18 +316,33 @@ class MonitorTile extends CockpitTileBase {
     }
 
     /**
-     * Freezes the tile, or unfreezes it on the reveal, as every tile does; a reveal with no render waiting (a cover
-     * between two Samples) also repaints the traces where the last render skipped them, so they are not a Sample
-     * behind the figures.
+     * Freezes the tile, or unfreezes it on the reveal, as every tile does; freezing hides the moment under the pointer,
+     * as it hides the tooltip. A reveal with no render waiting (a cover between two Samples) also repaints the traces
+     * where the last render skipped them, so they are not a Sample behind the figures.
      *
      * @param {boolean} isFrozen - True while covered.
      * @returns {void}
      */
     setFrozen(isFrozen) {
         const isReveal = !isFrozen && this._renderGate.isFrozen;
+        if (isFrozen)
+            this._plotMoment.dismiss();
         super.setFrozen(isFrozen);
         if (isReveal && !this._isDestroyed && this.mapped && this._traceRepaintCounter.isRepaintSkipped)
             this._repaintTraces();
+    }
+
+    /**
+     * Lets the tile and its rows take the pointer, or not, as every tile does; a tile that stops taking it hides the
+     * moment under the pointer, as it hides the tooltip.
+     *
+     * @param {boolean} isInteractive - True while nothing covers the desktop.
+     * @returns {void}
+     */
+    setInteractive(isInteractive) {
+        super.setInteractive(isInteractive);
+        if (!isInteractive)
+            this._plotMoment.dismiss();
     }
 
     /**
@@ -395,7 +423,7 @@ class MonitorTile extends CockpitTileBase {
             meters: Array.from({length: PRESSURE_RESOURCE_COUNT}, newMeterParts),
             agents: {
                 strip: new St.DrawingArea(), present: newUncutLabel(AGENTS_PRESENT_STYLE_CLASS),
-                laneArea: newLaneArea(),
+                laneArea: newLaneArea(), nowArea: newLaneArea(),
             },
         };
         this._parts = parts;
@@ -416,16 +444,31 @@ class MonitorTile extends CockpitTileBase {
             strip.connect('repaint', () => this._paintStrip(strip, this._stripCellBands[resourceIndex]));
         });
         parts.agents.strip.connect('repaint', () => this._paintAgentsTrack());
-        const laneAreasWithLanes = [
-            ...parts.tracks.map(({laneArea}, trackIndex) => [laneArea, TRACE_LANES[trackIndex]]),
-            ...parts.meters.map(({laneArea}, resourceIndex) => [laneArea, STRIP_LANES[resourceIndex]]),
-            [parts.agents.laneArea, MonitorLane.AGENTS],
+        const lanesWithAreas = [
+            ...parts.tracks.map(({laneArea, nowArea}, trackIndex) => [laneArea, nowArea, TRACE_LANES[trackIndex]]),
+            ...parts.meters.map(({laneArea, nowArea}, meterIndex) => [laneArea, nowArea, STRIP_LANES[meterIndex]]),
+            [parts.agents.laneArea, parts.agents.nowArea, MonitorLane.AGENTS],
         ];
-        /** Each lane's hover row, in the parts' order: refreshed at each render while hovered. */
-        this._laneHoverRows = laneAreasWithLanes.map(([laneArea, lane]) => {
-            const hoverRow = this._addHoverRow(laneArea);
+        /** Each lane's hover row on its present in the now column, in the parts' order: refreshed at each render. */
+        this._laneHoverRows = lanesWithAreas.map(([, nowArea, lane]) => {
+            const hoverRow = this._addHoverRow(nowArea);
             this._setTooltipLinesWhenHovered(hoverRow, () => this._laneTooltipLinesNow(lane));
             return hoverRow;
+        });
+        this._plotMoment = new MonitorPlotMoment({
+            tile: this, client: this._client, monitorLayout: this._monitorLayout, drawnTraceLag: this._drawnTraceLag,
+            rowLabels: {
+                [PlotMomentRow.CPU]: parts.tracks[0].label, [PlotMomentRow.MEMORY]: parts.tracks[1].label,
+                [PlotMomentRow.WAITING_ON]: parts.waitingOn,
+            },
+            agentsCellsNow: () => this._agentsCells,
+            isShowableNow: () => this._isInteractive && !this._renderGate.isFrozen && this.mapped,
+            isActivatable: this._onActivated !== null,
+        });
+        /** Each lane's hover row on the plot, with no tooltip: it takes the pointer for the moment under it. */
+        this._lanePlotRows = lanesWithAreas.map(([laneArea, , lane]) => {
+            this._plotMoment.watchLane(laneArea, lane);
+            return this._addHoverRow(laneArea);
         });
     }
 
@@ -474,9 +517,9 @@ class MonitorTile extends CockpitTileBase {
     }
 
     /**
-     * At a render: refreshes a hovered lane's tooltip (the base builds nothing for a lane not hovered), or, where the
-     * layout moved the lanes, hides the tooltip, since no leave-event is promised for a lane moved from under the
-     * pointer.
+     * At a render: refreshes a hovered lane's tooltip (the base builds nothing for a lane not hovered) and the moment
+     * under the pointer where it is shown, or, where the layout moved the lanes, hides both, since no leave-event is
+     * promised for a lane moved from under the pointer.
      *
      * @param {boolean} isLayoutChanged - The layout changed in this render.
      * @returns {void}
@@ -484,10 +527,12 @@ class MonitorTile extends CockpitTileBase {
     _refreshHoveredLanes(isLayoutChanged) {
         if (isLayoutChanged) {
             this._hideTooltipIfAnyRowHovered();
+            this._plotMoment.dismiss();
             return;
         }
         for (const laneHoverRow of this._laneHoverRows)
             this._refreshHoveredRow(laneHoverRow);
+        this._plotMoment.refresh();
     }
 
     /**
@@ -626,7 +671,8 @@ class MonitorTile extends CockpitTileBase {
      * Repaints both traces where lib/traceRaster.js TraceRepaintCounter says: every other Sample with a reading drawn
      * as it comes, counting this render; always any other render (no data's, or one at a reveal, a mapping or a new
      * layout); and always the first render with a reading after one without (an enable's first state, or a fresh
-     * state after no data), whose histories the state replaced.
+     * state after no data), whose histories the state replaced. A render that skips the repaint adds its Sample's
+     * slots to the traces' lag.
      *
      * @param {object} render - This render.
      * @param {boolean} render.hasReading - Its snapshot has a reading (lib/monitorText.js hasTraceReading).
@@ -637,15 +683,18 @@ class MonitorTile extends CockpitTileBase {
     _repaintTracesIfDue({hasReading, isFirstSinceRevealOrLayout}) {
         if (this._traceRepaintCounter.countRender({hasReading, isFirstSinceRevealOrLayout}))
             this._repaintTraces();
+        this._drawnTraceLag.noteRender(this._client.newestHistoryChange);
     }
 
     /**
-     * Repaints both traces, whose histories move on with every Sample, and starts the count to the next again.
+     * Repaints both traces, whose histories move on with every Sample, and starts the count to the next again; the
+     * traces then stand at the histories' newest, so they lag them by nothing.
      *
      * @returns {void}
      */
     _repaintTraces() {
         this._traceRepaintCounter.repainted();
+        this._drawnTraceLag.tracesRepainted(this._client.newestHistoryChange);
         for (const {trace} of this._parts.tracks)
             trace.queue_repaint();
     }

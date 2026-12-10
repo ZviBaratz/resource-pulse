@@ -27,6 +27,8 @@ const FADING_SOURCE_FILES = Object.freeze([
 const WAITING_FADES_BLOCK_MARKER = 'Added with the waiting fades.';
 const MARK_FADE_BLOCK_MARKER = 'Added with the mark\'s fade.';
 const COMMENT_OPENING = '/*';
+/** Every block of the stylesheet opens with a comment that starts with these words: the next one ends this block. */
+const BLOCK_OPENING = '/* Added with';
 /** The plate's cell classes as the plate gives them: its own, and each shape's. */
 const CELL_STYLE_CLASS = 'rp-plate-cell';
 const UNLIT_CELL_STYLE_CLASS = `${CELL_STYLE_CLASS} rp-plate-cell-unlit`;
@@ -269,14 +271,16 @@ test('cockpitCaptionPlate.js: in the short form, "Waiting on you" lit by a fade 
 });
 
 test('stylesheet.css: the waiting fades\' block opens with its comment after every rule of the block before it, ' +
-    'and its rules select only these fades\' own classes: a waiting row\'s amber edge and age cell paint nothing ' +
-    'before their fade, nor the dropdown\'s "Waiting on you" cell its ground and border, and the fading class ' +
-    'fades over lib/fadeIn.js FADE_IN_DURATION_MS', () => {
+    'and its rules, up to the next block\'s comment, select only these fades\' own classes: a waiting row\'s amber ' +
+    'edge and age cell paint nothing before their fade, nor the dropdown\'s "Waiting on you" cell its ground and ' +
+    'border, and the fading class fades over lib/fadeIn.js FADE_IN_DURATION_MS', () => {
     const stylesheet = readExtensionFile(STYLESHEET_FILE);
     const blockStart = stylesheet.lastIndexOf(COMMENT_OPENING, stylesheet.indexOf(WAITING_FADES_BLOCK_MARKER));
+    const nextBlockStart = stylesheet.indexOf(BLOCK_OPENING, blockStart + BLOCK_OPENING.length);
+    const blockEnd = nextBlockStart < 0 ? stylesheet.length : nextBlockStart;
     assertEqual({
         isAfterTheBlockBefore: blockStart > stylesheet.indexOf(MARK_FADE_BLOCK_MARKER),
-        rules: stylesheetRulesOf(stylesheet.slice(blockStart)),
+        rules: stylesheetRulesOf(stylesheet.slice(blockStart, blockEnd)),
     }, {
         isAfterTheBlockBefore: true,
         rules: [

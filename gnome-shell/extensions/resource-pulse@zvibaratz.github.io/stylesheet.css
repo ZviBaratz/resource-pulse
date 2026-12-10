@@ -719,3 +719,41 @@
 .rp-waiting-fade-in {
   transition-duration: 200ms;
 }
+
+/* Added with the moment under the pointer on the monitor's plots. Every block above stays byte for byte as it was,
+   and a table pins each one: GNOME re-reads this file on every enable but the code only at login, so an older version
+   of the code may meet this stylesheet until the next login, and keeps its own look until then. Each rule selects a
+   class of the moment's own, which no older code sets. The moment's parts stand over the monitor tile, not in it, and
+   take no pointer; each is shown and hidden at once, with no transition. */
+
+/* The label row of the lane under the pointer: CPU's, memory's, or "Waiting on"'s, white. */
+.rp-plot-moment-hovered-label {
+  color: #ffffff;
+}
+/* The line through every lane at the moment under the pointer. */
+.rp-plot-moment-line {
+  background-color: rgba(255, 255, 255, 0.85);
+}
+/* A dot on a trace at the moment's reading, in the trace's own colour, ringed dark so it reads on the trace's line. */
+.rp-plot-moment-dot {
+  border: 2px solid rgba(15, 14, 19, 0.92);
+  border-radius: 5px;
+}
+.rp-plot-moment-dot-cpu {
+  background-color: #30adc4;
+}
+.rp-plot-moment-dot-memory {
+  background-color: #a85fc9;
+}
+/* A lane's reading at the moment, in its label row: white on the tooltip's dark ground. */
+.rp-plot-moment-chip {
+  background-color: rgba(0, 0, 0, 0.9);
+  color: white;
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+/* The moment's time, in the axis row: dark on a light ground, so it reads apart from the lanes' readings. */
+.rp-plot-moment-time-chip {
+  background-color: rgba(255, 255, 255, 0.92);
+  color: #1b1923;
+}

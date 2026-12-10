@@ -852,12 +852,14 @@ as the group beside it.
 the desktop card too, has one surface: a dark vertical gradient, a faint highlight along its top edge and a faint
 border, with no shadow. CPU is teal and memory purple, as in the top bar; a working session and a VPN that is up
 take the CPU's teal. A row of Heaviest, Connections or Sessions shows a tooltip once the pointer has rested on it
-for 300 ms, and so do each lane of the monitor and a "+N more" line of Sessions.
+for 300 ms, and so do each lane's present in the monitor's now column and a "+N more" line of Sessions.
 
 - **The monitor** stands for the desktop card: CPU and memory over five minutes, the pressure under them and the
   agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor), as a click on the
-  grid's system card did; the desktop card itself takes no click. Each lane's tooltip gives its peak over the five
-  minutes it draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`,
+  grid's system card did; the desktop card itself takes no click. Pointing at its plots reads the moment under the
+  pointer, in every lane at once ("The moment under the pointer", below). Each lane's tooltip, on its present in the
+  now column (CPU's or memory's figure and the lines under it, a meter's row, the agents line), gives its peak over
+  the five minutes it draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`,
   `Memory: peak 16.0 GiB, 3m ago`, `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the
   agents strip's the most sessions working at once. While the sampler is silent, each says since when it has had no
   data, as the tile does: `CPU: no data since 14:02`. A lane takes no click of its own: the monitor's opens
@@ -994,6 +996,24 @@ card. In its wide, medium and small forms:
   ended. Herdr not running is a reading: no session waits, so every
   wait has ended. With no reading at all (the cockpit service gone, or its sessions source stale) nothing is judged:
   each cap keeps what it last showed, amber where amber, and the present reads a dash, until a reading comes back.
+- **The moment under the pointer** (`monitorPlotMoment.js`, its words from `lib/plotMoment.js` and its places from
+  `lib/plotMomentPlaces.js`). Pointing at a lane on the plot draws one line through every lane at the pointer's
+  moment, a dot on each trace where it has a reading, and four chips: CPU's and memory's readings in their label
+  rows (`28%`, `24.1 GiB`), the strips' and the agents' in "Waiting on"'s (`cpu 15%  mem 1%  io 34%  ·  7 working`,
+  the agents only in the wide form with the agents track), and the time in the axis row
+  (`8s ago · 14:02:28  ↗ Resources`, where a click on the tile goes). Every chip names the same moment: the slot
+  under the pointer in the traces as drawn, which stand a Sample behind the histories between two repaints, so a dot
+  sits on the line it marks. A lane with no reading then (a gap, or a moment before its history starts) has no dot,
+  and its chip says `no reading`; without a pressure history the "Waiting on" chip has the agents alone. While the
+  sampler is silent there is no line and no lane chip, and the time chip says since when there has been no data.
+  The pointed lane's label (CPU, Memory, or "Waiting on" for the strips and the agents strip) turns white. Each chip
+  is centred on the line, and kept between its row's own words, never flipped: after the lane's name and before the
+  scale, the strips' ending at the plot's right edge at most and the time's 7 px before it, clear of "now". The
+  moment's parts stand over the tile, not in it, so a step redraws them alone, and take no pointer. They are built
+  at the first pointer over a lane, step only when the moment or the lane pointed at changes, take a Sample's words
+  in that Sample's own draw, and have no timer, animation or fade of their own. They hide as the pointer leaves the
+  lane, and wherever the tile hides its tooltip: a cover, the overview, a new layout, ding's window; a pointer still
+  at the reveal shows them again at its next move.
 - **What is kept across a lock.** The extension is disabled while the screen is locked. It keeps the agents track's
   recorder across that, as it keeps the last good time: built once, with the extension, and told from each enable on
   of every Sample (what the histories gained: `pulseClient.js` `newestHistoryChange`) and every sessions reading of the
@@ -1129,10 +1149,10 @@ Should the measurer fail, one line in the shell's journal says so and the tile d
 window (ding's) shows on the cockpit monitor, since that window would take the clicks. With ding on the cockpit
 is display-only: no tooltip and no click. Turning ding off is step 3 of turning the cockpit on (above); it costs
 the desktop's icons and its right-click menu. The dropdown's captions and rows take the pointer whenever it is
-open. The tooltips of the captions, the monitor's lanes and "+N more" are built only while their part is hovered,
-so with nobody pointing at them a Sample builds none; a row of Sessions, Heaviest or Connections keeps the lines made
-with it at each draw. A part revealed under a still pointer shows its tooltip again, and one hidden by the overview
-hides it.
+open. The tooltips of the captions, the monitor's lanes and "+N more", and the moment on the monitor's plots, are
+built only while their part is hovered, so with nobody pointing at them a Sample builds none; a row of Sessions,
+Heaviest or Connections keeps the lines made with it at each draw. A part revealed under a still pointer shows its
+tooltip again (the moment waits for the pointer's next move), and one hidden by the overview hides it.
 
 **Without the file,** the extension draws exactly what it draws with no cockpit: the card top right of the
 primary monitor, and the dropdown with its system card and **Open Resources**. systemd skips the unit at each
@@ -2258,9 +2278,9 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1859 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1860 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
-- `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
+- `scripts/test-resource-pulse-source.sh` (68 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,

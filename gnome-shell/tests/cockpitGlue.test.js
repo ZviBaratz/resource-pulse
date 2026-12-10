@@ -180,6 +180,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: '81e83b41ca16a41ac3b5228009697c41098e5f409a73c92aec1f112900f96e10'},
     {block: WAITING_FADES_BLOCK_NAME, length: 27313,
         sha256: '28ddbc8038a7dc109aae0265e823d8cc4f7080a4ba2390ea17896d8f7886867b'},
+    {block: 'the moment under the pointer', length: 28895,
+        sha256: '3b60c4d00d28b89ade2bfc0c740f437e3c2573b978b09f714229ed666118b57b'},
 ];
 /** The length the first pin covers: the block from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -7071,6 +7073,12 @@ const MONITOR_TILE_SOURCE_FILE = 'monitorTile.js';
 const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
 const MONITOR_GRAPH_SOURCE_FILE = 'monitorGraph.js';
 const MONITOR_SOURCE_FILES = [MONITOR_TILE_SOURCE_FILE, MONITOR_LAYOUT_SOURCE_FILE];
+/** The moment under the pointer on the monitor's plots, over the tile. */
+const MONITOR_PLOT_MOMENT_SOURCE_FILE = 'monitorPlotMoment.js';
+/** What would give the moment a clock or a motion of its own: a timer, an idle, a later, an animation or a fade. */
+const PLOT_MOMENT_CLOCK_PATTERN = /GLib|timeout|idle|later_add|\.ease\(|transition|opacity/g;
+/** A signal the moment connects, by its name. */
+const CONNECTED_SIGNAL_PATTERN = /\.connect\('([\w:-]+)'/g;
 const MONITOR_BLOCK_NAME = 'the monitor tile';
 const MONITOR_BLOCK_MARKER = 'Added with the monitor tile\'s forms by tracks.';
 /** A class of the monitor tile's own, wherever the code names it. */
@@ -7157,17 +7165,38 @@ test('the monitor tile: built once: every actor is made and put in the tree in i
     }, {outsideBuilders: [], builders: true, inLayout: [], destroyCalls: [0, 0]}));
 
 test('the monitor tile: nothing is shown or hidden by visibility, the no-data line never shows, and no part of it ' +
-    'takes the pointer but its lane areas, hover-tracked and made hover rows of the base: the tile as a whole takes ' +
-    'one button release, for its click, and nothing else', () =>
+    'takes the pointer but its lanes\' areas, on the plot and in the now column, hover-tracked and made hover rows ' +
+    'of the base: the tile as a whole takes one button release, for its click, and nothing else', () =>
     assertEqual({
         visibility: MONITOR_SOURCE_FILES.map(fileName => codeOf(fileName).match(MONITOR_VISIBILITY_PATTERN) ?? []),
         pointer: MONITOR_SOURCE_FILES.map(fileName => codeOf(fileName).match(MONITOR_POINTER_PATTERN) ?? []),
         scanSeesEach: MONITOR_SCAN_SAMPLES.map(text =>
             (text.match(MONITOR_VISIBILITY_PATTERN) ?? []).length + (text.match(MONITOR_POINTER_PATTERN) ?? []).length),
     }, {
-        visibility: [[], []], pointer: [['track_hover', 'button-release', '_addHoverRow'], []],
+        visibility: [[], []], pointer: [['track_hover', 'button-release', '_addHoverRow', '_addHoverRow'], []],
         scanSeesEach: MONITOR_SCAN_SAMPLES.map(() => 1),
     }));
+
+test('monitorPlotMoment.js: the moment under the pointer makes its actors only as it is first drawn (_actorsBuilt, ' +
+    'and the chip maker it calls), never as it is made; it follows the tile\'s mapping and destroy, and a lane\'s ' +
+    'enter, motion and leave, and nothing else; nothing in it keeps a clock or a motion of its own: no timer, idle, ' +
+    'animation, fade or opacity; and the tile hides it where it hides the tooltip: at a freeze, when it stops taking ' +
+    'the pointer, and at a new layout', () => {
+    const momentCode = codeOf(MONITOR_PLOT_MOMENT_SOURCE_FILE);
+    assertEqual({
+        builders: actorBuildingFunctionNames(momentCode),
+        signals: [...momentCode.matchAll(CONNECTED_SIGNAL_PATTERN)].map(([, signalName]) => signalName),
+        clocks: momentCode.match(PLOT_MOMENT_CLOCK_PATTERN) ?? [],
+        interactive: tileMethodBodyStatements(MONITOR_TILE_SOURCE_FILE, 'setInteractive(isInteractive) {'),
+        tileHides: occurrenceCount(codeOf(MONITOR_TILE_SOURCE_FILE), 'this._plotMoment.dismiss();'),
+    }, {
+        builders: ['newChip', '_actorsBuilt'],
+        signals: ['notify::mapped', 'destroy', 'enter-event', 'motion-event', 'leave-event', 'destroy'],
+        clocks: [],
+        interactive: ['super.setInteractive(isInteractive);', 'if (!isInteractive)', 'this._plotMoment.dismiss();', '}'],
+        tileHides: 3,
+    });
+});
 
 test('monitorTile.js: every drawing paints through paintDrawing, which alone asks for a context and frees it in a ' +
     'finally; every repaint handler calls one of the tile\'s painters', () => {
@@ -7203,8 +7232,8 @@ test('monitorTile.js: an update and a layout go through the base\'s gate: every 
         ],
     }));
 
-test('monitorLayout.js: a layout is compared field by field, and only a change queues a relayout; its geometry is ' +
-    'computed there, once, and handed out as kept', () =>
+test('monitorLayout.js: a layout is compared field by field, and only a change queues a relayout; its geometry, and ' +
+    'each lane\'s present from it, are computed there, once, and the geometry handed out as kept', () =>
     assertEqual({
         setLayoutState: tileMethodBodyStatements(MONITOR_LAYOUT_SOURCE_FILE, 'setLayoutState(state) {'),
         geometry: tileMethodBodyStatements(MONITOR_LAYOUT_SOURCE_FILE, 'geometry() {'),
@@ -7214,7 +7243,9 @@ test('monitorLayout.js: a layout is compared field by field, and only a change q
             'const isSameState = this._state !== null &&',
             'Object.keys(state).every(fieldName => state[fieldName] === this._state[fieldName]);',
             'if (isSameState)', 'return false;', 'this._state = {...state};',
-            'this._geometry = monitorGeometry(this._state);', 'this.layout_changed();', 'return true;', '}',
+            'this._geometry = monitorGeometry(this._state);', 'this._presentBoxes = monitorPresentBoxes({',
+            'geometry: this._geometry, lineBoxesPx: state.lineBoxesPx, nowColumnWidthPx: state.nowColumnWidthPx,',
+            '});', 'this.layout_changed();', 'return true;', '}',
         ],
         geometry: ['return this._geometry;', '}'],
         computed: 1,
@@ -7373,7 +7404,9 @@ test('monitorTile.js: a trace is painted as lib/halfResolutionTrace.js traceDraw
 test('monitorTile.js: the traces repaint as lib/traceRaster.js TraceRepaintCounter says: a Sample with a reading ' +
     'drawn as it comes counts toward every other one; a render with none, or drawn at a reveal, a mapping or a new ' +
     'layout, repaints them, and so does the first with a reading after one without; a reveal with no render waiting ' +
-    'repaints them where one was skipped; so nothing revealed is a Sample old', () =>
+    'repaints them where one was skipped; so nothing revealed is a Sample old. Each render and each repaint tells ' +
+    'the traces\' lag (lib/plotMoment.js DrawnTraceLag) the newest history change, so the moment under the pointer ' +
+    'reads the traces as drawn', () =>
     assertEqual({
         renderEnd: tileMethodBodyStatements(MONITOR_TILE_SOURCE_FILE, '_render(snapshot, lastGoodClockLabel) {')
             .slice(-5),
@@ -7392,15 +7425,17 @@ test('monitorTile.js: the traces repaint as lib/traceRaster.js TraceRepaintCount
         ],
         repaint: [
             'if (this._traceRepaintCounter.countRender({hasReading, isFirstSinceRevealOrLayout}))',
-            'this._repaintTraces();', '}',
+            'this._repaintTraces();', 'this._drawnTraceLag.noteRender(this._client.newestHistoryChange);', '}',
         ],
         counter: 1,
         traces: [
-            'this._traceRepaintCounter.repainted();', 'for (const {trace} of this._parts.tracks)', 'trace.queue_repaint();',
-            '}',
+            'this._traceRepaintCounter.repainted();',
+            'this._drawnTraceLag.tracesRepainted(this._client.newestHistoryChange);',
+            'for (const {trace} of this._parts.tracks)', 'trace.queue_repaint();', '}',
         ],
         reveal: [
-            'const isReveal = !isFrozen && this._renderGate.isFrozen;', 'super.setFrozen(isFrozen);',
+            'const isReveal = !isFrozen && this._renderGate.isFrozen;', 'if (isFrozen)', 'this._plotMoment.dismiss();',
+            'super.setFrozen(isFrozen);',
             'if (isReveal && !this._isDestroyed && this.mapped && this._traceRepaintCounter.isRepaintSkipped)',
             'this._repaintTraces();', '}',
         ],

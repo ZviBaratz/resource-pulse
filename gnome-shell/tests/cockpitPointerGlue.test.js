@@ -426,13 +426,17 @@ test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU a
 });
 
 test('monitorTile.js: a render refreshes each lane\'s tooltip, which builds lines only for a lane hovered (the ' +
-    'base\'s _refreshHoveredRow); a render whose layout moved the lanes hides the tooltip instead', () => {
+    'base\'s _refreshHoveredRow), and then the moment under the pointer, drawn again only where it is shown; a ' +
+    'render whose layout moved the lanes hides both instead', () => {
     const refreshCallsAfter = isLayoutChanged => {
         const calls = [];
         const monitorStandIn = {
             _laneHoverRows: LANES_IN_PART_ORDER.map(lane => ({lane})),
             _refreshHoveredRow: hoverRow => calls.push(`refresh ${hoverRow.lane}`),
             _hideTooltipIfAnyRowHovered: () => calls.push('hide if hovered'),
+            _plotMoment: {
+                refresh: () => calls.push('refresh the moment'), dismiss: () => calls.push('hide the moment'),
+            },
         };
         compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_refreshHoveredLanes(isLayoutChanged) {', ['isLayoutChanged'])
             .call(monitorStandIn, isLayoutChanged);
@@ -443,50 +447,58 @@ test('monitorTile.js: a render refreshes each lane\'s tooltip, which builds line
         renderEndsWithIt: methodStatements(MONITOR_TILE_SOURCE_FILE, '_render(snapshot, lastGoodClockLabel) {')
             .slice(-2),
     }, {
-        sameLayout: LANES_IN_PART_ORDER.map(lane => `refresh ${lane}`), movedLayout: ['hide if hovered'],
+        sameLayout: [...LANES_IN_PART_ORDER.map(lane => `refresh ${lane}`), 'refresh the moment'],
+        movedLayout: ['hide if hovered', 'hide the moment'],
         renderEndsWithIt: ['this._refreshHoveredLanes(isLayoutChanged);', '}'],
     });
 });
 
-test('monitorTile.js: each lane is an empty area of its own, hover-tracked, with no style class (so it paints ' +
-    'nothing and no :hover rule can match it), stood over every other part, and made a hover row with a builder and ' +
-    'no id, so it takes no click', () => {
+test('monitorTile.js: each lane has two empty areas of its own, hover-tracked, with no style class (so neither ' +
+    'paints anything and no :hover rule can match it), stood over every other part: its present in the now column, ' +
+    'made a hover row with a builder, and its area on the plot, made a hover row with no tooltip that the moment ' +
+    'under the pointer watches; neither has an id, so neither takes a click', () => {
     const allPartActors = compiledMethodOf(MONITOR_TILE_SOURCE_FILE,
         'function allPartActors({tracks, presentEdge, minuteLabels, axisNow, waitingOn, meters, agents}) {',
         ['{tracks, presentEdge, minuteLabels, axisNow, waitingOn, meters, agents}']);
     const trackOf = name => ({
         label: `${name} label`, scaleLabel: `${name} scale`, trace: `${name} trace`, figure: `${name} figure`,
-        unit: `${name} unit`, detailLines: [`${name} detail`], laneArea: `${name} lane`,
+        unit: `${name} unit`, detailLines: [`${name} detail`], laneArea: `${name} lane`, nowArea: `${name} now`,
     });
     const meterOf = name => ({
         strip: `${name} strip`, meter: `${name} meter`, name: `${name} name`, percent: `${name} percent`,
-        laneArea: `${name} lane`,
+        laneArea: `${name} lane`, nowArea: `${name} now`,
     });
     const actors = allPartActors({
         tracks: [trackOf('cpu'), trackOf('memory')], presentEdge: 'edge', minuteLabels: ['5 min'], axisNow: 'now',
         waitingOn: 'waiting on', meters: [meterOf('cpu-wait'), meterOf('mem-wait'), meterOf('io-wait')],
-        agents: {strip: 'agents strip', present: 'agents present', laneArea: 'agents lane'},
+        agents: {strip: 'agents strip', present: 'agents present', laneArea: 'agents lane', nowArea: 'agents now'},
     });
     const buildStatements = methodStatements(MONITOR_TILE_SOURCE_FILE, '_buildParts() {');
     assertEqual({
-        lastSix: actors.slice(-6),
-        laneActorCount: actors.filter(actor => actor.endsWith(' lane')).length,
+        lastTwelve: actors.slice(-12),
+        areaActorCount: actors.filter(actor => / (?:lane|now)$/.test(actor)).length,
         newLaneArea: methodStatements(MONITOR_TILE_SOURCE_FILE, 'function newLaneArea() {').slice(1, -1),
         madeHoverRows: buildStatements.filter(statement => /_addHoverRow|_setTooltipLinesWhenHovered/.test(statement)),
+        watchedByTheMoment: buildStatements.filter(statement => statement.includes('watchLane')),
     }, {
-        lastSix: LANES_IN_PART_ORDER.map(lane => `${lane} lane`),
-        laneActorCount: 6,
+        lastTwelve: [
+            ...LANES_IN_PART_ORDER.map(lane => `${lane} lane`), ...LANES_IN_PART_ORDER.map(lane => `${lane} now`),
+        ],
+        areaActorCount: 12,
         newLaneArea: ['return new St.Widget({track_hover: true});'],
         madeHoverRows: [
-            'const hoverRow = this._addHoverRow(laneArea);',
+            'const hoverRow = this._addHoverRow(nowArea);',
             'this._setTooltipLinesWhenHovered(hoverRow, () => this._laneTooltipLinesNow(lane));',
+            'return this._addHoverRow(laneArea);',
         ],
+        watchedByTheMoment: ['this._plotMoment.watchLane(laneArea, lane);'],
     });
 });
 
 test('monitorLayout.js: each lane area is allocated at its lane\'s own box in the geometry: a trace\'s whole box at ' +
     'any resolution, a strip\'s box (no room without a pressure history), the agents strip\'s (none where it is not ' +
-    'drawn)', () =>
+    'drawn); each present area, in the lanes\' order, at its lane\'s present (lib/monitorPresentBoxes.js), computed ' +
+    'with the geometry', () =>
     assertEqual({
         trace: methodStatements(MONITOR_LAYOUT_SOURCE_FILE,
             '_allocateTraceTrack(trackParts, track, geometry, origin) {')
@@ -495,12 +507,22 @@ test('monitorLayout.js: each lane area is allocated at its lane\'s own box in th
             .filter(statement => statement.includes('laneArea')),
         agents: methodStatements(MONITOR_LAYOUT_SOURCE_FILE, 'vfunc_allocate(container, contentBox) {')
             .filter(statement => statement.includes('laneArea')),
+        presents: methodStatements(MONITOR_LAYOUT_SOURCE_FILE, 'vfunc_allocate(container, contentBox) {')
+            .filter(statement => statement.includes('nowArea')),
+        presentsComputed: methodStatements(MONITOR_LAYOUT_SOURCE_FILE, 'setLayoutState(state) {')
+            .filter(statement => statement.includes('monitorPresentBoxes')),
     }, {
         trace: ['const {label, scaleLabel, trace, figure, unit, detailLines, laneArea} = trackParts;',
             'allocateAt(laneArea, origin, track.traceBox);'],
         strip: ['const {strip, meter, name, percent, laneArea} = meterParts;',
             'allocateAt(laneArea, origin, meterRow.stripBox);'],
         agents: ['allocateAt(agents.laneArea, origin, geometry.agentsTrack.stripBox);'],
+        presents: [
+            'const nowAreas = [...tracks.map(({nowArea}) => nowArea), ...meters.map(({nowArea}) => nowArea), ' +
+                'agents.nowArea];',
+            'nowAreas.forEach((nowArea, laneIndex) => allocateAt(nowArea, origin, this._presentBoxes[laneIndex]));',
+        ],
+        presentsComputed: ['this._presentBoxes = monitorPresentBoxes({'],
     }));
 
 test('monitorTile.js: a release on a lane goes on to the tile, whose own release opens what its maker gave: the ' +

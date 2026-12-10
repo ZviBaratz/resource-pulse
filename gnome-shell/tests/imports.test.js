@@ -14,7 +14,7 @@ const GLUE_FILE_NAMES = [
     'extension.js', 'indicator.js', 'dropdownSessions.js', 'card.js', 'compactCardLayout.js', 'cockpitTooltip.js',
     'cockpitLayer.js', 'cockpitLengthsMeasurer.js', 'cockpitTileBase.js', 'heaviestTile.js', 'connectionsTile.js',
     'sessionsTile.js', 'sessionsTileColumns.js', 'sessionsTileRow.js', 'sessionsTileStrip.js', 'sessionsTileCells.js',
-    'monitorTile.js', 'monitorLayout.js',
+    'monitorTile.js', 'monitorLayout.js', 'monitorPlotMoment.js',
     'cockpitCaptionPlate.js',
 ];
 /** The modules outside lib/ that plain gjs can load (lib/ is listed from the disk). */
