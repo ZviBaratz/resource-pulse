@@ -173,8 +173,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # The sampler's tables run gjs: the constants comparison against lib/constants.js and lib/protocol.js, the
-      # program's bus rows (the test double's conformance row among them) and GLib's own app names.
+      # The sampler's tables run gjs: the constants comparison against lib/constants.js, lib/protocol.js and
+      # lib/cockpitProtocol.js, the sessions goldens written again from the JavaScript, the program's bus rows (the
+      # test double's conformance row among them) and GLib's own app names.
       # dbus-daemon ships /usr/bin/dbus-run-session, which the bus table runs the program under, on a
       # private bus of its own, never on a session bus the runner may have; libglib2.0-bin brings gdbus.
       # cargo, rustfmt, clippy and rustdoc come with ubuntu-latest; the first build downloads the crates from crates.io.

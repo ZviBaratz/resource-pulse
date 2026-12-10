@@ -73,6 +73,20 @@
 // - The watch: WatchCockpit and UnwatchCockpit go out only when the wanted flag changes, and only to an owner.
 //   destroy() sends UnwatchCockpit, uncancellable and best-effort, while a watch is held: the shell's bus connection
 //   outlives the extension, and the service drops a caller's watches only when its connection closes.
+// - Where the sessions come from: from the sampler while it serves them (io.github.zvibaratz.ResourcePulse.Sessions1,
+//   followed by samplerSessionsClient.js, which holds that policy) and holds a sessions object, from Cockpit1
+//   otherwise. A sampler answers null sessions until its first sessions sample, and its client keeps the latest
+//   object that was not null, so a sampler that has only just started never blanks the sessions drawn. A sampler from
+//   before Sessions1 refuses it, so with one the sessions come from Cockpit1 alone, as they always did. The sampler is
+//   asked nothing until the cockpit service has been on the bus (setConfigured, at each of its owners), so a desktop
+//   without the cockpit never asks it. The client forwards its subscription and watch wants to it. While the
+//   sampler's sessions are drawn, sourcesByName.sessions, the sessions' freshness and stale bit, a sessions pull and
+//   focusSession all go to them; Cockpit1's are still stored, but neither told nor allowed to clear the sessions'
+//   pull stamps. A sampler that leaves the bus leaves its latest sessions drawn (they read stale at the next pull, as
+//   Cockpit1's sources do when the cockpit service leaves); Cockpit1's are drawn again once a sampler refuses
+//   Sessions1. Each time the object drawn changes, whichever side it comes from, it is told as one sources event
+//   naming sessions, and a switch of side clears their pull stamps, so a later sampler can take the sessions over
+//   with no blank tile between.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -93,6 +107,7 @@ import {RateLimitedLogger, describeError} from './lib/errorLog.js';
 import {isSameAsJson} from './lib/jsonFields.js';
 import {runEveryStep} from './lib/teardown.js';
 import {nextStartRetryDelaySeconds} from './lib/wiring.js';
+import {SamplerSessionsClient, createSamplerSessionsLink} from './samplerSessionsClient.js';
 import {createServiceLink} from './serviceLink.js';
 
 // systemd's user manager on the session bus, and what the client asks of it.
@@ -149,6 +164,8 @@ const FOCUS_SESSION_PARAMETERS_SIGNATURE = '(s)';
 const FOCUS_SESSION_REPLY_SIGNATURE = '(s)';
 /** No call asks the bus to activate a name: a name nobody owns fails the call at once. */
 const CALL_FLAGS = Gio.DBusCallFlags.NO_AUTO_START;
+/** The one source the sampler may serve in place of Cockpit1 (samplerSessionsClient.js). */
+const SAMPLER_SERVED_SOURCE_NAME = 'sessions';
 /** GetState, WatchCockpit and UnwatchCockpit take no parameters. */
 const NO_PARAMETERS = null;
 /**
@@ -450,6 +467,10 @@ export class CockpitClient {
      *     onSignal: (parameters: GLib.Variant) => void}) => object} [options.createLink] - Starts following the
      *     service: createCockpitLink, whose link reports the owner, delivers each Changed while subscribed and makes
      *     the calls.
+     * @param {(connection: Gio.DBusConnection, callbacks: {onOwnerChanged: (nameOwner: string|null) => void,
+     *     onSignal: (parameters: GLib.Variant) => void}) => object} [options.createSessionsLink] - Starts following
+     *     the sessions the sampler serves: samplerSessionsClient.js's createSamplerSessionsLink, handed to the
+     *     SamplerSessionsClient the client makes beside its own link.
      * @param {(connection: Gio.DBusConnection, cancellable: Gio.Cancellable) => Promise<{conditionResult: boolean|null,
      *     conditionTimestampMonotonic: number|null, activeState: string|null, isUnitMissing: boolean}>}
      *     [options.readUnitCondition] - Reads resource-pulse-cockpit.service's condition over systemd's D-Bus; a failure resolves to
@@ -472,6 +493,7 @@ export class CockpitClient {
         connection = null,
         startUnit = startCockpitUnit,
         createLink = createCockpitLink,
+        createSessionsLink = createSamplerSessionsLink,
         readUnitCondition = readCockpitUnitCondition,
         nowUsec = () => GLib.get_monotonic_time(),
         nowRealUsec = () => GLib.get_real_time(),
@@ -484,6 +506,7 @@ export class CockpitClient {
         this._connection = connection;
         this._startUnit = startUnit;
         this._createLink = createLink;
+        this._createSessionsLink = createSessionsLink;
         this._readUnitCondition = readUnitCondition;
         this._nowRealUsec = nowRealUsec;
         this._timeouts = timeouts;
@@ -498,6 +521,14 @@ export class CockpitClient {
         this._state = CockpitClientState.STARTING;
         // The service on the bus (serviceLink.js), from the connection's arrival until destroy().
         this._link = null;
+        // The sessions the sampler serves (samplerSessionsClient.js), from the connection's arrival until destroy().
+        this._samplerSessionsClient = null;
+        // True while the sessions drawn are the sampler's: its client serves them and holds an object
+        // (_followSamplerSessions).
+        this._isSessionsFromSampler = false;
+        // The sampler's sessions object as last told (onServingChanged, onSessions): what is drawn while
+        // _isSessionsFromSampler.
+        this._samplerSessions = null;
         // True while the Changed subscription is wanted (setSubscriptionWanted); the link holds it while an owner
         // has appeared since.
         this._isSubscriptionWanted = false;
@@ -556,9 +587,15 @@ export class CockpitClient {
         return this._configError;
     }
 
-    /** @returns {{sessions: object|null, network: object|null, mounts: object|null}} Each source's latest object. */
+    /**
+     * @returns {{sessions: object|null, network: object|null, mounts: object|null}} Each source's latest object; the
+     *     sessions are the sampler's while it serves them and holds an object.
+     */
     get sourcesByName() {
-        return Object.fromEntries(this._sourcesByName);
+        const sourcesByName = Object.fromEntries(this._sourcesByName);
+        if (this._isSessionsFromSampler)
+            sourcesByName[SAMPLER_SERVED_SOURCE_NAME] = this._samplerSessions;
+        return sourcesByName;
     }
 
     /**
@@ -570,7 +607,7 @@ export class CockpitClient {
      * @returns {{isStale: boolean, shouldPull: boolean, ageSeconds: number|null}} The verdict.
      */
     sourceFreshness(sourceName) {
-        const source = this._sourcesByName.get(sourceName) ?? null;
+        const source = this._drawnSource(sourceName);
         const pullStamps = this._pullStampsBySourceName.get(sourceName);
         return decideSourceFreshness({
             sampledAtUsec: source?.sampledAtUsec ?? null,
@@ -607,7 +644,7 @@ export class CockpitClient {
         let staleSourceBits = 0;
         for (let sourceIndex = 0; sourceIndex < COCKPIT_SOURCE_NAMES.length; sourceIndex++) {
             const sourceName = COCKPIT_SOURCE_NAMES[sourceIndex];
-            const source = this._sourcesByName.get(sourceName) ?? null;
+            const source = this._drawnSource(sourceName);
             const pullStamps = this._pullStampsBySourceName.get(sourceName);
             const intervalSeconds = this._judgedIntervalSeconds(sourceName, source);
             const isStale = isSourceStaleAt(source?.sampledAtUsec ?? null, intervalSeconds, nowRealUsec,
@@ -643,9 +680,10 @@ export class CockpitClient {
     }
 
     /**
-     * Stops everything for good: releases a held watch (an UnwatchCockpit no cancel can stop), cancels every call in
-     * flight, removes every timeout, destroys the link (its name watch and any subscription), settles every pull and
-     * forgets every listener. Each step runs whatever the others throw. Safe twice.
+     * Stops everything for good: releases a held watch (an UnwatchCockpit no cancel can stop), destroys the sampler
+     * sessions client (which releases its own watch the same way), cancels every call in flight, removes every
+     * timeout, destroys the link (its name watch and any subscription), settles every pull and forgets every listener.
+     * Each step runs whatever the others throw. Safe twice.
      *
      * @returns {void}
      */
@@ -655,6 +693,7 @@ export class CockpitClient {
         this._isDestroyed = true;
         runEveryStep([
             {name: 'release the cockpit watch', run: () => this._sendUnwatchCockpit(null)},
+            {name: 'destroy the sampler sessions client', run: () => this._destroySamplerSessionsClient()},
             {name: 'cancel the calls in flight', run: () => this._cancellable.cancel()},
             {name: 'remove the timeouts', run: () => this._cancelStartChainStep()},
             {name: 'destroy the link', run: () => this._destroyLink()},
@@ -669,7 +708,7 @@ export class CockpitClient {
     /**
      * Says whether a cockpit watch is wanted (lib/cockpitInteraction.js isCockpitWatchWanted). Only a change is sent,
      * and only to an owner: WatchCockpit when it becomes wanted, UnwatchCockpit when it stops being. With no owner it
-     * is only recorded, and sent when one appears.
+     * is only recorded, and sent when one appears. It is forwarded to the sampler sessions client too.
      *
      * @param {boolean} isWanted - True while a cockpit card is visible or the dropdown is open.
      * @returns {void}
@@ -678,6 +717,7 @@ export class CockpitClient {
         if (this._isDestroyed || isWanted === this._isWatchWanted)
             return;
         this._isWatchWanted = isWanted;
+        this._forwardWatchWantedToSampler(isWanted);
         if (this._nameOwner === null)
             return;
         if (isWanted)
@@ -692,8 +732,8 @@ export class CockpitClient {
      * and a client that does not want it hears no Changed (an owner appearing is still read with GetState). Only a
      * change acts: becoming wanted with an owner subscribes, then reads GetState (a fresh read: whatever changed while
      * unsubscribed, a restart included); with no owner it is only recorded, and the owner's appearance subscribes and
-     * reads once. Becoming unwanted unsubscribes, and a GetState still on its way is applied when it answers. Does
-     * nothing once destroyed. Independent of setWatchWanted.
+     * reads once. Becoming unwanted unsubscribes, and a GetState still on its way is applied when it answers. It is
+     * forwarded to the sampler sessions client too. Does nothing once destroyed. Independent of setWatchWanted.
      *
      * @param {boolean} isWanted - True while the client should hear every Changed.
      * @returns {void}
@@ -702,6 +742,7 @@ export class CockpitClient {
         if (this._isDestroyed || isWanted === this._isSubscriptionWanted)
             return;
         this._isSubscriptionWanted = isWanted;
+        this._samplerSessionsClient?.setSubscriptionWanted(isWanted);
         if (!isWanted) {
             this._link?.setSubscribed(false);
             return;
@@ -746,7 +787,9 @@ export class CockpitClient {
      * suspect source reads stale. A GetState that fails, or answers no readable state, completes the pull too: it is
      * logged once per key, the completion is stamped and the source told, so a service that keeps its name but hangs
      * reads stale; the next interval asks again. With no owner, a source that already reads stale is not told again:
-     * nothing about it changed, so its card is not redrawn every interval while the service is gone.
+     * nothing about it changed, so its card is not redrawn every interval while the service is gone. While the
+     * sampler's sessions are drawn, a sessions pull is stamped the same way but asks the sampler
+     * (_pullSamplerSessions), and with no sampler on the bus completes at once.
      *
      * @param {string} sourceName - One of COCKPIT_SOURCE_NAMES.
      * @returns {Promise<{pulled: boolean}>} Settles once the pull did (never rejects): pulled is true when one was
@@ -757,7 +800,9 @@ export class CockpitClient {
             return Promise.resolve({pulled: false});
         const pullStamps = this._pullStampsBySourceName.get(sourceName);
         pullStamps.requestedAtUsec = this._nowRealUsec();
-        if (this._nameOwner === null) {
+        const isSamplerPull = this._isSourceFromSampler(sourceName);
+        const hasOwnerToAsk = isSamplerPull ? this._samplerSessionsClient.hasOwner : this._nameOwner !== null;
+        if (!hasOwnerToAsk) {
             // Read before the completion is stamped, which is what makes a suspect source stale.
             const wasStale = this.sourceFreshness(sourceName).isStale;
             pullStamps.completedAtUsec = pullStamps.requestedAtUsec;
@@ -768,6 +813,8 @@ export class CockpitClient {
             }
             return Promise.resolve({pulled: true});
         }
+        if (isSamplerPull)
+            return this._pullSamplerSessions();
         return new Promise(resolve => {
             this._pendingPulls.push({sourceName, resolve});
             if (!this._isStateRequestInFlight)
@@ -776,7 +823,8 @@ export class CockpitClient {
     }
 
     /**
-     * Asks the service to bring one session's herdr pane to the front (FocusSession).
+     * Asks the service whose sessions are drawn to bring one session's herdr pane to the front (FocusSession): the
+     * sampler while its sessions are drawn, the cockpit service otherwise.
      *
      * @param {string} sessionId - The session row's id.
      * @returns {Promise<{focused: boolean|null, windowPid: number|null, error: string|null,
@@ -793,8 +841,13 @@ export class CockpitClient {
         }
         const focusSessionParameters = new GLib.Variant(FOCUS_SESSION_PARAMETERS_SIGNATURE, [sessionId]);
         return new Promise(resolve => {
+            const onAnswered = (error, reply) => resolve(this._readFocusSessionReply(error, reply));
+            if (this._isSessionsFromSampler) {
+                this._samplerSessionsClient.focusSession(focusSessionParameters, this._cancellable, onAnswered);
+                return;
+            }
             this._callService(COCKPIT_FOCUS_SESSION_METHOD_NAME, focusSessionParameters, this._cancellable,
-                (error, reply) => resolve(this._readFocusSessionReply(error, reply)));
+                onAnswered);
         });
     }
 
@@ -1048,7 +1101,9 @@ export class CockpitClient {
 
     /**
      * Sends a StartUnit that waited for the connection, and starts following the service: the link reports its owner
-     * (soon after, even when nobody owns the name) and, while subscribed, delivers its Changed.
+     * (soon after, even when nobody owns the name) and, while subscribed, delivers its Changed. Beside it, it starts
+     * following the sessions the sampler serves (samplerSessionsClient.js), with the client's wants so far; that client
+     * asks the sampler nothing until the cockpit service appears.
      *
      * @param {Gio.DBusConnection} connection - The bus connection.
      * @returns {void}
@@ -1058,6 +1113,14 @@ export class CockpitClient {
             return;
         this._connection = connection;
         this._attemptServiceStartIfConnected();
+        this._samplerSessionsClient = new SamplerSessionsClient(connection, {
+            createLink: this._createSessionsLink,
+            errorLog: this._errorLog,
+            onServingChanged: () => this._followSamplerSessions(CockpitSourcesCause.READ),
+            onSessions: (_sessions, cause) => this._followSamplerSessions(cause),
+        });
+        this._samplerSessionsClient.setSubscriptionWanted(this._isSubscriptionWanted);
+        this._samplerSessionsClient.setWatchWanted(this._isWatchWanted);
         this._link = this._createLink(connection, {
             onOwnerChanged: nameOwner => this._followNameOwner(nameOwner),
             onSignal: parameters => this._onChangedSignal(parameters),
@@ -1122,7 +1185,8 @@ export class CockpitClient {
      * A service is on the bus: it runs, so the StartUnit chain ends (its pending timeout removed, and a StartUnit or a
      * unit read still on its way superseded), and its failed first reads are counted from 0; a wanted subscription is
      * made, its state is read whether the subscription is wanted or not (in that order: serviceLink.js's
-     * setSubscribed), and a wanted watch asserted.
+     * setSubscribed), and a wanted watch asserted. The sampler sessions client hears that the cockpit is configured
+     * (setConfigured), which asks the sampler for its sessions where nothing of its owner was read yet.
      *
      * @param {string} nameOwner - Its unique name.
      * @returns {void}
@@ -1137,6 +1201,7 @@ export class CockpitClient {
         this._requestState(CockpitSourcesCause.READ);
         if (this._isWatchWanted)
             this._sendWatchCockpit();
+        this._samplerSessionsClient?.setConfigured();
     }
 
     /**
@@ -1373,10 +1438,12 @@ export class CockpitClient {
     /**
      * Keeps each source an answer or a Changed carries. A source whose stamp changes (forward, or back with the wall
      * clock) has both pull stamps cleared: it was refreshed, so it starts a new suspicion cycle, and reads
-     * stale only once a pull of that cycle answers its new stamp.
+     * stale only once a pull of that cycle answers its new stamp. While the sampler's sessions are drawn, Cockpit1's
+     * are kept, to be drawn again should a sampler refuse Sessions1, but they are not the ones drawn: they are neither
+     * named as changed nor allowed to clear the pull stamps, which are the sampler's sessions' then.
      *
      * @param {object} sources - Source objects by name; a name the client does not know is ignored.
-     * @returns {string[]} The names whose object changed, in COCKPIT_SOURCE_NAMES's order.
+     * @returns {string[]} The names whose object drawn changed, in COCKPIT_SOURCE_NAMES's order.
      */
     _storeSources(sources) {
         const changedSourceNames = [];
@@ -1385,11 +1452,13 @@ export class CockpitClient {
                 continue;
             const previousSource = this._sourcesByName.get(sourceName);
             const source = sources[sourceName];
+            this._sourcesByName.set(sourceName, source);
+            if (this._isSourceFromSampler(sourceName))
+                continue;
             if (!isSameAsJson(previousSource, source))
                 changedSourceNames.push(sourceName);
             if (isSampleStampChanged(previousSource, source))
                 this._pullStampsBySourceName.set(sourceName, emptyPullStamps());
-            this._sourcesByName.set(sourceName, source);
         }
         return changedSourceNames;
     }
@@ -1518,6 +1587,120 @@ export class CockpitClient {
      */
     _callService(methodName, parameters, cancellable, onAnswered) {
         this._link.call(methodName, parameters, cancellable, onAnswered);
+    }
+
+    /**
+     * Says whether a source is drawn from the sampler now: the sessions, while the sampler serves them and holds an
+     * object.
+     *
+     * @param {string} sourceName - One of COCKPIT_SOURCE_NAMES.
+     * @returns {boolean} True when the sampler's object is the one drawn.
+     */
+    _isSourceFromSampler(sourceName) {
+        return sourceName === SAMPLER_SERVED_SOURCE_NAME && this._isSessionsFromSampler;
+    }
+
+    /**
+     * The object drawn for a source: the sampler's sessions while it serves them, else Cockpit1's latest. Allocates
+     * nothing, so staleSourceMask can read it at every Sample.
+     *
+     * @param {string} sourceName - One of COCKPIT_SOURCE_NAMES.
+     * @returns {object|null} The source, or null for one with no data (or one the client does not know).
+     */
+    _drawnSource(sourceName) {
+        if (this._isSourceFromSampler(sourceName))
+            return this._samplerSessions;
+        return this._sourcesByName.get(sourceName) ?? null;
+    }
+
+    /**
+     * Follows what the sampler sessions client holds (samplerSessionsClient.js onServingChanged, of cause
+     * CockpitSourcesCause.READ, and onSessions, of the cause that brought the object). The sampler's sessions are
+     * drawn while it serves them and holds an object, which it does from its first sessions object that is not null
+     * (it answers null until its first sessions sample); Cockpit1's otherwise. When the object drawn changes it is told
+     * as one sources event naming the sessions, with the cause, except for a pull's answer: the pull tells its own
+     * completion, once (_completeSamplerSessionsPull). A switch of side clears the sessions' pull stamps (the object
+     * drawn is another, so its suspicion cycle starts afresh), as a new stamp does, as _storeSources does for
+     * Cockpit1's.
+     *
+     * @param {string} cause - What brought the change: a CockpitSourcesCause.
+     * @returns {void}
+     */
+    _followSamplerSessions(cause) {
+        if (this._isDestroyed)
+            return;
+        const samplerSessionsClient = this._samplerSessionsClient;
+        const previousSessions = this._drawnSource(SAMPLER_SERVED_SOURCE_NAME);
+        const wasFromSampler = this._isSessionsFromSampler;
+        this._samplerSessions = samplerSessionsClient.sessions;
+        this._isSessionsFromSampler = samplerSessionsClient.isServing && this._samplerSessions !== null;
+        const drawnSessions = this._drawnSource(SAMPLER_SERVED_SOURCE_NAME);
+        if (isSameAsJson(previousSessions, drawnSessions))
+            return;
+        const isSideSwitched = wasFromSampler !== this._isSessionsFromSampler;
+        if (isSideSwitched || isSampleStampChanged(previousSessions, drawnSessions))
+            this._pullStampsBySourceName.set(SAMPLER_SERVED_SOURCE_NAME, emptyPullStamps());
+        if (cause === CockpitSourcesCause.PULL)
+            return;
+        this._notifyListeners({type: CockpitClientEventType.SOURCES, names: [SAMPLER_SERVED_SOURCE_NAME], cause});
+    }
+
+    /**
+     * Pulls the sampler's sessions (its client's readSessions, of cause CockpitSourcesCause.PULL), then completes the
+     * pull, whatever the read answered.
+     *
+     * @returns {Promise<{pulled: boolean}>} Settles once the read did, never rejecting: pulled true.
+     */
+    _pullSamplerSessions() {
+        return this._samplerSessionsClient.readSessions(CockpitSourcesCause.PULL).then(() => {
+            this._runWithoutThrowing('complete the sampler sessions pull', () => this._completeSamplerSessionsPull());
+            return {pulled: true};
+        });
+    }
+
+    /**
+     * Completes a pull of the sampler's sessions, as _applyState completes a pull of Cockpit1's: its completion is
+     * stamped (unless an answer that refreshed the sessions cleared its cycle) and told as a sources event naming the
+     * sessions, of cause CockpitSourcesCause.PULL, so a sampler that keeps its name but hangs, or answers the same old
+     * stamp, makes them read stale. Nothing once destroyed.
+     *
+     * @returns {void}
+     */
+    _completeSamplerSessionsPull() {
+        if (this._isDestroyed)
+            return;
+        this._stampPullCompletions([SAMPLER_SERVED_SOURCE_NAME]);
+        this._notifyListeners({
+            type: CockpitClientEventType.SOURCES, names: [SAMPLER_SERVED_SOURCE_NAME], cause: CockpitSourcesCause.PULL,
+        });
+    }
+
+    /**
+     * Forwards the watch want to the sampler sessions client, if there is one yet. Dropping a sampler watch it held is a
+     * drop of the sessions' watched pace too, so it is stamped as UnwatchCockpit is (_judgedIntervalSeconds).
+     *
+     * @param {boolean} isWanted - The watch want.
+     * @returns {void}
+     */
+    _forwardWatchWantedToSampler(isWanted) {
+        const samplerSessionsClient = this._samplerSessionsClient;
+        if (samplerSessionsClient === null)
+            return;
+        if (!isWanted && samplerSessionsClient.isWatchHeld)
+            this._watchDroppedAtUsec = this._nowRealUsec();
+        samplerSessionsClient.setWatchWanted(isWanted);
+    }
+
+    /**
+     * Destroys the sampler sessions client, if there is one, and lets it go: it releases its watch, cancels its calls,
+     * ends its link and settles its reads (the sessions pulls waiting on them settle too).
+     *
+     * @returns {void}
+     */
+    _destroySamplerSessionsClient() {
+        const samplerSessionsClient = this._samplerSessionsClient;
+        this._samplerSessionsClient = null;
+        samplerSessionsClient?.destroy();
     }
 
     /**

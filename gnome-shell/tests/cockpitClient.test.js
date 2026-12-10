@@ -19,6 +19,9 @@ import {
     AGENTS_TRACK_SAMPLES_PER_CELL, AgentsTrackRecorder, CapState, cockpitClientSessionsReading,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/agentsTrack.js';
 import {HistoryChangeKind} from '../extensions/resource-pulse@zvibaratz.github.io/lib/pulseSnapshots.js';
+import {
+    buildSessionsChangedPayload, buildSessionsStatePayload,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsProtocol.js';
 
 const USEC_PER_SECOND = 1_000_000;
 /** START_CONFIRMATION_TIMEOUT_SECONDS (15), written out: how long an accepted StartUnit waits for the service. */
@@ -48,6 +51,12 @@ const WATCH_COCKPIT = 'WatchCockpit';
 const UNWATCH_COCKPIT = 'UnwatchCockpit';
 const FOCUS_SESSION = 'FocusSession';
 const CHANGED_SIGNAL = 'Changed';
+const GET_SESSIONS = 'GetSessions';
+const WATCH_SESSIONS = 'WatchSessions';
+const UNWATCH_SESSIONS = 'UnwatchSessions';
+const SESSIONS_CHANGED_SIGNAL = 'SessionsChanged';
+/** The unique name owning the sampler's bus name, in the rows that report one. */
+const SAMPLER_OWNER = ':1.90';
 const SINGLE_STRING_SIGNATURE = '(s)';
 /** What FakeLink records in its actions for a subscribe and an unsubscribe; a call records its method's name. */
 const SUBSCRIBE = 'subscribe';
@@ -194,20 +203,23 @@ class FakeTimeouts {
 }
 
 /**
- * A fake link to the service (serviceLink.js's link, as cockpitClient.js's createCockpitLink makes it): a row reports
- * the owner, emits Changed and answers each call. It starts unsubscribed, as the cockpit's link does, and records every
- * subscribe, unsubscribe and call in one ordered list, so a row can read their order.
+ * A fake link to a service (serviceLink.js's link, as cockpitClient.js's createCockpitLink or samplerSessionsClient.js's
+ * createSamplerSessionsLink makes it): a row reports the owner, emits the link's signal (Changed, or SessionsChanged)
+ * and answers each call. It starts unsubscribed, as both links do, and records every subscribe, unsubscribe and call
+ * in one ordered list, so a row can read their order.
  */
 class FakeLink {
     /**
      * @param {object} connection - The connection the client passed.
      * @param {{onOwnerChanged: (nameOwner: string|null) => void, onSignal: (parameters: GLib.Variant) => void}}
      *     callbacks - The client's.
+     * @param {string} [subscribedSignalName] - The one signal the link delivers: Changed by default.
      */
-    constructor(connection, {onOwnerChanged, onSignal}) {
+    constructor(connection, {onOwnerChanged, onSignal}, subscribedSignalName = CHANGED_SIGNAL) {
         this.connection = connection;
         this._onOwnerChanged = onOwnerChanged;
         this._onSignal = onSignal;
+        this._subscribedSignalName = subscribedSignalName;
         this._isSubscribed = false;
         this._isDestroyed = false;
         /** @type {Array<{methodName: string, parameters: GLib.Variant|null, cancellable: Gio.Cancellable|null,
@@ -311,15 +323,15 @@ class FakeLink {
     }
 
     /**
-     * Delivers a D-Bus signal from the owner as the subscription does: only while subscribed, and only Changed (the
-     * member the cockpit's link subscribes to).
+     * Delivers a D-Bus signal from the owner as the subscription does: only while subscribed, and only the link's own
+     * signal (the member it subscribes to: Changed for the cockpit's link).
      *
      * @param {string} signalName - The signal's name.
      * @param {GLib.Variant} parameters - Its parameters.
      * @returns {void}
      */
     emitSignal(signalName, parameters) {
-        if (this._isSubscribed && signalName === CHANGED_SIGNAL)
+        if (this._isSubscribed && signalName === this._subscribedSignalName)
             this._onSignal(parameters);
     }
 
@@ -349,13 +361,17 @@ class FakeLink {
     }
 }
 
-/** A fake createLink: records each link the client makes. */
+/** A fake createLink (or createSessionsLink): records each link the client makes. */
 class FakeLinkFactory {
-    constructor() {
+    /**
+     * @param {object} [options] - The links' shape.
+     * @param {string} [options.subscribedSignalName] - The one signal each link delivers: Changed by default.
+     */
+    constructor({subscribedSignalName = CHANGED_SIGNAL} = {}) {
         /** @type {FakeLink[]} Every link made, in order. */
         this.links = [];
         this.createLink = (connection, callbacks) => {
-            const link = new FakeLink(connection, callbacks);
+            const link = new FakeLink(connection, callbacks, subscribedSignalName);
             this.links.push(link);
             return link;
         };
@@ -467,16 +483,21 @@ async function valueOnceSettled(promise) {
  * @param {object|null} [options.cachedLayout] - The layout the extension seeds the client with; none by default.
  * @param {boolean} [options.isSubscriptionWanted] - True to want the Changed subscription from the start, as the
  *     extension does while a cockpit card can be seen. False by default, as the client starts.
- * @returns {object} {client, clock, timeouts, serviceStarter, linkFactory, link, systemdUnit, events, logged,
- *     infoLines}.
+ * @param {string|null} [options.samplerOwner] - The sampler's owner, reported before the service's; by default the
+ *     sessions link never reports one, so the client reads every source from Cockpit1 alone and asks the sampler
+ *     nothing.
+ * @returns {object} {client, clock, timeouts, serviceStarter, linkFactory, link, sessionsLinkFactory, sessionsLink,
+ *     systemdUnit, events, logged, infoLines}.
  */
 function makeClientFixture({
     nameOwner = OWNER, isOwnerReported = true, cachedLayout = undefined, isSubscriptionWanted = false,
+    samplerOwner = undefined,
 } = {}) {
     const clock = {nowUsec: START_USEC, nowRealUsec: FIRST_STATE_REAL_USEC};
     const timeouts = new FakeTimeouts();
     const serviceStarter = new FakeServiceStarter();
     const linkFactory = new FakeLinkFactory();
+    const sessionsLinkFactory = new FakeLinkFactory({subscribedSignalName: SESSIONS_CHANGED_SIGNAL});
     const systemdUnit = new FakeSystemdUnit();
     const logged = [];
     const infoLines = [];
@@ -484,6 +505,7 @@ function makeClientFixture({
         connection: FAKE_CONNECTION,
         startUnit: serviceStarter.startUnit,
         createLink: linkFactory.createLink,
+        createSessionsLink: sessionsLinkFactory.createLink,
         readUnitCondition: systemdUnit.readUnitCondition,
         nowUsec: () => clock.nowUsec,
         nowRealUsec: () => clock.nowRealUsec,
@@ -497,9 +519,15 @@ function makeClientFixture({
     client.setSubscriptionWanted(isSubscriptionWanted);
     client.start();
     const [link] = linkFactory.links;
+    const [sessionsLink] = sessionsLinkFactory.links;
+    if (samplerOwner !== undefined)
+        sessionsLink?.setNameOwner(samplerOwner);
     if (isOwnerReported)
         link?.setNameOwner(nameOwner);
-    return {client, clock, timeouts, serviceStarter, linkFactory, link, systemdUnit, events, logged, infoLines};
+    return {
+        client, clock, timeouts, serviceStarter, linkFactory, link, sessionsLinkFactory, sessionsLink, systemdUnit,
+        events, logged, infoLines,
+    };
 }
 
 /**
@@ -1666,5 +1694,270 @@ test('cockpitClient: wanting the subscription while a pull\'s GetState is in fli
         isStaleAfterSupersededAnswer: false, pullAfterSupersededAnswer: UNSETTLED,
         eventsAfterFreshAnswer: [{type: 'sources', names: ['mounts'], cause: READ}], isStaleAfterFreshAnswer: true,
         pullAfterFreshAnswer: {pulled: true},
+    });
+});
+
+// Where the sessions come from: the sampler's Sessions1 while it serves them (samplerSessionsClient.js, through the
+// fixture's sessions link), Cockpit1's otherwise. The sampler client's own policy has its rows in
+// samplerSessionsClient.test.js; these pin the cockpit client's routing.
+/** A unique name of a second sampler, the one that takes the sampler's name over. */
+const NEXT_SAMPLER_OWNER = ':1.91';
+const UNKNOWN_METHOD_ERROR_NAME = 'org.freedesktop.DBus.Error.UnknownMethod';
+const UNKNOWN_INTERFACE_ERROR_NAME = 'org.freedesktop.DBus.Error.UnknownInterface';
+/** What a sampler from before Sessions1 says with its refusal; the client reads the error's name, never this. */
+const NO_SESSIONS_INTERFACE_MESSAGE = 'No such interface “io.github.zvibaratz.ResourcePulse.Sessions1”';
+const SAMPLER_SESSION_ID = 'wS:p1';
+/** The sampler's sessions: another session than Cockpit1's, its fields in the reader's order. */
+const SAMPLER_SESSIONS_SOURCE = {
+    ...SESSIONS_SOURCE,
+    rows: [{...SESSIONS_SOURCE.rows[0], id: SAMPLER_SESSION_ID, name: 'sampler-desk', workspaceId: 'wS'}],
+};
+/** The sampler's sessions resampled: the session now waits on you. */
+const RESAMPLED_SAMPLER_SESSIONS_SOURCE = sessionsSourceInStates(['blocked'], RESAMPLED_AT_USEC);
+/** Cockpit1's sessions resampled, nothing else changed. */
+const RESAMPLED_SESSIONS_SOURCE = {...SESSIONS_SOURCE, sampledAtUsec: RESAMPLED_AT_USEC};
+/** Where a sessions stamp turns suspect with no watch: three intervals of 60 s. */
+const SESSIONS_SUSPECT_AFTER_SECONDS = STALE_INTERVALS * SESSIONS_SOURCE.intervalSeconds;
+
+/**
+ * Answers the sessions link's oldest GetSessions with a sessions state.
+ *
+ * @param {FakeLink} sessionsLink - The fixture's sessions link.
+ * @param {object|null} [sessions] - The sessions object; SAMPLER_SESSIONS_SOURCE by default.
+ * @returns {void}
+ */
+function answerSessions(sessionsLink, sessions = SAMPLER_SESSIONS_SOURCE) {
+    const sessionsPayload = buildSessionsStatePayload({
+        serviceStartedAtUsec: SERVICE_STARTED_AT_USEC, latestPublishedAtUsec: PUBLISHED_AT_USEC, sessions,
+    });
+    sessionsLink.answer(GET_SESSIONS, new GLib.Variant(SINGLE_STRING_SIGNATURE, [sessionsPayload]));
+}
+
+/**
+ * Refuses the sessions link's oldest GetSessions as a sampler from before Sessions1 does: a remote D-Bus error.
+ *
+ * @param {FakeLink} sessionsLink - The fixture's sessions link.
+ * @param {string} [errorName] - The remote error's name: UnknownMethod by default.
+ * @returns {void}
+ */
+function refuseSessions(sessionsLink, errorName = UNKNOWN_METHOD_ERROR_NAME) {
+    sessionsLink.fail(GET_SESSIONS, Gio.DBusError.new_for_dbus_error(errorName, NO_SESSIONS_INTERFACE_MESSAGE));
+}
+
+/**
+ * Emits one SessionsChanged on the sessions link.
+ *
+ * @param {FakeLink} sessionsLink - The fixture's sessions link.
+ * @param {object|null} sessions - The new sessions object.
+ * @returns {void}
+ */
+function emitSessionsChanged(sessionsLink, sessions) {
+    const changedPayload = buildSessionsChangedPayload({publishedAtUsec: PUBLISHED_AT_USEC, sessions});
+    sessionsLink.emitSignal(SESSIONS_CHANGED_SIGNAL, new GLib.Variant(SINGLE_STRING_SIGNATURE, [changedPayload]));
+}
+
+/**
+ * A live client, as makeLiveClientFixture's, whose sampler was on the bus from the start and answered its GetSessions
+ * with SAMPLER_SESSIONS_SOURCE: the sessions drawn are the sampler's. Its events so far are cleared.
+ *
+ * @returns {object} makeClientFixture's fixture.
+ */
+function makeSamplerServedFixture() {
+    const fixture = makeClientFixture({isSubscriptionWanted: true, samplerOwner: SAMPLER_OWNER});
+    fixture.serviceStarter.succeed();
+    answerState(fixture.link);
+    answerSessions(fixture.sessionsLink);
+    fixture.events.length = 0;
+    return fixture;
+}
+
+test('cockpitClient: with no sampler on the bus (every fixture\'s default) the sessions link is made beside the ' +
+    'cockpit\'s and asked nothing, so the sessions are Cockpit1\'s', () => {
+    const {client, sessionsLinkFactory, sessionsLink} = makeLiveClientFixture();
+    assertEqual({
+        sessionsLinkCount: sessionsLinkFactory.links.length, sessionsCalls: sessionsLink.calledMethodNames,
+        sessions: client.sourcesByName.sessions,
+    }, {sessionsLinkCount: 1, sessionsCalls: [], sessions: SESSIONS_SOURCE});
+});
+
+test('cockpitClient: a sampler on the bus is asked nothing before the cockpit service appears; then it is asked ' +
+    'GetSessions, and its sessions are drawn, told once (cause read), while network and mounts stay Cockpit1\'s', () => {
+    const {client, serviceStarter, link, sessionsLink, events} = makeClientFixture({
+        isSubscriptionWanted: true, samplerOwner: SAMPLER_OWNER, isOwnerReported: false,
+    });
+    const sessionsActionsBeforeCockpit = [...sessionsLink.actions];
+    link.setNameOwner(OWNER);
+    serviceStarter.succeed();
+    answerState(link);
+    const eventCountBeforeSessions = events.length;
+    answerSessions(sessionsLink);
+    assertEqual({
+        sessionsActionsBeforeCockpit, sessionsActions: sessionsLink.actions, sourcesByName: client.sourcesByName,
+        eventsAfterSessions: events.slice(eventCountBeforeSessions),
+    }, {
+        sessionsActionsBeforeCockpit: [], sessionsActions: [SUBSCRIBE, GET_SESSIONS],
+        sourcesByName: {...SOURCES, sessions: SAMPLER_SESSIONS_SOURCE},
+        eventsAfterSessions: [{type: 'sources', names: ['sessions'], cause: READ}],
+    });
+});
+
+test('cockpitClient: a GetSessions refused with UnknownMethod or UnknownInterface (a sampler from before Sessions1) ' +
+    'is read as no sessions served: nothing told or logged, and the sessions, their Changed and focusSession stay ' +
+    'Cockpit1\'s', () => {
+    const outcomes = [UNKNOWN_METHOD_ERROR_NAME, UNKNOWN_INTERFACE_ERROR_NAME].map(errorName => {
+        const {client, serviceStarter, link, sessionsLink, events, logged} = makeClientFixture({
+            isSubscriptionWanted: true, samplerOwner: SAMPLER_OWNER,
+        });
+        serviceStarter.succeed();
+        answerState(link);
+        events.length = 0;
+        refuseSessions(sessionsLink, errorName);
+        const eventsAfterRefusal = [...events];
+        emitChanged(link, {sources: {sessions: RESAMPLED_SESSIONS_SOURCE}});
+        client.focusSession(FOCUSABLE_SESSION_ID);
+        return {
+            eventsAfterRefusal, eventsAfterChanged: events.slice(eventsAfterRefusal.length),
+            sessions: client.sourcesByName.sessions, focusCalls: link.callsOf(FOCUS_SESSION).length,
+            sessionsCalls: sessionsLink.calledMethodNames, logged,
+        };
+    });
+    const expectedOutcome = {
+        eventsAfterRefusal: [], eventsAfterChanged: [{type: 'sources', names: ['sessions'], cause: CHANGED}],
+        sessions: RESAMPLED_SESSIONS_SOURCE, focusCalls: 1, sessionsCalls: [GET_SESSIONS], logged: [],
+    };
+    assertEqual(outcomes, [expectedOutcome, expectedOutcome]);
+});
+
+test('cockpitClient: while the sampler serves the sessions, a Changed of Cockpit1\'s sessions is neither drawn nor ' +
+    'told; a SessionsChanged is drawn and told (cause changed), and focusSession goes to the sampler', async () => {
+    const {client, link, sessionsLink, events} = makeSamplerServedFixture();
+    emitChanged(link, {sources: {sessions: RESAMPLED_SESSIONS_SOURCE}});
+    const eventsAfterCockpitChange = [...events];
+    const drawnAfterCockpitChange = client.sourcesByName.sessions;
+    emitSessionsChanged(sessionsLink, RESAMPLED_SAMPLER_SESSIONS_SOURCE);
+    const focusPromise = client.focusSession(SAMPLER_SESSION_ID);
+    const focusReplyText = buildFocusSessionReply({focused: true, windowPid: null, error: null,
+        windowPidCandidates: [5151]});
+    sessionsLink.answer(FOCUS_SESSION, new GLib.Variant(SINGLE_STRING_SIGNATURE, [focusReplyText]));
+    assertEqual({
+        eventsAfterCockpitChange, drawnAfterCockpitChange, drawnAfterSamplerChange: client.sourcesByName.sessions,
+        events, focusReply: await valueOnceSettled(focusPromise),
+        sentFocusIds: sessionsLink.callsOf(FOCUS_SESSION).map(call => call.parameters.deepUnpack()[0]),
+        cockpitFocusCalls: link.callsOf(FOCUS_SESSION).length,
+    }, {
+        eventsAfterCockpitChange: [], drawnAfterCockpitChange: SAMPLER_SESSIONS_SOURCE,
+        drawnAfterSamplerChange: RESAMPLED_SAMPLER_SESSIONS_SOURCE,
+        events: [{type: 'sources', names: ['sessions'], cause: CHANGED}],
+        focusReply: {focused: true, windowPid: null, error: null, windowPidCandidates: [5151]},
+        sentFocusIds: [SAMPLER_SESSION_ID], cockpitFocusCalls: 0,
+    });
+});
+
+test('cockpitClient: while the sampler serves the sessions, a suspect sessions pull asks the sampler GetSessions, not ' +
+    'Cockpit1; an answer of the same old stamp completes it once (cause pull), so the sessions read stale, and a ' +
+    'Changed of Cockpit1\'s sessions meanwhile ends nothing', async () => {
+    const {client, clock, link, sessionsLink, events} = makeSamplerServedFixture();
+    clock.nowRealUsec = usecAfter(SAMPLED_AT_USEC, SESSIONS_SUSPECT_AFTER_SECONDS + 1);
+    const cockpitCallCountBeforePull = link.calls.length;
+    const pullPromise = client.pullIfSuspicious('sessions');
+    const sessionsCallsFromPull = [...sessionsLink.calledMethodNames];
+    emitChanged(link, {sources: {sessions: RESAMPLED_SESSIONS_SOURCE}});
+    answerSessions(sessionsLink);
+    assertEqual({
+        sessionsCallsFromPull, cockpitCallsFromPull: link.calls.length - cockpitCallCountBeforePull,
+        pull: await valueOnceSettled(pullPromise), isStale: client.sourceFreshness('sessions').isStale, events,
+    }, {
+        sessionsCallsFromPull: [GET_SESSIONS, GET_SESSIONS], cockpitCallsFromPull: 0, pull: {pulled: true},
+        isStale: true, events: [{type: 'sources', names: ['sessions'], cause: PULL}],
+    });
+});
+
+test('cockpitClient: while the sampler served the sessions and has left the bus, they are kept, and a suspect pull ' +
+    'asks nobody and completes at once, so they read stale', async () => {
+    const {client, clock, link, sessionsLink, events} = makeSamplerServedFixture();
+    sessionsLink.setNameOwner(null);
+    clock.nowRealUsec = usecAfter(SAMPLED_AT_USEC, SESSIONS_SUSPECT_AFTER_SECONDS + 1);
+    const pull = await valueOnceSettled(client.pullIfSuspicious('sessions'));
+    assertEqual({
+        pull, sessions: client.sourcesByName.sessions, isStale: client.sourceFreshness('sessions').isStale, events,
+        sessionsCalls: sessionsLink.calledMethodNames, cockpitCalls: link.calledMethodNames,
+    }, {
+        pull: {pulled: true}, sessions: SAMPLER_SESSIONS_SOURCE, isStale: true,
+        events: [{type: 'sources', names: ['sessions'], cause: PULL}], sessionsCalls: [GET_SESSIONS],
+        cockpitCalls: [GET_STATE],
+    });
+});
+
+test('cockpitClient: a new sampler owner that refuses Sessions1 switches the sessions back to Cockpit1\'s latest ' +
+    '(kept while the sampler served), told once (cause read), and focusSession goes to Cockpit1 again', () => {
+    const {client, link, sessionsLink, events} = makeSamplerServedFixture();
+    emitChanged(link, {sources: {sessions: RESAMPLED_SESSIONS_SOURCE}});
+    sessionsLink.setNameOwner(NEXT_SAMPLER_OWNER);
+    const drawnBeforeRefusal = client.sourcesByName.sessions;
+    refuseSessions(sessionsLink);
+    client.focusSession(FOCUSABLE_SESSION_ID);
+    assertEqual({
+        drawnBeforeRefusal, drawn: client.sourcesByName.sessions, events,
+        sessionsCalls: sessionsLink.calledMethodNames, cockpitFocusCalls: link.callsOf(FOCUS_SESSION).length,
+    }, {
+        drawnBeforeRefusal: SAMPLER_SESSIONS_SOURCE, drawn: RESAMPLED_SESSIONS_SOURCE,
+        events: [{type: 'sources', names: ['sessions'], cause: READ}], sessionsCalls: [GET_SESSIONS, GET_SESSIONS],
+        cockpitFocusCalls: 1,
+    });
+});
+
+test('cockpitClient: the watch want reaches the sampler: WatchSessions once its sessions are read, UnwatchSessions ' +
+    'when unwanted, and destroy() releases a held one uncancellable and destroys the sessions link', () => {
+    const {client, serviceStarter, link, sessionsLink} = makeClientFixture({
+        isSubscriptionWanted: true, samplerOwner: SAMPLER_OWNER,
+    });
+    client.setWatchWanted(true);
+    serviceStarter.succeed();
+    answerState(link);
+    const sessionsCallsBeforeAnswer = [...sessionsLink.calledMethodNames];
+    answerSessions(sessionsLink);
+    client.setWatchWanted(false);
+    client.setWatchWanted(true);
+    client.destroy();
+    const unwatchCalls = sessionsLink.callsOf(UNWATCH_SESSIONS);
+    assertEqual({
+        sessionsCallsBeforeAnswer, sessionsCalls: sessionsLink.calledMethodNames,
+        unwatchCancellables: unwatchCalls.map(call => call.cancellable === null ? 'none' : 'the client\'s'),
+        isSessionsLinkDestroyed: sessionsLink.isDestroyed,
+    }, {
+        sessionsCallsBeforeAnswer: [GET_SESSIONS],
+        sessionsCalls: [GET_SESSIONS, WATCH_SESSIONS, UNWATCH_SESSIONS, WATCH_SESSIONS, UNWATCH_SESSIONS],
+        unwatchCancellables: ['the client\'s', 'none'], isSessionsLinkDestroyed: true,
+    });
+});
+
+test('cockpitClient: a sampler that serves Sessions1 but answers null sessions (none sampled yet) leaves Cockpit1\'s ' +
+    'drawn and focused, telling nothing; its first sessions in a SessionsChanged switch to them, told once (cause ' +
+    'changed); a new sampler owner answering null (one just restarted) leaves them drawn, telling nothing', () => {
+    const {client, serviceStarter, link, sessionsLink, events} = makeClientFixture({
+        isSubscriptionWanted: true, samplerOwner: SAMPLER_OWNER,
+    });
+    serviceStarter.succeed();
+    answerState(link);
+    events.length = 0;
+    answerSessions(sessionsLink, null);
+    const drawnAfterNullAnswer = client.sourcesByName.sessions;
+    client.focusSession(FOCUSABLE_SESSION_ID);
+    const eventsAfterNullAnswer = [...events];
+    emitSessionsChanged(sessionsLink, SAMPLER_SESSIONS_SOURCE);
+    const eventsAfterFirstSessions = events.slice(eventsAfterNullAnswer.length);
+    sessionsLink.setNameOwner(NEXT_SAMPLER_OWNER);
+    answerSessions(sessionsLink, null);
+    client.focusSession(SAMPLER_SESSION_ID);
+    assertEqual({
+        drawnAfterNullAnswer, eventsAfterNullAnswer, eventsAfterFirstSessions,
+        drawnAfterRestart: client.sourcesByName.sessions, eventCount: events.length,
+        cockpitFocusIds: link.callsOf(FOCUS_SESSION).map(call => call.parameters.deepUnpack()[0]),
+        samplerFocusIds: sessionsLink.callsOf(FOCUS_SESSION).map(call => call.parameters.deepUnpack()[0]),
+    }, {
+        drawnAfterNullAnswer: SESSIONS_SOURCE, eventsAfterNullAnswer: [],
+        eventsAfterFirstSessions: [{type: 'sources', names: ['sessions'], cause: CHANGED}],
+        drawnAfterRestart: SAMPLER_SESSIONS_SOURCE, eventCount: 1, cockpitFocusIds: [FOCUSABLE_SESSION_ID],
+        samplerFocusIds: [SAMPLER_SESSION_ID],
     });
 });

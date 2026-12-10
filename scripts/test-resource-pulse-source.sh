@@ -197,15 +197,16 @@ shell_side_files_matching() {
 }
 
 # lib/, pulseClient.js, pulseServiceStart.js, serviceLink.js, cockpitClient.js,
-# displayConfig.js, cockpitSourceDrawing.js, graph.js and traceGraph.js run under plain gjs in
+# samplerSessionsClient.js, displayConfig.js, cockpitSourceDrawing.js, graph.js
+# and traceGraph.js run under plain gjs in
 # the JS rows above, which only works while they import nothing from the Shell.
 # A listed file that is missing fails the row: an absent file contains nothing,
 # which is not a pass.
 PURE_MODULE_PATHS=("$EXT_DIR/pulseClient.js" "$EXT_DIR/pulseServiceStart.js" "$EXT_DIR/serviceLink.js"
-  "$EXT_DIR/cockpitClient.js" "$EXT_DIR/displayConfig.js" "$EXT_DIR/cockpitSourceDrawing.js" "$EXT_DIR/graph.js"
-  "$EXT_DIR/traceGraph.js")
-row_name="lib/, pulseClient.js, pulseServiceStart.js, serviceLink.js, cockpitClient.js, displayConfig.js,"
-row_name+=" cockpitSourceDrawing.js, graph.js and traceGraph.js import nothing from resource:///"
+  "$EXT_DIR/cockpitClient.js" "$EXT_DIR/samplerSessionsClient.js" "$EXT_DIR/displayConfig.js"
+  "$EXT_DIR/cockpitSourceDrawing.js" "$EXT_DIR/graph.js" "$EXT_DIR/traceGraph.js")
+row_name="lib/, pulseClient.js, pulseServiceStart.js, serviceLink.js, cockpitClient.js, samplerSessionsClient.js,"
+row_name+=" displayConfig.js, cockpitSourceDrawing.js, graph.js and traceGraph.js import nothing from resource:///"
 if ! list_files_under "$EXT_DIR/lib" LIB_MODULE_PATHS -type f -name '*.js'; then
   bad "$row_name — cannot list the JavaScript under $EXT_DIR/lib"
 elif (( ${#LIB_MODULE_PATHS[@]} == 0 )); then
@@ -862,10 +863,11 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# ninety-eight modules and the cockpit service's twenty-one (below), five of them
+# one hundred modules and the cockpit service's twenty-one (below), five of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
 # The shell's eight cockpit modules are its client
-# (cockpitClient.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
+# (cockpitClient.js, which brings the client of the sampler's sessions,
+# samplerSessionsClient.js, and lib/sessionsProtocol.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
 # and data-card drawing (cockpitSourceDrawing.js), the DisplayConfig reader
 # (displayConfig.js), and lib/'s cockpitInteraction, cockpitMonitor
 # and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
@@ -929,14 +931,15 @@ EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/monitorPresentBoxes.js lib/m
 EXPECTED_SHELL_CLOSURE+='lib/plateCaptions.js lib/plateCells.js lib/plotMoment.js lib/plotMomentPlaces.js '
 EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
 EXPECTED_SHELL_CLOSURE+='lib/protocol.js lib/pulseSnapshots.js lib/sessionOrder.js '
-EXPECTED_SHELL_CLOSURE+='lib/sessionsColumnCount.js lib/sessionsFlow.js lib/sessionsTileContent.js '
+EXPECTED_SHELL_CLOSURE+='lib/sessionsColumnCount.js lib/sessionsFlow.js lib/sessionsProtocol.js '
+EXPECTED_SHELL_CLOSURE+='lib/sessionsTileContent.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js lib/surfaceLuminance.js '
 EXPECTED_SHELL_CLOSURE+='lib/teardown.js lib/tileLineBoxes.js lib/tileRenderGate.js lib/topbarColumns.js '
 EXPECTED_SHELL_CLOSURE+='lib/traceRaster.js lib/visibility.js lib/wiring.js lib/wrappedRows.js '
 EXPECTED_SHELL_CLOSURE+='machineCaptionsRow.js machineMark.js monitorGraph.js monitorLayout.js '
 EXPECTED_SHELL_CLOSURE+='monitorPlotMoment.js monitorTile.js pulseClient.js pulseServiceStart.js '
-EXPECTED_SHELL_CLOSURE+='resourcesApp.js serviceLink.js sessionsTile.js sessionsTileCells.js '
-EXPECTED_SHELL_CLOSURE+='sessionsTileColumns.js sessionsTileRow.js '
+EXPECTED_SHELL_CLOSURE+='resourcesApp.js samplerSessionsClient.js serviceLink.js sessionsTile.js '
+EXPECTED_SHELL_CLOSURE+='sessionsTileCells.js sessionsTileColumns.js sessionsTileRow.js '
 EXPECTED_SHELL_CLOSURE+='sessionsTileStrip.js traceGraph.js wrappedRowsLayout.js '
 check "closure: on the real tree, extension.js gives exactly the modules it imports, directly or not" \
   "$(sorted_closure "$EXT_DIR" extension.js)" "${EXPECTED_SHELL_CLOSURE}exit=0"

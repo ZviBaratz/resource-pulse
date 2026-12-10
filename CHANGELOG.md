@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The extension can take the Claude Code sessions from the sampler as well as from the cockpit service: from the
+  sampler whenever it serves them and has sampled them, from the cockpit service otherwise. The sampler serves none
+  yet, so nothing drawn changes now; a later update can move the sessions source without a blank tile.
+
 - Point at the monitor's plots to read a moment: one line through CPU, memory, the pressure strips and the agents
   track at the moment under the pointer, a dot on each trace, and what each read then, beside its own label: "28%",
   "24.1 GiB", "cpu 15%  mem 1%  io 34%  ·  7 working", and "8s ago · 14:02:28  ↗ Resources" under the plot. A gap
