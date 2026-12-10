@@ -465,10 +465,11 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (452 checks): each `cargo test` as a row (the golden files' among them),
-  the program's build, and its flags and exit statuses.
-- `scripts/test-resource-pulse-sampler-constants.sh` (28 checks): the constants against the extension's
-  (`lib/constants.js`, `lib/protocol.js`), and the app names against GLib.
+- `scripts/test-resource-pulse-sampler.sh` (477 checks): each `cargo test` as a row (the golden files' among them),
+  the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
+  and its flags and exit statuses.
+- `scripts/test-resource-pulse-sampler-constants.sh` (29 checks): the constants against the extension's
+  (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`), and the app names against GLib.
 - `scripts/test-resource-pulse-sampler-bus.sh` (39 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), its lines under the
   journal, and the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
