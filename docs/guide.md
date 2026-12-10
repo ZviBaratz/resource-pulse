@@ -1567,6 +1567,7 @@ not. In a 60 s window:
 | major collections in any enabled state | at most one more than disabled |
 | frames in any enabled state | at most the Samples, plus the disabled state's frames, plus 2, plus 13 for each fade (of the top bar's mark, a caption plate or the waiting bay) |
 | frames with the card covered and idle input | at most the disabled state's frames plus 3, plus 13 for each fade |
+| frames with the pointer moving across the monitor tile's CPU plot (`perf --pointer`) | as in any enabled state, plus 1 for each of the plot's slots the pointer crossed |
 | top-bar paints while the top bar is hidden | none |
 | fades of the top bar's mark | at most its changes of face that fade (nothing to the ring; nothing or the ring to the disc), each in at most 13 frames |
 | fades of the mark while the top bar is hidden | none |
@@ -1624,6 +1625,7 @@ desktop:
 ```bash
 scripts/resource-pulse-nested.sh start --gc-log --replay   # or with --no-cockpit: the card alone
 nohup scripts/resource-pulse-nested.sh perf >perf.txt 2>&1   # about 9 minutes; exit 1 names every count budget it found broken
+nohup scripts/resource-pulse-nested.sh perf --pointer >perf.txt 2>&1   # or this: about 14 minutes, the pointer states too
 scripts/resource-pulse-nested.sh stop
 ```
 
@@ -1640,6 +1642,28 @@ scripts/resource-pulse-nested.sh stop
   reads the cockpit (a line a state, beginning `<state>: cockpit`), and a second verdict line names each broken
   cockpit budget, the last
   three rows above. A state not set up as it is named stops it with exit 2.
+- **The pointer on the plots (`--pointer`).** `perf --pointer` measures three more states after the visible one,
+  each with busy input and the cockpit visible, its pointer put first and waited for there, and each over its own
+  60 s window after its 40 s to settle:
+  - `pointer-away`: the pointer off the cockpit, at the stage's left edge half way down (where `check cockpit`
+    rests it). This is the visible state again, with the pointer known to be away, and it is held to that state's
+    frame bound.
+  - `pointer-parked`: the pointer on the middle of the monitor tile's CPU plot for the whole window.
+  - `pointer-sweep`: the pointer across that plot from left to right, from the middle of its first slot to the
+    middle of its last, one of its 150 slots (one a Sample) a step. Its 149 steps, one every 300 ms, last about
+    45 s of the window. The nested shell's own timer makes them, started once the probe is attached, so no Eval runs
+    in the window.
+
+  The plot's place comes from the cockpit itself: `check cockpit`'s `pointer-part` request for the monitor tile's
+  CPU lane, which the tile lays over the plot, answers the lane's rectangle on the stage. Each state prints its
+  readings line (CPU included) and its cockpit line like the others, and one more naming where its pointer was,
+  ending `slots-crossed=N`. A third verdict line, `perf: pointer:`, holds each to every count and cockpit budget of
+  an enabled state: each may draw at most its Samples, plus the disabled state's frames, plus 2, and the sweep one
+  frame more for each slot its pointer crossed. `perf` stops with exit 2 when a pointer never arrives, the
+  plot cannot be found, a sweep made fewer than its 149 steps in the window, or a parked pointer is found elsewhere
+  after its window. Its exit rests the pointer off the cockpit again, which also ends a sweep still running. The
+  three states add about five minutes, so start the run with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run
+  started with `--no-cockpit` has no monitor tile, and `perf --pointer` refuses it before it acts.
 - **The card alone.** A run started with `--no-cockpit` starts no cockpit service, so the extension draws only
   the desktop card, top right, and a stand-in for systemd answers its `StartUnit` as a default install with no
   cockpit does: the cockpit's start skipped on its condition, never retried. `perf` then measures the same five
@@ -2306,8 +2330,8 @@ CI's steps, to every table.
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (46 checks): the nested-shell harness before anything starts: its usage,
-  eval's run lookup, scenario and perf.
+- `scripts/test-resource-pulse-nested.sh` (56 checks): the nested-shell harness before anything starts: its usage,
+  eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
 - `scripts/test-resource-pulse-nested-check.sh` (51 checks): the harness's window, pointer and `check cockpit`,
