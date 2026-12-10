@@ -786,7 +786,7 @@ gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gn
 **The composition.** One rule places everything (`lib/cockpitComposition.js`): from the work area, the layout, the
 lengths its text measures at and the number of columns the Sessions tile holds, it gives a rectangle to every plate
 and tile and a form to every tile, or says that the cockpit is not drawn there. It has three arrangements, tried in
-this order, and the first that fits is centred in the work area, inside a margin of 24 px on every side:
+this order, and the first that fits is placed in the work area, inside a margin of 24 px on every side:
 
 - **One row,** on a work area wider than 2.2 to 1: every tile in one row. For the template, from 2944 px of width
   (a 3440 × 1440 monitor).
@@ -797,6 +797,12 @@ this order, and the first that fits is centred in the work area, inside a margin
 
 Where none of them fits, one row is tried once more whatever the work area's shape, and after that the cockpit is
 not drawn.
+
+The composition is centred across the work area, and stands up to 24 px above its middle, as far as the margin above
+allows. A dock at the bottom that reserves no room, as one that hides itself does, so covers up to 24 px less of it:
+on a 1920 × 1200 screen at 125 %, a work area of 1536 × 928 under the top bar, the template has 24 px above it and 70
+below. How high it stands follows from the work area and its own height alone, in every arrangement, never from its
+width.
 
 Nothing scales. A work area larger than the composition needs adds margin: with the template side by side the
 composition is at most 1551 × 839 with one column of sessions held, 2046 × 839 with two and 2561 × 839 with three.
@@ -2252,7 +2258,7 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1827 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1830 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

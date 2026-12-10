@@ -22,9 +22,9 @@ test('cockpitComposition: the template on a 1920 x 1080 desk is drawn side by si
     'and Connections in one line, beside Sessions 1080 x 800 in two columns', () => {
     assertEqual(placementsOf(composeAt(1920, 1080, {heldColumnCount: 2})), {
         arrangement: 'side-by-side',
-        plates: ['machine 24,123 760x26', 'agents 816,123 1080x26'],
-        tiles: ['system 24,157 760x384 wide', 'apps 24,557 760x328 10', 'connections 24,901 760x56 line',
-            'sessions 816,157 1080x800 2'],
+        plates: ['machine 24,99 760x26', 'agents 816,99 1080x26'],
+        tiles: ['system 24,133 760x384 wide', 'apps 24,533 760x328 10', 'connections 24,877 760x56 line',
+            'sessions 816,133 1080x800 2'],
     });
 });
 
@@ -32,9 +32,9 @@ test('cockpitComposition: the template on a 1536 x 960 laptop panel under its to
     'machine 892 wide, beside Sessions 564 x 800 in one column', () => {
     assertEqual(placementsOf(composeAt(1536, 928, {y: TOP_BAR_HEIGHT_PX})), {
         arrangement: 'side-by-side',
-        plates: ['machine 24,79 892x26', 'agents 948,79 564x26'],
-        tiles: ['system 24,113 892x384 wide', 'apps 24,513 892x328 10', 'connections 24,857 892x56 line',
-            'sessions 948,113 564x800 1'],
+        plates: ['machine 24,56 892x26', 'agents 948,56 564x26'],
+        tiles: ['system 24,90 892x384 wide', 'apps 24,490 892x328 10', 'connections 24,834 892x56 line',
+            'sessions 948,90 564x800 1'],
     });
 });
 
@@ -42,9 +42,9 @@ test('cockpitComposition: the template on a 1366 x 768 screen under its top bar 
     'by side under the wide monitor, at six rows and as a list, 24 px apart', () => {
     assertEqual(placementsOf(composeAt(1366, 736, {y: TOP_BAR_HEIGHT_PX})), {
         arrangement: 'side-by-side',
-        plates: ['machine 24,63 760x26', 'agents 816,63 526x26'],
-        tiles: ['system 24,97 760x384 wide', 'apps 24,505 476x232 6', 'connections 524,505 260x232 list',
-            'sessions 816,97 526x640 1'],
+        plates: ['machine 24,56 760x26', 'agents 816,56 526x26'],
+        tiles: ['system 24,90 760x384 wide', 'apps 24,498 476x232 6', 'connections 524,498 260x232 list',
+            'sessions 816,90 526x640 1'],
     });
 });
 
@@ -52,9 +52,9 @@ test('cockpitComposition: the template on a 1280 x 720 screen under its top bar 
     'form, a pair 20 px under it, and Sessions at its least width, 440', () => {
     assertEqual(placementsOf(composeAt(1280, 688, {y: TOP_BAR_HEIGHT_PX})), {
         arrangement: 'side-by-side',
-        plates: ['machine 24,57 760x26', 'agents 816,57 440x26'],
-        tiles: ['system 24,91 760x352 medium', 'apps 24,463 476x232 6', 'connections 524,463 260x232 list',
-            'sessions 816,91 440x604 1'],
+        plates: ['machine 24,56 760x26', 'agents 816,56 440x26'],
+        tiles: ['system 24,90 760x352 medium', 'apps 24,462 476x232 6', 'connections 524,462 260x232 list',
+            'sessions 816,90 440x604 1'],
     });
 });
 
@@ -62,9 +62,9 @@ test('cockpitComposition: the template on a 1080 x 1920 portrait monitor is stac
     '1032 x 800 in two columns under the machine', () => {
     assertEqual(placementsOf(composeAt(1080, 1920, {heldColumnCount: 2})), {
         arrangement: 'stacked',
-        plates: ['machine 24,110 1032x26', 'agents 24,976 1032x26'],
-        tiles: ['system 24,144 1032x384 wide', 'apps 24,544 1032x328 10', 'connections 24,888 1032x56 line',
-            'sessions 24,1010 1032x800 2'],
+        plates: ['machine 24,86 1032x26', 'agents 24,952 1032x26'],
+        tiles: ['system 24,120 1032x384 wide', 'apps 24,520 1032x328 10', 'connections 24,864 1032x56 line',
+            'sessions 24,986 1032x800 2'],
     });
 });
 
@@ -82,9 +82,9 @@ test('cockpitComposition: the template on a 3440 x 1440 ultrawide stands in one 
     'Connections a list 300 wide and Sessions three columns, 1616 wide', () => {
     assertEqual(placementsOf(composeAt(3440, 1440, {heldColumnCount: 3})), {
         arrangement: 'one-row',
-        plates: ['machine 24,511 1744x26', 'agents 1800,511 1616x26'],
-        tiles: ['system 24,545 772x384 wide', 'apps 820,545 624x384 10', 'connections 1468,545 300x384 list',
-            'sessions 1800,545 1616x384 3'],
+        plates: ['machine 24,487 1744x26', 'agents 1800,487 1616x26'],
+        tiles: ['system 24,521 772x384 wide', 'apps 820,521 624x384 10', 'connections 1468,521 300x384 list',
+            'sessions 1800,521 1616x384 3'],
     });
 });
 
@@ -93,13 +93,59 @@ test('cockpitComposition: a layout with no system card on 1920 x 1080 has Heavie
     const groups = [{...TEMPLATE_GROUPS[0], cards: ['apps', 'connections']}, TEMPLATE_GROUPS[1]];
     assertEqual(placementsOf(composeAt(1920, 1080, {groups, heldColumnCount: 2})), {
         arrangement: 'side-by-side',
-        plates: ['machine 24,123 760x26', 'agents 816,123 1080x26'],
-        tiles: ['apps 24,157 760x328 10', 'connections 24,501 760x56 line', 'sessions 816,157 1080x800 2'],
+        plates: ['machine 24,99 760x26', 'agents 816,99 1080x26'],
+        tiles: ['apps 24,133 760x328 10', 'connections 24,477 760x56 line', 'sessions 816,133 1080x800 2'],
     });
 });
 
 test('cockpitComposition: the template on a 1024 x 768 screen under its top bar is not drawn: too small', () => {
     assertEqual(placementsOf(composeAt(1024, 736, {y: TOP_BAR_HEIGHT_PX})), {reason: 'too-small'});
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Where the composition stands: centred across, up to 24 px above the middle, its margin kept above
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Screens under a top bar, each with the columns Sessions holds there. */
+const SCREENS_FOR_THE_GAPS = Object.freeze([
+    {width: 1536, height: 960, heldColumnCount: 1},
+    {width: 1920, height: 1080, heldColumnCount: 1},
+    {width: 1920, height: 1080, heldColumnCount: 2},
+    {width: 1366, height: 768, heldColumnCount: 1},
+    {width: 1080, height: 1920, heldColumnCount: 1},
+    {width: 720, height: 1280, heldColumnCount: 1},
+    {width: 2560, height: 1440, heldColumnCount: 1},
+    {width: 3440, height: 1440, heldColumnCount: 1},
+]);
+
+/**
+ * @param {{width: number, height: number, heldColumnCount: number}} screen - A screen under a top bar.
+ * @returns {string} The gaps the template leaves round it in its work area, as `<screen>, <columns>: <arrangement>,
+ *     <left> <right> at the sides, <above> above, <below> below`.
+ */
+function gapsRoundTheTemplate({width, height, heldColumnCount}) {
+    const workAreaHeightPx = height - TOP_BAR_HEIGHT_PX;
+    const composition = composeAt(width, workAreaHeightPx, {y: TOP_BAR_HEIGHT_PX, heldColumnCount});
+    const {bounds} = composition;
+    const abovePx = bounds.y - TOP_BAR_HEIGHT_PX;
+    const belowPx = workAreaHeightPx - abovePx - bounds.height;
+    const rightPx = width - bounds.x - bounds.width;
+    return `${width} x ${height}, ${heldColumnCount} held: ${composition.arrangement}, ${bounds.x} ${rightPx} at the ` +
+        `sides, ${abovePx} above, ${belowPx} below`;
+}
+
+test('cockpitComposition: the template stands 24 px above the middle of its work area where that leaves its 24 px ' +
+    'margin above, and as near the margin as it may elsewhere, whatever the arrangement or the columns held', () => {
+    assertEqual(SCREENS_FOR_THE_GAPS.map(gapsRoundTheTemplate), [
+        '1536 x 960, 1 held: side-by-side, 24 24 at the sides, 24 above, 70 below',
+        '1920 x 1080, 1 held: side-by-side, 162 162 at the sides, 83 above, 131 below',
+        '1920 x 1080, 2 held: side-by-side, 24 24 at the sides, 83 above, 131 below',
+        '1366 x 768, 1 held: side-by-side, 24 24 at the sides, 24 above, 38 below',
+        '1080 x 1920, 1 held: stacked, 24 24 at the sides, 70 above, 118 below',
+        '720 x 1280, 1 held: stacked, 24 24 at the sides, 24 above, 24 below',
+        '2560 x 1440, 1 held: side-by-side, 482 482 at the sides, 263 above, 311 below',
+        '3440 x 1440, 1 held: one-row, 24 24 at the sides, 471 above, 519 below',
+    ]);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -220,7 +266,7 @@ test('cockpitComposition: a layout with no system card gives Heaviest and Connec
     });
 });
 
-test('cockpitComposition: a layout with no sessions card is one column, 984 x 834, centred; it is stacked only, ' +
+test('cockpitComposition: a layout with no sessions card is one column, 984 x 834, centred across; it is stacked only, ' +
     'from 648 x 730', () => {
     const desk = composeAt(1920, 1080, {groups: LAYOUTS.noSessionsCard});
     const laptop = composeAt(1536, 928, {groups: LAYOUTS.noSessionsCard});
@@ -228,8 +274,8 @@ test('cockpitComposition: a layout with no sessions card is one column, 984 x 83
         desk: [desk.arrangement, desk.bounds], laptop: [laptop.arrangement, laptop.bounds],
         least: leastCockpitWorkAreas(LAYOUTS.noSessionsCard),
     }, {
-        desk: ['stacked', {x: 468, y: 123, width: 984, height: 834}],
-        laptop: ['stacked', {x: 276, y: 47, width: 984, height: 834}],
+        desk: ['stacked', {x: 468, y: 99, width: 984, height: 834}],
+        laptop: ['stacked', {x: 276, y: 24, width: 984, height: 834}],
         least: [{arrangement: 'stacked', width: 648, height: 730}],
     });
 });
@@ -309,20 +355,20 @@ test('cockpitComposition: the template with its Sessions group first is the temp
     });
 });
 
-test('cockpitComposition: Sessions as the only card is one tile, 1080 x 800 in two columns, centred; it is drawn ' +
+test('cockpitComposition: Sessions as the only card is one tile, 1080 x 800 in two columns, centred across; it is drawn ' +
     'from 488 x 272', () => {
     const desk = composeAt(1920, 1080, {groups: LAYOUTS.sessionsOnly, heldColumnCount: 2});
     assertEqual({
         desk: [desk.arrangement, desk.bounds, sizeAndFormOf(tileOf(desk, 'sessions'))],
         laptop: tilesAt(LAYOUTS.sessionsOnly, 1536, 928), least: leastCockpitWorkAreas(LAYOUTS.sessionsOnly),
     }, {
-        desk: ['stacked', {x: 420, y: 123, width: 1080, height: 834}, '1080x800 2'],
+        desk: ['stacked', {x: 420, y: 99, width: 1080, height: 834}, '1080x800 2'],
         laptop: ['stacked', 'sessions 1080x800 2'],
         least: [{arrangement: 'stacked', width: 488, height: 272}],
     });
 });
 
-test('cockpitComposition: Connections as the only card is a list, 336 x 304, centred; it is drawn from 308 x 314, ' +
+test('cockpitComposition: Connections as the only card is a list, 336 x 304, centred across; it is drawn from 308 x 314, ' +
     'its plate giving up its legend before the cockpit is given up', () => {
     const desk = composeAt(1920, 1080, {groups: LAYOUTS.connectionsOnly, plateLegendWidthsPx: [269]});
     assertEqual({
@@ -331,7 +377,7 @@ test('cockpitComposition: Connections as the only card is a list, 336 x 304, cen
         legendAtTheLeast: composeAt(308, 314, {groups: LAYOUTS.connectionsOnly, plateLegendWidthsPx: [269]}).plates
             .map(plate => [plate.width, plate.isLegendShort]),
     }, {
-        desk: ['stacked', {x: 792, y: 371, width: 336, height: 338}, '336x304 list'],
+        desk: ['stacked', {x: 792, y: 347, width: 336, height: 338}, '336x304 list'],
         laptop: ['stacked', 'connections 336x304 list'],
         least: [{arrangement: 'stacked', width: 308, height: 314}],
         legendAtTheLeast: [[260, true]],

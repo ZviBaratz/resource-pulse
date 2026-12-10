@@ -46,6 +46,9 @@ const FRACTIONAL_ORIGIN_PX = Object.freeze({x: 0.5, y: 27.25});
 const FRACTIONAL_WIDTH_PX = 1536.5;
 /** The height a walk at St's line boxes is run at. */
 const ST_WALK_HEIGHT_PX = 1080;
+/** The margins other than the default's that a walk along the height is run with, and the width it is run at. */
+const WALKED_MARGINS_PX = Object.freeze([0, 40]);
+const MARGIN_WALK_WIDTH_PX = 1536;
 
 /**
  * Walks every walked layout along one length at each of the other's lengths, with each held count.
@@ -182,8 +185,12 @@ const DOCTORED_COMPOSITIONS = Object.freeze([
         }),
     doctoredComposition('everything a pixel right of centre on 1921 px', {workArea: {...DESK_WORK_AREA, width: 1921}},
         composition => moveEverything(composition, 1, 0)),
-    doctoredComposition('everything a pixel right of and below centre on 2561 x 1441',
+    doctoredComposition('everything a pixel right of and below its place on 2561 x 1441',
         {workArea: {x: 0, y: 0, width: 2561, height: 1441}}, composition => moveEverything(composition, 1, 1)),
+    doctoredComposition('everything 24 px down, centred in the height, on 1920 x 1080', {},
+        composition => moveEverything(composition, 0, 24)),
+    doctoredComposition('everything a pixel up, into the margin above, on a laptop panel', {workArea: LAPTOP_WORK_AREA},
+        composition => moveEverything(composition, 0, -1)),
     doctoredComposition('the bounds 300 px narrower and centred, the tiles where they were', {}, composition => {
         composition.bounds.width -= 300;
         composition.bounds.x += 150;
@@ -283,7 +290,7 @@ const DOCTORED_COMPOSITIONS = Object.freeze([
 ]);
 
 test(`cockpitComposition walks: the checks find a fault in each of ${DOCTORED_COMPOSITIONS.length} compositions ` +
-    'doctored one way each (tiles under their least size, off centre, out of order, of another group, missing or ' +
+    'doctored one way each (tiles under their least size, out of place, out of order, of another group, missing or ' +
     'twice, in a form their height does not hold; bounds that are not the tiles\'; plates off their groups; Sessions ' +
     'not as held; a step, a held count or legends that change heights) and none in the same compositions as composed',
 () => {
@@ -340,6 +347,18 @@ test('cockpitComposition walks: along the width at St\'s line boxes, one pixel a
         ],
         tradesMet: [COMPOSITION_TRADE.SESSIONS_GAINS_A_COLUMN, COMPOSITION_TRADE.A_COLUMN_REACHES_THE_PAIR_WIDTH].sort(),
     });
+});
+
+test('cockpitComposition walks: along the height with margins of 0 and 40 px, one pixel at a time from 300 to ' +
+    '1800 px on a work area 1536 px wide: every composition keeps its own checks, each placed as its margin allows',
+() => {
+    const walksAtEachMargin = WALKED_MARGINS_PX.map(marginPx => {
+        const sizes = {...DEFAULT_COCKPIT_SIZES, marginPx};
+        const {record} = walkEveryLayout(WALKED_LENGTH.HEIGHT, WALKED_HEIGHTS_PX, [MARGIN_WALK_WIDTH_PX], {sizes});
+        return {marginPx, compositionCount: record.compositionCount, faults: record.faults.slice(0, FAULTS_SHOWN)};
+    });
+    const walkedCount = walkedCompositionCount(WALKED_HEIGHTS_PX, [MARGIN_WALK_WIDTH_PX]);
+    assertEqual(walksAtEachMargin, WALKED_MARGINS_PX.map(marginPx => ({marginPx, compositionCount: walkedCount, faults: []})));
 });
 
 test('cockpitComposition walks: along the height from a top left corner at 0.5, 27.25, one pixel at a time from ' +
