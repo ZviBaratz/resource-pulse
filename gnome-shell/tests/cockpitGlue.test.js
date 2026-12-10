@@ -7256,8 +7256,8 @@ test('monitorTile.js: an update and a layout go through the base\'s gate: every 
     }));
 
 test('monitorLayout.js: a layout is compared field by field, and only a change queues a relayout; its geometry, and ' +
-    'each lane\'s present and "Waiting on"\'s plot area from it, are computed there, once, and the geometry handed ' +
-    'out as kept', () =>
+    'each lane\'s present and "Waiting on"\'s plot area from it, are computed there, once, the rows\' words marked ' +
+    'stale with it, and the geometry handed out as kept', () =>
     assertEqual({
         setLayoutState: tileMethodBodyStatements(MONITOR_LAYOUT_SOURCE_FILE, 'setLayoutState(state) {'),
         geometry: tileMethodBodyStatements(MONITOR_LAYOUT_SOURCE_FILE, 'geometry() {'),
@@ -7270,7 +7270,7 @@ test('monitorLayout.js: a layout is compared field by field, and only a change q
             'this._geometry = monitorGeometry(this._state);', 'this._presentBoxes = monitorPresentBoxes({',
             'geometry: this._geometry, lineBoxesPx: state.lineBoxesPx, nowColumnWidthPx: state.nowColumnWidthPx,',
             '});', 'this._waitingOnPlotBox = plotMomentWaitingOnBox(this._geometry) ?? NO_ROOM_BOX;',
-            'this.layout_changed();', 'return true;', '}',
+            'this._areRowWordsStale = true;', 'this.layout_changed();', 'return true;', '}',
         ],
         geometry: ['return this._geometry;', '}'],
         computed: 1,
