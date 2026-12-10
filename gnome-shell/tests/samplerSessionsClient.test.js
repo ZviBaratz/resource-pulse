@@ -438,6 +438,25 @@ test('samplerSessionsClient: a null sessions object (none sampled yet), answered
     });
 });
 
+test('samplerSessionsClient: a SessionsChanged from an owner that was read from and then refused Sessions1 is dropped: ' +
+    'nothing held or told while the sampler does not serve', () => {
+    const {client, link, told} = makeSessionsClientFixture();
+    client.setConfigured();
+    answerSessions(link);
+    client.setSubscriptionWanted(false);
+    client.setSubscriptionWanted(true);
+    failSessionsWithRemoteError(link, UNKNOWN_METHOD_ERROR_NAME);
+    const toldCountAfterRefusal = told.length;
+    link.emitSessionsChanged(sessionsChangedParameters(RESAMPLED_SESSIONS));
+    assertEqual({
+        isServing: client.isServing, sessions: client.sessions, toldAfterRefusal: told.slice(toldCountAfterRefusal - 1),
+        calls: link.calledMethodNames,
+    }, {
+        isServing: false, sessions: SESSIONS, toldAfterRefusal: [{servingChanged: false}],
+        calls: [GET_SESSIONS, GET_SESSIONS],
+    });
+});
+
 test('samplerSessionsClient: destroy() releases a held watch uncancellable, cancels the calls in flight, destroys the ' +
     'link and settles reads; after it nothing is sent or told, focusSession answers a cancel at once, and a second ' +
     'destroy() does nothing', async () => {

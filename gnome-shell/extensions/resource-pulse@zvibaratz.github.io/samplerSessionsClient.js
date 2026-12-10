@@ -26,7 +26,8 @@
 //   by the shared logger).
 // - Configured, an owner appearing is asked GetSessions, after the SessionsChanged subscription where it is wanted
 //   (serviceLink.js's setSubscribed says why that order). Only the answer to the latest GetSessions is applied. A
-//   SessionsChanged before a GetSessions of this owner was read asks for one instead.
+//   SessionsChanged before a GetSessions of this owner was read asks for one instead, and one is applied only while
+//   the sampler serves.
 // - A read that failed, or was refused, is asked again only when either name gets a new owner (the sampler's, or the
 //   cockpit service's, which calls setConfigured again), or by the next client (each enable makes one); besides, by the
 //   cockpit client's pull (readSessions) while the sessions are drawn from the sampler, and by a SessionsChanged, which
@@ -513,9 +514,10 @@ export class SamplerSessionsClient {
 
     /**
      * Applies one SessionsChanged: one of signature '(s)' holding a JSON object replaces the sessions held (a null
-     * leaves them as they are) and is told as CockpitSourcesCause.CHANGED; a malformed one is logged and dropped.
-     * Before any GetSessions of this owner was read it asks for one instead (unless one is on its way): the answer
-     * holds this change.
+     * leaves them as they are) and is told as CockpitSourcesCause.CHANGED, but only while the sampler serves: after a
+     * refusal it is dropped, so no sessions are held or told that would not be drawn. A malformed one is logged and
+     * dropped. Before any GetSessions of this owner was read it asks for one instead (unless one is on its way): the
+     * answer holds this change.
      *
      * @param {GLib.Variant} parameters - The SessionsChanged's parameters.
      * @returns {void}
@@ -538,6 +540,8 @@ export class SamplerSessionsClient {
                 this._requestSessions(CockpitSourcesCause.READ);
             return;
         }
+        if (!this._isServing)
+            return;
         this._holdSessions(change.sessions);
         this._onSessions(this._sessions, CockpitSourcesCause.CHANGED);
     }
