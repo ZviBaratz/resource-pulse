@@ -401,7 +401,7 @@ request_routing_summary+=" shared-handlers=$(grep -c 'HANDLERS_BY_REQUEST = {' "
 request_routing_summary+=" sent-without-their-file=[$(sort -u "$CHECK_UNHANDLED_CALLS" | tr '\n' ' ')]"
 check "nested: each request of check cockpit goes to the one file that holds it: the layout file's handler table holds exactly the requests the script routes to it, cockpit-check.js none of those, the shared file no handler table, and in a healthy pass every request is sent with the file that holds it" \
   "$request_routing_summary" \
-  "layout-table-is-routed=1 in-both=0 check-file-requests=35 shared-handlers=0 sent-without-their-file=[]"
+  "layout-table-is-routed=1 in-both=0 check-file-requests=36 shared-handlers=0 sent-without-their-file=[]"
 
 # In that same pass, where the check asks of the composition past its own step (the row is at the table's end, with
 # its faulted passes): the kept composition's watch armed and read, for KEPT_WATCH_SAMPLES Samples and one event of

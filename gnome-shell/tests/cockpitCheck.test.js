@@ -295,6 +295,8 @@ class FakeActor {
         this.visible = true;
         this.mapped = true;
         this.reactive = reactive;
+        // St.Widget's hover: set by St while a hover-tracked widget has the pointer, false until then.
+        this.hover = false;
         this.opacity = OPAQUE;
         this.redirect = 0;
         this._parent = null;
@@ -2597,6 +2599,44 @@ test('cockpit check: pointer-part gives the middle of a part a pointer step hove
     });
 });
 
+test('cockpit check: part-hover is ok when a part of the layer is hovered as asked, by its actor\'s hover (St\'s ' +
+    'track_hover; the monitor tile\'s CPU lane for perf --pointer), and answers it; bad when it is not, naming the ' +
+    'part and where the pointer was to be; could-not-judge for isHovered not true or false, a part not shown, an ' +
+    'unknown part or surface, or lanes it cannot read', async () => {
+    const cpuLaneOptions = isHovered => ({surface: 'layer', part: 'cpu-lane', isHovered});
+    const hoverCpuLane = shell => {
+        layerTileOf(shell, 'system')._laneHoverRows[0].actor.hover = true;
+    };
+    const hoveredShell = makeHealthyShell();
+    hoverCpuLane(hoveredShell);
+    const hoveredAnswer = await check(hoveredShell, 'part-hover', cpuLaneOptions(true));
+    const notHoveredAnswer = await check(makeHealthyShell(), 'part-hover', cpuLaneOptions(false));
+    assertEqual({
+        hovered: [hoveredAnswer.verdict, hoveredAnswer.isHovered],
+        notHovered: [notHoveredAnswer.verdict, notHoveredAnswer.isHovered],
+    }, {hovered: [OK, true], notHovered: [OK, false]});
+    assertEqual(await verdictsOfCases('part-hover', {
+        'cpu-wait-hovered': {breakShell: shell => {
+            plateCellOf(shell, 'plate:0', MachineCaption.CPU_WAIT).hover = true;
+        }, options: {surface: 'layer', part: 'cpu-wait', isHovered: true}},
+        'hovered-where-off': {breakShell: hoverCpuLane, options: cpuLaneOptions(false),
+            needle: "the monitor tile's CPU lane is hovered, where the pointer is to be off it"},
+        'not-hovered-where-on': {options: cpuLaneOptions(true),
+            needle: "the monitor tile's CPU lane is not hovered, where the pointer is to be on it"},
+        'not-a-boolean': {options: cpuLaneOptions('yes')},
+        'no-more-line': {options: {surface: 'layer', part: 'more', isHovered: false}},
+        'unknown-part': {options: {surface: 'layer', part: 'heaviest', isHovered: false}},
+        dropdown: {options: {surface: 'dropdown', part: 'waiting', isHovered: false}},
+        'lanes-unreadable': {breakShell: shell => {
+            delete layerTileOf(shell, 'system')._laneHoverRows;
+        }, options: cpuLaneOptions(false)},
+    }), {
+        'cpu-wait-hovered': OK, 'hovered-where-off': `${BAD}+needle`, 'not-hovered-where-on': `${BAD}+needle`,
+        'not-a-boolean': COULD_NOT_JUDGE, 'no-more-line': COULD_NOT_JUDGE, 'unknown-part': COULD_NOT_JUDGE,
+        dropdown: COULD_NOT_JUDGE, 'lanes-unreadable': COULD_NOT_JUDGE,
+    });
+});
+
 /**
  * Shows a tooltip with a text, as its own show does: its label raised above its siblings, shown, its text set.
  *
@@ -4668,25 +4708,44 @@ function heldTimerIds(heldTimers) {
     return [...heldTimers.timers.keys()];
 }
 
+/** How far apart a row's sweep steps fire, by the fake shell's clock, in ms. */
+const SWEEP_TEST_STEP_INTERVAL_MS = 300;
+
+/**
+ * Moves the fake shell's clock on by a sweep step's interval, then fires the sweep's timer once.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @param {ReturnType<typeof holdShellTimers>} heldTimers - The held timers.
+ * @param {number} sourceId - The sweep's timer.
+ * @returns {void}
+ */
+function fireSweepStepLater(shell, heldTimers, sourceId) {
+    shell.clock.usec += SWEEP_TEST_STEP_INTERVAL_MS * USEC_PER_MS;
+    fireHeldTimer(heldTimers, sourceId);
+}
+
 test('nested pointer: sweep moves the virtual pointer from its start, stepPx right at each step, on one timer of ' +
-    'the shell (stepIntervalMs) that ends itself after stepCount steps; sweep-read says how many steps it made and ' +
-    'whether it made them all; a move, or a new sweep, ends a sweep still running', () => {
+    'the shell (stepIntervalMs) that ends itself after stepCount steps; sweep-read says how many steps it made, ' +
+    'whether it made them all, and how long after the sweep began its last step came, by the shell\'s monotonic ' +
+    'clock; a move, or a new sweep, ends a sweep still running', () => {
     const shell = makeHealthyShell();
     const heldTimers = holdShellTimers(shell);
-    const sweepOptions = {x: 1202.5, y: 440, stepPx: 5, stepCount: 3, stepIntervalMs: 300};
+    const sweepOptions = {
+        x: 1202.5, y: 440, stepPx: 5, stepCount: 3, stepIntervalMs: SWEEP_TEST_STEP_INTERVAL_MS, direction: 'right',
+    };
     pointer(shell, 'move', {x: 1202.5, y: 440});
     const started = pointer(shell, 'sweep', sweepOptions);
     const [sweepId] = heldTimerIds(heldTimers);
     const sweepIntervalMs = heldTimers.timers.get(sweepId).intervalMs;
     const readOf = () => {
-        const {verdict, stepsMade, stepCount, isDone} = pointer(shell, 'sweep-read');
-        return {verdict, stepsMade, stepCount, isDone};
+        const {verdict, stepsMade, stepCount, isDone, lastStepAfterStartMs} = pointer(shell, 'sweep-read');
+        return {verdict, stepsMade, stepCount, isDone, lastStepAfterStartMs};
     };
     const beforeAnyStep = readOf();
-    fireHeldTimer(heldTimers, sweepId);
-    fireHeldTimer(heldTimers, sweepId);
+    fireSweepStepLater(shell, heldTimers, sweepId);
+    fireSweepStepLater(shell, heldTimers, sweepId);
     const midway = readOf();
-    fireHeldTimer(heldTimers, sweepId);
+    fireSweepStepLater(shell, heldTimers, sweepId);
     const done = readOf();
     const timersAfterTheLastStep = heldTimerIds(heldTimers);
     const [device] = shell.devices;
@@ -4694,7 +4753,7 @@ test('nested pointer: sweep moves the virtual pointer from its start, stepPx rig
     // A sweep ended by a move after one step, then one replaced by a new sweep before any.
     pointer(shell, 'sweep', sweepOptions);
     const [movedOffId] = heldTimerIds(heldTimers);
-    fireHeldTimer(heldTimers, movedOffId);
+    fireSweepStepLater(shell, heldTimers, movedOffId);
     pointer(shell, 'move', {x: 4, y: 960});
     const endedByMove = readOf();
     pointer(shell, 'sweep', sweepOptions);
@@ -4702,32 +4761,54 @@ test('nested pointer: sweep moves the virtual pointer from its start, stepPx rig
     pointer(shell, 'sweep', sweepOptions);
     const [replacingId] = heldTimerIds(heldTimers);
     assertEqual({
-        started: [started.verdict, started.stepCount, started.endX], sweepIntervalMs, beforeAnyStep, midway, done,
-        timersAfterTheLastStep, sweptMotions, endedByMove, removedIds: heldTimers.removedIds,
+        started: [started.verdict, started.stepCount, started.endX, started.endY], sweepIntervalMs, beforeAnyStep,
+        midway, done, timersAfterTheLastStep, sweptMotions, endedByMove, removedIds: heldTimers.removedIds,
         heldAtTheEnd: heldTimerIds(heldTimers),
     }, {
-        started: [OK, 3, 1217.5], sweepIntervalMs: 300,
-        beforeAnyStep: {verdict: OK, stepsMade: 0, stepCount: 3, isDone: false},
-        midway: {verdict: OK, stepsMade: 2, stepCount: 3, isDone: false},
-        done: {verdict: OK, stepsMade: 3, stepCount: 3, isDone: true},
+        started: [OK, 3, 1217.5, 440], sweepIntervalMs: SWEEP_TEST_STEP_INTERVAL_MS,
+        beforeAnyStep: {verdict: OK, stepsMade: 0, stepCount: 3, isDone: false, lastStepAfterStartMs: null},
+        midway: {verdict: OK, stepsMade: 2, stepCount: 3, isDone: false, lastStepAfterStartMs: 600},
+        done: {verdict: OK, stepsMade: 3, stepCount: 3, isDone: true, lastStepAfterStartMs: 900},
         timersAfterTheLastStep: [], sweptMotions: [[1207.5, 440], [1212.5, 440], [1217.5, 440]],
-        endedByMove: {verdict: OK, stepsMade: 1, stepCount: 3, isDone: false},
+        endedByMove: {verdict: OK, stepsMade: 1, stepCount: 3, isDone: false, lastStepAfterStartMs: 300},
         removedIds: [movedOffId, replacedId], heldAtTheEnd: [replacingId],
     });
 });
 
-test('nested pointer: a sweep whose last point is off the stage, a step count or interval that is not a positive ' +
-    'whole number, a step that is not a positive number, or a seat with no virtual pointer could not be judged and ' +
-    'starts no timer, where the same sweep within its bounds starts one; sweep-read before any sweep could not be ' +
-    'judged', () => {
+test('nested pointer: a sweep down moves the virtual pointer stepPx down at each step, its x kept, and ends at its ' +
+    'last point below the start, as perf --pointer\'s control sweeps a column off the cockpit', () => {
     const shell = makeHealthyShell();
     const heldTimers = holdShellTimers(shell);
-    const sweepVerdictWith = changedOptions => pointer(shell, 'sweep',
-        {x: 1202.5, y: 440, stepPx: 5, stepCount: 149, stepIntervalMs: 300, ...changedOptions}).verdict;
+    pointer(shell, 'move', {x: 4, y: 586.5});
+    const started = pointer(shell, 'sweep', {
+        x: 4, y: 586.5, stepPx: 1.5, stepCount: 2, stepIntervalMs: SWEEP_TEST_STEP_INTERVAL_MS, direction: 'down',
+    });
+    const [sweepId] = heldTimerIds(heldTimers);
+    fireSweepStepLater(shell, heldTimers, sweepId);
+    fireSweepStepLater(shell, heldTimers, sweepId);
+    const {verdict, stepsMade, isDone} = pointer(shell, 'sweep-read');
+    const [device] = shell.devices;
+    assertEqual({
+        started: [started.verdict, started.endX, started.endY], read: [verdict, stepsMade, isDone],
+        sweptMotions: device.motions.slice(1),
+    }, {started: [OK, 4, 589.5], read: [OK, 2, true], sweptMotions: [[4, 588], [4, 589.5]]});
+});
+
+test('nested pointer: a sweep whose last point is off the stage (to the right or below), a direction other than ' +
+    'right or down, a step count or interval that is not a positive whole number, a step that is not a positive ' +
+    'number, or a seat with no virtual pointer could not be judged and starts no timer, where the same sweep within ' +
+    'its bounds starts one; sweep-read before any sweep could not be judged', () => {
+    const shell = makeHealthyShell();
+    const heldTimers = holdShellTimers(shell);
+    const sweepVerdictWith = changedOptions => pointer(shell, 'sweep', {
+        x: 1202.5, y: 440, stepPx: 5, stepCount: 149, stepIntervalMs: 300, direction: 'right', ...changedOptions,
+    }).verdict;
     const noSweepYet = pointer(shell, 'sweep-read').verdict;
     const verdicts = {
         noSweepYet,
         pastTheStage: sweepVerdictWith({x: MONITOR.width - 10}),
+        pastTheStageBottom: sweepVerdictWith({direction: 'down', y: MONITOR.height - 10}),
+        leftward: sweepVerdictWith({direction: 'left'}),
         zeroSteps: sweepVerdictWith({stepCount: 0}),
         fractionOfSteps: sweepVerdictWith({stepCount: 1.5}),
         zeroInterval: sweepVerdictWith({stepIntervalMs: 0}),
@@ -4735,22 +4816,24 @@ test('nested pointer: a sweep whose last point is off the stage, a step count or
         stepNotANumber: sweepVerdictWith({stepPx: 'five'}),
     };
     const timersAddedByRefusals = heldTimers.addedCount;
-    // The control: the same sweep within its bounds, so that a request nobody answers cannot pass this row.
+    // The controls: the same sweeps within their bounds, so that a request nobody answers cannot pass this row.
     verdicts.withinBounds = sweepVerdictWith({});
+    verdicts.downWithinBounds = sweepVerdictWith({direction: 'down'});
     const seatlessShell = makeHealthyShell();
     const seatlessTimers = holdShellTimers(seatlessShell);
     seatlessShell.stage.context = {get_backend: () => ({get_default_seat: () => null})};
     verdicts.seatless = pointer(seatlessShell, 'sweep',
-        {x: 1202.5, y: 440, stepPx: 5, stepCount: 149, stepIntervalMs: 300}).verdict;
+        {x: 1202.5, y: 440, stepPx: 5, stepCount: 149, stepIntervalMs: 300, direction: 'right'}).verdict;
     assertEqual({
         verdicts, timersAddedByRefusals, timersAddedWithinBounds: heldTimers.addedCount - timersAddedByRefusals,
         timersAddedSeatless: seatlessTimers.addedCount,
     }, {
         verdicts: {
-            noSweepYet: COULD_NOT_JUDGE, pastTheStage: COULD_NOT_JUDGE, zeroSteps: COULD_NOT_JUDGE,
-            fractionOfSteps: COULD_NOT_JUDGE, zeroInterval: COULD_NOT_JUDGE, backwardStep: COULD_NOT_JUDGE,
-            stepNotANumber: COULD_NOT_JUDGE, withinBounds: OK, seatless: COULD_NOT_JUDGE,
+            noSweepYet: COULD_NOT_JUDGE, pastTheStage: COULD_NOT_JUDGE, pastTheStageBottom: COULD_NOT_JUDGE,
+            leftward: COULD_NOT_JUDGE, zeroSteps: COULD_NOT_JUDGE, fractionOfSteps: COULD_NOT_JUDGE,
+            zeroInterval: COULD_NOT_JUDGE, backwardStep: COULD_NOT_JUDGE, stepNotANumber: COULD_NOT_JUDGE,
+            withinBounds: OK, downWithinBounds: OK, seatless: COULD_NOT_JUDGE,
         },
-        timersAddedByRefusals: 0, timersAddedWithinBounds: 1, timersAddedSeatless: 0,
+        timersAddedByRefusals: 0, timersAddedWithinBounds: 2, timersAddedSeatless: 0,
     });
 });

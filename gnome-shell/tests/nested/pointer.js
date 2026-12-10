@@ -12,28 +12,38 @@
 //
 // Requests: 'move' {x, y}; 'click' {x, y, clickCount} (a move, then clickCount presses and releases of the primary
 // button, sent together, so the shell sees them before it answers anything they start); 'at' {x, y} (the pointer is
-// there, to a pixel); 'sweep' {x, y, stepPx, stepCount, stepIntervalMs} (from (x, y), where the pointer already is,
-// stepPx to the right every stepIntervalMs, stepCount times, on a timer of the shell's main loop, so the steps go on
-// after this Eval returns: perf --pointer's sweep of the CPU plot, which no Eval may interrupt); 'sweep-read' (how
-// many steps the last sweep made, and whether it made them all). A move, a click or a new sweep ends a sweep still
-// running. Answers {verdict: 'ok'|'bad'|'could-not-judge', detail, x?, y?, stepCount?, endX?, stepsMade?, isDone?}:
-// could-not-judge for a point off the stage (a sweep's start or its last point), a click count that is not 1 or 2, a
-// sweep's step that is not a positive number or its count or interval not a positive whole number, sweep-read before
-// any sweep, or a seat that makes no virtual pointer.
+// there, to a pixel); 'sweep' {x, y, stepPx, stepCount, stepIntervalMs, direction} (from (x, y), where the pointer
+// already is, stepPx to the right or down, as direction says ('right' or 'down'), every stepIntervalMs, stepCount
+// times, on a timer of the shell's main loop, so the steps go on after this Eval returns: perf --pointer's sweeps, of
+// the CPU plot and of its control's column off the cockpit, which no Eval may interrupt); 'sweep-read' (how many
+// steps the last sweep made, whether it made them all, and how long after the sweep began its last step came, by the
+// shell's monotonic clock). A move, a click or a new sweep ends a sweep still running. Answers {verdict:
+// 'ok'|'bad'|'could-not-judge', detail, x?, y?, stepCount?, endX?, endY?, stepsMade?, isDone?,
+// lastStepAfterStartMs?}: could-not-judge for a point off the stage (a sweep's start or its last point), a click count
+// that is not 1 or 2, a sweep's step that is not a positive number, its count or interval not a positive whole number
+// or its direction neither right nor down, sweep-read before any sweep, or a seat that makes no virtual pointer.
 
 /**
- * Moves the nested shell's virtual pointer, clicks with it, sweeps it to the right, or says where the pointer is or how
- * far its sweep went.
+ * Moves the nested shell's virtual pointer, clicks with it, sweeps it to the right or down, or says where the pointer
+ * is or how far its sweep went.
  *
  * @param {string} request - 'move', 'click', 'at', 'sweep' or 'sweep-read'.
  * @param {{x: number, y: number, clickCount?: number, stepPx?: number, stepCount?: number,
- *     stepIntervalMs?: number}} [options] - The point, in stage pixels, the clicks, and a sweep's steps.
- * @returns {object} The answer: {verdict, detail, x?, y?, stepCount?, endX?, stepsMade?, isDone?}.
+ *     stepIntervalMs?: number, direction?: string}} [options] - The point, in stage pixels, the clicks, and a sweep's
+ *     steps.
+ * @returns {object} The answer: {verdict, detail, x?, y?, stepCount?, endX?, endY?, stepsMade?, isDone?,
+ *     lastStepAfterStartMs?}.
  */
 function resourcePulseNestedPointer(request, options = {}) {
     const POINTER_STATE_KEY = '__resourcePulseNestedPointer';
     const POSITION_TOLERANCE_PX = 1;
     const MAX_CLICK_COUNT = 2;
+    const USEC_PER_MS = 1000;
+    /** The ways a sweep may go: how far a step moves the pointer along x and along y, per pixel of the step. */
+    const SWEEP_DIRECTIONS = Object.freeze({
+        right: Object.freeze({xPerStepPx: 1, yPerStepPx: 0}),
+        down: Object.freeze({xPerStepPx: 0, yPerStepPx: 1}),
+    });
     const Clutter = imports.gi.Clutter;
 
     globalThis[POINTER_STATE_KEY] ??= {virtualPointer: null, sweep: null};
@@ -84,10 +94,12 @@ function resourcePulseNestedPointer(request, options = {}) {
     }
 
     /**
-     * @param {{stepPx: number, stepCount: number, stepIntervalMs: number}} steps - A sweep's steps.
+     * @param {{stepPx: number, stepCount: number, stepIntervalMs: number, direction: string}} steps - A sweep's steps.
      * @returns {string|null} Why they are not a sweep's, or null when they are.
      */
-    function badStepsReason({stepPx, stepCount, stepIntervalMs}) {
+    function badStepsReason({stepPx, stepCount, stepIntervalMs, direction}) {
+        if (typeof direction !== 'string' || !Object.hasOwn(SWEEP_DIRECTIONS, direction))
+            return `a sweep goes ${Object.keys(SWEEP_DIRECTIONS).join(' or ')}, got ${direction}`;
         if (!Number.isFinite(stepPx) || stepPx <= 0)
             return `a sweep's step is a positive number of pixels, got ${stepPx}`;
         if (!Number.isInteger(stepCount) || stepCount < 1)
@@ -98,37 +110,47 @@ function resourcePulseNestedPointer(request, options = {}) {
     }
 
     /**
-     * Starts a sweep: from the start point, where the pointer already is, one step of stepPx to the right every
-     * stepIntervalMs, on a timer of the shell's main loop that ends itself after stepCount steps (or at a step that
-     * throws, which it keeps as the sweep's failure). The sweep is kept for sweep-read.
+     * Starts a sweep: from the start point, where the pointer already is, one step of stepPx to the right or down
+     * every stepIntervalMs, on a timer of the shell's main loop that ends itself after stepCount steps (or at a step
+     * that throws, which it keeps as the sweep's failure). The sweep is kept for sweep-read, with the monotonic time
+     * it began at and that of its last step.
      *
      * @param {{x: number, y: number}} start - Where the pointer is as the sweep starts.
-     * @param {{stepPx: number, stepCount: number, stepIntervalMs: number}} steps - Its steps.
-     * @returns {object} The answer, with the step count and the last step's x.
+     * @param {{stepPx: number, stepCount: number, stepIntervalMs: number, direction: string}} steps - Its steps.
+     * @returns {object} The answer, with the step count and the last step's point.
      */
     function startSweep({x, y}, steps) {
-        const {stepPx, stepCount, stepIntervalMs} = steps;
+        const {stepPx, stepCount, stepIntervalMs, direction} = steps;
         const badSteps = badStepsReason(steps);
         if (badSteps !== null)
             return couldNotJudge(badSteps);
-        const endX = x + stepPx * stepCount;
-        const offStage = offStageReason({x, y}) ?? offStageReason({x: endX, y});
+        const {xPerStepPx, yPerStepPx} = SWEEP_DIRECTIONS[direction];
+        const pointAfterSteps = stepsTaken => ({
+            x: x + xPerStepPx * stepPx * stepsTaken, y: y + yPerStepPx * stepPx * stepsTaken,
+        });
+        const endPoint = pointAfterSteps(stepCount);
+        const offStage = offStageReason({x, y}) ?? offStageReason(endPoint);
         if (offStage !== null)
             return couldNotJudge(offStage);
         const device = virtualPointer();
         if (device === null)
             return couldNotJudge("the nested shell's seat made no virtual pointer");
-        const sweep = {sourceId: null, stepsMade: 0, stepCount, isDone: false, failure: null};
+        const sweep = {
+            sourceId: null, stepsMade: 0, stepCount, isDone: false, failure: null,
+            startUsec: GLib.get_monotonic_time(), lastStepUsec: null,
+        };
         sweep.sourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, stepIntervalMs, () => {
-            const stepX = x + stepPx * (sweep.stepsMade + 1);
+            const stepPoint = pointAfterSteps(sweep.stepsMade + 1);
+            const stepUsec = GLib.get_monotonic_time();
             try {
-                device.notify_absolute_motion(GLib.get_monotonic_time(), stepX, y);
+                device.notify_absolute_motion(stepUsec, stepPoint.x, stepPoint.y);
             } catch (error) {
                 sweep.failure = `step ${sweep.stepsMade + 1} of the sweep threw: ${error.message}`;
                 sweep.sourceId = null;
                 return GLib.SOURCE_REMOVE;
             }
             sweep.stepsMade += 1;
+            sweep.lastStepUsec = stepUsec;
             if (sweep.stepsMade < stepCount)
                 return GLib.SOURCE_CONTINUE;
             sweep.isDone = true;
@@ -136,12 +158,15 @@ function resourcePulseNestedPointer(request, options = {}) {
             return GLib.SOURCE_REMOVE;
         });
         pointerState.sweep = sweep;
-        const stepsText = `${stepCount} steps of ${stepPx} px, one every ${stepIntervalMs} ms`;
-        return okAnswer(`started a sweep from (${x}, ${y}) to (${endX}, ${y}): ${stepsText}`, {stepCount, endX});
+        const stepsText = `${stepCount} steps of ${stepPx} px ${direction}, one every ${stepIntervalMs} ms`;
+        const pathText = `from (${x}, ${y}) to (${endPoint.x}, ${endPoint.y})`;
+        return okAnswer(`started a sweep ${pathText}: ${stepsText}`,
+            {stepCount, endX: endPoint.x, endY: endPoint.y});
     }
 
     /**
-     * @returns {object} sweep-read's answer: how many steps the last sweep made, of how many, and whether it is done.
+     * @returns {object} sweep-read's answer: how many steps the last sweep made, of how many, whether it is done, and
+     *     how many ms after it began its last step came (rounded up; null before its first).
      */
     function readSweep() {
         // A shell whose pointer state an earlier version of this file made holds no sweep key at all.
@@ -151,9 +176,13 @@ function resourcePulseNestedPointer(request, options = {}) {
         if (sweep.failure !== null)
             return couldNotJudge(sweep.failure);
         const {stepsMade, stepCount, isDone} = sweep;
+        const lastStepAfterStartMs = sweep.lastStepUsec === null
+            ? null : Math.ceil((sweep.lastStepUsec - sweep.startUsec) / USEC_PER_MS);
         const doneText = isDone ? '' : ', and is not done';
-        return okAnswer(`the sweep made ${stepsMade} of its ${stepCount} steps${doneText}`,
-            {stepsMade, stepCount, isDone});
+        const lastStepText =
+            lastStepAfterStartMs === null ? '' : `, the last ${lastStepAfterStartMs} ms after it began`;
+        return okAnswer(`the sweep made ${stepsMade} of its ${stepCount} steps${lastStepText}${doneText}`,
+            {stepsMade, stepCount, isDone, lastStepAfterStartMs});
     }
 
     /**
@@ -207,8 +236,10 @@ function resourcePulseNestedPointer(request, options = {}) {
         return judgePointerAt(point);
     case 'sweep':
         endRunningSweep();
-        return startSweep(point,
-            {stepPx: options?.stepPx, stepCount: options?.stepCount, stepIntervalMs: options?.stepIntervalMs});
+        return startSweep(point, {
+            stepPx: options?.stepPx, stepCount: options?.stepCount, stepIntervalMs: options?.stepIntervalMs,
+            direction: options?.direction,
+        });
     case 'sweep-read':
         return readSweep();
     default:

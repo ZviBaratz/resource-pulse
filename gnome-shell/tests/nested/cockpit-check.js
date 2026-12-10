@@ -28,6 +28,10 @@
 //                                       it now (lib/cockpitTooltipLines.js), on screen, above the part or the open
 //                                       menu, and the hover changed none of the part's look; 'session-row', with no
 //                                       point first, judges the first session row's tooltip by its words alone
+//   part-hover {surface, part,          that part of the layer (a part pointer-part names there) is hovered, or not,
+//     isHovered}                        as isHovered asks, by its actor's hover, which St keeps on a hover-tracked
+//                                       actor: perf --pointer's check that its pointer is on the CPU lane or off it.
+//                                       Answers isHovered
 //   window-count                        how many normal windows the nested session has
 //   window-shown {pid}                  a normal window of that pid exists
 //   place-window-clear {pid, cardId}    moves that window to the first corner of the work area where it does not
@@ -695,6 +699,33 @@ function resourcePulseCockpitCheck(request, options = {}) {
             faults.push(`the hover restyled ${partWords}`);
         return judged(faults, `${partWords}'s tooltip shows the extension's words for it, above it; the hover ` +
             'restyled nothing');
+    }
+
+    /**
+     * Judges whether a part of the layer is hovered as asked, by its actor's hover, which St keeps on a hover-tracked
+     * actor (the monitor tile's lanes are): perf --pointer's check that its pointer is on the CPU lane, or off it. The
+     * hover is the actor's own, whatever the tooltip shows or where it stands.
+     *
+     * @param {{surface: string, part: string, isHovered: boolean}} target - The surface, its part, and whether the
+     *     pointer is to be on the part.
+     * @returns {Promise<object>} part-hover's answer, with isHovered, the part's hover now, when ok.
+     * @throws {CouldNotJudgeError|MissingPartError} For a surface other than the layer, isHovered not a boolean, an
+     *     unknown part, one not shown, or one that is not there.
+     */
+    async function judgePartHover({surface, part, isHovered}) {
+        if (surface !== LAYER_SURFACE)
+            throw new CouldNotJudgeError(`part-hover reads the ${LAYER_SURFACE}'s parts, not the ${surface}'s`);
+        if (typeof isHovered !== 'boolean')
+            throw new CouldNotJudgeError(`isHovered is true or false, got ${isHovered}`);
+        const modules = await importPointerModules();
+        const target = layerPartTarget(extensionObject(), part, modules);
+        if (target.actor === null)
+            throw new CouldNotJudgeError('no "+N more" line shows, so none can be hovered');
+        const isHoveredNow = target.actor.hover === true;
+        const hoverWords = isHoveredNow ? 'is hovered' : 'is not hovered';
+        const wantedWords = isHovered ? 'where the pointer is to be on it' : 'where the pointer is to be off it';
+        const faults = isHoveredNow === isHovered ? [] : [`${target.partWords} ${hoverWords}, ${wantedWords}`];
+        return judged(faults, `${target.partWords} ${hoverWords}, as asked`, {isHovered: isHoveredNow});
     }
 
     /**
@@ -1597,6 +1628,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'tooltip-hidden': judgeTooltipHidden,
         'pointer-part': pointAtPart,
         'part-tooltip': judgePartTooltip,
+        'part-hover': judgePartHover,
         'window-count': () => okAnswer(`${normalWindows().length} normal windows`, {count: normalWindows().length}),
         'window-shown': judgeWindowShown,
         'place-window-clear': placeWindowClear,

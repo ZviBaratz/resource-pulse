@@ -1567,7 +1567,9 @@ not. In a 60 s window:
 | major collections in any enabled state | at most one more than disabled |
 | frames in any enabled state | at most the Samples, plus the disabled state's frames, plus 2, plus 13 for each fade (of the top bar's mark, a caption plate or the waiting bay) |
 | frames with the card covered and idle input | at most the disabled state's frames plus 3, plus 13 for each fade |
-| frames with the pointer moving across the monitor tile's CPU plot (`perf --pointer`) | as in any enabled state, plus 1 for each of the plot's slots the pointer crossed |
+| frames beyond the Samples with the pointer off the cockpit (`perf --pointer`) | at most the visible state's of the same run, plus 1, plus 13 for each fade |
+| frames beyond the Samples with the pointer parked on the monitor tile's CPU plot (`perf --pointer`) | at most those with the pointer off the cockpit, plus 2, plus 13 for each fade |
+| frames beyond the Samples with the pointer sweeping the CPU plot (`perf --pointer`) | at most those of the same sweep down a column off the cockpit, plus 1 for each of the plot's slots the pointer crossed, plus 13 for each fade |
 | top-bar paints while the top bar is hidden | none |
 | fades of the top bar's mark | at most its changes of face that fade (nothing to the ring; nothing or the ring to the disc), each in at most 13 frames |
 | fades of the mark while the top bar is hidden | none |
@@ -1625,7 +1627,7 @@ desktop:
 ```bash
 scripts/resource-pulse-nested.sh start --gc-log --replay   # or with --no-cockpit: the card alone
 nohup scripts/resource-pulse-nested.sh perf >perf.txt 2>&1   # about 9 minutes; exit 1 names every count budget it found broken
-nohup scripts/resource-pulse-nested.sh perf --pointer >perf.txt 2>&1   # or this: about 14 minutes, the pointer states too
+nohup scripts/resource-pulse-nested.sh perf --pointer >perf.txt 2>&1   # or this: about 16 minutes, the pointer states too
 scripts/resource-pulse-nested.sh stop
 ```
 
@@ -1642,28 +1644,43 @@ scripts/resource-pulse-nested.sh stop
   reads the cockpit (a line a state, beginning `<state>: cockpit`), and a second verdict line names each broken
   cockpit budget, the last
   three rows above. A state not set up as it is named stops it with exit 2.
-- **The pointer on the plots (`--pointer`).** `perf --pointer` measures three more states after the visible one,
-  each with busy input and the cockpit visible, its pointer put first and waited for there, and each over its own
-  60 s window after its 40 s to settle:
-  - `pointer-away`: the pointer off the cockpit, at the stage's left edge half way down (where `check cockpit`
-    rests it). This is the visible state again, with the pointer known to be away, and it is held to that state's
-    frame bound.
+- **The pointer on the plots (`--pointer`).** `perf --pointer` first rests the pointer off the cockpit, at the
+  stage's left edge half way down (where `check cockpit` rests it), before the disabled state, so that the five
+  states are measured with the pointer away. It then measures four more states after the visible one, each with
+  busy input and the cockpit visible, its pointer put first and waited for there, and each over its own 60 s window
+  after its 40 s to settle:
+  - `pointer-away`: the pointer at that rest point. This is the visible state again, with the pointer known to be
+    away.
   - `pointer-parked`: the pointer on the middle of the monitor tile's CPU plot for the whole window.
-  - `pointer-sweep`: the pointer across that plot from left to right, from the middle of its first slot to the
-    middle of its last, one of its 150 slots (one a Sample) a step. Its 149 steps, one every 300 ms, last about
-    45 s of the window. The nested shell's own timer makes them, started once the probe is attached, so no Eval runs
-    in the window.
+  - `pointer-sweep-control`: the pointer down the rest point's column, off the cockpit, centred on the rest point,
+    in the sweep's own steps, as many and as fast. A headless monitor draws the cursor on the stage, so each motion
+    may draw a frame of its own; this state measures what the motion costs without the plot.
+  - `pointer-sweep`: the pointer across that plot from left to right, a third of a slot a step, from a third of a
+    slot in from its left edge to a third of a slot in from its right. A slot is the place of one of the plot's 150
+    Samples as the extension reads the pointer: the Sample nearest it, round(x / width × 149) from the left edge.
+    So each step crosses at most one slot and no point lies on a slot's edge, and the sweep crosses 149. Its 445
+    steps, one every 100 ms, last about 45 s of the window.
 
-  The plot's place comes from the cockpit itself: `check cockpit`'s `pointer-part` request for the monitor tile's
-  CPU lane, which the tile lays over the plot, answers the lane's rectangle on the stage. Each state prints its
-  readings line (CPU included) and its cockpit line like the others, and one more naming where its pointer was,
-  ending `slots-crossed=N`. A third verdict line, `perf: pointer:`, holds each to every count and cockpit budget of
-  an enabled state: each may draw at most its Samples, plus the disabled state's frames, plus 2, and the sweep one
-  frame more for each slot its pointer crossed. `perf` stops with exit 2 when a pointer never arrives, the
-  plot cannot be found, a sweep made fewer than its 149 steps in the window, or a parked pointer is found elsewhere
-  after its window. Its exit rests the pointer off the cockpit again, which also ends a sweep still running. The
-  three states add about five minutes, so start the run with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run
-  started with `--no-cockpit` has no monitor tile, and `perf --pointer` refuses it before it acts.
+  The two sweeps are made by the nested shell's own timer, started once the probe is attached, so no Eval runs in
+  the window. The plot's place comes from the cockpit itself: `check cockpit`'s `pointer-part` request for the
+  monitor tile's CPU lane, which the tile lays over the plot, answers the lane's rectangle on the stage. The lane
+  is hover-tracked, and its `part-hover` request reads the lane's own hover before each window and after it:
+  hovered with the pointer on the plot, not hovered with it off the cockpit. Each state prints its readings line
+  (CPU included) and its cockpit line like the others, and one more naming where its pointer was, ending
+  `steps=N slots-crossed=N`, and for `pointer-sweep` its CPU over the control's (`cpu-over-control=`). A third
+  verdict line, `perf: pointer:`, holds each to every count and cockpit budget of an enabled state, and three to the
+  frames they drew beyond their Samples against a state of the same run: `pointer-away` at most the visible
+  state's plus 1, `pointer-parked` at most `pointer-away`'s plus 2, and `pointer-sweep` at most the control's plus
+  one for each slot its pointer crossed, each plus 13 for each fade it counted. `pointer-away` and `pointer-parked`
+  keep an enabled state's own frame bound as well; the control's is raised by one frame for each step its pointer
+  made, and the sweep's is the one against the control. `perf` stops with exit 2 when the pointer cannot be rested
+  or never arrives, the plot cannot be found, the control's column would reach the top bar, the lane is not hovered
+  as the state names, a sweep made fewer than its 445 steps by the end of the window or its last step more than
+  the window's 60 s after it started (the sweep starts before the window, so a step within 60 s of its start
+  falls within it), or a parked pointer is found elsewhere after its window. Its exit rests the pointer off the
+  cockpit again, which also ends a sweep still running. The four states add about seven minutes, so start the run
+  with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run started with `--no-cockpit` has no monitor tile, and
+  `perf --pointer` refuses it before it acts.
 - **The card alone.** A run started with `--no-cockpit` starts no cockpit service, so the extension draws only
   the desktop card, top right, and a stand-in for systemd answers its `StartUnit` as a default install with no
   cockpit does: the cockpit's start skipped on its condition, never retried. `perf` then measures the same five
@@ -2308,7 +2325,7 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1870 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1872 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (68 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -2330,7 +2347,7 @@ CI's steps, to every table.
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (56 checks): the nested-shell harness before anything starts: its usage,
+- `scripts/test-resource-pulse-nested.sh` (59 checks): the nested-shell harness before anything starts: its usage,
   eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
