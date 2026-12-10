@@ -1,11 +1,11 @@
-// Rows for the in-shell probe that counts the steps of the moment on the monitor tile's plots for the nested harness's
-// `perf --pointer` (nested/moment-probe.js). The harness sends that file's text through the nested shell's Eval; here
-// the same text is evaluated under plain gjs against a fake of the shell's objects (Main.extensionManager, the
-// extension's cockpit layer, its monitor tile's moment and the line's first piece), with the same free names in scope
-// and in strict mode, as the shell's Eval runs it. What they pin is what keeps the count honest: a step is a move of
-// the line, counted once whichever coordinates moved; a draw that leaves the line where it stood counts none; a line
-// it cannot find, or one gone during the window, is could-not-judge, never a count of zero; and no handler outlives a
-// read or a detach.
+// Rows for the in-shell probe that counts the draws the moment on the monitor tile's plots makes at the pointer, for
+// the nested harness's `perf --pointer` (nested/moment-probe.js). The harness sends that file's text through the nested
+// shell's Eval; here the same text is evaluated under plain gjs against a fake of the shell's objects
+// (Main.extensionManager, the extension's cockpit layer and its monitor tile's moment), with the same free names in
+// scope and in strict mode, as the shell's Eval runs it. What they pin is what keeps the count honest: a draw outside
+// a Sample's refresh is counted, whatever it changes on screen, and one inside it is not; a moment that drew at every
+// motion would count every motion; a moment it cannot find, or one not shown at the attach or the read, is
+// could-not-judge, never a count of zero; and the moment's own methods are its class's again after a read or a detach.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
@@ -17,10 +17,8 @@ const PROBE_FUNCTION_NAME = 'resourcePulseMomentProbe';
 const EXTENSION_UUID = 'resource-pulse@zvibaratz.github.io';
 const OK = 'ok';
 const COULD_NOT_JUDGE = 'could-not-judge';
-/** Where the fake line first stands, and a slot's pitch on a 750 px plot, whole: the line's left at each slot. */
-const FIRST_LINE_X_PX = 1575;
-const LINE_TOP_Y_PX = 400;
-const SLOT_PITCH_PX = 5;
+/** The slot the fake moment first points at: the plot's middle one. */
+const FIRST_SLOT = 75;
 
 /**
  * The probe's source, read when a row runs (a missing file then fails that row, not the whole run).
@@ -33,103 +31,88 @@ function readProbeSource() {
 }
 
 /**
- * A fake piece of the moment's line, as Clutter keeps an actor's fixed position: set_position notifies x and y each
- * only where it changed, an allocation may notify x again with no change, and destroy tells its handlers.
+ * A fake of monitorPlotMoment.js's MonitorPlotMoment, as the probe reads it: a slot pointed at, a root shown or not,
+ * a draw at a pointer whose slot changed, and a refresh at each Sample that draws the same slot again. Its class's
+ * draw counts every draw, so a row can see the probe pass each one through.
  */
-class FakeLinePiece {
+class FakeMoment {
     constructor() {
-        this._handlersById = new Map();
-        this._nextHandlerId = 1;
-        this._fixedPosition = null;
+        this._pointedSlot = FIRST_SLOT;
+        this._actors = {root: {visible: true}};
+        this._isDestroyed = false;
+        /** Every draw made, at the pointer or at a Sample, counted by the class's own draw. */
+        this.allDrawCount = 0;
     }
 
     /**
-     * @param {string} signalName - The signal.
-     * @param {Function} callback - Its handler.
-     * @returns {number} The handler's id.
-     */
-    connect(signalName, callback) {
-        const handlerId = this._nextHandlerId++;
-        this._handlersById.set(handlerId, {signalName, callback});
-        return handlerId;
-    }
-
-    /**
-     * @param {number} handlerId - A handler's id, as connect gave it.
-     * @returns {void}
-     */
-    disconnect(handlerId) {
-        if (!this._handlersById.delete(handlerId))
-            throw new Error(`no handler ${handlerId} to disconnect`);
-    }
-
-    /**
-     * Calls every handler of a signal, as GObject's emit does.
+     * A pointer over the plot at a slot: a draw only where the slot changed, as the moment's _onPointerOver does.
      *
-     * @param {string} signalName - The signal.
+     * @param {number} slot - The slot under the pointer.
      * @returns {void}
      */
-    emit(signalName) {
-        for (const {signalName: connectedSignal, callback} of [...this._handlersById.values()]) {
-            if (connectedSignal === signalName)
-                callback(this);
-        }
+    pointAt(slot) {
+        if (slot === this._pointedSlot)
+            return;
+        this._pointedSlot = slot;
+        this._draw();
     }
 
     /**
-     * @returns {number} How many handlers are connected, to any signal.
-     */
-    handlerCount() {
-        return this._handlersById.size;
-    }
-
-    /**
-     * @returns {Array<boolean|number>} [isPositionSet, x, y], as clutter_actor_get_fixed_position gives them.
-     */
-    get_fixed_position() {
-        return this._fixedPosition === null ? [false, 0, 0] : [true, ...this._fixedPosition];
-    }
-
-    /**
-     * Stands the piece at a point, notifying each coordinate that changed.
+     * A pointer over the plot at a slot, drawn whatever the slot: a moment that draws at every motion.
      *
-     * @param {number} x - Its left.
-     * @param {number} y - Its top.
+     * @param {number} slot - The slot under the pointer.
      * @returns {void}
      */
-    set_position(x, y) {
-        const [, oldX, oldY] = this.get_fixed_position();
-        const wasSet = this._fixedPosition !== null;
-        this._fixedPosition = [x, y];
-        if (!wasSet || oldX !== x)
-            this.emit('notify::x');
-        if (!wasSet || oldY !== y)
-            this.emit('notify::y');
+    pointAtDrawingEveryMotion(slot) {
+        this._pointedSlot = slot;
+        this._draw();
+    }
+
+    /**
+     * A Sample's render: the same slot drawn again, while shown.
+     *
+     * @returns {void}
+     */
+    refresh() {
+        if (this._pointedSlot !== null)
+            this._draw();
+    }
+
+    /**
+     * Hides the moment at the leave.
+     *
+     * @returns {void}
+     */
+    dismiss() {
+        this._pointedSlot = null;
+        this._actors.root.visible = false;
     }
 
     /**
      * @returns {void}
      */
-    destroy() {
-        this.emit('destroy');
+    _draw() {
+        this.allDrawCount += 1;
     }
 }
 
 /**
- * A fake nested shell whose extension draws a cockpit layer with a monitor tile whose moment has its line built.
+ * A fake nested shell whose extension draws a cockpit layer with a monitor tile whose moment is shown.
  *
- * @returns {{line: FakeLinePiece, extension: object, moment: object, scope: object}} The shell: the line's first
- *     piece, the objects a row may change, and the names the probe uses.
+ * @returns {{moment: FakeMoment, monitorTile: object, extension: object, scope: object}} The shell: the moment, the
+ *     objects a row may change, and the names the probe uses.
  */
 function makeFakeShell() {
-    const line = new FakeLinePiece();
-    line.set_position(FIRST_LINE_X_PX, LINE_TOP_Y_PX);
-    const moment = {_actors: {linePieces: [line, new FakeLinePiece(), new FakeLinePiece()]}};
-    const extension = {_layer: {_partsById: new Map([['system', {_plotMoment: moment}]])}};
+    const moment = new FakeMoment();
+    const monitorTile = {_plotMoment: moment};
+    const extension = {_layer: {_partsById: new Map([['system', monitorTile]])}};
     const extensionManager = {
         lookup: uuid => (uuid === EXTENSION_UUID && extension.isFound !== false ? {stateObj: extension} : undefined),
     };
-    return {line, extension, moment, scope: {Main: {extensionManager}, global: {}, imports: {gi: {}}, globalThis: {}}};
+    return {
+        moment, monitorTile, extension,
+        scope: {Main: {extensionManager}, global: {}, imports: {gi: {}}, globalThis: {}},
+    };
 }
 
 /**
@@ -152,45 +135,57 @@ function runProbe(scope, request) {
 }
 
 /**
- * The line moved to a slot's place, as the moment's draw at a step stands it.
- *
- * @param {FakeLinePiece} line - The line's first piece.
- * @param {number} slotsRight - How many slots right of where it first stood.
- * @returns {void}
+ * @param {FakeMoment} moment - The moment.
+ * @returns {string} Which of its draw and refresh are its own properties, not its class's: the probe's wrappers.
  */
-function stepLineTo(line, slotsRight) {
-    line.set_position(FIRST_LINE_X_PX + slotsRight * SLOT_PITCH_PX, LINE_TOP_Y_PX);
+function ownMethodsOf(moment) {
+    return ['_draw', 'refresh'].filter(methodName => Object.prototype.hasOwnProperty.call(moment, methodName))
+        .join(',');
 }
 
-test('moment probe: counts each move of the moment\'s line once from an attach (a move of both coordinates once, ' +
-    'a notify with no move none, a draw that leaves the line where it stood, as at a Sample, none), and a read ' +
-    'answers the count and disconnects every handler', () => {
+test('moment probe: counts the moment\'s draws made outside a Sample\'s refresh, one a slot changed under the ' +
+    'pointer, none for a pointer on the same slot or a refresh, and passes every draw through; the read answers the ' +
+    'count and that the moment is shown, and leaves its draw and refresh its class\'s', () => {
     const shell = makeFakeShell();
     const attachAnswer = runProbe(shell.scope, 'attach-moment');
-    const handlersWhileAttached = shell.line.handlerCount();
-    stepLineTo(shell.line, 0);
-    stepLineTo(shell.line, 1);
-    stepLineTo(shell.line, 1);
-    shell.line.emit('notify::x');
-    shell.line.set_position(FIRST_LINE_X_PX + 2 * SLOT_PITCH_PX, LINE_TOP_Y_PX + 1);
-    stepLineTo(shell.line, 3);
+    const wrappedWhileAttached = ownMethodsOf(shell.moment);
+    shell.moment.pointAt(FIRST_SLOT);
+    shell.moment.pointAt(FIRST_SLOT + 1);
+    shell.moment.refresh();
+    shell.moment.refresh();
+    shell.moment.pointAt(FIRST_SLOT + 1);
+    shell.moment.pointAt(FIRST_SLOT + 2);
+    shell.moment.refresh();
     const readAnswer = runProbe(shell.scope, 'read-moment');
-    const handlersAfterRead = shell.line.handlerCount();
-    stepLineTo(shell.line, 4);
+    shell.moment.pointAt(FIRST_SLOT + 3);
     const secondAttach = runProbe(shell.scope, 'attach-moment');
     const freshRead = runProbe(shell.scope, 'read-moment');
     assertEqual({
-        attach: attachAnswer.verdict, handlersWhileAttached, read: [readAnswer.verdict, readAnswer.momentSteps],
-        handlersAfterRead, fromZero: [secondAttach.verdict, freshRead.verdict, freshRead.momentSteps],
+        attach: [attachAnswer.verdict, attachAnswer.isShown], wrappedWhileAttached,
+        read: [readAnswer.verdict, readAnswer.pointerDraws, readAnswer.isShown],
+        ownAfterRead: ownMethodsOf(shell.moment), allDraws: shell.moment.allDrawCount,
+        fromZero: [secondAttach.verdict, freshRead.verdict, freshRead.pointerDraws],
     }, {
-        attach: OK, handlersWhileAttached: 3, read: [OK, 3], handlersAfterRead: 0, fromZero: [OK, OK, 0],
+        attach: [OK, true], wrappedWhileAttached: '_draw,refresh', read: [OK, 2, true], ownAfterRead: '',
+        allDraws: 6, fromZero: [OK, OK, 0],
     });
 });
 
-test('moment probe: attach is could-not-judge, connecting nothing, where it cannot find the moment\'s line: no ' +
-    'extension, no layer, no monitor tile, no moment, or a moment that has not built its actors yet (no pointer has ' +
-    'been over a plot)', () => {
-    /** @type {Object<string, function(object): void>} How each case takes a part away. */
+test('moment probe: a moment that draws at every motion, even on the same slot, is counted at every motion, ' +
+    'though no draw changes its place: the count is of draws, not of moves', () => {
+    const shell = makeFakeShell();
+    runProbe(shell.scope, 'attach-moment');
+    for (let motionIndex = 0; motionIndex < 5; motionIndex++)
+        shell.moment.pointAtDrawingEveryMotion(FIRST_SLOT);
+    shell.moment.refresh();
+    const readAnswer = runProbe(shell.scope, 'read-moment');
+    assertEqual([readAnswer.verdict, readAnswer.pointerDraws], [OK, 5]);
+});
+
+test('moment probe: attach is could-not-judge, wrapping nothing, where it cannot find the moment (no extension, no ' +
+    'layer, no monitor tile, no moment), for a moment not shown (no slot pointed at, its root hidden, never built, ' +
+    'destroyed), and for one whose draw is already its own', () => {
+    /** @type {Object<string, function(object): void>} How each case breaks the shell. */
     const breakings = {
         'no-extension': shell => {
             shell.extension.isFound = false;
@@ -202,37 +197,56 @@ test('moment probe: attach is could-not-judge, connecting nothing, where it cann
             shell.extension._layer._partsById.delete('system');
         },
         'no-moment': shell => {
-            delete shell.extension._layer._partsById.get('system')._plotMoment;
+            delete shell.monitorTile._plotMoment;
         },
-        'not-built-yet': shell => {
+        'no-slot': shell => {
+            shell.moment._pointedSlot = null;
+        },
+        'root-hidden': shell => {
+            shell.moment._actors.root.visible = false;
+        },
+        'never-built': shell => {
             shell.moment._actors = null;
+        },
+        destroyed: shell => {
+            shell.moment._isDestroyed = true;
+        },
+        'already-wrapped': shell => {
+            shell.moment._draw = () => {};
         },
     };
     const outcomes = Object.fromEntries(Object.entries(breakings).map(([caseName, breakShell]) => {
         const shell = makeFakeShell();
         breakShell(shell);
         const answer = runProbe(shell.scope, 'attach-moment');
-        return [caseName, `${answer.verdict}/${shell.line.handlerCount()}`];
+        return [caseName, `${answer.verdict}/${ownMethodsOf(shell.moment) || 'none'}`];
     }));
-    const couldNotJudgeConnectingNothing = `${COULD_NOT_JUDGE}/0`;
-    assertEqual(outcomes, Object.fromEntries(Object.keys(breakings).map(caseName =>
-        [caseName, couldNotJudgeConnectingNothing])));
+    const couldNotJudgeWrappingNothing = `${COULD_NOT_JUDGE}/none`;
+    assertEqual(outcomes, {
+        ...Object.fromEntries(Object.keys(breakings).map(caseName => [caseName, couldNotJudgeWrappingNothing])),
+        'already-wrapped': `${COULD_NOT_JUDGE}/_draw`,
+    });
 });
 
-test('moment probe: a read is could-not-judge with nothing attached, and after the line was destroyed or the moment ' +
-    'built again during the window; detach ends a count and says so, a second finds none; an attach while one is ' +
-    'attached ends that one first; an unknown request is could-not-judge', () => {
+test('moment probe: a read is could-not-judge with nothing attached, for a moment hidden at the read (its draws ' +
+    'answered all the same), and for one built again or destroyed during the window, each leaving the moment\'s ' +
+    'methods its class\'s; detach ends a count and says so, a second finds none; an attach while one is attached ' +
+    'ends that one first, so draws are counted once; an unknown request is could-not-judge', () => {
     const readFirst = runProbe(makeFakeShell().scope, 'read-moment');
+    const hiddenShell = makeFakeShell();
+    runProbe(hiddenShell.scope, 'attach-moment');
+    hiddenShell.moment.pointAt(FIRST_SLOT + 1);
+    hiddenShell.moment.dismiss();
+    const afterHide = runProbe(hiddenShell.scope, 'read-moment');
+    const rebuiltShell = makeFakeShell();
+    const momentAttached = rebuiltShell.moment;
+    runProbe(rebuiltShell.scope, 'attach-moment');
+    rebuiltShell.monitorTile._plotMoment = new FakeMoment();
+    const afterRebuild = runProbe(rebuiltShell.scope, 'read-moment');
     const destroyedShell = makeFakeShell();
     runProbe(destroyedShell.scope, 'attach-moment');
-    destroyedShell.line.destroy();
+    destroyedShell.moment._isDestroyed = true;
     const afterDestroy = runProbe(destroyedShell.scope, 'read-moment');
-    const rebuiltShell = makeFakeShell();
-    runProbe(rebuiltShell.scope, 'attach-moment');
-    stepLineTo(rebuiltShell.line, 1);
-    rebuiltShell.moment._actors = {linePieces: [new FakeLinePiece()]};
-    const afterRebuild = runProbe(rebuiltShell.scope, 'read-moment');
-    const rebuiltHandlers = rebuiltShell.line.handlerCount();
     const detachShell = makeFakeShell();
     runProbe(detachShell.scope, 'attach-moment');
     const detachAnswer = runProbe(detachShell.scope, 'detach-moment');
@@ -240,14 +254,21 @@ test('moment probe: a read is could-not-judge with nothing attached, and after t
     const twiceShell = makeFakeShell();
     runProbe(twiceShell.scope, 'attach-moment');
     runProbe(twiceShell.scope, 'attach-moment');
+    twiceShell.moment.pointAt(FIRST_SLOT + 1);
+    const twiceRead = runProbe(twiceShell.scope, 'read-moment');
     const unknownRequest = runProbe(makeFakeShell().scope, 'count');
     assertEqual({
-        readFirst: readFirst.verdict, afterDestroy: afterDestroy.verdict, afterRebuild: afterRebuild.verdict,
-        rebuiltHandlers, detach: [detachAnswer.verdict, detachAnswer.wasAttached, detachShell.line.handlerCount()],
+        readFirst: readFirst.verdict,
+        afterHide: [afterHide.verdict, afterHide.isShown, afterHide.pointerDraws, ownMethodsOf(hiddenShell.moment)],
+        afterRebuild: [afterRebuild.verdict, ownMethodsOf(momentAttached)],
+        afterDestroy: [afterDestroy.verdict, ownMethodsOf(destroyedShell.moment)],
+        detach: [detachAnswer.verdict, detachAnswer.wasAttached, ownMethodsOf(detachShell.moment)],
         secondDetach: [secondDetach.verdict, secondDetach.wasAttached],
-        attachedTwice: twiceShell.line.handlerCount(), unknownRequest: unknownRequest.verdict,
+        attachedTwice: [twiceRead.verdict, twiceRead.pointerDraws, twiceShell.moment.allDrawCount],
+        unknownRequest: unknownRequest.verdict,
     }, {
-        readFirst: COULD_NOT_JUDGE, afterDestroy: COULD_NOT_JUDGE, afterRebuild: COULD_NOT_JUDGE, rebuiltHandlers: 0,
-        detach: [OK, true, 0], secondDetach: [OK, false], attachedTwice: 3, unknownRequest: COULD_NOT_JUDGE,
+        readFirst: COULD_NOT_JUDGE, afterHide: [COULD_NOT_JUDGE, false, 1, ''], afterRebuild: [COULD_NOT_JUDGE, ''],
+        afterDestroy: [COULD_NOT_JUDGE, ''], detach: [OK, true, ''], secondDetach: [OK, false],
+        attachedTwice: [OK, 1, 1], unknownRequest: COULD_NOT_JUDGE,
     });
 });

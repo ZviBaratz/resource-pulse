@@ -3,54 +3,58 @@
 // reads the JSON of its answer. Under plain gjs the same text runs against a fake shell, with rows
 // (gnome-shell/tests/momentProbe.test.js).
 //
-// It counts the steps of the moment under the pointer on the monitor tile's plots (monitorPlotMoment.js) over one
-// window: each time the moment's line comes to stand somewhere else. The line is read at its first piece, the one
-// through CPU's trace (the moment's _actors.linePieces[0]), by its fixed position, which the moment sets at each draw
-// (set_position): a draw at a Sample leaves it where it stood, so only a step moves it. The moment is held by the
-// layer's monitor tile (_layer._partsById.get('system')._plotMoment) and builds its actors at the first pointer over a
-// plot area, so an attach finds the line only once the pointer has been over the plot.
+// It counts the draws the moment under the pointer on the monitor tile's plots (monitorPlotMoment.js) makes at the
+// pointer over one window: each call of the moment's _draw made outside its refresh. The moment draws in two ways: at
+// a pointer over a plot area whose slot or area changed (its _onPointerOver), and at each Sample's render, through
+// refresh, which draws the same slot again with the Sample's words. Only the first is counted, so a pointer parked on
+// one slot should cost none, and a sweep one for each slot it crosses; a moment that drew at every motion would count
+// every motion. What a draw changes on screen is not looked at: a draw that stands each part where it stood is a draw.
+// It counts by wrapping the moment instance's own _draw and refresh, for the window alone: the wrappers are own
+// properties of the instance over the class's methods, which each calls, and are deleted at the read, at a detach, and
+// at an attach that replaces them, so the class's methods are the moment's again. The moment is held by the layer's
+// monitor tile (_layer._partsById.get('system')._plotMoment).
 //
-// - attach-moment: connects to the line's notify::x and notify::y (a step may move either; a change is counted once,
-//   by comparing the position with the one counted last) and to its destroy, and counts from zero. An attach while one
-//   is attached ends that one first.
-// - read-moment: answers the steps counted, and ends the count: every handler is disconnected. A line destroyed or
-//   replaced during the window (the moment built again) voids the count.
-// - detach-moment: ends the count, if one is attached; `perf`'s exit sends it on every path, so no handler outlives
-//   a window.
-// Its state outlives each Eval in globalThis.__resourcePulseMomentProbe.
+// - attach-moment: wraps the moment's _draw and refresh and counts from zero; could-not-judge, wrapping nothing, for
+//   a moment that is not shown (isShown below), or whose _draw or refresh is an own property already. An attach
+//   while one is attached ends that one first.
+// - read-moment: answers the draws counted at the pointer and whether the moment is shown, and ends the count.
+//   could-not-judge for nothing attached, for a moment built again or destroyed during the window, and for a moment
+//   not shown at the read.
+// - detach-moment: ends the count, if one is attached; `perf`'s exit sends it on every path, so no wrapper outlives a
+//   window.
+// The moment is shown when it has a slot pointed at and its actors' root is visible (its _pointedSlot and
+// _actors.root): a moment hidden at the leave, or never built, draws nothing at the pointer, so its count of 0 would
+// say nothing. Its state outlives each Eval in globalThis.__resourcePulseMomentProbe.
 //
-// Answers {verdict: 'ok'|'could-not-judge', detail, momentSteps?, wasAttached?}: could-not-judge when the moment's
-// line cannot be found (no layer, no monitor tile, no moment, or no line yet), for a read with nothing attached or a
-// line gone during the window, and for an unknown request. It never answers a count it did not take: a probe that
-// finds no line counts nothing and says so.
+// Answers {verdict: 'ok'|'could-not-judge', detail, isShown?, pointerDraws?, wasAttached?}. It never answers a count it
+// did not take: a moment it cannot find, or one not shown, counts nothing and says so.
 
 /**
- * Attaches to the moment's line, reads its steps, or detaches, as one request asks.
+ * Attaches to the moment, reads its draws at the pointer, or detaches, as one request asks.
  *
  * @param {string} request - 'attach-moment', 'read-moment' or 'detach-moment'.
- * @returns {object} The answer: {verdict, detail, momentSteps?, wasAttached?}.
+ * @returns {object} The answer: {verdict, detail, isShown?, pointerDraws?, wasAttached?}.
  */
 function resourcePulseMomentProbe(request) {
     const EXTENSION_UUID = 'resource-pulse@zvibaratz.github.io';
     const PROBE_STATE_KEY = '__resourcePulseMomentProbe';
     /** lib/constants.js COCKPIT_SYSTEM_CARD_ID: the monitor tile's card. */
     const SYSTEM_CARD_ID = 'system';
-    /** The signals a move of the line is told by: either coordinate may change at a step. */
-    const LINE_MOVE_SIGNALS = ['notify::x', 'notify::y'];
-    /** How a position not yet set reads, as the line's place before its first draw. */
-    const UNSET_POSITION_KEY = 'unset';
+    /** The moment's methods the count wraps: its draw, and the Sample's render that draws through it. */
+    const DRAW_METHOD_NAME = '_draw';
+    const REFRESH_METHOD_NAME = 'refresh';
 
     globalThis[PROBE_STATE_KEY] ??= {attached: null};
     const probeState = globalThis[PROBE_STATE_KEY];
     const okAnswer = (detail, data = {}) => ({verdict: 'ok', detail, ...data});
-    const couldNotJudge = detail => ({verdict: 'could-not-judge', detail});
+    const couldNotJudge = (detail, data = {}) => ({verdict: 'could-not-judge', detail, ...data});
 
     /**
-     * The moment's line as the shell holds it now, or what is missing on the way to it.
+     * The monitor tile's moment as the shell holds it now, or what is missing on the way to it.
      *
-     * @returns {{line: object}|{missing: string}} The line's first piece, or the first part not there.
+     * @returns {{moment: object}|{missing: string}} The moment, or the first part not there.
      */
-    function findMomentLine() {
+    function findMoment() {
         const extension = Main.extensionManager.lookup(EXTENSION_UUID)?.stateObj ?? null;
         if (extension === null)
             return {missing: "the extension's object (Main.extensionManager.lookup(uuid).stateObj)"};
@@ -58,31 +62,34 @@ function resourcePulseMomentProbe(request) {
         if (monitorTile === null)
             return {missing: `the cockpit layer's monitor tile (_layer._partsById.get('${SYSTEM_CARD_ID}'))`};
         const moment = monitorTile._plotMoment ?? null;
-        if (moment === null)
-            return {missing: "the monitor tile's moment (_plotMoment)"};
-        const line = moment._actors?.linePieces?.[0] ?? null;
-        if (line === null || typeof line.get_fixed_position !== 'function' || typeof line.connect !== 'function') {
-            return {
-                missing: "the moment's line (_actors.linePieces[0]), which the moment builds at the first pointer " +
-                    'over a plot area',
-            };
-        }
-        return {line};
+        const hasMethods = typeof moment?.[DRAW_METHOD_NAME] === 'function' &&
+            typeof moment?.[REFRESH_METHOD_NAME] === 'function';
+        if (!hasMethods)
+            return {missing: `the monitor tile's moment (_plotMoment, with ${DRAW_METHOD_NAME} and refresh)`};
+        return {moment};
     }
 
     /**
-     * Where the line stands, as a key two positions compare by.
-     *
-     * @param {object} line - The line's piece.
-     * @returns {string} "<x>,<y>", or UNSET_POSITION_KEY before its first placing.
+     * @param {object} moment - The moment.
+     * @returns {boolean} Whether it shows: a slot pointed at, and its actors' root visible.
      */
-    function linePositionKey(line) {
-        const [isPositionSet, x, y] = line.get_fixed_position();
-        return isPositionSet ? `${x},${y}` : UNSET_POSITION_KEY;
+    function isMomentShown(moment) {
+        return moment._isDestroyed !== true && moment._pointedSlot !== null && moment._pointedSlot !== undefined &&
+            moment._actors?.root?.visible === true;
     }
 
     /**
-     * Ends the count attached, if any: disconnects its handlers from a line still there, and forgets it.
+     * @param {object} moment - The moment.
+     * @returns {string} Its slot pointed at, as a reader is told it.
+     */
+    function slotWords(moment) {
+        const rootWords = moment._actors?.root?.visible ? 'visible' : 'hidden';
+        return `slot ${moment._pointedSlot ?? 'none'}, its root ${rootWords}`;
+    }
+
+    /**
+     * Ends the count attached, if any: deletes the wrappers it put on the moment (only its own, should another have
+     * replaced one), and forgets it.
      *
      * @returns {boolean} Whether one was attached.
      */
@@ -91,61 +98,82 @@ function resourcePulseMomentProbe(request) {
         if (attached === null)
             return false;
         probeState.attached = null;
-        if (!attached.isLineDestroyed) {
-            for (const handlerId of attached.handlerIds)
-                attached.line.disconnect(handlerId);
-        }
+        const {moment, drawWrapper, refreshWrapper} = attached;
+        if (moment[DRAW_METHOD_NAME] === drawWrapper)
+            delete moment[DRAW_METHOD_NAME];
+        if (moment[REFRESH_METHOD_NAME] === refreshWrapper)
+            delete moment[REFRESH_METHOD_NAME];
         return true;
     }
 
     /**
-     * attach-moment: counts the line's steps from zero.
+     * attach-moment: wraps the moment's draw and refresh, and counts its draws at the pointer from zero.
      *
-     * @returns {object} The answer.
+     * @returns {object} The answer, with isShown.
      */
     function attach() {
         endCount();
-        const found = findMomentLine();
-        if (!found.line)
-            return couldNotJudge(`cannot count the moment's steps: no ${found.missing}`);
-        const {line} = found;
-        const attached = {
-            line, handlerIds: [], momentSteps: 0, positionKey: linePositionKey(line), isLineDestroyed: false,
+        const found = findMoment();
+        if (!found.moment)
+            return couldNotJudge(`cannot count the moment's draws: no ${found.missing}`, {isShown: false});
+        const {moment} = found;
+        if (!isMomentShown(moment)) {
+            return couldNotJudge(`the moment is not shown at the attach (${slotWords(moment)}), so its draws at the ` +
+                'pointer would say nothing', {isShown: false});
+        }
+        const ownMethodNames = [DRAW_METHOD_NAME, REFRESH_METHOD_NAME].filter(methodName =>
+            Object.prototype.hasOwnProperty.call(moment, methodName));
+        if (ownMethodNames.length > 0) {
+            return couldNotJudge(`the moment's ${ownMethodNames.join(' and ')} is already its own, not its class's: ` +
+                'another count is attached', {isShown: true});
+        }
+        const classDraw = moment[DRAW_METHOD_NAME];
+        const classRefresh = moment[REFRESH_METHOD_NAME];
+        const attached = {moment, pointerDraws: 0, refreshDepth: 0, drawWrapper: null, refreshWrapper: null};
+        attached.refreshWrapper = function (...refreshArguments) {
+            attached.refreshDepth += 1;
+            try {
+                return classRefresh.apply(this, refreshArguments);
+            } finally {
+                attached.refreshDepth -= 1;
+            }
         };
-        const onLineMoved = () => {
-            const positionKey = linePositionKey(line);
-            if (positionKey === attached.positionKey)
-                return;
-            attached.positionKey = positionKey;
-            attached.momentSteps += 1;
+        attached.drawWrapper = function (...drawArguments) {
+            if (attached.refreshDepth === 0)
+                attached.pointerDraws += 1;
+            return classDraw.apply(this, drawArguments);
         };
-        for (const signalName of LINE_MOVE_SIGNALS)
-            attached.handlerIds.push(line.connect(signalName, onLineMoved));
-        attached.handlerIds.push(line.connect('destroy', () => {
-            attached.isLineDestroyed = true;
-        }));
+        moment[REFRESH_METHOD_NAME] = attached.refreshWrapper;
+        moment[DRAW_METHOD_NAME] = attached.drawWrapper;
         probeState.attached = attached;
-        return okAnswer(`counting the moment's steps from its line at ${attached.positionKey}`);
+        return okAnswer(`counting the moment's draws at the pointer from ${slotWords(moment)}`, {isShown: true});
     }
 
     /**
-     * read-moment: the steps counted since the attach, which it ends.
+     * read-moment: the draws counted at the pointer since the attach, which it ends.
      *
-     * @returns {object} The answer, with momentSteps.
+     * @returns {object} The answer, with isShown and pointerDraws.
      */
     function read() {
         const attached = probeState.attached;
         if (attached === null)
             return couldNotJudge('nothing is attached: attach-moment comes before read-moment');
-        const found = findMomentLine();
-        const isSameLine = !attached.isLineDestroyed && found.line === attached.line;
+        const found = findMoment();
+        const isSameMoment = found.moment === attached.moment && attached.moment._isDestroyed !== true;
+        const isShown = isSameMoment && isMomentShown(attached.moment);
+        const {pointerDraws} = attached;
+        const shownWords = slotWords(attached.moment);
         endCount();
-        if (!isSameLine) {
-            return couldNotJudge("the moment's line counted from is gone (the moment was built again during the " +
-                'window), so its steps are void');
+        if (!isSameMoment) {
+            return couldNotJudge('the moment counted from is gone (built again or destroyed during the window), so ' +
+                'its draws are void', {isShown});
         }
-        return okAnswer(`the moment's line moved ${attached.momentSteps} times`,
-            {momentSteps: attached.momentSteps});
+        if (!isShown) {
+            return couldNotJudge(`the moment is not shown at the read (${shownWords}), so its ${pointerDraws} draws ` +
+                'at the pointer do not show what it did with the pointer on the plot', {isShown, pointerDraws});
+        }
+        return okAnswer(`the moment drew ${pointerDraws} times at the pointer, outside a Sample's refresh`,
+            {isShown, pointerDraws});
     }
 
     switch (request) {
@@ -155,7 +183,7 @@ function resourcePulseMomentProbe(request) {
         return read();
     case 'detach-moment': {
         const wasAttached = endCount();
-        return okAnswer(wasAttached ? "stopped counting the moment's steps" : 'nothing was attached', {wasAttached});
+        return okAnswer(wasAttached ? "stopped counting the moment's draws" : 'nothing was attached', {wasAttached});
     }
     default:
         return couldNotJudge(`unknown request '${request}': attach-moment, read-moment or detach-moment`);
