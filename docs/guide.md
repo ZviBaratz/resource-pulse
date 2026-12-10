@@ -38,6 +38,20 @@ only once the service owns its bus name, within 15 s; until then the extension r
 30 s, then every 5 minutes. The extension never stops the service: disabling the extension leaves it running
 until logout, and `systemctl --user stop resource-pulse.service` stops it at once.
 
+**Where the sessions come from.** The extension takes the Claude Code sessions from the sampler whenever the sampler
+serves them, under its own bus name as `io.github.zvibaratz.ResourcePulse.Sessions1`, and has sent a sessions object,
+and from the cockpit service's `Cockpit1` otherwise ([The cockpit service](#the-cockpit-service)). A sampler sends
+none until its first sessions sample, and the extension keeps the latest it sent, so a sampler that has only just
+started never blanks the Sessions tile. A sampler that serves no sessions refuses that interface, and the extension
+then reads the cockpit service's, silently. It asks the sampler nothing until the cockpit service is on the bus, so a
+desktop without the cockpit never asks, and it asks again only when the sampler's or the cockpit service's bus name
+gets a new owner: no timeout and no poll. While the sampler's sessions are drawn, the Sessions tile, the dropdown's
+sessions, their staleness and a click on a session row all use them, and the cockpit service's sessions are ignored.
+A sampler that leaves the bus leaves its latest sessions drawn, and they read stale once a pull finds the sampler
+gone, as the cockpit service's sources do when it leaves; the cockpit service's latest are drawn again as soon as a
+sampler refuses the interface. The sampler in `resource-pulse-sampler/` serves no sessions yet, so for now they come
+from the cockpit service, as before.
+
 **Updates.** After you pull a change, two steps bring the services up to date
 ([Updating](#updating)): `scripts/resource-pulse-sampler-build.sh` rebuilds and installs the sampler program when
 its sources changed, and `scripts/resource-pulse-service-refresh.sh` runs `systemctl --user daemon-reload` and
@@ -2259,15 +2273,16 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1830 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1855 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
-- `scripts/test-resource-pulse-bus.sh` (67 checks): the D-Bus rows on a private bus: the sampler's test double, the
-  cockpit's D-Bus face and entry point, and the clients of both.
+- `scripts/test-resource-pulse-bus.sh` (81 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
+  sessions' among them), the cockpit's D-Bus face and entry point, the clients of both, and where the extension takes
+  the sessions from.
 - `scripts/test-resource-pulse-cockpit-memory.sh` (7 checks): the cockpit service's memory over 1900 sessions
   samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
   with its unit's allocator settings, with those and without the JS engine's compilers, where growth is judged, and
