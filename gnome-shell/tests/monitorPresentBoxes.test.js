@@ -1,5 +1,6 @@
 // lib/monitorPresentBoxes.js: each of the monitor tile's lanes' present in the now column, the area where a pointer
-// reads the lane's tooltip, from the tile's geometry (lib/monitorGeometry.js) and St's line boxes.
+// reads the lane's tooltip, from the tile's geometry (lib/monitorGeometry.js) and St's line boxes; none for a lane
+// with no history to read.
 import {test, assertEqual} from './harness.js';
 // The member names are read through the namespace, so a missing export fails its row rather than the whole run.
 import * as monitorPresentBoxes from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorPresentBoxes.js';
@@ -47,10 +48,11 @@ test('monitorPresentBoxes: each lane\'s present, in the lanes\' order: a trace\'
         [552, 327, 184, 23],
     ]));
 
-test('monitorPresentBoxes: without a pressure history each meter\'s present is its third of the row under the axis, ' +
-    'and the agents present stands beside the agents strip, now under the traces', () =>
+test('monitorPresentBoxes: without a pressure history the meters\' presents have no room, as the strips have none, ' +
+    'so no pointer reads a five-minute peak there is no history for beside a live percentage; the agents present ' +
+    'stands beside the agents strip, now under the traces', () =>
     assertEqual(presentBoxesOf({hasPressureHistory: false}).slice(2).map(boxOf), [
-        [24, 347, 237, 23], [261, 347, 238, 23], [499, 347, 237, 23], [552, 270, 184, 23],
+        [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [552, 270, 184, 23],
     ]));
 
 test('monitorPresentBoxes: the medium and small forms have no agents present: no room, so no pointer reaches it', () =>

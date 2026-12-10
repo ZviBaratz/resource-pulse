@@ -5,10 +5,11 @@
 //
 // - A trace's present is its figure and the lines under it, across the now column.
 // - A strip's present is its meter's row: the meter, its name and its percentage, from the meter to the now column's
-//   end, a meter row high from the top of its name (centred on the meter). Without a pressure history the three
-//   meters stand in one row under the axis, in thirds across the tile, and each takes its third.
+//   end, a meter row high from the top of its name (centred on the meter). Without a pressure history the strips have
+//   no room, and neither have their presents (NO_ROOM_BOX): there is no five-minute peak to read, so no pointer reads
+//   one beside the live percentage of the meters, which then stand in one row under the axis.
 // - The agents strip's present is its present line, a meter row high; the medium and small forms have no agents track,
-//   so no room (NO_ROOM_BOX): no pointer reaches it.
+//   so no room: no pointer reaches it.
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {monitorRowHeightsPx, NO_ROOM_BOX} from './monitorGeometry.js';
@@ -29,21 +30,21 @@ function tracePresentBox(track, nowColumnLeftPx, nowColumnWidthPx, detailLinePx)
 }
 
 /**
- * Each meter's present: from its meter's left to the next meter's left in a row of thirds, else to the now column's
- * end; from the top of its words or its meter, whichever is higher, a meter row high.
+ * Each meter's present: from its meter's left to the now column's end, from the top of its words or its meter,
+ * whichever is higher, a meter row high; no room where its strip has none (no pressure history).
  *
  * @param {import('./monitorGeometry.js').MonitorMeterRow[]} meterRows - The three meter rows.
- * @param {number} rowsRightPx - Where the last meter's present ends: the now column's end.
+ * @param {number} rowsRightPx - Where a meter's present ends: the now column's end.
  * @param {number} meterRowPx - A meter row's height.
  * @returns {import('./monitorGeometry.js').MonitorBox[]} The boxes, cpu, memory and io.
  */
 function meterPresentBoxes(meterRows, rowsRightPx, meterRowPx) {
-    return meterRows.map((meterRow, resourceIndex) => {
-        const nextMeterRow = meterRows[resourceIndex + 1];
-        const isSameRowAsNext = nextMeterRow !== undefined && nextMeterRow.meterBox.y === meterRow.meterBox.y;
-        const rightPx = isSameRowAsNext ? nextMeterRow.meterBox.x : rowsRightPx;
+    return meterRows.map(meterRow => {
+        const hasStrip = meterRow.stripBox.height > 0;
+        if (!hasStrip)
+            return NO_ROOM_BOX;
         const topPx = Math.min(meterRow.meterBox.y, meterRow.nameTopPx);
-        const widthPx = Math.max(0, rightPx - meterRow.meterBox.x);
+        const widthPx = Math.max(0, rowsRightPx - meterRow.meterBox.x);
         return {x: meterRow.meterBox.x, y: topPx, width: widthPx, height: meterRowPx};
     });
 }

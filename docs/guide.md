@@ -858,7 +858,8 @@ for 300 ms, and so do each lane's present in the monitor's now column and a "+N 
   agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor), as a click on the
   grid's system card did; the desktop card itself takes no click. Pointing at its plots reads the moment under the
   pointer, in every lane at once ("The moment under the pointer", below). Each lane's tooltip, on its present in the
-  now column (CPU's or memory's figure and the lines under it, a meter's row, the agents line), gives its peak over
+  now column (CPU's or memory's figure and the lines under it, a meter's row while the sampler publishes a pressure
+  history, the agents line), gives its peak over
   the five minutes it draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`,
   `Memory: peak 16.0 GiB, 3m ago`, `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the
   agents strip's the most sessions working at once. While the sampler is silent, each says since when it has had no
