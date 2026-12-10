@@ -141,8 +141,8 @@ function placeChip(chip, place) {
 
 export class MonitorPlotMoment {
     /**
-     * Follows a tile, with no actor yet: they are built at the first pointer over a lane. It hides as the tile is
-     * unmapped, and goes as the tile is destroyed.
+     * Follows a tile, with no actor yet: they are built at the first pointer over a plot area. It hides as the tile
+     * is unmapped, and goes as the tile is destroyed.
      *
      * @param {PlotMomentTile} plotMomentTile - What it reads of the tile.
      */

@@ -480,7 +480,7 @@ test('monitorTile.js: each lane has an empty present area of its own in the now 
     assertEqual({
         lastNine: actors.slice(-9),
         areaActorCount: actors.filter(actor => / (?:plot|now)$/.test(actor)).length,
-        newLaneArea: methodStatements(MONITOR_TILE_SOURCE_FILE, 'function newLaneArea() {').slice(1, -1),
+        newPointerArea: methodStatements(MONITOR_TILE_SOURCE_FILE, 'function newPointerArea() {').slice(1, -1),
         madeHoverRows: buildStatements.filter(statement => /_addHoverRow|_setTooltipLinesWhenHovered/.test(statement)),
         plotAreasWithRows: buildStatements
             .filter(statement => /\[parts\.waitingOnArea|TRACE_MOMENT_ROWS/.test(statement)),
@@ -490,7 +490,7 @@ test('monitorTile.js: each lane has an empty present area of its own in the now 
             'cpu plot', 'memory plot', 'waiting-on plot', ...LANES_IN_PART_ORDER.map(lane => `${lane} now`),
         ],
         areaActorCount: 9,
-        newLaneArea: ['return new St.Widget({track_hover: true});'],
+        newPointerArea: ['return new St.Widget({track_hover: true});'],
         madeHoverRows: [
             'const hoverRow = this._addHoverRow(nowArea);',
             'this._setTooltipLinesWhenHovered(hoverRow, () => this._laneTooltipLinesNow(lane));',
@@ -1392,7 +1392,7 @@ test('extension.js: a dropdown caption\'s own id (here Machine stale, which a pl
 });
 
 test('stylesheet.css: no rule names :hover on a caption cell (a plate\'s or the dropdown line\'s), so an enter ' +
-    'changes no pixel and starts no fade; the monitor\'s lane areas have no style class to name', () => {
+    'changes no pixel and starts no fade; the monitor\'s pointer areas have no style class to name', () => {
     const selectors = [...readExtensionFile(STYLESHEET_FILE).replace(JS_COMMENT_PATTERN, '')
         .matchAll(CSS_RULE_SELECTOR_PATTERN)].flatMap(([, selectorList]) => selectorList.split(','))
         .map(selector => selector.trim());
@@ -1400,9 +1400,9 @@ test('stylesheet.css: no rule names :hover on a caption cell (a plate\'s or the 
         hoveredCaptionCells: selectors.filter(selector =>
             CAPTION_CELL_CLASS_PATTERN.test(selector) && selector.includes(':hover')),
         captionCellRules: selectors.some(selector => CAPTION_CELL_CLASS_PATTERN.test(selector)),
-        laneArea: methodStatements(MONITOR_TILE_SOURCE_FILE, 'function newLaneArea() {').slice(1, -1),
+        pointerArea: methodStatements(MONITOR_TILE_SOURCE_FILE, 'function newPointerArea() {').slice(1, -1),
     }, {
         hoveredCaptionCells: [], captionCellRules: true,
-        laneArea: ['return new St.Widget({track_hover: true});'],
+        pointerArea: ['return new St.Widget({track_hover: true});'],
     });
 });

@@ -169,7 +169,7 @@ function paintDrawing(drawingArea, draw) {
  *
  * @returns {St.Widget} The area, laid out over its piece of the plot or its lane's present by monitorLayout.js.
  */
-function newLaneArea() {
+function newPointerArea() {
     return new St.Widget({track_hover: true});
 }
 
@@ -187,8 +187,8 @@ function newTraceTrackParts(detailLineCount) {
         figure: newUncutLabel(`${LineKind.FIGURE} ${FIGURE_STYLE_CLASS}`),
         unit: newUncutLabel(UNIT_STYLE_CLASS),
         detailLines: Array.from({length: detailLineCount}, () => newUncutLabel(DETAIL_STYLE_CLASS)),
-        plotArea: newLaneArea(),
-        nowArea: newLaneArea(),
+        plotArea: newPointerArea(),
+        nowArea: newPointerArea(),
     };
 }
 
@@ -203,7 +203,7 @@ function newMeterParts() {
         meter: new St.DrawingArea(),
         name: newUncutLabel(METER_NAME_STYLE_CLASS),
         percent: newUncutLabel(METER_PERCENT_STYLE_CLASS),
-        nowArea: newLaneArea(),
+        nowArea: newPointerArea(),
     };
 }
 
@@ -421,10 +421,11 @@ class MonitorTile extends CockpitTileBase {
             minuteLabels: MONITOR_MINUTE_LABELS.map(() => newUncutLabel(AXIS_LABEL_STYLE_CLASS)),
             axisNow: newUncutLabel(AXIS_NOW_STYLE_CLASS),
             waitingOn: newUncutLabel(TRACK_LABEL_STYLE_CLASS),
-            waitingOnArea: newLaneArea(),
+            waitingOnArea: newPointerArea(),
             meters: Array.from({length: PRESSURE_RESOURCE_COUNT}, newMeterParts),
             agents: {
-                strip: new St.DrawingArea(), present: newUncutLabel(AGENTS_PRESENT_STYLE_CLASS), nowArea: newLaneArea(),
+                strip: new St.DrawingArea(), present: newUncutLabel(AGENTS_PRESENT_STYLE_CLASS),
+                nowArea: newPointerArea(),
             },
         };
         this._parts = parts;

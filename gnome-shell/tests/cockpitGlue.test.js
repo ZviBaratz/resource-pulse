@@ -7087,7 +7087,7 @@ const MONITOR_BLOCK_MARKER = 'Added with the monitor tile\'s forms by tracks.';
 const MONITOR_OWN_CLASS_PATTERN = /\brp-monitor-[\w-]*\w/g;
 /** The monitor tile's constructor and the builders it calls, which alone make actors. */
 const MONITOR_ACTOR_BUILDING_FUNCTION_PATTERN =
-    /^(?:_init|_buildParts|newUncutLabel|newTraceTrackParts|newMeterParts|newLaneArea)$/;
+    /^(?:_init|_buildParts|newUncutLabel|newTraceTrackParts|newMeterParts|newPointerArea)$/;
 /** A part shown or hidden by visibility, or the base's no-data line, which the monitor never shows. */
 const MONITOR_VISIBILITY_PATTERN = /\.visible\b|setActorVisible|\.show\(|\.hide\(|_setDataShown|showNoData/g;
 /** Anything that takes the pointer: a reactive part, a hover, a click. */
