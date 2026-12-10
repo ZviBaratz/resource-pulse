@@ -20,9 +20,10 @@
 //   pointer-part {surface, part}        the middle of a part a pointer step hovers or clicks, recorded with its look
 //                                       before the hover: on the layer a plate's 'waiting' or 'cpu-wait' cell, the
 //                                       monitor tile's 'cpu-lane', the Sessions tile's first shown 'more' line; on the
-//                                       open dropdown its 'waiting' cell. Answers x, y, isShown and sessionId, the
-//                                       session a click on "Waiting on you" goes to (the waiting bay's first). No
-//                                       "+N more" line shown is isShown false: ok while the tile lists every session
+//                                       open dropdown its 'waiting' cell. Answers x, y, rect (the part's rectangle
+//                                       on the stage: perf --pointer's plot), isShown and sessionId, the session a
+//                                       click on "Waiting on you" goes to (the waiting bay's first). No "+N more" line
+//                                       shown is isShown false: ok while the tile lists every session
 //   part-tooltip {surface, part}        the tooltip of the part pointed at last shows the extension's own words for
 //                                       it now (lib/cockpitTooltipLines.js), on screen, above the part or the open
 //                                       menu, and the hover changed none of the part's look; 'session-row', with no
@@ -563,8 +564,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * lists every session the client holds, bad while it does not.
      *
      * @param {{surface: string, part: string}} target - The surface, and its part.
-     * @returns {Promise<object>} pointer-part's answer, with x, y, isShown and sessionId (the session a click on
-     *     "Waiting on you" goes to, else null).
+     * @returns {Promise<object>} pointer-part's answer, with x, y, rect (the part's rectangle on the stage),
+     *     isShown and sessionId (the session a click on "Waiting on you" goes to, else null).
      */
     async function pointAtPart({surface, part}) {
         checkState.pointedPart = null;
@@ -590,7 +591,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
             themeNode: target.actor.get_theme_node(), moreLineState: target.moreLineState ?? null,
         };
         return okAnswer(`${target.partWords} at ${describeRect(rect)}`, {
-            x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, isShown: true, sessionId: target.sessionId,
+            x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, rect, isShown: true, sessionId: target.sessionId,
         });
     }
 

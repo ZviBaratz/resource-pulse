@@ -2524,7 +2524,8 @@ test('cockpit check: tooltip-shown is ok for the row\'s text drawn above the til
 
 test('cockpit check: pointer-part gives the middle of a part a pointer step hovers: a plate\'s "Waiting on you", ' +
     'with the session a click on it goes to (the waiting bay\'s first, lib/sessionOrder.js); a plate\'s CPU wait; ' +
-    'the monitor tile\'s CPU lane; the Sessions tile\'s shown "+N more" line; the open dropdown\'s "Waiting on ' +
+    'the monitor tile\'s CPU lane, with its rectangle on the stage (the plot perf --pointer points at); the ' +
+    'Sessions tile\'s shown "+N more" line; the open dropdown\'s "Waiting on ' +
     'you". No "+N more" line is ok while the tile lists every session, bad while it does not; bad for an unlit ' +
     'waiting caption, a part off screen or a caption no plate shows; could-not-judge for an unknown part or ' +
     'surface, the dropdown closed, or cells it cannot read', async () => {
@@ -2537,6 +2538,7 @@ test('cockpit check: pointer-part gives the middle of a part a pointer step hove
     const waiting = await pointedPart('layer', 'waiting');
     const cpuWait = await pointedPart('layer', 'cpu-wait');
     const cpuLane = await pointedPart('layer', 'cpu-lane');
+    const {rect: cpuLaneRect} = await check(shell, 'pointer-part', {surface: 'layer', part: 'cpu-lane'});
     const noMoreLine = await pointedPart('layer', 'more');
     giveClientSessions(shell, [...LISTED_SESSION_ROWS, ...UNLISTED_SESSION_ROWS]);
     showMoreLine(shell, 'idle', UNLISTED_SESSION_ROWS.length);
@@ -2560,6 +2562,9 @@ test('cockpit check: pointer-part gives the middle of a part a pointer step hove
         dropdownWaiting: {verdict: OK, x: waitingCellWidthPx / 2, y: CAPTION_CELL_HEIGHT_PX / 2, isShown: true,
             sessionId: LONGEST_WAITING_SESSION_ID},
     });
+    // The fake lanes stand 10 px in from the tile's sides (makeMonitorLanes), the CPU trace's first.
+    assertEqual(cpuLaneRect, {x: systemRect.x + 10, y: systemRect.y + MONITOR_LANES_TOP_PX,
+        width: systemRect.width - 20, height: MONITOR_LANE_HEIGHT_PX});
     assertEqual(await verdictsOfCases('pointer-part', {
         'waiting-unlit': {breakShell: shell_ => {
             giveClientSessions(shell_);
@@ -4617,5 +4622,135 @@ test('nested pointer: one virtual pointer of the seat moves to a point, clicks o
         motions: [[1480, 132], [1480, 132], [1480, 132]],
         buttons: [[1, 1], [1, 0], [1, 1], [1, 0], [1, 1], [1, 0]],
         couldNotJudge: [COULD_NOT_JUDGE, COULD_NOT_JUDGE, COULD_NOT_JUDGE, COULD_NOT_JUDGE, COULD_NOT_JUDGE],
+    });
+});
+
+/**
+ * Holds the shell's timers in place of running them, so a row fires each one itself: GLib.timeout_add keeps its
+ * interval and callback under a new id, and GLib.source_remove forgets one and records its id.
+ *
+ * @param {object} shell - From makeHealthyShell.
+ * @returns {{timers: Map<number, {intervalMs: number, callback: function(): boolean}>, removedIds: number[],
+ *     addedCount: number}} The timers held, by id; the ids removed; how many were ever added.
+ */
+function holdShellTimers(shell) {
+    const heldTimers = {timers: new Map(), removedIds: [], addedCount: 0};
+    shell.scope.GLib.timeout_add = (_priority, intervalMs, callback) => {
+        heldTimers.addedCount += 1;
+        heldTimers.timers.set(heldTimers.addedCount, {intervalMs, callback});
+        return heldTimers.addedCount;
+    };
+    shell.scope.GLib.source_remove = sourceId => {
+        heldTimers.removedIds.push(sourceId);
+        return heldTimers.timers.delete(sourceId);
+    };
+    return heldTimers;
+}
+
+/**
+ * Fires a held timer once, as the main loop would, and forgets it when its callback says it is done.
+ *
+ * @param {ReturnType<typeof holdShellTimers>} heldTimers - The held timers.
+ * @param {number} sourceId - The timer's id.
+ * @returns {void}
+ */
+function fireHeldTimer(heldTimers, sourceId) {
+    const {callback} = heldTimers.timers.get(sourceId);
+    if (callback() !== SOURCE_CONTINUE)
+        heldTimers.timers.delete(sourceId);
+}
+
+/**
+ * @param {ReturnType<typeof holdShellTimers>} heldTimers - The held timers.
+ * @returns {number[]} The ids of the timers still held, oldest first.
+ */
+function heldTimerIds(heldTimers) {
+    return [...heldTimers.timers.keys()];
+}
+
+test('nested pointer: sweep moves the virtual pointer from its start, stepPx right at each step, on one timer of ' +
+    'the shell (stepIntervalMs) that ends itself after stepCount steps; sweep-read says how many steps it made and ' +
+    'whether it made them all; a move, or a new sweep, ends a sweep still running', () => {
+    const shell = makeHealthyShell();
+    const heldTimers = holdShellTimers(shell);
+    const sweepOptions = {x: 1202.5, y: 440, stepPx: 5, stepCount: 3, stepIntervalMs: 300};
+    pointer(shell, 'move', {x: 1202.5, y: 440});
+    const started = pointer(shell, 'sweep', sweepOptions);
+    const [sweepId] = heldTimerIds(heldTimers);
+    const sweepIntervalMs = heldTimers.timers.get(sweepId).intervalMs;
+    const readOf = () => {
+        const {verdict, stepsMade, stepCount, isDone} = pointer(shell, 'sweep-read');
+        return {verdict, stepsMade, stepCount, isDone};
+    };
+    const beforeAnyStep = readOf();
+    fireHeldTimer(heldTimers, sweepId);
+    fireHeldTimer(heldTimers, sweepId);
+    const midway = readOf();
+    fireHeldTimer(heldTimers, sweepId);
+    const done = readOf();
+    const timersAfterTheLastStep = heldTimerIds(heldTimers);
+    const [device] = shell.devices;
+    const sweptMotions = device.motions.slice(1);
+    // A sweep ended by a move after one step, then one replaced by a new sweep before any.
+    pointer(shell, 'sweep', sweepOptions);
+    const [movedOffId] = heldTimerIds(heldTimers);
+    fireHeldTimer(heldTimers, movedOffId);
+    pointer(shell, 'move', {x: 4, y: 960});
+    const endedByMove = readOf();
+    pointer(shell, 'sweep', sweepOptions);
+    const [replacedId] = heldTimerIds(heldTimers);
+    pointer(shell, 'sweep', sweepOptions);
+    const [replacingId] = heldTimerIds(heldTimers);
+    assertEqual({
+        started: [started.verdict, started.stepCount, started.endX], sweepIntervalMs, beforeAnyStep, midway, done,
+        timersAfterTheLastStep, sweptMotions, endedByMove, removedIds: heldTimers.removedIds,
+        heldAtTheEnd: heldTimerIds(heldTimers),
+    }, {
+        started: [OK, 3, 1217.5], sweepIntervalMs: 300,
+        beforeAnyStep: {verdict: OK, stepsMade: 0, stepCount: 3, isDone: false},
+        midway: {verdict: OK, stepsMade: 2, stepCount: 3, isDone: false},
+        done: {verdict: OK, stepsMade: 3, stepCount: 3, isDone: true},
+        timersAfterTheLastStep: [], sweptMotions: [[1207.5, 440], [1212.5, 440], [1217.5, 440]],
+        endedByMove: {verdict: OK, stepsMade: 1, stepCount: 3, isDone: false},
+        removedIds: [movedOffId, replacedId], heldAtTheEnd: [replacingId],
+    });
+});
+
+test('nested pointer: a sweep whose last point is off the stage, a step count or interval that is not a positive ' +
+    'whole number, a step that is not a positive number, or a seat with no virtual pointer could not be judged and ' +
+    'starts no timer, where the same sweep within its bounds starts one; sweep-read before any sweep could not be ' +
+    'judged', () => {
+    const shell = makeHealthyShell();
+    const heldTimers = holdShellTimers(shell);
+    const sweepVerdictWith = changedOptions => pointer(shell, 'sweep',
+        {x: 1202.5, y: 440, stepPx: 5, stepCount: 149, stepIntervalMs: 300, ...changedOptions}).verdict;
+    const noSweepYet = pointer(shell, 'sweep-read').verdict;
+    const verdicts = {
+        noSweepYet,
+        pastTheStage: sweepVerdictWith({x: MONITOR.width - 10}),
+        zeroSteps: sweepVerdictWith({stepCount: 0}),
+        fractionOfSteps: sweepVerdictWith({stepCount: 1.5}),
+        zeroInterval: sweepVerdictWith({stepIntervalMs: 0}),
+        backwardStep: sweepVerdictWith({stepPx: -5}),
+        stepNotANumber: sweepVerdictWith({stepPx: 'five'}),
+    };
+    const timersAddedByRefusals = heldTimers.addedCount;
+    // The control: the same sweep within its bounds, so that a request nobody answers cannot pass this row.
+    verdicts.withinBounds = sweepVerdictWith({});
+    const seatlessShell = makeHealthyShell();
+    const seatlessTimers = holdShellTimers(seatlessShell);
+    seatlessShell.stage.context = {get_backend: () => ({get_default_seat: () => null})};
+    verdicts.seatless = pointer(seatlessShell, 'sweep',
+        {x: 1202.5, y: 440, stepPx: 5, stepCount: 149, stepIntervalMs: 300}).verdict;
+    assertEqual({
+        verdicts, timersAddedByRefusals, timersAddedWithinBounds: heldTimers.addedCount - timersAddedByRefusals,
+        timersAddedSeatless: seatlessTimers.addedCount,
+    }, {
+        verdicts: {
+            noSweepYet: COULD_NOT_JUDGE, pastTheStage: COULD_NOT_JUDGE, zeroSteps: COULD_NOT_JUDGE,
+            fractionOfSteps: COULD_NOT_JUDGE, zeroInterval: COULD_NOT_JUDGE, backwardStep: COULD_NOT_JUDGE,
+            stepNotANumber: COULD_NOT_JUDGE, withinBounds: OK, seatless: COULD_NOT_JUDGE,
+        },
+        timersAddedByRefusals: 0, timersAddedWithinBounds: 1, timersAddedSeatless: 0,
     });
 });
