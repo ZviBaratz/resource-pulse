@@ -1,6 +1,7 @@
 // Compares the constants both languages hold, as the compiled sampler prints them (resource-pulse-sampler
 // --print-constants), with lib/constants.js, lib/protocol.js and lib/cockpitProtocol.js. The sampler's own tunables,
-// which no JavaScript reads, are in none of them. Run by scripts/test-resource-pulse-sampler-constants.sh, which gives the program's path:
+// which no JavaScript reads, are in none of them. Run by scripts/test-resource-pulse-sampler-constants.sh, which gives
+// the program's path:
 //   gjs -m gnome-shell/tests/sampler-constants.js <path to resource-pulse-sampler>
 // It prints one `CONSTANT-ROW <pass|fail> <NAME> <detail>` line per name, from either side, and a final
 // `CONSTANT-TALLY names=<n>` line; an exit other than 0 and 1 means it could not run.

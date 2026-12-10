@@ -1,8 +1,10 @@
-// Writes the sessions model's golden files: each case's inputs, and the text the JavaScript gives for them, from the
-// inputs of claudeSessionFiles.test.js and sessionStateHistory.test.js. The compiled sampler's port of those modules
-// (resource-pulse-sampler/src/sessions/) is held to them byte for byte by resource-pulse-sampler/tests/sessions_golden.rs,
-// and scripts/test-resource-pulse-sampler.sh writes them again and fails on any difference, so the JavaScript and the
-// committed files cannot drift apart. gnome-shell/tests/golden/README.md says what each file holds.
+// Writes the sessions model's golden files: each case's inputs, and the text the JavaScript gives for them. The cases
+// copy the inputs of claudeSessionFiles.test.js and sessionStateHistory.test.js (a row added there needs its case added
+// here too), with a few more that pin where JSON.parse and the compiled sampler's JSON reader could differ. The
+// sampler's port of those modules (resource-pulse-sampler/src/sessions/) is held to them byte for byte by
+// resource-pulse-sampler/tests/sessions_golden.rs, and scripts/test-resource-pulse-sampler.sh writes them again and
+// fails on any difference, so the JavaScript and the committed files cannot drift apart.
+// gnome-shell/tests/golden/README.md says what each file holds.
 //   gjs -m gnome-shell/tests/write-sessions-goldens.js <directory to write into>
 // Exit 2 when it could not write.
 import Gio from 'gi://Gio';
@@ -70,6 +72,36 @@ function sessionFileTexts() {
         idleFileTextWith({statusUpdatedAt: undefined}),
         sessionFileText({...IDLE_SESSION_FIELDS, startTicks: 9000, pid: 2002, status: 'busy',
             statusSinceMs: STATUS_SINCE_MS + 1}),
+        ...rawSessionFileTexts(),
+    ];
+}
+
+/**
+ * @returns {string[]} Texts JSON.stringify would not write, each where JSON.parse and the sampler's reader could
+ *     differ: a name given twice, number spellings, whitespace, the ends of the status times, values of another type, and
+ *     what a field nobody reads may hold.
+ */
+function rawSessionFileTexts() {
+    const required = '"pid":1001,"sessionId":"s","procStart":"4000","status":"idle"';
+    const nestedList = `${'['.repeat(200)}${']'.repeat(200)}`;
+    return [
+        '{"pid":1001,"sessionId":"a","sessionId":5,"procStart":"4000","status":"idle"}',
+        '{"pid":1001,"sessionId":5,"sessionId":"a","procStart":"4000","status":"idle"}',
+        '{"pid":1001.0,"sessionId":"s","procStart":"4000","status":"idle"}',
+        '{"pid":1.001e3,"sessionId":"s","procStart":"4000","status":"idle"}',
+        '{"pid":4294967295,"sessionId":"s","procStart":"4000","status":"idle"}',
+        '\n { "pid" : 1001 ,\r\n\t"sessionId":"s", "procStart":"4000", "status":"idle" }\n',
+        '{"pid":1001,"sessionId":"s","procStart":"0004000","status":"idle"}',
+        '{"pid":1001,"sessionId":"s","procStart":"4000 ","status":"idle"}',
+        ...['1e12', '999999999999.9', '9999999999999', '1e13', '1796200000123.456'].map(statusUpdatedAt =>
+            `{${required},"statusUpdatedAt":${statusUpdatedAt}}`),
+        '{"pid":[1001],"sessionId":"s","procStart":"4000","status":"idle"}',
+        '{"pid":1001,"sessionId":{"value":"s"},"procStart":"4000","status":"idle"}',
+        `{${required},"cwd":{"path":"/srv"},"statusUpdatedAt":"1796200000123"}`,
+        '{"pid":1001,"sessionId":"s","procStart":"4000","status":"waiting","waitingFor":["permission prompt"]}',
+        `{${required},"name":"\\ud800","skipped":1e400,"nested":${nestedList}}`,
+        `{${required}} `,
+        `{${required}},`,
     ];
 }
 
@@ -79,7 +111,7 @@ function sessionFileTexts() {
  */
 function claudeSessionFilesGolden() {
     const names = ['1001.json', '1001.0a1b2c.key', '1001.json.tmp', '.1001.json', 'abc.json', '0.json', '01.json',
-        'json', '2002.json', '1001.0a1b.key'];
+        'json', '2002.json', '1001.0a1b.key', '1.json\n', '\uff11.json', '.json'];
     return {
         description: 'lib/claudeSessionFiles.js: which folder entries are session files, and what each text says',
         fileNames: names.map(name => ({name, outputText: JSON.stringify(claudeSessionFiles.isSessionFileName(name))})),
@@ -134,8 +166,14 @@ function sessionStateHistoryGolden() {
             [[FIRST_MINUTE, {[KEY_A]: 'working'}], [FIRST_MINUTE + 1, {[KEY_A]: 'idle'}],
                 [FIRST_MINUTE - 30, {[KEY_A]: 'blocked'}], [FIRST_MINUTE + 2, {[KEY_A]: 'done'}]],
             [[FIRST_MINUTE, {a: 'working', b: 'blocked', c: 'idle', d: 'done', e: 'unknown', f: 'asleep', g: null}]],
-            [[FIRST_MINUTE, {[KEY_A]: 'working', [KEY_B]: 'idle'}], [FIRST_MINUTE + 1, {[KEY_A]: 'blocked', [KEY_B]: 'idle'}],
+            [[FIRST_MINUTE, {[KEY_A]: 'working', [KEY_B]: 'idle'}],
+                [FIRST_MINUTE + 1, {[KEY_A]: 'blocked', [KEY_B]: 'idle'}],
                 [FIRST_MINUTE + 1, {[KEY_A]: 'working', [KEY_B]: 'idle'}]],
+            // Beyond the tests: sessions kept stay in the history's order, whatever the sample's, and a new one comes
+            // after them.
+            [[FIRST_MINUTE, {[KEY_A]: 'working', [KEY_B]: 'idle'}],
+                [FIRST_MINUTE + 1, {[KEY_B]: 'done', [KEY_A]: 'idle'}]],
+            [[FIRST_MINUTE, {[KEY_A]: 'working'}], [FIRST_MINUTE + 1, {c: 'blocked', [KEY_A]: 'idle'}]],
         ].map(stateHistoryCase),
         minutes: [0, MINUTE_USEC - 1, MINUTE_USEC, FIRST_MINUTE * MINUTE_USEC + 59e6].map(usec =>
             ({usec, outputText: JSON.stringify(sessionStateHistory.minuteIndexOfUsec(usec))})),

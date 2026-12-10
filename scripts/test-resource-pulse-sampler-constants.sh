@@ -6,8 +6,8 @@
 # State table for what the compiled Resource Pulse sampler (resource-pulse-sampler/) must agree on with the gjs side and
 # with GLib:
 #   - one row per constant, comparing the program's `--print-constants` with the gjs lib/constants.js,
-#     lib/protocol.js and lib/cockpitProtocol.js (gnome-shell/tests/sampler-constants.js), a row that those are every name both languages hold,
-#     and rows proving that comparison fails when a value changes on one side;
+#     lib/protocol.js and lib/cockpitProtocol.js (gnome-shell/tests/sampler-constants.js), a row that those are every
+#     name both languages hold, and rows proving that comparison fails when a value changes on one side;
 #   - the app names (src/desktop_names.rs): GLib's own answers, from the installed GLib through
 #     gnome-shell/tests/desktop-names-reference.js under gjs, for every id in the fixtures, once per language setting,
 #     each against the file of answers the Rust tests hold the lookup to, and rows proving the comparison fails when the

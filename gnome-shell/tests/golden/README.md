@@ -81,8 +81,10 @@ root, search the scenarios for its name.
 
 The files under `sessions/` hold the compiled sampler's sessions model (`resource-pulse-sampler/src/sessions/`) to the
 extension's JavaScript, which it ports. Unlike the files above, these are **written by the JavaScript, never by hand**:
-`gnome-shell/tests/write-sessions-goldens.js` builds each case from the inputs of a module's gjs tests, runs the module,
-and writes the inputs with the text the module gives for them:
+`gnome-shell/tests/write-sessions-goldens.js` builds each case, runs the module, and writes the inputs with the text the
+module gives for them. The cases copy the inputs of the module's gjs tests, so a row added to those tests needs its case
+added to the script too, and a few more cases pin where `JSON.parse` and the sampler's JSON reader could differ. To
+write them:
 
 ```sh
 gjs -m gnome-shell/tests/write-sessions-goldens.js gnome-shell/tests/golden/sessions

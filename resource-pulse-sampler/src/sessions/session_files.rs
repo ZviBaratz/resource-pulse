@@ -9,7 +9,7 @@
 
 use serde::de::{IgnoredAny, MapAccess};
 
-use super::json_fields::{is_pid, parse_json_object, NumberOrNull, ObjectFields, TextOrNull};
+use super::json_fields::{parse_json_object, NumberOrNull, ObjectFields, TextOrNull};
 
 /// Where Claude Code keeps its session files, under the home directory.
 pub const CLAUDE_SESSIONS_RELATIVE_PATH: &str = ".claude/sessions";
@@ -118,9 +118,10 @@ impl ObjectFields for SessionFileFields {
 ///
 /// `None` when the text is not a JSON object, or lacks its session id, its status, its pid or its
 /// process's start time. `procStart` is digits alone, as Claude Code writes `/proc/<pid>/stat`'s
-/// starttime. A pid above `u32::MAX`, or a start time of more digits than a `u64` holds, names no
-/// process there can be, and also says nothing: the JavaScript keeps such a file and then finds no
-/// process to believe it by.
+/// starttime. A pid above `u32::MAX`, or a start time above `u64::MAX`, names no process there can
+/// be, and also says nothing: the JavaScript keeps such a file and then finds no process to believe
+/// it by. A start time from 2^53 up to `u64::MAX` is kept exactly, where the JavaScript rounds it to
+/// a double; no clock of a running machine comes near 2^53 ticks.
 pub fn parse_session_file(text: &str) -> Option<ClaudeSessionFile> {
     let fields = parse_json_object::<SessionFileFields>(text)?;
     let session_id = non_empty_text(fields.session_id)?;
@@ -156,17 +157,18 @@ fn non_empty_text(field: TextOrNull) -> Option<String> {
     field.0.filter(|text| !text.is_empty())
 }
 
+/// Whether `value` is a pid as `isPid` (`lib/procPid.js`) says: a positive whole number.
+pub fn is_pid(value: f64) -> bool {
+    value.fract() == 0.0 && value > 0.0
+}
+
 /// A positive whole number as a pid, when a `u32` holds it.
 fn pid_of(pid: f64) -> Option<u32> {
     // Whole and positive already, so the comparison is the only bound to check.
-    (pid <= f64::from(u32::MAX)).then(|| {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let whole_pid = pid as u32;
-        whole_pid
-    })
+    (pid <= f64::from(u32::MAX)).then_some(pid as u32)
 }
 
-/// `procStart` read as a start time: digits alone, which a `u64` holds.
+/// `procStart` read as a start time: digits alone, of a value a `u64` holds.
 fn start_time_of(text: &str) -> Option<u64> {
     let is_all_digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     if is_all_digits {

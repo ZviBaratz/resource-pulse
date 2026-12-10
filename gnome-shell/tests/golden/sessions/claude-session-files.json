@@ -40,6 +40,18 @@
     {
       "name": "1001.0a1b.key",
       "outputText": "false"
+    },
+    {
+      "name": "1.json\n",
+      "outputText": "false"
+    },
+    {
+      "name": "１.json",
+      "outputText": "false"
+    },
+    {
+      "name": ".json",
+      "outputText": "false"
     }
   ],
   "files": [
@@ -178,6 +190,86 @@
     {
       "text": "{\"pid\":2002,\"sessionId\":\"sess-one\",\"cwd\":\"/srv/project\",\"startedAt\":1796100000000,\"procStart\":\"9000\",\"version\":\"2.1.337\",\"kind\":\"interactive\",\"entrypoint\":\"cli\",\"name\":\"a session\",\"nameSource\":\"derived\",\"status\":\"busy\",\"updatedAt\":1796200000124,\"statusUpdatedAt\":1796200000124}",
       "outputText": "{\"reading\":{\"sessionId\":\"sess-one\",\"pid\":2002,\"startTimeTicks\":9000,\"cwd\":\"/srv/project\",\"status\":\"busy\",\"statusSinceUsec\":1796200000124000,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"a\",\"sessionId\":5,\"procStart\":\"4000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":null,\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":5,\"sessionId\":\"a\",\"procStart\":\"4000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":{\"sessionId\":\"a\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001.0,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1.001e3,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":4294967295,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":4294967295,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "\n { \"pid\" : 1001 ,\r\n\t\"sessionId\":\"s\", \"procStart\":\"4000\", \"status\":\"idle\" }\n",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"0004000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000 \",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":null,\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\",\"statusUpdatedAt\":1e12}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":1000000000000000,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":1000000000000000}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\",\"statusUpdatedAt\":999999999999.9}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\",\"statusUpdatedAt\":9999999999999}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":9999999999999000,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":9999999999999000}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\",\"statusUpdatedAt\":1e13}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\",\"statusUpdatedAt\":1796200000123.456}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":1796200000123456,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":1796200000123456}"
+    },
+    {
+      "text": "{\"pid\":[1001],\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":null,\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":{\"value\":\"s\"},\"procStart\":\"4000\",\"status\":\"idle\"}",
+      "outputText": "{\"reading\":null,\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\",\"cwd\":{\"path\":\"/srv\"},\"statusUpdatedAt\":\"1796200000123\"}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"waiting\",\"waitingFor\":[\"permission prompt\"]}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"waiting\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":true,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\",\"name\":\"\\ud800\",\"skipped\":1e400,\"nested\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\"} ",
+      "outputText": "{\"reading\":{\"sessionId\":\"s\",\"pid\":1001,\"startTimeTicks\":4000,\"cwd\":null,\"status\":\"idle\",\"statusSinceUsec\":null,\"waitingFor\":null},\"isWaiting\":false,\"restingSinceUsec\":null}"
+    },
+    {
+      "text": "{\"pid\":1001,\"sessionId\":\"s\",\"procStart\":\"4000\",\"status\":\"idle\"},",
+      "outputText": "{\"reading\":null,\"isWaiting\":false,\"restingSinceUsec\":null}"
     }
   ]
 }

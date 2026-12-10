@@ -3,9 +3,10 @@
 //! data for that field alone. A value of another type is consumed and dropped, never kept.
 //!
 //! Where `serde_json` and `JSON.parse` differ, a document `JSON.parse` reads is refused whole: a
-//! string escape that is half of a surrogate pair, a number too large for a double (which
-//! `JSON.parse` reads as `Infinity`) in a field the model reads, and nesting deeper than
-//! `serde_json`'s 128 levels. None of these is valid output of the programs the model reads.
+//! string escape that is half of a surrogate pair, in a key or in a field the model reads, and a
+//! number too large for a double (which `JSON.parse` reads as `Infinity`) in a field the model
+//! reads. A field the model does not read is skipped however it is nested, and whatever it holds.
+//! Neither is valid output of the programs the model reads.
 
 use serde::de::{Deserialize, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -51,11 +52,6 @@ pub fn parse_json_object<Fields: ObjectFields>(text: &str) -> Option<Fields> {
         .and_then(|object| object.0)
 }
 
-/// Whether `value` is a pid as `isPid` (`lib/procPid.js`) says: a positive whole number.
-pub fn is_pid(value: f64) -> bool {
-    value.fract() == 0.0 && value > 0.0
-}
-
 /// One JSON value, sorted by the kind the readers tell apart. An object is read as `Fields`, and
 /// every other value of a kind no reader takes is consumed and dropped.
 enum ValueOfKind<Fields> {
@@ -98,12 +94,10 @@ impl<'de, Fields: ObjectFields> Visitor<'de> for ValueOfKindVisitor<Fields> {
     }
 
     // A whole number beyond 2^53 rounds to the nearest double, as `JSON.parse` reads it.
-    #[allow(clippy::cast_precision_loss)]
     fn visit_i64<Failure: serde::de::Error>(self, number: i64) -> Result<Self::Value, Failure> {
         Ok(ValueOfKind::Number(number as f64))
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn visit_u64<Failure: serde::de::Error>(self, number: u64) -> Result<Self::Value, Failure> {
         Ok(ValueOfKind::Number(number as f64))
     }

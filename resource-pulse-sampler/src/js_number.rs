@@ -4,12 +4,12 @@
 //! `Number::toString`. Those rules use an exponent from 1e21 up and below 1e-6, and Rust's own
 //! `Display` never does, so the two spell some values differently (`1e+21`, `1e-7`).
 
-/// The largest decimal exponent JavaScript writes without an exponent part: 1e21 is the first
-/// number written as `1e+21`.
-const LARGEST_PLAIN_DECIMAL_EXPONENT: i32 = 21;
-/// The smallest decimal exponent JavaScript writes as a plain fraction: 1e-6 is `0.000001`, and
-/// 1e-7 is `1e-7`.
-const SMALLEST_PLAIN_DECIMAL_EXPONENT: i32 = -5;
+/// The largest point position (ECMA-262's `n`: the number is `0.<digits> × 10^n`) JavaScript writes
+/// without an exponent part. 1e20 has `n` 21 and is written plain; 1e21 has `n` 22 and is `1e+21`.
+const LARGEST_PLAIN_POINT_POSITION: i32 = 21;
+/// The smallest point position JavaScript writes as a plain fraction. 1e-6 has `n` -5 and is
+/// `0.000001`; 1e-7 has `n` -6 and is `1e-7`.
+const SMALLEST_PLAIN_POINT_POSITION: i32 = -5;
 
 /// `JSON.stringify(value)` for a number: `null` when it is not finite, and otherwise
 /// `String(value)`, with a negative zero written `0`.
@@ -63,16 +63,16 @@ fn shortest_digits(value: f64) -> (String, i32) {
 fn lay_out(digits: &str, point_position: i32) -> String {
     let digit_count = i32::try_from(digits.len()).unwrap_or(i32::MAX);
     let is_whole = digit_count <= point_position;
-    if is_whole && point_position <= LARGEST_PLAIN_DECIMAL_EXPONENT {
+    if is_whole && point_position <= LARGEST_PLAIN_POINT_POSITION {
         let trailing_zeros = zeros(point_position - digit_count);
         return format!("{digits}{trailing_zeros}");
     }
-    if 0 < point_position && point_position <= LARGEST_PLAIN_DECIMAL_EXPONENT {
+    if 0 < point_position && point_position <= LARGEST_PLAIN_POINT_POSITION {
         let split_at = usize::try_from(point_position).unwrap_or(0);
         let (whole_digits, fraction_digits) = digits.split_at(split_at.min(digits.len()));
         return format!("{whole_digits}.{fraction_digits}");
     }
-    if (SMALLEST_PLAIN_DECIMAL_EXPONENT..=0).contains(&point_position) {
+    if (SMALLEST_PLAIN_POINT_POSITION..=0).contains(&point_position) {
         let leading_zeros = zeros(-point_position);
         return format!("0.{leading_zeros}{digits}");
     }

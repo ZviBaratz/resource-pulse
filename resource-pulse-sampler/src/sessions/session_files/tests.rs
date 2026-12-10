@@ -106,3 +106,12 @@ fn only_a_resting_status_rests() {
         (None, None)
     );
 }
+
+/// A pid is a positive whole number.
+#[test]
+fn a_pid_is_a_positive_whole_number() {
+    assert_eq!(
+        [1.0, 1001.0, 0.0, -1.0, 1.5, f64::NAN, f64::INFINITY].map(is_pid),
+        [true, true, false, false, false, false, false]
+    );
+}

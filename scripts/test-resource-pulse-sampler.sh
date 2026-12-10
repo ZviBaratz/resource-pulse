@@ -5,8 +5,8 @@
 #
 # State table for the compiled Resource Pulse sampler (resource-pulse-sampler/): its cargo tests, and the program's
 # flags. It counts each cargo test as a row (the sum of cargo's `test result:` lines; tests/golden.rs holds the program
-# to gnome-shell/tests/golden/, the definition of what the sampler computes, edited by hand; tests/sessions_golden.rs holds
-# the sessions model to gnome-shell/tests/golden/sessions/, which the JavaScript writes), then checks:
+# to gnome-shell/tests/golden/, the definition of what the sampler computes, edited by hand; tests/sessions_golden.rs
+# holds the sessions model to gnome-shell/tests/golden/sessions/, which the JavaScript writes), then checks:
 #   - a row that writes the sessions goldens again from the JavaScript (gnome-shell/tests/write-sessions-goldens.js) and
 #     fails on any difference from the committed files, so the two cannot drift apart;
 #   and builds the program and checks:
@@ -148,7 +148,7 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # bus (its receiving thread, the kind of its failures, the stream's three ends and an end given again), 35 of the
 # program's tick loop (3 of them its missed ticks), calls, flags, endings, bus outlet and the priority of its lines, 4
 # of the journal's line priority (log_line.rs), 2 of the program run whole with --print, 33 of the golden test, 2
-# of JavaScript's number text, 17 of the sessions model (7 of its JSON readers, 5 of the session files, 5 of the
+# of JavaScript's number text, 17 of the sessions model (6 of its JSON readers, 6 of the session files, 5 of the
 # state history) and 5 of its golden files)
 # + 9 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
 #   answers and of which files are hashed; 1 of the print-and-exit precedence)
