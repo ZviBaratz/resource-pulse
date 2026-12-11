@@ -1658,11 +1658,13 @@ scripts/resource-pulse-nested.sh stop
   - `pointer-sweep-control`: the pointer down the rest point's column, off the cockpit, centred on the rest point,
     in the sweep's own steps, as many and as fast. A headless monitor draws the cursor on the stage, so each motion
     may draw a frame of its own; this state measures what the motion costs without the plot.
-  - `pointer-sweep`: the pointer across that plot from left to right, a third of a slot a step, from a third of a
-    slot in from its left edge to a third of a slot in from its right. A slot is the place of one of the plot's 150
-    Samples as the extension reads the pointer: the Sample nearest it, round(x / width × 149) from the left edge.
-    So each step crosses at most one slot and no point lies on a slot's edge, and the sweep crosses 149. Its 445
-    steps, one every 100 ms, last about 45 s of the window.
+  - `pointer-sweep`: the pointer across that plot from left to right, a third of a slot a step, from a third of a slot
+    in from its left edge to a third of a slot in from its right. A slot is the place of one of the plot's 150 Samples
+    as the extension reads the pointer: the Sample nearest it, round(x / width × 149) from the left edge. So each step
+    crosses at most one slot and no point lies on a slot's edge, and the sweep crosses 149, counted from its first and
+    last points' slots. Each point is the start plus its index times the step, which the shell is given to a billionth
+    of a pixel, so rounding never moves the last point out of the last slot, however narrow the plot. Its 445 steps, one
+    every 100 ms, last about 45 s of the window.
 
   The two sweeps are made by the nested shell's own timer, started once the probe is attached, so no Eval runs in the
   window. The plot's place comes from the cockpit itself: `check cockpit`'s `pointer-part` request for the monitor
@@ -1688,21 +1690,22 @@ scripts/resource-pulse-nested.sh stop
   `pointer-away`'s plus 2 and its moment never drawing at the pointer, and `pointer-sweep` at most the control's frames
   plus one for each slot its pointer crossed and its moment drawing at most once for each. The moment draws only where
   the slot under the pointer changed, so only a dismiss could make it draw more, and more is a broken budget (exit 1).
-  One fewer passes: a stall in the shell's event handling longer than two of the sweep's steps can deliver the motions
-  queued meanwhile as their last, and one merged across two slot edges draws once for both. More than one fewer is one
-  it cannot judge (exit 2), since the moment then did not draw at each slot. Each frame bound is plus 13 for each fade
-  the state counted beyond its reference's, whose own fades are in its frames already. `pointer-away` and
-  `pointer-parked` keep an enabled state's own frame bound as well; the control's is raised by one frame for each step
-  its pointer made, and the sweep's is the one against the control. `perf` stops with exit 2 when the pointer cannot be
-  rested or never arrives, the plot cannot be found or is narrower than a pixel a slot (149 px), the control's column
-  would reach the top bar, the plot is not hovered as the state names or its hover cannot be read, the moment's draws
-  cannot be counted (the moment not found, not shown when the count is attached or read, or built again during the
-  window) or the moment was dismissed during the window, a sweep made fewer than its 445 steps by the end of the window
-  or its last step more than the window's 60 s after it started (the sweep starts before the window, so a step within 60
-  s of its start falls within it), or a parked pointer is found elsewhere after its window. Its exit ends a count of the
-  moment's draws still attached, and rests the pointer off the cockpit again, which also ends a sweep still running. The
-  four states add about seven minutes, so start the run with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run
-  started with `--no-cockpit` has no monitor tile, and `perf --pointer` refuses it before it acts.
+  One fewer passes: with three points to each slot, event handling that lags the sweep's timer by about three steps can
+  deliver the motions queued meanwhile as their last, and one merged across two slot edges draws once for both (a stall
+  of the whole main loop merges nothing, since the sweep's timer runs on that loop too). More than one fewer is one it
+  cannot judge (exit 2), since the moment then did not draw at each slot. Each frame bound is plus 13 for each fade the
+  state counted beyond its reference's, whose own fades are in its frames already. `pointer-away` and `pointer-parked`
+  keep an enabled state's own frame bound as well; the control's is raised by one frame for each step its pointer made,
+  and the sweep's is the one against the control. `perf` stops with exit 2 when the pointer cannot be rested or never
+  arrives, the plot cannot be found or is narrower than a pixel a slot (149 px), the control's column would reach the
+  top bar, the plot is not hovered as the state names or its hover cannot be read, the moment's draws cannot be counted
+  (the moment not found, not shown when the count is attached or read, or built again during the window) or the moment
+  was dismissed during the window, a sweep made fewer than its 445 steps by the end of the window or its last step more
+  than the window's 60 s after it started (the sweep starts before the window, so a step within 60 s of its start falls
+  within it), or a parked pointer is found elsewhere after its window. Its exit ends a count of the moment's draws still
+  attached, and rests the pointer off the cockpit again, which also ends a sweep still running. The four states add
+  about seven minutes, so start the run with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run started with
+  `--no-cockpit` has no monitor tile, and `perf --pointer` refuses it before it acts.
 - **The card alone.** A run started with `--no-cockpit` starts no cockpit service, so the extension draws only
   the desktop card, top right, and a stand-in for systemd answers its `StartUnit` as a default install with no
   cockpit does: the cockpit's start skipped on its condition, never retried. `perf` then measures the same five
@@ -2370,7 +2373,7 @@ CI's steps, to every table.
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (61 checks): the nested-shell harness before anything starts: its usage,
+- `scripts/test-resource-pulse-nested.sh` (62 checks): the nested-shell harness before anything starts: its usage,
   eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.

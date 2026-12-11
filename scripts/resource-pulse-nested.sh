@@ -591,20 +591,25 @@ readonly PERF_PLOT_PART='cpu-plot'
 readonly PERF_PLOT_SLOT_COUNT=150
 # The sweep: a third of a slot a step, from a third of a slot in from the plot's left edge to a third of a slot in from
 # its right (two thirds of a slot short of the plot's width), so that by that rule each step crosses at most one slot,
-# no point lies on a slot's edge, and the sweep goes from the first slot to the last, crossing
-# PERF_SWEEP_SLOTS_CROSSED. Its steps, about 45 s of them, end inside the window (PERF_WINDOW_SECONDS).
+# no point lies on a slot's edge, and the sweep goes from the first slot to the last, crossing one fewer than
+# PERF_PLOT_SLOT_COUNT (perf_sweep_slots_crossed). Its steps, about 45 s of them, end inside the window
+# (PERF_WINDOW_SECONDS).
 readonly PERF_SWEEP_STEPS_PER_SLOT=3
 readonly PERF_SWEEP_STEP_COUNT=$(( (PERF_PLOT_SLOT_COUNT - 1) * PERF_SWEEP_STEPS_PER_SLOT - 2 ))
 readonly PERF_SWEEP_STEP_INTERVAL_MS=100
-readonly PERF_SWEEP_SLOTS_CROSSED=$(( PERF_PLOT_SLOT_COUNT - 1 ))
+# The decimals of the sweep's step as the shell is given it. The shell puts each point at the start plus its index
+# times the step, so the step's rounding is multiplied by up to PERF_SWEEP_STEP_COUNT: to a thousandth of a pixel it
+# put the last point of a plot 158 px wide in slot 148; to a billionth it stays under a millionth of a pixel.
+readonly PERF_SWEEP_STEP_DECIMALS=9
 # The slot the parked pointer stands on: the plot's middle one, at its centre (perf_parked_point), half a slot from
 # either of its edges by the slot rule, so that no rounding of the pointer's place moves it to the next slot.
 readonly PERF_PARKED_SLOT=$(( PERF_PLOT_SLOT_COUNT / 2 ))
 # How many fewer draws at the pointer than the slots its pointer crossed pointer-sweep's moment may make and still be
 # judged. Never more: the moment draws only where the slot under the pointer changed, which a sweep to the right does
 # once a slot, and only a dismiss (which perf refuses: read_perf_moment_draws) makes it draw a slot again. Fewer comes
-# from the shell merging motions: a stall in its event handling longer than two of the sweep's steps can deliver
-# the motions queued meanwhile as their last, and one merged across two slot edges draws once for both slots.
+# from the shell merging motions: with three points to each slot, event handling that lags the sweep's timer by about
+# three steps can deliver the motions queued meanwhile as their last, and one merged across two slot edges draws once
+# for both slots. A stall of the whole main loop merges nothing, since the sweep's timer runs on that loop too.
 readonly PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE=1
 # The ways pointer.js sweeps: the plot's sweep to the right, the control's down its column.
 readonly PERF_SWEEP_RIGHT_DIRECTION='right'
@@ -4610,16 +4615,20 @@ measure_perf_state() {
 
 #######################################
 # Print the sweep's path over the CPU plot, as "<start x> <y> <step px> <end x>
-# <y>", each to a thousandth of a pixel with trailing zeros dropped: a third of
-# a slot a step (PERF_SWEEP_STEPS_PER_SLOT; a slot is the Samples' spacing,
-# the plot's width over PERF_PLOT_SLOT_COUNT - 1), PERF_SWEEP_STEP_COUNT steps
-# from a third of a slot in from the plot's left edge, at mid-height. By the
-# slot rule the extension reads the pointer with (the Sample nearest the
-# pointer's x, round(x / width * (PERF_PLOT_SLOT_COUNT - 1)) from the left
-# edge), each step crosses at most one slot, no point lies on a slot's edge,
-# and the last point, a third of a slot in from the right edge, is in the last
-# slot. The end is the rounded start plus the steps of the rounded step, as the
-# shell's sweep goes. Fail, printing nothing, for a word that is not a number,
+# <y>", the step to PERF_SWEEP_STEP_DECIMALS decimals and the rest to a
+# thousandth of a pixel, trailing zeros dropped: a third of a slot a step
+# (PERF_SWEEP_STEPS_PER_SLOT; a slot is the Samples' spacing, the plot's width
+# over PERF_PLOT_SLOT_COUNT - 1), PERF_SWEEP_STEP_COUNT steps from a third of a
+# slot in from the plot's left edge, at mid-height. The shell puts point k at
+# the start plus k steps, so each point is the plot's left edge plus k + 1
+# thirds of a slot, rounded once with the start: the step's own rounding,
+# multiplied by k, stays under a millionth of a pixel. By the slot rule the
+# extension reads the pointer with (the Sample nearest the pointer's x,
+# round(x / width * (PERF_PLOT_SLOT_COUNT - 1)) from the left edge), each step
+# crosses at most one slot, no point lies on a slot's edge, and the last point,
+# a third of a slot in from the right edge, is in the last slot. The end is the
+# start plus the steps, as the shell's sweep goes, to a thousandth. Fail,
+# printing nothing, for a word that is not a number,
 # a plot with no height, or one narrower than a pixel a slot (its width under
 # PERF_PLOT_SLOT_COUNT - 1: the moment's places at its slots could not all be
 # told apart). Pure.
@@ -4637,23 +4646,56 @@ perf_sweep_path() {
     done
     awk -v plot_x="$1" -v plot_y="$2" -v plot_width="$3" -v plot_height="$4" \
         -v slot_count="$PERF_PLOT_SLOT_COUNT" -v steps_per_slot="$PERF_SWEEP_STEPS_PER_SLOT" \
-        -v step_count="$PERF_SWEEP_STEP_COUNT" '
-        function rounded_pixels(pixels) {
-            return sprintf("%.3f", pixels) + 0
+        -v step_count="$PERF_SWEEP_STEP_COUNT" -v step_decimals="$PERF_SWEEP_STEP_DECIMALS" '
+        function rounded_pixels(pixels, decimals) {
+            return sprintf("%." decimals "f", pixels) + 0
         }
-        function trimmed_pixels(pixels, pixels_text) {
-            pixels_text = sprintf("%.3f", pixels)
+        function trimmed_pixels(pixels, decimals, pixels_text) {
+            pixels_text = sprintf("%." decimals "f", pixels)
             sub(/\.?0+$/, "", pixels_text)
             return pixels_text
         }
         BEGIN {
             if (plot_width < slot_count - 1 || plot_height <= 0)
                 exit 1
-            step_px = rounded_pixels(plot_width / (slot_count - 1) / steps_per_slot)
-            start_x = rounded_pixels(plot_x + plot_width / (slot_count - 1) / steps_per_slot)
-            sweep_y = trimmed_pixels(plot_y + plot_height / 2)
-            printf "%s %s %s %s %s", trimmed_pixels(start_x), sweep_y, trimmed_pixels(step_px),
-                trimmed_pixels(start_x + step_count * step_px), sweep_y
+            step_px = rounded_pixels(plot_width / (slot_count - 1) / steps_per_slot, step_decimals)
+            start_x = rounded_pixels(plot_x + plot_width / (slot_count - 1) / steps_per_slot, 3)
+            sweep_y = trimmed_pixels(plot_y + plot_height / 2, 3)
+            printf "%s %s %s %s %s", trimmed_pixels(start_x, 3), sweep_y, trimmed_pixels(step_px, step_decimals),
+                trimmed_pixels(start_x + step_count * step_px, 3), sweep_y
+        }'
+}
+
+#######################################
+# Print the slots of the CPU plot a sweep from one point to another crosses,
+# going right: the slot of its last point less that of its first, each by the
+# slot rule (perf_sweep_path), round(x / width * (PERF_PLOT_SLOT_COUNT - 1))
+# from the plot's left edge, within 0 and PERF_PLOT_SLOT_COUNT - 1 as the
+# extension keeps it. Fail, printing nothing, for a word that is not a number
+# or a plot with no width. Pure.
+# Arguments:
+#   $1 - the plot's left edge, in stage pixels
+#   $2 - its width
+#   $3 - the sweep's first point's x
+#   $4 - its last point's x
+#######################################
+perf_sweep_slots_crossed() {
+    local sweep_number
+    (( $# == 4 )) || return 1
+    for sweep_number in "$@"; do
+        [[ "$sweep_number" =~ $PERF_PLOT_NUMBER_PATTERN ]] || return 1
+    done
+    awk -v plot_x="$1" -v plot_width="$2" -v first_x="$3" -v last_x="$4" -v slot_count="$PERF_PLOT_SLOT_COUNT" '
+        function slot_at(pixel_x, slot) {
+            slot = int((pixel_x - plot_x) / plot_width * (slot_count - 1) + 0.5)
+            if (slot < 0)
+                return 0
+            return slot > slot_count - 1 ? slot_count - 1 : slot
+        }
+        BEGIN {
+            if (plot_width <= 0)
+                exit 1
+            printf "%d", slot_at(last_x) - slot_at(first_x)
         }'
 }
 
@@ -4688,8 +4730,9 @@ perf_parked_point() {
 #######################################
 # Print the control's path, as perf_sweep_path prints the sweep's: down the
 # rest point's column, off the cockpit, PERF_SWEEP_STEP_COUNT steps of the
-# sweep's own step, centred on the rest point, the start to a thousandth of a
-# pixel and the end the start plus the steps. Fail, printing nothing, for a
+# sweep's own step, as given, centred on the rest point, the start to a
+# thousandth of a pixel and the end the start plus the steps. Fail, printing
+# nothing, for a
 # word that is not a number, a step that is not positive, or a column whose
 # start would be within PERF_CONTROL_SWEEP_TOP_CLEARANCE_PX of the stage's
 # top, where the top bar is (the rest point is half way down the stage, so its
@@ -4719,7 +4762,7 @@ perf_control_sweep_path() {
             start_y = sprintf("%.3f", rest_y - sweep_length_px / 2) + 0
             if (start_y < top_clearance_px)
                 exit 1
-            printf "%s %s %s %s %s", trimmed_pixels(column_x), trimmed_pixels(start_y), trimmed_pixels(step_px),
+            printf "%s %s %s %s %s", trimmed_pixels(column_x), trimmed_pixels(start_y), step_px,
                 trimmed_pixels(column_x), trimmed_pixels(start_y + sweep_length_px)
         }'
 }
@@ -4979,15 +5022,16 @@ start_perf_sweep() {
 # a sweep done, every step made, its last no more than the window's length
 # after the sweep began (the window starts after it, so the step came within
 # the window, where the probe counted its frames), and the pointer at its last
-# point: PERF_SWEEP_STEP_COUNT steps, and for pointer-sweep
-# PERF_SWEEP_SLOTS_CROSSED slots crossed. Then the CPU plot's hover, as the
+# point: PERF_SWEEP_STEP_COUNT steps, and for pointer-sweep the slots its
+# path's first and last points lie apart (perf_sweep_slots_crossed). Then the
+# CPU plot's hover, as the
 # state names (check_perf_pointer_hover). Otherwise print why, naming the
 # state, and exit 2, as a state not set up as named. Needs CHECK_ADDRESS.
 # Arguments:
 #   $1 - state name (one of PERF_POINTER_STATE_NAMES)
 #######################################
 check_perf_pointer_end() {
-    local state_name="$1" end_x end_y steps_made is_sweep_done last_step_after_start_ms
+    local state_name="$1" end_x end_y steps_made is_sweep_done last_step_after_start_ms start_x plot_x plot_width
     local window_ms=$(( PERF_WINDOW_SECONDS * MS_PER_SECOND ))
     local not_set_up_lead="perf: could not measure $state_name: it was not set up as named:"
     read -r end_x end_y <<<"$PERF_STATE_POINTER_POINT"
@@ -5015,8 +5059,13 @@ check_perf_pointer_end() {
             exit "$EXIT_REFUSED"
         fi
         PERF_STATE_STEPS_MADE="$steps_made"
-        [[ "$state_name" == "$PERF_POINTER_SWEEP_STATE" ]] && PERF_STATE_SLOTS_CROSSED="$PERF_SWEEP_SLOTS_CROSSED"
-        read -r _ _ _ end_x end_y <<<"$PERF_STATE_SWEEP_PATH"
+        read -r start_x _ _ end_x end_y <<<"$PERF_STATE_SWEEP_PATH"
+        if [[ "$state_name" == "$PERF_POINTER_SWEEP_STATE" ]]; then
+            read -r plot_x _ plot_width _ <<<"$PERF_STATE_PLOT_RECT"
+            PERF_STATE_SLOTS_CROSSED="$(perf_sweep_slots_crossed "$plot_x" "$plot_width" "$start_x" "$end_x")" \
+                || die "perf could not count the slots $state_name's path crosses: '$PERF_STATE_SWEEP_PATH' over" \
+                    "'$PERF_STATE_PLOT_RECT'"
+        fi
     fi
     ask_pointer at "$(jq -cn --argjson x "$end_x" --argjson y "$end_y" '{x: $x, y: $y}')"
     if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then

@@ -1276,6 +1276,9 @@ check "nested: perf's header names the run's monitor size and scale, the default
 perf_sweep_path_of() { nested_call perf_sweep_path "$@" || printf 'exit-%s' "$?"; }
 # perf_control_sweep_path_of <rest x> <rest y> <step px>: perf_control_sweep_path's words, or exit-<status>.
 perf_control_sweep_path_of() { nested_call perf_control_sweep_path "$@" || printf 'exit-%s' "$?"; }
+# perf_sweep_slots_crossed_of <plot x> <plot width> <first x> <last x>: perf_sweep_slots_crossed's count, or
+# exit-<status>.
+perf_sweep_slots_crossed_of() { nested_call perf_sweep_slots_crossed "$@" || printf 'exit-%s' "$?"; }
 # perf_parked_point_of <x> <y> <width> <height>: perf_parked_point's words, or exit-<status>.
 perf_parked_point_of() { nested_call perf_parked_point "$@" || printf 'exit-%s' "$?"; }
 # perf_parked_slot_of <plot x> <plot width> <parked x>: the slot the parked point is in by the extension's rule, and
@@ -1296,7 +1299,6 @@ lib_card_history_samples="$(sed -n -E 's/^export const CARD_HISTORY_SAMPLES = ([
 perf_plot_slot_count="$(nested_constant_text PERF_PLOT_SLOT_COUNT)"
 perf_sweep_step_count="$(nested_constant_text PERF_SWEEP_STEP_COUNT)"
 perf_sweep_step_interval_ms="$(nested_constant_text PERF_SWEEP_STEP_INTERVAL_MS)"
-perf_sweep_slots_crossed="$(nested_constant_text PERF_SWEEP_SLOTS_CROSSED)"
 perf_sweep_duration_ms=$(( ${perf_sweep_step_count:-0} * ${perf_sweep_step_interval_ms:-0} ))
 # perf_sweep_slot_walk_of <plot x> <plot width> <the sweep's path words...>: the slot under each point of the path, by
 # the extension's rule and its own Sample count, as first=<slot> last=<slot> changes=<steps that crossed into another
@@ -1360,17 +1362,19 @@ sweep_path_summary+=" control-at-the-top-bar=[$(perf_control_sweep_path_of 4 400
 sweep_path_summary+=" control-not-a-number=[$(perf_control_sweep_path_of 4 960 wide)]"
 sweep_path_summary+=" slots=$([[ "$perf_plot_slot_count" == "$lib_card_history_samples" ]] && printf the-extensions \
   || printf "'%s' not '%s'" "$perf_plot_slot_count" "$lib_card_history_samples")"
-sweep_path_summary+=" steps=$perf_sweep_step_count slots-crossed=$perf_sweep_slots_crossed"
+sweep_path_summary+=" steps=$perf_sweep_step_count"
+sweep_slots_crossed="$(perf_sweep_slots_crossed_of 1200 750 "${sweep_path_words[0]}" "${sweep_path_words[3]}")"
+sweep_path_summary+=" slots-crossed=$sweep_slots_crossed"
 sweep_path_summary+=" inside-the-window=$(( perf_sweep_duration_ms > 0 &&
   perf_sweep_duration_ms < $(nested_constant PERF_WINDOW_SECONDS) * 1000 ))"
 sweep_path_summary+=" clause=$([[ "$(nested_call perf_pointer_clause)" == "$PERF_POINTER_CLAUSE" ]] && printf named \
   || printf "'%s'" "$(nested_call perf_pointer_clause)")"
-expected_sweep_path_summary="path=[1201.678 440 1.678 1948.388 440]"
-expected_sweep_path_summary+=" walk=[first=0 last=149 changes=149 most-a-step=1 nearest-edge=0.15]"
-expected_sweep_path_summary+=" fractional=[1202.066 440.5 1.566 1898.936 440.5]"
+expected_sweep_path_summary="path=[1201.678 440 1.677852349 1948.322 440]"
+expected_sweep_path_summary+=" walk=[first=0 last=149 changes=149 most-a-step=1 nearest-edge=0.17]"
+expected_sweep_path_summary+=" fractional=[1202.066 440.5 1.565995526 1898.934 440.5]"
 expected_sweep_path_summary+=" fractional-walk=[first=0 last=149 changes=149 most-a-step=1 nearest-edge=0.17]"
 expected_sweep_path_summary+=" no-width=[exit-1] no-height=[exit-1] not-a-number=[exit-1]"
-expected_sweep_path_summary+=" under-a-pixel-a-slot=[exit-1] a-pixel-a-slot=[1200.333 440 0.333 1348.518 440]"
+expected_sweep_path_summary+=" under-a-pixel-a-slot=[exit-1] a-pixel-a-slot=[1200.333 440 0.333333333 1348.666 440]"
 expected_sweep_path_summary+=" parked=[1577.517 440]"
 expected_sweep_path_summary+=" parked-slot=[slot=75 edge-distance=0.50]"
 expected_sweep_path_summary+=" fractional-parked=[1552.849 440.5] fractional-parked-slot=[slot=75 edge-distance=0.50]"
@@ -1381,6 +1385,28 @@ expected_sweep_path_summary+=" control-not-a-number=[exit-1] slots=the-extension
 expected_sweep_path_summary+=" inside-the-window=1 clause=named"
 check "nested: perf --pointer's sweep crosses the CPU plot a third of a slot a step, from a third of a slot in from its left edge to a third in from its right, at mid-height, so that by the extension's rule (the Sample nearest the pointer, round(x / width × 149)) each step crosses at most one slot, none on a slot's edge, 149 in all, in 445 steps that end inside the window; its control takes the same steps down the rest point's column, centred on it, none for a column reaching the top bar; the parked pointer stands at the centre of the middle slot, half a slot from its edges; a plot with no width or height, narrower than a pixel a slot, or not a number, has no path and no parked point; the header names the four states" \
   "$sweep_path_summary" "$expected_sweep_path_summary"
+
+# The shell puts each point of the sweep at the start plus its index times the step, so the step's rounding is
+# multiplied by the index: rounded to a thousandth of a pixel, it put the last point of a plot 158, 162 or 175 px wide
+# in slot 148 (for 158 px, 157.438 px in, round(148.47)). The step goes to a billionth instead, so on those plots the
+# walk still ends in slot 149, one slot a step at most, none near a slot's edge, and the slots the path crosses, from
+# its first and last points' slots (perf_sweep_slots_crossed), are 149. A plot with no width, or a word that is not a
+# number, has no count.
+narrow_sweep_summary=""
+for narrow_plot_width in 158 162 175; do
+  read -r -a narrow_path_words <<<"$(perf_sweep_path_of 1200 400 "$narrow_plot_width" 80)"
+  narrow_slot_walk="$(perf_sweep_slot_walk_of 1200 "$narrow_plot_width" "${narrow_path_words[@]}")"
+  narrow_slots_crossed="$(perf_sweep_slots_crossed_of 1200 "$narrow_plot_width" "${narrow_path_words[0]}" \
+    "${narrow_path_words[3]}")"
+  narrow_sweep_summary+="$narrow_plot_width=[$narrow_slot_walk crossed=$narrow_slots_crossed] "
+done
+narrow_sweep_summary+="no-width=[$(perf_sweep_slots_crossed_of 1200 0 1201 1300)]"
+narrow_sweep_summary+=" not-a-number=[$(perf_sweep_slots_crossed_of 1200 wide 1201 1300)]"
+expected_narrow_walk="first=0 last=149 changes=149 most-a-step=1 nearest-edge=0.17 crossed=149"
+expected_narrow_sweep_summary="158=[$expected_narrow_walk] 162=[$expected_narrow_walk] 175=[$expected_narrow_walk]"
+expected_narrow_sweep_summary+=" no-width=[exit-1] not-a-number=[exit-1]"
+check "nested: perf --pointer's sweep over a narrow CPU plot (158, 162 and 175 px, where a step rounded to a thousandth ended in slot 148) still ends in slot 149, one slot a step at most and none near an edge, and the slots crossed taken from its first and last points are 149; a plot with no width or a word that is not a number has no count" \
+  "$narrow_sweep_summary" "$expected_narrow_sweep_summary"
 
 # perf's pointer verdict, a pure function of the disabled state's two counts, visible-busy's count record (as
 # perf_count_verdict's), and each pointer state's record: its count record, its cockpit record (as
@@ -1724,10 +1750,10 @@ pointer_measure_summary+=" parked: $(perf_pointer_measure_summary_of "$(perf_poi
   "pointer-parked: pointer at (1577.517, 440), the centre of slot 75 of the monitor tile's CPU plot, 750x80 at (1200, 400); steps=0 slots-crossed=0 moment-draws=0")"
 pointer_measure_summary+=" control: $(perf_pointer_measure_summary_of \
   "$(perf_pointer_measure_of pointer-sweep-control)" \
-  "pointer-sweep-control: pointer swept down from (4, 586.645) to (4, 1333.355), off the cockpit, 445 steps of 1.678 px one every 100 ms, as pointer-sweep's; steps=445 slots-crossed=0")"
+  "pointer-sweep-control: pointer swept down from (4, 586.678) to (4, 1333.322), off the cockpit, 445 steps of 1.677852349 px one every 100 ms, as pointer-sweep's; steps=445 slots-crossed=0")"
 pointer_measure_summary+=" sweep: $(perf_pointer_measure_summary_of "$(perf_pointer_measure_of pointer-sweep \
   "read-moment=$PERF_POINTER_MOMENT_SWEPT_ANSWER")" \
-  "pointer-sweep: pointer swept the monitor tile's CPU plot, 750x80 at (1200, 400), left to right from (1201.678, 440) to (1948.388, 440), 445 steps of 1.678 px (a third of a slot) one every 100 ms; steps=445 slots-crossed=149 moment-draws=149 cpu-over-control=+0.250")"
+  "pointer-sweep: pointer swept the monitor tile's CPU plot, 750x80 at (1200, 400), left to right from (1201.678, 440) to (1948.322, 440), 445 steps of 1.677852349 px (a third of a slot) one every 100 ms; steps=445 slots-crossed=149 moment-draws=149 cpu-over-control=+0.250")"
 expected_pointer_measure_summary="away: exit=0 requests=[scenario-busy move(4,960) at(4,960) part-hover(cpu-plot,false)"
 expected_pointer_measure_summary+=" attach-enabled window read read-cockpit at(4,960) part-hover(cpu-plot,false) ]"
 expected_pointer_measure_summary+=" motion=[0 0 -] moment-attached=false records=1/1 line=1"
@@ -1736,15 +1762,15 @@ expected_pointer_measure_summary+=" at(1577.517,440) part-hover(cpu-plot,true) a
 expected_pointer_measure_summary+=" read-cockpit read-moment at(1577.517,440) part-hover(cpu-plot,true) ]"
 expected_pointer_measure_summary+=" motion=[0 0 0]"
 expected_pointer_measure_summary+=" moment-attached=false records=1/1 line=1"
-expected_pointer_measure_summary+=" control: exit=0 requests=[scenario-busy pointer-part(cpu-plot) move(4,586.645)"
-expected_pointer_measure_summary+=" at(4,586.645) part-hover(cpu-plot,false) attach-enabled"
-expected_pointer_measure_summary+=" sweep(4,586.645,1.678,445,100,down) window read read-cockpit sweep-read"
-expected_pointer_measure_summary+=" at(4,1333.355) part-hover(cpu-plot,false) ] motion=[445 0 -] moment-attached=false"
+expected_pointer_measure_summary+=" control: exit=0 requests=[scenario-busy pointer-part(cpu-plot) move(4,586.678)"
+expected_pointer_measure_summary+=" at(4,586.678) part-hover(cpu-plot,false) attach-enabled"
+expected_pointer_measure_summary+=" sweep(4,586.678,1.677852349,445,100,down) window read read-cockpit sweep-read"
+expected_pointer_measure_summary+=" at(4,1333.322) part-hover(cpu-plot,false) ] motion=[445 0 -] moment-attached=false"
 expected_pointer_measure_summary+=" records=1/1 line=1"
 expected_pointer_measure_summary+=" sweep: exit=0 requests=[scenario-busy pointer-part(cpu-plot) move(1201.678,440)"
 expected_pointer_measure_summary+=" at(1201.678,440) part-hover(cpu-plot,true) attach-moment attach-enabled"
-expected_pointer_measure_summary+=" sweep(1201.678,440,1.678,445,100,right) window read read-cockpit read-moment"
-expected_pointer_measure_summary+=" sweep-read at(1948.388,440) part-hover(cpu-plot,true) ] motion=[445 149 149]"
+expected_pointer_measure_summary+=" sweep(1201.678,440,1.677852349,445,100,right) window read read-cockpit read-moment"
+expected_pointer_measure_summary+=" sweep-read at(1948.322,440) part-hover(cpu-plot,true) ] motion=[445 149 149]"
 expected_pointer_measure_summary+=" moment-attached=false records=1/1 line=1"
 check "nested: perf measures each pointer state after its busy scenario with the pointer put and waited for where the state names (the rest point; the centre of the middle slot of the CPU plot pointer-part finds; the top of the control's column; a third of a slot into the plot), the CPU plot's hover read as named, on the plot the moment's draws at the pointer counted from before the probe is attached, the sweep started before the window for the two sweeps alone, then its reads, the moment's count read, the pointer's end and the plot's hover again, and prints where the pointer was, its steps, the slots it crossed, its moment's draws and the sweep's CPU over the control's (needs jq)" \
   "$pointer_measure_summary" "$expected_pointer_measure_summary"
@@ -1777,7 +1803,7 @@ perf_pointer_failure_of() {
 }
 PERF_POINTER_SWEEP_START_REQUESTS="scenario-busy pointer-part(cpu-plot) move(1201.678,440) at(1201.678,440)"
 PERF_POINTER_SWEEP_START_REQUESTS+=" part-hover(cpu-plot,true) attach-moment attach-enabled"
-PERF_POINTER_SWEEP_START_REQUESTS+=" sweep(1201.678,440,1.678,445,100,right)"
+PERF_POINTER_SWEEP_START_REQUESTS+=" sweep(1201.678,440,1.677852349,445,100,right)"
 pointer_failure_summary="never-arrives=$(perf_pointer_failure_of \
   'perf could not put the pointer where pointer-parked names' pointer-parked "at=$PERF_POINTER_STUCK_ANSWER" \
   | sed -E 's/(at\(1577\.517,440\) ?)+/at(1577.517,440)x/')"
@@ -1808,9 +1834,10 @@ expected_pointer_failure_summary+=" sweep-short=2/1/[$PERF_POINTER_SWEEP_START_R
 expected_pointer_failure_summary+=" read-moment sweep-read]/[]/0/0"
 expected_pointer_failure_summary+=" sweep-late=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
 expected_pointer_failure_summary+=" read-moment sweep-read]/[]/0/0"
-expected_pointer_failure_summary+=" control-late=2/1/[scenario-busy pointer-part(cpu-plot) move(4,586.645)"
-expected_pointer_failure_summary+=" at(4,586.645) part-hover(cpu-plot,false) attach-enabled"
-expected_pointer_failure_summary+=" sweep(4,586.645,1.678,445,100,down) window read read-cockpit sweep-read]/[]/0/0"
+expected_pointer_failure_summary+=" control-late=2/1/[scenario-busy pointer-part(cpu-plot) move(4,586.678)"
+expected_pointer_failure_summary+=" at(4,586.678) part-hover(cpu-plot,false) attach-enabled"
+expected_pointer_failure_summary+=" sweep(4,586.678,1.677852349,445,100,down) window read read-cockpit"
+expected_pointer_failure_summary+=" sweep-read]/[]/0/0"
 expected_pointer_failure_summary+=" parked-moved=2/1/[scenario-busy pointer-part(cpu-plot) move(1577.517,440)"
 expected_pointer_failure_summary+=" at(1577.517,440) part-hover(cpu-plot,true) attach-moment attach-enabled window read"
 expected_pointer_failure_summary+=" read-cockpit read-moment at(1577.517,440)]/[]/0/0"
@@ -1850,16 +1877,16 @@ pointer_hover_summary+=" not-set-up-wording=$(perf_pointer_measure_of pointer-pa
 expected_pointer_hover_summary="parked-before=2/1/[scenario-busy pointer-part(cpu-plot) move(1577.517,440)"
 expected_pointer_hover_summary+=" at(1577.517,440) part-hover(cpu-plot,true)]/[]/0/0"
 expected_pointer_hover_summary+=" sweep-after=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
-expected_pointer_hover_summary+=" read-moment sweep-read at(1948.388,440) part-hover(cpu-plot,true)]/[]/0/0"
+expected_pointer_hover_summary+=" read-moment sweep-read at(1948.322,440) part-hover(cpu-plot,true)]/[]/0/0"
 expected_pointer_hover_summary+=" away-before=2/1/[scenario-busy move(4,960) at(4,960) part-hover(cpu-plot,false)]/[]/0/0"
-expected_pointer_hover_summary+=" control-after=2/1/[scenario-busy pointer-part(cpu-plot) move(4,586.645)"
-expected_pointer_hover_summary+=" at(4,586.645) part-hover(cpu-plot,false) attach-enabled"
-expected_pointer_hover_summary+=" sweep(4,586.645,1.678,445,100,down) window read read-cockpit sweep-read"
-expected_pointer_hover_summary+=" at(4,1333.355) part-hover(cpu-plot,false)]/[]/0/0"
+expected_pointer_hover_summary+=" control-after=2/1/[scenario-busy pointer-part(cpu-plot) move(4,586.678)"
+expected_pointer_hover_summary+=" at(4,586.678) part-hover(cpu-plot,false) attach-enabled"
+expected_pointer_hover_summary+=" sweep(4,586.678,1.677852349,445,100,down) window read read-cockpit sweep-read"
+expected_pointer_hover_summary+=" at(4,1333.322) part-hover(cpu-plot,false)]/[]/0/0"
 expected_pointer_hover_summary+=" parked-unjudged=2/1/[scenario-busy pointer-part(cpu-plot) move(1577.517,440)"
 expected_pointer_hover_summary+=" at(1577.517,440) part-hover(cpu-plot,true)]/[]/0/0"
 expected_pointer_hover_summary+=" sweep-unjudged-after=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
-expected_pointer_hover_summary+=" read-moment sweep-read at(1948.388,440) part-hover(cpu-plot,true)]/[]/0/0"
+expected_pointer_hover_summary+=" read-moment sweep-read at(1948.322,440) part-hover(cpu-plot,true)]/[]/0/0"
 expected_pointer_hover_summary+=" not-set-up-wording=0"
 check "nested: a pointer state whose CPU plot is not hovered as it names (hovered on the plot, not off the cockpit), before its window or after it, stops perf with exit 2 naming the state and when, and keeps nothing under its name; a hover it cannot read stops it the same way, worded as a hover it could not judge (needs jq)" \
   "$pointer_hover_summary" "$expected_pointer_hover_summary"
@@ -2029,7 +2056,7 @@ check "nested: perf's exit rests the pointer at its rest point (one more request
   "moved=3/1/0/0 not-moved=2/0/0/0 counting=4/1/1/0"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=61
+EXPECTED_ROWS=62
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
