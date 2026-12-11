@@ -4,8 +4,9 @@
 // (Main.extensionManager, the extension's cockpit layer and its monitor tile's moment), with the same free names in
 // scope and in strict mode, as the shell's Eval runs it. What they pin is what keeps the count honest: a draw outside
 // a Sample's refresh is counted, whatever it changes on screen, and one inside it is not; a moment that drew at every
-// motion would count every motion; a moment it cannot find, or one not shown at the attach or the read, is
-// could-not-judge, never a count of zero; and the moment's own methods are its class's again after a read or a detach.
+// motion would count every motion; a moment it cannot find, one not shown at the attach or the read, or one
+// dismissed during the window (shown again or not), is could-not-judge, never a count of zero; and the moment's own
+// methods are its class's again after a read or a detach.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
@@ -32,8 +33,9 @@ function readProbeSource() {
 
 /**
  * A fake of monitorPlotMoment.js's MonitorPlotMoment, as the probe reads it: a slot pointed at, a root shown or not,
- * a draw at a pointer whose slot changed, and a refresh at each Sample that draws the same slot again. Its class's
- * draw counts every draw, so a row can see the probe pass each one through.
+ * a draw at a pointer whose slot changed, which shows the root, a refresh at each Sample that draws the same slot
+ * again, and a dismiss that forgets the slot and hides the root. Its class's draw counts every draw, so a row can see
+ * the probe pass each one through.
  */
 class FakeMoment {
     constructor() {
@@ -93,6 +95,8 @@ class FakeMoment {
      */
     _draw() {
         this.allDrawCount += 1;
+        if (this._actors !== null)
+            this._actors.root.visible = true;
     }
 }
 
@@ -136,16 +140,17 @@ function runProbe(scope, request) {
 
 /**
  * @param {FakeMoment} moment - The moment.
- * @returns {string} Which of its draw and refresh are its own properties, not its class's: the probe's wrappers.
+ * @returns {string} Which of its draw, refresh and dismiss are its own properties, not its class's: the probe's
+ *     wrappers.
  */
 function ownMethodsOf(moment) {
-    return ['_draw', 'refresh'].filter(methodName => Object.prototype.hasOwnProperty.call(moment, methodName))
-        .join(',');
+    return ['_draw', 'refresh', 'dismiss']
+        .filter(methodName => Object.prototype.hasOwnProperty.call(moment, methodName)).join(',');
 }
 
 test('moment probe: counts the moment\'s draws made outside a Sample\'s refresh, one a slot changed under the ' +
     'pointer, none for a pointer on the same slot or a refresh, and passes every draw through; the read answers the ' +
-    'count and that the moment is shown, and leaves its draw and refresh its class\'s', () => {
+    'count, no dismiss and that the moment is shown, and leaves its draw, refresh and dismiss its class\'s', () => {
     const shell = makeFakeShell();
     const attachAnswer = runProbe(shell.scope, 'attach-moment');
     const wrappedWhileAttached = ownMethodsOf(shell.moment);
@@ -162,11 +167,11 @@ test('moment probe: counts the moment\'s draws made outside a Sample\'s refresh,
     const freshRead = runProbe(shell.scope, 'read-moment');
     assertEqual({
         attach: [attachAnswer.verdict, attachAnswer.isShown], wrappedWhileAttached,
-        read: [readAnswer.verdict, readAnswer.pointerDraws, readAnswer.isShown],
+        read: [readAnswer.verdict, readAnswer.pointerDraws, readAnswer.dismisses, readAnswer.isShown],
         ownAfterRead: ownMethodsOf(shell.moment), allDraws: shell.moment.allDrawCount,
         fromZero: [secondAttach.verdict, freshRead.verdict, freshRead.pointerDraws],
     }, {
-        attach: [OK, true], wrappedWhileAttached: '_draw,refresh', read: [OK, 2, true], ownAfterRead: '',
+        attach: [OK, true], wrappedWhileAttached: '_draw,refresh,dismiss', read: [OK, 2, 0, true], ownAfterRead: '',
         allDraws: 6, fromZero: [OK, OK, 0],
     });
 });
@@ -184,7 +189,7 @@ test('moment probe: a moment that draws at every motion, even on the same slot, 
 
 test('moment probe: attach is could-not-judge, wrapping nothing, where it cannot find the moment (no extension, no ' +
     'layer, no monitor tile, no moment), for a moment not shown (no slot pointed at, its root hidden, never built, ' +
-    'destroyed), and for one whose draw is already its own', () => {
+    'destroyed), and for one whose draw or dismiss is already its own', () => {
     /** @type {Object<string, function(object): void>} How each case breaks the shell. */
     const breakings = {
         'no-extension': shell => {
@@ -214,6 +219,9 @@ test('moment probe: attach is could-not-judge, wrapping nothing, where it cannot
         'already-wrapped': shell => {
             shell.moment._draw = () => {};
         },
+        'dismiss-already-wrapped': shell => {
+            shell.moment.dismiss = () => {};
+        },
     };
     const outcomes = Object.fromEntries(Object.entries(breakings).map(([caseName, breakShell]) => {
         const shell = makeFakeShell();
@@ -224,12 +232,13 @@ test('moment probe: attach is could-not-judge, wrapping nothing, where it cannot
     const couldNotJudgeWrappingNothing = `${COULD_NOT_JUDGE}/none`;
     assertEqual(outcomes, {
         ...Object.fromEntries(Object.keys(breakings).map(caseName => [caseName, couldNotJudgeWrappingNothing])),
-        'already-wrapped': `${COULD_NOT_JUDGE}/_draw`,
+        'already-wrapped': `${COULD_NOT_JUDGE}/_draw`, 'dismiss-already-wrapped': `${COULD_NOT_JUDGE}/dismiss`,
     });
 });
 
 test('moment probe: a read is could-not-judge with nothing attached, for a moment hidden at the read (its draws ' +
-    'answered all the same), and for one built again or destroyed during the window, each leaving the moment\'s ' +
+    'answered all the same), for one dismissed and shown again during the window (its draw of the same slot again ' +
+    'counted, and the dismiss), and for one built again or destroyed during the window, each leaving the moment\'s ' +
     'methods its class\'s; detach ends a count and says so, a second finds none; an attach while one is attached ' +
     'ends that one first, so draws are counted once; an unknown request is could-not-judge', () => {
     const readFirst = runProbe(makeFakeShell().scope, 'read-moment');
@@ -238,6 +247,12 @@ test('moment probe: a read is could-not-judge with nothing attached, for a momen
     hiddenShell.moment.pointAt(FIRST_SLOT + 1);
     hiddenShell.moment.dismiss();
     const afterHide = runProbe(hiddenShell.scope, 'read-moment');
+    const shownAgainShell = makeFakeShell();
+    runProbe(shownAgainShell.scope, 'attach-moment');
+    shownAgainShell.moment.pointAt(FIRST_SLOT + 1);
+    shownAgainShell.moment.dismiss();
+    shownAgainShell.moment.pointAt(FIRST_SLOT + 1);
+    const afterShownAgain = runProbe(shownAgainShell.scope, 'read-moment');
     const rebuiltShell = makeFakeShell();
     const momentAttached = rebuiltShell.moment;
     runProbe(rebuiltShell.scope, 'attach-moment');
@@ -260,6 +275,8 @@ test('moment probe: a read is could-not-judge with nothing attached, for a momen
     assertEqual({
         readFirst: readFirst.verdict,
         afterHide: [afterHide.verdict, afterHide.isShown, afterHide.pointerDraws, ownMethodsOf(hiddenShell.moment)],
+        afterShownAgain: [afterShownAgain.verdict, afterShownAgain.isShown, afterShownAgain.pointerDraws,
+            afterShownAgain.dismisses, ownMethodsOf(shownAgainShell.moment)],
         afterRebuild: [afterRebuild.verdict, ownMethodsOf(momentAttached)],
         afterDestroy: [afterDestroy.verdict, ownMethodsOf(destroyedShell.moment)],
         detach: [detachAnswer.verdict, detachAnswer.wasAttached, ownMethodsOf(detachShell.moment)],
@@ -267,7 +284,8 @@ test('moment probe: a read is could-not-judge with nothing attached, for a momen
         attachedTwice: [twiceRead.verdict, twiceRead.pointerDraws, twiceShell.moment.allDrawCount],
         unknownRequest: unknownRequest.verdict,
     }, {
-        readFirst: COULD_NOT_JUDGE, afterHide: [COULD_NOT_JUDGE, false, 1, ''], afterRebuild: [COULD_NOT_JUDGE, ''],
+        readFirst: COULD_NOT_JUDGE, afterHide: [COULD_NOT_JUDGE, false, 1, ''],
+        afterShownAgain: [COULD_NOT_JUDGE, true, 2, 1, ''], afterRebuild: [COULD_NOT_JUDGE, ''],
         afterDestroy: [COULD_NOT_JUDGE, ''], detach: [OK, true, ''], secondDetach: [OK, false],
         attachedTwice: [OK, 1, 1], unknownRequest: COULD_NOT_JUDGE,
     });

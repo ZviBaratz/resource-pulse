@@ -9,40 +9,45 @@
 // refresh, which draws the same slot again with the Sample's words. Only the first is counted, so a pointer parked on
 // one slot should cost none, and a sweep one for each slot it crosses; a moment that drew at every motion would count
 // every motion. What a draw changes on screen is not looked at: a draw that stands each part where it stood is a draw.
-// It counts by wrapping the moment instance's own _draw and refresh, for the window alone: the wrappers are own
-// properties of the instance over the class's methods, which each calls, and are deleted at the read, at a detach, and
-// at an attach that replaces them, so the class's methods are the moment's again. The moment is held by the layer's
-// monitor tile (_layer._partsById.get('system')._plotMoment).
+// It also counts the moment's dismisses over the window, wherever they come from (a render that changed the tile's
+// layout, a cover, the tile unmapped, a leave, a refresh that finds the moment no longer showable): a dismissed moment
+// forgets its slot, so the next motion draws that same slot again, and its draws then no longer show one a slot.
+// It counts by wrapping the moment instance's own _draw, refresh and dismiss, for the window alone: the wrappers are
+// own properties of the instance over the class's methods, which each calls, and are deleted at the read, at a
+// detach, and at an attach that replaces them, so the class's methods are the moment's again. The moment is held by
+// the layer's monitor tile (_layer._partsById.get('system')._plotMoment).
 //
-// - attach-moment: wraps the moment's _draw and refresh and counts from zero; could-not-judge, wrapping nothing, for
-//   a moment that is not shown (isShown below), or whose _draw or refresh is an own property already. An attach
-//   while one is attached ends that one first.
-// - read-moment: answers the draws counted at the pointer and whether the moment is shown, and ends the count.
-//   could-not-judge for nothing attached, for a moment built again or destroyed during the window, and for a moment
-//   not shown at the read.
+// - attach-moment: wraps the moment's _draw, refresh and dismiss and counts from zero; could-not-judge, wrapping
+//   nothing, for a moment that is not shown (isShown below), or one whose wrapped methods are own properties already.
+//   An attach while one is attached ends that one first.
+// - read-moment: answers the draws counted at the pointer, the dismisses, and whether the moment is shown, and ends
+//   the count. could-not-judge for nothing attached, for a moment built again or destroyed during the window, for a
+//   moment not shown at the read, and for one dismissed during the window, even if shown again since.
 // - detach-moment: ends the count, if one is attached; `perf`'s exit sends it on every path, so no wrapper outlives a
 //   window.
 // The moment is shown when it has a slot pointed at and its actors' root is visible (its _pointedSlot and
 // _actors.root): a moment hidden at the leave, or never built, draws nothing at the pointer, so its count of 0 would
 // say nothing. Its state outlives each Eval in globalThis.__resourcePulseMomentProbe.
 //
-// Answers {verdict: 'ok'|'could-not-judge', detail, isShown?, pointerDraws?, wasAttached?}. It never answers a count it
-// did not take: a moment it cannot find, or one not shown, counts nothing and says so.
+// Answers {verdict: 'ok'|'could-not-judge', detail, isShown?, pointerDraws?, dismisses?, wasAttached?}. It never
+// answers a count it did not take: a moment it cannot find, or one not shown, counts nothing and says so.
 
 /**
  * Attaches to the moment, reads its draws at the pointer, or detaches, as one request asks.
  *
  * @param {string} request - 'attach-moment', 'read-moment' or 'detach-moment'.
- * @returns {object} The answer: {verdict, detail, isShown?, pointerDraws?, wasAttached?}.
+ * @returns {object} The answer: {verdict, detail, isShown?, pointerDraws?, dismisses?, wasAttached?}.
  */
 function resourcePulseMomentProbe(request) {
     const EXTENSION_UUID = 'resource-pulse@zvibaratz.github.io';
     const PROBE_STATE_KEY = '__resourcePulseMomentProbe';
     /** lib/constants.js COCKPIT_SYSTEM_CARD_ID: the monitor tile's card. */
     const SYSTEM_CARD_ID = 'system';
-    /** The moment's methods the count wraps: its draw, and the Sample's render that draws through it. */
+    /** The moment's methods the count wraps: its draw, the Sample's render that draws through it, and its hide. */
     const DRAW_METHOD_NAME = '_draw';
     const REFRESH_METHOD_NAME = 'refresh';
+    const DISMISS_METHOD_NAME = 'dismiss';
+    const WRAPPED_METHOD_NAMES = [DRAW_METHOD_NAME, REFRESH_METHOD_NAME, DISMISS_METHOD_NAME];
 
     globalThis[PROBE_STATE_KEY] ??= {attached: null};
     const probeState = globalThis[PROBE_STATE_KEY];
@@ -62,10 +67,9 @@ function resourcePulseMomentProbe(request) {
         if (monitorTile === null)
             return {missing: `the cockpit layer's monitor tile (_layer._partsById.get('${SYSTEM_CARD_ID}'))`};
         const moment = monitorTile._plotMoment ?? null;
-        const hasMethods = typeof moment?.[DRAW_METHOD_NAME] === 'function' &&
-            typeof moment?.[REFRESH_METHOD_NAME] === 'function';
+        const hasMethods = WRAPPED_METHOD_NAMES.every(methodName => typeof moment?.[methodName] === 'function');
         if (!hasMethods)
-            return {missing: `the monitor tile's moment (_plotMoment, with ${DRAW_METHOD_NAME} and refresh)`};
+            return {missing: `the monitor tile's moment (_plotMoment, with ${WRAPPED_METHOD_NAMES.join(', ')})`};
         return {moment};
     }
 
@@ -98,16 +102,50 @@ function resourcePulseMomentProbe(request) {
         if (attached === null)
             return false;
         probeState.attached = null;
-        const {moment, drawWrapper, refreshWrapper} = attached;
-        if (moment[DRAW_METHOD_NAME] === drawWrapper)
-            delete moment[DRAW_METHOD_NAME];
-        if (moment[REFRESH_METHOD_NAME] === refreshWrapper)
-            delete moment[REFRESH_METHOD_NAME];
+        const {moment, wrappersByMethodName} = attached;
+        for (const [methodName, wrapper] of Object.entries(wrappersByMethodName)) {
+            if (moment[methodName] === wrapper)
+                delete moment[methodName];
+        }
         return true;
     }
 
     /**
-     * attach-moment: wraps the moment's draw and refresh, and counts its draws at the pointer from zero.
+     * The wrappers of one count, each calling the class's method: refresh's marks the draws inside it as a Sample's,
+     * _draw's counts the others, and dismiss's counts every dismiss.
+     *
+     * @param {object} moment - The moment, its methods still its class's.
+     * @param {object} attached - The count: pointerDraws, dismisses and refreshDepth, changed as the wrappers run.
+     * @returns {Object<string, Function>} Each wrapper by the name of the method it wraps.
+     */
+    function countingWrappers(moment, attached) {
+        const classDraw = moment[DRAW_METHOD_NAME];
+        const classRefresh = moment[REFRESH_METHOD_NAME];
+        const classDismiss = moment[DISMISS_METHOD_NAME];
+        return {
+            [REFRESH_METHOD_NAME](...refreshArguments) {
+                attached.refreshDepth += 1;
+                try {
+                    return classRefresh.apply(this, refreshArguments);
+                } finally {
+                    attached.refreshDepth -= 1;
+                }
+            },
+            [DRAW_METHOD_NAME](...drawArguments) {
+                if (attached.refreshDepth === 0)
+                    attached.pointerDraws += 1;
+                return classDraw.apply(this, drawArguments);
+            },
+            [DISMISS_METHOD_NAME](...dismissArguments) {
+                attached.dismisses += 1;
+                return classDismiss.apply(this, dismissArguments);
+            },
+        };
+    }
+
+    /**
+     * attach-moment: wraps the moment's draw, refresh and dismiss, and counts its draws at the pointer and its
+     * dismisses from zero.
      *
      * @returns {object} The answer, with isShown.
      */
@@ -121,38 +159,23 @@ function resourcePulseMomentProbe(request) {
             return couldNotJudge(`the moment is not shown at the attach (${slotWords(moment)}), so its draws at the ` +
                 'pointer would say nothing', {isShown: false});
         }
-        const ownMethodNames = [DRAW_METHOD_NAME, REFRESH_METHOD_NAME].filter(methodName =>
+        const ownMethodNames = WRAPPED_METHOD_NAMES.filter(methodName =>
             Object.prototype.hasOwnProperty.call(moment, methodName));
         if (ownMethodNames.length > 0) {
             return couldNotJudge(`the moment's ${ownMethodNames.join(' and ')} is already its own, not its class's: ` +
                 'another count is attached', {isShown: true});
         }
-        const classDraw = moment[DRAW_METHOD_NAME];
-        const classRefresh = moment[REFRESH_METHOD_NAME];
-        const attached = {moment, pointerDraws: 0, refreshDepth: 0, drawWrapper: null, refreshWrapper: null};
-        attached.refreshWrapper = function (...refreshArguments) {
-            attached.refreshDepth += 1;
-            try {
-                return classRefresh.apply(this, refreshArguments);
-            } finally {
-                attached.refreshDepth -= 1;
-            }
-        };
-        attached.drawWrapper = function (...drawArguments) {
-            if (attached.refreshDepth === 0)
-                attached.pointerDraws += 1;
-            return classDraw.apply(this, drawArguments);
-        };
-        moment[REFRESH_METHOD_NAME] = attached.refreshWrapper;
-        moment[DRAW_METHOD_NAME] = attached.drawWrapper;
+        const attached = {moment, pointerDraws: 0, dismisses: 0, refreshDepth: 0, wrappersByMethodName: null};
+        attached.wrappersByMethodName = countingWrappers(moment, attached);
+        Object.assign(moment, attached.wrappersByMethodName);
         probeState.attached = attached;
         return okAnswer(`counting the moment's draws at the pointer from ${slotWords(moment)}`, {isShown: true});
     }
 
     /**
-     * read-moment: the draws counted at the pointer since the attach, which it ends.
+     * read-moment: the draws counted at the pointer and the dismisses since the attach, which it ends.
      *
-     * @returns {object} The answer, with isShown and pointerDraws.
+     * @returns {object} The answer, with isShown, pointerDraws and dismisses.
      */
     function read() {
         const attached = probeState.attached;
@@ -161,19 +184,24 @@ function resourcePulseMomentProbe(request) {
         const found = findMoment();
         const isSameMoment = found.moment === attached.moment && attached.moment._isDestroyed !== true;
         const isShown = isSameMoment && isMomentShown(attached.moment);
-        const {pointerDraws} = attached;
+        const {pointerDraws, dismisses} = attached;
         const shownWords = slotWords(attached.moment);
         endCount();
         if (!isSameMoment) {
             return couldNotJudge('the moment counted from is gone (built again or destroyed during the window), so ' +
                 'its draws are void', {isShown});
         }
+        const countData = {isShown, pointerDraws, dismisses};
         if (!isShown) {
             return couldNotJudge(`the moment is not shown at the read (${shownWords}), so its ${pointerDraws} draws ` +
-                'at the pointer do not show what it did with the pointer on the plot', {isShown, pointerDraws});
+                'at the pointer do not show what it did with the pointer on the plot', countData);
         }
-        return okAnswer(`the moment drew ${pointerDraws} times at the pointer, outside a Sample's refresh`,
-            {isShown, pointerDraws});
+        if (dismisses > 0) {
+            return couldNotJudge(`the moment was dismissed ${dismisses} times during the window, so its ` +
+                `${pointerDraws} draws at the pointer may hold a slot drawn again as it showed again`, countData);
+        }
+        return okAnswer(`the moment drew ${pointerDraws} times at the pointer, outside a Sample's refresh, and was ` +
+            'never dismissed', countData);
     }
 
     switch (request) {

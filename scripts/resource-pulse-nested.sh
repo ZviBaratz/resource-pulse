@@ -199,18 +199,19 @@
 #       cockpit. On the plot, the moment under the pointer is counted too: its
 #       draws at the pointer over the window, each call of its draw outside a
 #       Sample's refresh (tests/nested/moment-probe.js), the moment shown at
-#       both ends. Each prints its readings and cockpit lines and one more
-#       naming where its pointer was, its steps and the slots of the plot it
-#       crossed, on the plot the moment's draws, and for pointer-sweep its CPU
-#       over the control's; a third verdict line holds each to every count and
-#       cockpit budget of an enabled state, three to a frame bound against a
-#       state of the same run, and the moment to no draw parked and at most one
-#       a slot crossed, plus one, on the sweep (exit 1). A pointer that cannot
-#       be rested or never arrives, a plot not found or narrower than a pixel a
-#       slot, a plot not hovered as named, a moment whose draws cannot be
-#       counted or that is not shown, a sweep's moment that drew more than one
-#       fewer than the slots crossed, or a pointer that did not stay or sweep as
-#       its state names within the window stops perf with exit 2.
+#       both ends and never dismissed between. Each prints its readings and
+#       cockpit lines and one more naming where its pointer was, its steps and
+#       the slots of the plot it crossed, on the plot the moment's draws, and
+#       for pointer-sweep its CPU over the control's; a third verdict line holds
+#       each to every count and cockpit budget of an enabled state, three to a
+#       frame bound against a state of the same run, and the moment to no draw
+#       parked and at most one a slot crossed on the sweep (exit 1). A pointer
+#       that cannot be rested or never arrives, a plot not found or narrower
+#       than a pixel a slot, a plot not hovered as named, a moment whose draws
+#       cannot be counted, that is not shown or that was dismissed during the
+#       window, a sweep's moment that drew more than one fewer than the slots
+#       crossed, or a pointer that did not stay or sweep as its state names
+#       within the window stops perf with exit 2.
 #       Every exit once it acts on the run (a breach, a failure or a signal too)
 #       puts the run back: its window and its background measurement ended, the
 #       extension enabled and the top bar shown again, and once --pointer has
@@ -599,9 +600,12 @@ readonly PERF_SWEEP_SLOTS_CROSSED=$(( PERF_PLOT_SLOT_COUNT - 1 ))
 # The slot the parked pointer stands on: the plot's middle one, at its centre (perf_parked_point), half a slot from
 # either of its edges by the slot rule, so that no rounding of the pointer's place moves it to the next slot.
 readonly PERF_PARKED_SLOT=$(( PERF_PLOT_SLOT_COUNT / 2 ))
-# How far pointer-sweep's moment draws at the pointer may be from the slots its pointer crossed, either way: a motion
-# of the sweep handled on the far side of the count's attach or read.
-readonly PERF_SWEEP_MOMENT_DRAWS_TOLERANCE=1
+# How many fewer draws at the pointer than the slots its pointer crossed pointer-sweep's moment may make and still be
+# judged. Never more: the moment draws only where the slot under the pointer changed, which a sweep to the right does
+# once a slot, and only a dismiss (which perf refuses: read_perf_moment_draws) makes it draw a slot again. Fewer comes
+# from the shell merging motions: a stall in its event handling longer than two of the sweep's steps can deliver
+# the motions queued meanwhile as their last, and one merged across two slot edges draws once for both slots.
+readonly PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE=1
 # The ways pointer.js sweeps: the plot's sweep to the right, the control's down its column.
 readonly PERF_SWEEP_RIGHT_DIRECTION='right'
 readonly PERF_SWEEP_DOWN_DIRECTION='down'
@@ -3663,8 +3667,9 @@ restore_perf_pointer() {
 #######################################
 # End the count of the moment's draws (tests/nested/moment-probe.js), while one
 # may be attached in the nested shell (PERF_IS_MOMENT_ATTACHED): one detach,
-# which disconnects its handlers and does nothing where none is attached. A
-# failure is only reported.
+# which deletes its wrappers, so that _draw, refresh and dismiss are the
+# class's again, and does nothing where none is attached. A failure is only
+# reported.
 #######################################
 end_perf_moment_count() {
     [[ -n "$PERF_ADDRESS" && "$PERF_IS_MOMENT_ATTACHED" == true ]] || return 0
@@ -4194,10 +4199,10 @@ print_unjudgeable_pointer() {
 # (pointer-away, pointer-parked), steps and no slot for the control, steps and
 # slots for the sweep; then the moment's draws at the pointer, a whole number
 # on the plot (is_perf_plot_pointer_state) and PERF_MOMENT_NOT_COUNTED_WORD off
-# it, and on the sweep no more than PERF_SWEEP_MOMENT_DRAWS_TOLERANCE fewer
-# than the slots crossed (why_moment_draws_unjudgeable). Print why it cannot
-# be judged (print_unjudgeable_pointer) and fail; succeed, printing nothing,
-# when it can. Pure.
+# it, and on the sweep no more than PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE
+# fewer than the slots crossed (why_moment_draws_unjudgeable). Print why it
+# cannot be judged (print_unjudgeable_pointer) and fail; succeed, printing
+# nothing, when it can. Pure.
 # Arguments:
 #   $1 - state name (one of PERF_POINTER_STATE_NAMES)
 #   $2 - its record, as perf_pointer_verdict takes one
@@ -4252,11 +4257,12 @@ is_judgeable_pointer_record() {
 #######################################
 # Print why a pointer state's moment draws at the pointer cannot be judged, and
 # nothing when they can: on the plot (is_perf_plot_pointer_state) a whole
-# number, and on the sweep no more than PERF_SWEEP_MOMENT_DRAWS_TOLERANCE fewer
-# than the slots its pointer crossed (fewer means the moment did not draw at
-# each slot, or the shell merged the pointer's motions: the draws then do not
-# show one a slot); off the cockpit PERF_MOMENT_NOT_COUNTED_WORD, the moment
-# not counted there. Pure.
+# number, and on the sweep no more than
+# PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE fewer than the slots its pointer
+# crossed (fewer means the moment did not draw at each slot, or the shell
+# merged more of the pointer's motions than the allowance covers: the draws
+# then do not show one a slot); off the cockpit PERF_MOMENT_NOT_COUNTED_WORD,
+# the moment not counted there. Pure.
 # Arguments:
 #   $1 - state name
 #   $2 - its moment draws, as its record holds them
@@ -4273,10 +4279,10 @@ why_moment_draws_unjudgeable() {
     if [[ ! "$moment_draws" =~ $WHOLE_NUMBER_PATTERN ]]; then
         printf "%s's moment draws are not a whole number: '%s'" "$state_name" "$moment_draws"
     elif [[ "$state_name" == "$PERF_POINTER_SWEEP_STATE" ]] &&
-        (( moment_draws < slots_crossed - PERF_SWEEP_MOMENT_DRAWS_TOLERANCE )); then
+        (( moment_draws < slots_crossed - PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE )); then
         printf "%s's moment drew %s times at the pointer while its pointer crossed %s slots of the CPU plot, more" \
             "$state_name" "$moment_draws" "$slots_crossed"
-        printf ' than %s fewer, so its draws do not show one a slot' "$PERF_SWEEP_MOMENT_DRAWS_TOLERANCE"
+        printf ' than %s fewer, so its draws do not show one a slot' "$PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE"
     fi
 }
 
@@ -4343,8 +4349,9 @@ perf_frames_over_reference_breach() {
 # one that draws at every motion, so the moment's own draws at the pointer are
 # held too (perf_moment_draws_breach): none for pointer-parked, whose pointer
 # stays on one slot (a Sample's refresh draws through refresh, and is not
-# counted), and for pointer-sweep at most one for each slot its pointer crossed,
-# plus PERF_SWEEP_MOMENT_DRAWS_TOLERANCE.
+# counted), and for pointer-sweep at most one for each slot its pointer crossed
+# (a window in which the moment was dismissed, after which it may draw a slot
+# again, is one perf does not judge: read_perf_moment_draws).
 # Arguments:
 #   $1 - the disabled state's major collections
 #   $2 - the disabled state's frames
@@ -4459,7 +4466,7 @@ perf_pointer_verdict() {
 # Print the breach of a pointer state's moment draws at the pointer, and
 # nothing within them: pointer-parked's moment never draws at the pointer, its
 # pointer staying on one slot, and pointer-sweep's draws at most once for each
-# slot its pointer crossed, plus PERF_SWEEP_MOMENT_DRAWS_TOLERANCE. The states
+# slot its pointer crossed, the moment never dismissed in between. The states
 # off the cockpit count none. Pure; the draws are ones
 # why_moment_draws_unjudgeable passes.
 # Arguments:
@@ -4476,10 +4483,10 @@ perf_moment_draws_breach() {
                 "$state_name" "$moment_draws"
             printf ' of the CPU plot\n' ;;
         "$PERF_POINTER_SWEEP_STATE")
-            (( moment_draws <= slots_crossed + PERF_SWEEP_MOMENT_DRAWS_TOLERANCE )) && return 0
+            (( moment_draws <= slots_crossed )) && return 0
             printf "moment-draws: %s's moment drew %s times at the pointer, more than once for each of the %s slots" \
                 "$state_name" "$moment_draws" "$slots_crossed"
-            printf ' of the CPU plot its pointer crossed, plus %s\n' "$PERF_SWEEP_MOMENT_DRAWS_TOLERANCE" ;;
+            printf ' of the CPU plot its pointer crossed\n' ;;
     esac
     return 0
 }
@@ -4900,15 +4907,17 @@ attach_perf_moment_count() {
 # Read the moment's draws at the pointer counted for a plot state
 # (moment-probe.js read-moment), which ends the count, into
 # PERF_STATE_MOMENT_DRAWS. A read that does not answer a whole count with the
-# moment shown (no count attached, the moment gone or hidden by the read, the
-# shell not answering) is a count perf cannot take: print why, naming the
-# state, and exit 2; until a read answers, perf's exit is left to end the
-# count. Needs CHECK_ADDRESS.
+# moment shown and no dismiss of it counted (no count attached, the moment
+# gone or hidden by the read, the shell not answering) is a count perf cannot
+# take, and a dismiss during the window one it cannot judge: a dismissed moment
+# forgets its slot, so the next motion draws that slot again, shown again or
+# not. Print why, naming the state, and exit 2; until a read answers, perf's
+# exit is left to end the count. Needs CHECK_ADDRESS.
 # Arguments:
 #   $1 - state name (pointer-parked or pointer-sweep)
 #######################################
 read_perf_moment_draws() {
-    local state_name="$1" moment_draws
+    local state_name="$1" moment_draws moment_dismisses
     local cannot_count_lead="perf: could not measure $state_name: could not count its moment's draws:"
     ask_moment_probe "$MOMENT_PROBE_READ_REQUEST"
     if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
@@ -4924,6 +4933,17 @@ read_perf_moment_draws() {
     moment_draws="$(check_answer_field pointerDraws)"
     if [[ ! "$moment_draws" =~ $WHOLE_NUMBER_PATTERN ]]; then
         printf "%s the count read is not a whole number: '%s'\n" "$cannot_count_lead" "$moment_draws"
+        exit "$EXIT_REFUSED"
+    fi
+    moment_dismisses="$(check_answer_field dismisses)"
+    if [[ ! "$moment_dismisses" =~ $WHOLE_NUMBER_PATTERN ]]; then
+        printf "%s the dismisses read are not a whole number: '%s'\n" "$cannot_count_lead" "$moment_dismisses"
+        exit "$EXIT_REFUSED"
+    fi
+    if (( moment_dismisses > 0 )); then
+        printf '%s the moment was dismissed %s times during the window, so its %s draws' "$cannot_count_lead" \
+            "$moment_dismisses" "$moment_draws"
+        printf ' may hold a slot drawn again\n'
         exit "$EXIT_REFUSED"
     fi
     PERF_STATE_MOMENT_DRAWS="$moment_draws"

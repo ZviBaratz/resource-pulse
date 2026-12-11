@@ -1518,18 +1518,17 @@ check "nested: perf's pointer verdict fails (exit 1) a pointer state's major col
 
 # The moment draws at the pointer (outside a Sample's refresh, which draws the same slot again and is not counted) only
 # as the pointer crosses into another slot of the plot: pointer-parked's, whose pointer stays on one slot, never, and
-# pointer-sweep's once for each of the 149 slots its pointer crossed, give or take one. A draw more in either fails
-# (exit 1), naming the state and its draws; the sweep's 148 and 150 pass (149, the edge records', too).
+# pointer-sweep's once for each of the 149 slots its pointer crossed, never more (only a dismiss, which perf does not
+# judge, makes it draw a slot again), and one fewer where the shell merged motions across two slot edges. A draw more
+# in either fails (exit 1), naming the state and its draws; the sweep's 148 passes (149, the edge records', too).
 pointer_moment_summary="parked-drew=$(perf_pointer_breach_of 1 "$(pointer_record_of 33 0 0 1)" \
   "moment-draws: pointer-parked's moment drew 1 times at the pointer, where its pointer stayed on one slot of the CPU plot")"
-pointer_moment_summary+=" sweep-two-over=$(perf_pointer_breach_of 3 "$(pointer_record_of 628 445 149 151)" \
-  "moment-draws: pointer-sweep's moment drew 151 times at the pointer, more than once for each of the 149 slots of the CPU plot its pointer crossed, plus 1")"
-perf_pointer_verdict_run "${PERF_POINTER_EDGE_RECORDS[@]:0:3}" "$(pointer_record_of 628 445 149 150)"
-pointer_moment_summary+=" sweep-one-over=$PERF_POINTER_VERDICT_EXIT"
+pointer_moment_summary+=" sweep-one-over=$(perf_pointer_breach_of 3 "$(pointer_record_of 628 445 149 150)" \
+  "moment-draws: pointer-sweep's moment drew 150 times at the pointer, more than once for each of the 149 slots of the CPU plot its pointer crossed")"
 perf_pointer_verdict_run "${PERF_POINTER_EDGE_RECORDS[@]:0:3}" "$(pointer_record_of 628 445 149 148)"
 pointer_moment_summary+=" sweep-one-short=$PERF_POINTER_VERDICT_EXIT"
-check "nested: perf's pointer verdict fails (exit 1) a pointer-parked whose moment drew at the pointer at all and a pointer-sweep whose moment drew more than once a slot its pointer crossed plus one, naming the state and its draws; a sweep's moment that drew one more or one fewer than the slots crossed passes" \
-  "$pointer_moment_summary" "parked-drew=1/1/1 sweep-two-over=1/1/1 sweep-one-over=0 sweep-one-short=0"
+check "nested: perf's pointer verdict fails (exit 1) a pointer-parked whose moment drew at the pointer at all and a pointer-sweep whose moment drew more than once a slot its pointer crossed, naming the state and its draws; a sweep's moment that drew one fewer than the slots crossed passes" \
+  "$pointer_moment_summary" "parked-drew=1/1/1 sweep-one-over=1/1/1 sweep-one-short=0"
 
 # What the pointer verdict cannot judge is exit 2 and one line, never a pass or a breach: a state missing, a record of
 # the wrong length, a count, the steps or the slots not a whole number, the disabled state's counts not whole numbers,
@@ -1640,8 +1639,10 @@ PERF_POINTER_READ_COCKPIT_ANSWER+="\"layerCardIds\":$PERF_DRAWN_CARD_IDS_JSON,"
 PERF_POINTER_READ_COCKPIT_ANSWER+="\"cockpitRedirects\":$PERF_COCKPIT_DESIGNED_REDIRECTS_JSON,\"armedCockpitTimers\":[]}"
 PERF_POINTER_SWEEP_DONE_ANSWER='{"verdict":"ok","detail":"done","stepsMade":445,"stepCount":445,"isDone":true,'
 PERF_POINTER_SWEEP_DONE_ANSWER+='"lastStepAfterStartMs":44500}'
-PERF_POINTER_MOMENT_STILL_ANSWER='{"verdict":"ok","detail":"drew 0 times","pointerDraws":0,"isShown":true}'
-PERF_POINTER_MOMENT_SWEPT_ANSWER='{"verdict":"ok","detail":"drew 149 times","pointerDraws":149,"isShown":true}'
+PERF_POINTER_MOMENT_STILL_ANSWER='{"verdict":"ok","detail":"drew 0 times","pointerDraws":0,"dismisses":0,'
+PERF_POINTER_MOMENT_STILL_ANSWER+='"isShown":true}'
+PERF_POINTER_MOMENT_SWEPT_ANSWER='{"verdict":"ok","detail":"drew 149 times","pointerDraws":149,"dismisses":0,'
+PERF_POINTER_MOMENT_SWEPT_ANSWER+='"isShown":true}'
 # perf_pointer_measure_of <state> [<request>[.<call number>]=<answer>...]: measure_perf_pointer_state with every other
 # step stubbed and every in-shell request answered ok (pointer-part with the plot above, sweep-read with the sweep
 # done within the window, attach-moment with the moment shown, read-moment with no draw), but those given, the
@@ -1867,14 +1868,18 @@ check "nested: a pointer state whose CPU plot is not hovered as it names (hovere
 # naming the state, never a pass and never a count of 0: a moment the probe cannot find or that is not shown at the
 # attach (the extension's object or tile missing, no pointer over the plot yet, the moment hidden), a moment gone by
 # the read (built again during the window), an answer that says the moment is not shown at the attach or at the read
-# (a hidden moment draws nothing at the pointer, so its 0 says nothing), or a read with no whole count. Nothing is kept
-# under the state's name; until a read answers ok the count may be attached, so perf's exit is left to end it
-# (moment-attached=true), and once one has, it is not.
+# (a hidden moment draws nothing at the pointer, so its 0 says nothing), a read with no whole count of draws or of
+# dismisses, or a read that counted a dismiss during the window (the moment forgot its slot, so the next motion drew it
+# again: its draws no longer show one a slot). Nothing is kept under the state's name; until a read answers ok the
+# count may be attached, so perf's exit is left to end it (moment-attached=true), and once one has, it is not.
 PERF_POINTER_MOMENT_NO_LINE_ANSWER='{"verdict":"could-not-judge","detail":"cannot count the moment draws: no moment"}'
 PERF_POINTER_MOMENT_GONE_ANSWER='{"verdict":"could-not-judge","detail":"the moment counted from is gone"}'
 PERF_POINTER_MOMENT_NO_COUNT_ANSWER='{"verdict":"ok","detail":"drew","pointerDraws":"many","isShown":true}'
 PERF_POINTER_MOMENT_HIDDEN_AT_ATTACH_ANSWER='{"verdict":"ok","detail":"counting","isShown":false}'
 PERF_POINTER_MOMENT_HIDDEN_AT_READ_ANSWER='{"verdict":"ok","detail":"drew 0 times","pointerDraws":0,"isShown":false}'
+PERF_POINTER_MOMENT_DISMISSED_ANSWER='{"verdict":"ok","detail":"drew 150 times","pointerDraws":150,"dismisses":1,'
+PERF_POINTER_MOMENT_DISMISSED_ANSWER+='"isShown":true}'
+PERF_POINTER_MOMENT_NO_DISMISSES_ANSWER='{"verdict":"ok","detail":"drew 0 times","pointerDraws":0,"isShown":true}'
 # perf_pointer_moment_failure_of <needle> <state> [<request>=<answer>...]: exit/needle count/requests/motion/
 # moment-attached/records.
 perf_pointer_moment_failure_of() {
@@ -1905,6 +1910,13 @@ pointer_moment_failure_summary+=" hidden-at-attach=$(perf_pointer_moment_failure
 pointer_moment_failure_summary+=" hidden-at-read=$(perf_pointer_moment_failure_of \
   "perf: could not measure pointer-sweep: could not count its moment's draws: the moment is not shown at the read" \
   pointer-sweep "read-moment=$PERF_POINTER_MOMENT_HIDDEN_AT_READ_ANSWER")"
+dismissed_needle="perf: could not measure pointer-sweep: could not count its moment's draws: the moment was dismissed 1"
+dismissed_needle+=" times during the window, so its 150 draws may hold a slot drawn again"
+pointer_moment_failure_summary+=" dismissed=$(perf_pointer_moment_failure_of "$dismissed_needle" \
+  pointer-sweep "read-moment=$PERF_POINTER_MOMENT_DISMISSED_ANSWER")"
+pointer_moment_failure_summary+=" no-dismisses=$(perf_pointer_moment_failure_of \
+  "perf: could not measure pointer-parked: could not count its moment's draws: the dismisses read are not a whole number: ''" \
+  pointer-parked "read-moment=$PERF_POINTER_MOMENT_NO_DISMISSES_ANSWER")"
 expected_pointer_moment_failure_summary="no-line=2/1/[$PERF_POINTER_PARKED_SETTLED_REQUESTS]/[]/true/0/0"
 expected_pointer_moment_failure_summary+=" line-gone=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
 expected_pointer_moment_failure_summary+=" read-moment]/[]/true/0/0"
@@ -1913,7 +1925,11 @@ expected_pointer_moment_failure_summary+=" read read-cockpit read-moment]/[]/fal
 expected_pointer_moment_failure_summary+=" hidden-at-attach=2/1/[$PERF_POINTER_PARKED_SETTLED_REQUESTS]/[]/true/0/0"
 expected_pointer_moment_failure_summary+=" hidden-at-read=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read"
 expected_pointer_moment_failure_summary+=" read-cockpit read-moment]/[]/false/0/0"
-check "nested: a moment's count perf cannot take (no moment to count at the attach, the moment gone by the read, the moment not shown at the attach or at the read, a read with no whole count) stops perf with exit 2 naming the state, never a pass, keeps nothing under its name, and leaves perf's exit to end the count until a read has answered (needs jq)" \
+expected_pointer_moment_failure_summary+=" dismissed=2/1/[$PERF_POINTER_SWEEP_START_REQUESTS window read read-cockpit"
+expected_pointer_moment_failure_summary+=" read-moment]/[]/false/0/0"
+expected_pointer_moment_failure_summary+=" no-dismisses=2/1/[$PERF_POINTER_PARKED_SETTLED_REQUESTS attach-enabled"
+expected_pointer_moment_failure_summary+=" window read read-cockpit read-moment]/[]/false/0/0"
+check "nested: a moment's count perf cannot take or judge (no moment to count at the attach, the moment gone by the read, the moment not shown at the attach or at the read, a read with no whole count of draws or of dismisses, a dismiss counted during the window) stops perf with exit 2 naming the state, never a pass, keeps nothing under its name, and leaves perf's exit to end the count until a read has answered (needs jq)" \
   "$pointer_moment_failure_summary" "$expected_pointer_moment_failure_summary"
 
 # perf --pointer ends with three verdict lines, the pointer's last, and the worst status: a broken budget (1) before

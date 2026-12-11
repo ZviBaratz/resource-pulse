@@ -1570,7 +1570,7 @@ not. In a 60 s window:
 | frames beyond the Samples with the pointer off the cockpit (`perf --pointer`) | at most the visible state's of the same run, plus 1, plus 13 for each fade beyond that state's |
 | frames beyond the Samples with the pointer parked on the monitor tile's CPU plot (`perf --pointer`) | at most those with the pointer off the cockpit, plus 2, plus 13 for each fade beyond that state's |
 | frames beyond the Samples with the pointer sweeping the CPU plot (`perf --pointer`) | at most those of the same sweep down a column off the cockpit, plus 1 for each of the plot's slots the pointer crossed, plus 13 for each fade beyond that sweep's |
-| draws of the moment at the pointer on the CPU plot, outside a Sample's refresh (`perf --pointer`) | none with the pointer parked; while it sweeps the plot, one for each slot it crossed, give or take one (more than one fewer cannot be judged) |
+| draws of the moment at the pointer on the CPU plot, outside a Sample's refresh (`perf --pointer`) | none with the pointer parked; while it sweeps the plot, at most one for each slot it crossed (more than one fewer, or a dismiss of the moment during the window, cannot be judged) |
 | top-bar paints while the top bar is hidden | none |
 | fades of the top bar's mark | at most its changes of face that fade (nothing to the ring; nothing or the ring to the disc), each in at most 13 frames |
 | fades of the mark while the top bar is hidden | none |
@@ -1672,32 +1672,37 @@ scripts/resource-pulse-nested.sh stop
   the pointer on the plot, `perf` also counts the moment's draws at the pointer over the window
   (`tests/nested/moment-probe.js`): each call of the moment's draw made outside a Sample's refresh. The moment draws in
   two ways: as a pointer over the plot crosses into another slot, and at each Sample's render, which draws the same slot
-  again with the Sample's words; only the first is counted, whatever the draw changes on screen. The count wraps the
-  moment's own draw and refresh for the window alone, and the read, a detach and `perf`'s exit put them back. The moment
-  must be shown, a slot pointed at and its parts visible, when the count is attached and when it is read: a hidden
-  moment draws nothing at the pointer, so its count would say nothing. The frames alone cannot tell a moment that draws
-  once a slot from one that draws at every motion, since a cursor drawn on the stage draws a frame at every motion
-  either way. Each state prints its readings line (CPU included) and its cockpit line like the others, and one more
-  naming where its pointer was, ending `steps=N slots-crossed=N`, on the plot `moment-draws=N`, and for `pointer-sweep`
-  its CPU over the control's (`cpu-over-control=`, reported, not gated). A third verdict line, `perf: pointer:`, holds
-  each to every count and cockpit budget of an enabled state, three to the frames they drew beyond their Samples against
-  a state of the same run, and the moment to its draws: `pointer-away` at most the visible state's frames plus 1,
-  `pointer-parked` at most `pointer-away`'s plus 2 and its moment never drawing at the pointer, and `pointer-sweep` at
-  most the control's frames plus one for each slot its pointer crossed and its moment drawing once for each, give or
-  take one. More is a broken budget (exit 1); more than one fewer is one it cannot judge (exit 2), since the moment then
-  did not draw at each slot or the shell merged the pointer's motions. Each frame bound is plus 13 for each fade the
-  state counted beyond its reference's, whose own fades are in its frames already. `pointer-away` and `pointer-parked`
-  keep an enabled state's own frame bound as well; the control's is raised by one frame for each step its pointer made,
-  and the sweep's is the one against the control. `perf` stops with exit 2 when the pointer cannot be rested or never
-  arrives, the plot cannot be found or is narrower than a pixel a slot (149 px), the control's column would reach the
-  top bar, the plot is not hovered as the state names or its hover cannot be read, the moment's draws cannot be counted
-  (the moment not found, not shown when the count is attached or read, or built again during the window), a sweep made
-  fewer than its 445 steps by the end of the window or its last step more than the window's 60 s after it started (the
-  sweep starts before the window, so a step within 60 s of its start falls within it), or a parked pointer is found
-  elsewhere after its window. Its exit ends a count of the moment's draws still attached, and rests the pointer off the
-  cockpit again, which also ends a sweep still running. The four states add about seven minutes, so start the run with
-  `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run started with `--no-cockpit` has no monitor tile, and
-  `perf --pointer` refuses it before it acts.
+  again with the Sample's words; only the first is counted, whatever the draw changes on screen. It also counts the
+  moment's dismisses, wherever they come from (a render that changes the tile's layout, a cover, a leave): a dismissed
+  moment forgets its slot, so the next motion draws that same slot again. The count wraps the moment's own draw, refresh
+  and dismiss for the window alone, and the read, a detach and `perf`'s exit put them back. The moment must be shown, a
+  slot pointed at and its parts visible, when the count is attached and when it is read, and never dismissed between: a
+  hidden moment draws nothing at the pointer, so its count would say nothing, and one dismissed and shown again may have
+  drawn a slot twice. The frames alone cannot tell a moment that draws once a slot from one that draws at every motion,
+  since a cursor drawn on the stage draws a frame at every motion either way. Each state prints its readings line (CPU
+  included) and its cockpit line like the others, and one more naming where its pointer was, ending
+  `steps=N slots-crossed=N`, on the plot `moment-draws=N`, and for `pointer-sweep` its CPU over the control's
+  (`cpu-over-control=`, reported, not gated). A third verdict line, `perf: pointer:`, holds each to every count and
+  cockpit budget of an enabled state, three to the frames they drew beyond their Samples against a state of the same
+  run, and the moment to its draws: `pointer-away` at most the visible state's frames plus 1, `pointer-parked` at most
+  `pointer-away`'s plus 2 and its moment never drawing at the pointer, and `pointer-sweep` at most the control's frames
+  plus one for each slot its pointer crossed and its moment drawing at most once for each. The moment draws only where
+  the slot under the pointer changed, so only a dismiss could make it draw more, and more is a broken budget (exit 1).
+  One fewer passes: a stall in the shell's event handling longer than two of the sweep's steps can deliver the motions
+  queued meanwhile as their last, and one merged across two slot edges draws once for both. More than one fewer is one
+  it cannot judge (exit 2), since the moment then did not draw at each slot. Each frame bound is plus 13 for each fade
+  the state counted beyond its reference's, whose own fades are in its frames already. `pointer-away` and
+  `pointer-parked` keep an enabled state's own frame bound as well; the control's is raised by one frame for each step
+  its pointer made, and the sweep's is the one against the control. `perf` stops with exit 2 when the pointer cannot be
+  rested or never arrives, the plot cannot be found or is narrower than a pixel a slot (149 px), the control's column
+  would reach the top bar, the plot is not hovered as the state names or its hover cannot be read, the moment's draws
+  cannot be counted (the moment not found, not shown when the count is attached or read, or built again during the
+  window) or the moment was dismissed during the window, a sweep made fewer than its 445 steps by the end of the window
+  or its last step more than the window's 60 s after it started (the sweep starts before the window, so a step within 60
+  s of its start falls within it), or a parked pointer is found elsewhere after its window. Its exit ends a count of the
+  moment's draws still attached, and rests the pointer off the cockpit again, which also ends a sweep still running. The
+  four states add about seven minutes, so start the run with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run
+  started with `--no-cockpit` has no monitor tile, and `perf --pointer` refuses it before it acts.
 - **The card alone.** A run started with `--no-cockpit` starts no cockpit service, so the extension draws only
   the desktop card, top right, and a stand-in for systemd answers its `StartUnit` as a default install with no
   cockpit does: the cockpit's start skipped on its condition, never retried. `perf` then measures the same five
