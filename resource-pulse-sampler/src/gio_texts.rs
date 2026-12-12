@@ -18,6 +18,15 @@
 //!   Invalid byte sequence in conversion input.<one trailing space>
 //! ```
 //!
+//! and through `service/herdrSocket.js`, on sockets of its own:
+//!
+//! ```text
+//! connect to a stale socket, a plain file or a directory   Could not connect: Connection refused
+//! connect under a file                                     Could not connect: Not a directory
+//! send to a connection the other end closed                Error sending data: Broken pipe
+//! receive on one it closed with a request unread           Error receiving data: Connection reset by peer
+//! ```
+//!
 //! A read that fails after a good open is `Error reading from file: <reason>` (GLib's
 //! `glocalfileinputstream.c`, and the text the gjs sampler's rows built for ENODEV). The reasons
 //! are glibc's `strerror` texts, which `g_strerror` gives under an English locale.
@@ -45,6 +54,21 @@ pub fn file_open_failure(path: &Path, reason: &str) -> String {
 /// A read that failed after a good open (`g_local_file_input_stream_read`).
 pub fn file_read_failure(reason: &str) -> String {
     format!("Error reading from file: {reason}")
+}
+
+/// A connection that could not be made (`g_socket_client_connect`).
+pub fn socket_connect_failure(reason: &str) -> String {
+    format!("Could not connect: {reason}")
+}
+
+/// A write to a connection that failed (`g_socket_send`).
+pub fn socket_send_failure(reason: &str) -> String {
+    format!("Error sending data: {reason}")
+}
+
+/// A read of a connection that failed (`g_socket_receive`).
+pub fn socket_receive_failure(reason: &str) -> String {
+    format!("Error receiving data: {reason}")
 }
 
 /// A directory that could not be opened for listing (`_g_local_file_enumerator_new`).

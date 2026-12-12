@@ -1,0 +1,69 @@
+{
+  "description": "lib/procPid.js: who a process is, by its stat line",
+  "statTexts": [
+    {
+      "statText": "1001 (claude) S 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":true}"
+    },
+    {
+      "statText": "1001 (a b) S 1 2 3 (c) S 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":true}"
+    },
+    {
+      "statText": "1001 ()) S 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":true}"
+    },
+    {
+      "statText": "1001 () S 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":true}"
+    },
+    {
+      "statText": "1001 (claude) Z 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "null"
+    },
+    {
+      "statText": "1001 (claude) S 900 1001 900 34816 999 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":false}"
+    },
+    {
+      "statText": "1001 (claude) S 900 1001 900 34816 -1 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":false}"
+    },
+    {
+      "statText": "1001 (claude) S 900 -1 900 34816 -1 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":false}"
+    },
+    {
+      "statText": "1001 (claude) S 900 0 900 34816 0 4194560 1 0 0 0 5 3 0 0 20 0 1 0 4000 1 2\n",
+      "outputText": "{\"startTimeTicks\":4000,\"isInTerminalForeground\":false}"
+    },
+    {
+      "statText": "1001 (claude) S 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 0 1 2\n",
+      "outputText": "{\"startTimeTicks\":0,\"isInTerminalForeground\":true}"
+    },
+    {
+      "statText": "1001 (claude) S 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 -5 1 2\n",
+      "outputText": "null"
+    },
+    {
+      "statText": "1001 (claude) S 900 1001 900 34816 1001 4194560 1 0 0 0 5 3 0 0 20 0 1 0 soon 1 2\n",
+      "outputText": "null"
+    },
+    {
+      "statText": "1001 (claude) S 900 1001",
+      "outputText": "null"
+    },
+    {
+      "statText": "1001 (claude)",
+      "outputText": "null"
+    },
+    {
+      "statText": "1001 claude S 900 1001 900",
+      "outputText": "null"
+    },
+    {
+      "statText": "",
+      "outputText": "null"
+    }
+  ]
+}

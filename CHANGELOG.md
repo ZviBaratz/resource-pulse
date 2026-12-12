@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The sampler's program holds new code that it does not run yet, so an update restarts the sampler once, and its
+  histories fill again within five minutes. The cockpit service is not restarted.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

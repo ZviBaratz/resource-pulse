@@ -3,8 +3,9 @@
 //! The first group is what both languages hold: each is named as `lib/constants.js`,
 //! `lib/protocol.js` or `lib/cockpitProtocol.js` names it, `--print-constants` prints it, and the
 //! state table's `sampler-constants.js` rows compare each one with the JavaScript, so neither side
-//! can change one alone. The second group is the sampler's own: no JavaScript reads them, so they
-//! are neither printed nor compared, and this module is their only definition.
+//! can change one alone. One of them, `HERDR_REPLY_MAX_BYTES`, has a value of its own in each
+//! language, and its row holds both. The second group is the sampler's own: no JavaScript reads
+//! them, so they are neither printed nor compared, and this module is their only definition.
 
 // What both languages hold.
 
@@ -49,6 +50,28 @@ pub const COCKPIT_REDACTED_NAME: &str = "—";
 pub const COCKPIT_ID_MAX_CHARS: usize = 128;
 /// The longest row id published, in characters: a workspace id, a colon and a pane id.
 pub const COCKPIT_SESSION_ID_MAX_CHARS: usize = 2 * COCKPIT_ID_MAX_CHARS + 1;
+/// herdr's API socket's path under the user's config home (`XDG_CONFIG_HOME`).
+pub const HERDR_SOCKET_RELATIVE_PATH: &str = "herdr/herdr.sock";
+/// Milliseconds herdr has to answer one request: connect, send and the reply together.
+pub const HERDR_REQUEST_TIMEOUT_MS: u64 = 2000;
+/// Milliseconds herdr has to answer each of the two requests that focus a session (its workspace,
+/// then its pane): short enough that both fit under the client's [`DBUS_CALL_TIMEOUT_MS`].
+pub const HERDR_FOCUS_REQUEST_TIMEOUT_MS: u64 = 750;
+/// Milliseconds left, after the two focus requests and under [`DBUS_CALL_TIMEOUT_MS`], for the scan
+/// for the window to raise and the bus's round trips.
+pub const FOCUS_SESSION_REPLY_MARGIN_MS: u64 = 400;
+/// Milliseconds the extension waits for any D-Bus reply.
+pub const DBUS_CALL_TIMEOUT_MS: u64 = 2000;
+/// Most UTF-16 code units of herdr's own error text a failure's message carries; the rest is cut.
+pub const HERDR_ERROR_MESSAGE_MAX_CHARS: usize = 200;
+/// Longest reply line, in bytes, the herdr client reads; a longer one fails the request as soon as
+/// the cap is passed. The one value the two languages hold differently, on purpose: the cockpit
+/// service takes 8 MiB, and this program's unit is held to 16 MiB (`MemoryHigh`), which such a reply
+/// and what is read of it could reach. A snapshot of a desk of 42 sessions is about 90 KB.
+pub const HERDR_REPLY_MAX_BYTES: usize = 1024 * 1024;
+/// Fragments of the paths that may be listed and stat'ed but never opened: a path holding one is
+/// refused before it is opened ([`crate::sessions::stat_only_paths`]).
+pub const STAT_ONLY_PATH_FRAGMENTS: [&str; 3] = ["/.aws/", "/.ssh/", "/.credentials"];
 
 // The sampler's own.
 
@@ -104,6 +127,12 @@ fn json_number_list(numbers: &[u64]) -> String {
     format!("[{}]", rendered.join(","))
 }
 
+/// Renders a list of plain texts (no quote, backslash or control character) as compact JSON.
+fn json_text_list(texts: &[&str]) -> String {
+    let rendered: Vec<String> = texts.iter().map(|text| format!("\"{text}\"")).collect();
+    format!("[{}]", rendered.join(","))
+}
+
 /// One `NAME=value` line per constant both languages hold, for `--print-constants`: a scalar and a
 /// string as they are, a list as compact JSON.
 pub fn constant_lines() -> Vec<String> {
@@ -130,6 +159,17 @@ pub fn constant_lines() -> Vec<String> {
         format!("COCKPIT_REDACTED_NAME={COCKPIT_REDACTED_NAME}"),
         format!("COCKPIT_ID_MAX_CHARS={COCKPIT_ID_MAX_CHARS}"),
         format!("COCKPIT_SESSION_ID_MAX_CHARS={COCKPIT_SESSION_ID_MAX_CHARS}"),
+        format!("HERDR_SOCKET_RELATIVE_PATH={HERDR_SOCKET_RELATIVE_PATH}"),
+        format!("HERDR_REQUEST_TIMEOUT_MS={HERDR_REQUEST_TIMEOUT_MS}"),
+        format!("HERDR_FOCUS_REQUEST_TIMEOUT_MS={HERDR_FOCUS_REQUEST_TIMEOUT_MS}"),
+        format!("FOCUS_SESSION_REPLY_MARGIN_MS={FOCUS_SESSION_REPLY_MARGIN_MS}"),
+        format!("DBUS_CALL_TIMEOUT_MS={DBUS_CALL_TIMEOUT_MS}"),
+        format!("HERDR_ERROR_MESSAGE_MAX_CHARS={HERDR_ERROR_MESSAGE_MAX_CHARS}"),
+        format!("HERDR_REPLY_MAX_BYTES={HERDR_REPLY_MAX_BYTES}"),
+        format!(
+            "STAT_ONLY_PATH_FRAGMENTS={}",
+            json_text_list(&STAT_ONLY_PATH_FRAGMENTS)
+        ),
     ]
 }
 

@@ -94,6 +94,8 @@ gjs -m gnome-shell/tests/write-sessions-goldens.js gnome-shell/tests/golden/sess
 - `claude-session-files.json` (`lib/claudeSessionFiles.js`): `fileNames`, each folder entry with whether it is a
   session file; `files`, each file's text with what `parseSessionFile` reads in it and what `isSessionFileWaiting` and
   `restingSinceUsecOf` say of that reading.
+- `process-identity.json` (`lib/procPid.js`): `statTexts`, each text of a `/proc/<pid>/stat` with what
+  `processIdentityFrom` gives for it.
 - `session-state-history.json` (`lib/sessionStateHistory.js`): `histories`, each run of samples (a minute and each
   session key's state, `null` for a state that is not text) with the letters by session key after the last, in the
   history's order; `minutes`, each wall-clock time with its minute.
@@ -104,6 +106,8 @@ gjs -m gnome-shell/tests/write-sessions-goldens.js gnome-shell/tests/golden/sess
   the bus carries it, and its sessions' keys and the states its minute records in `sessionKeysText` and
   `historyStatesText`; `herdrNotRunning`, the source while herdr is not running; `transcriptPaths`, each session with
   the places its transcript may be; `procStatusTexts`, each `/proc/<pid>/status` with the memory read in it.
+- `stat-only-paths.json` (`service/sources/sourceIo.js`): `paths`, each path, under a home that does not exist, with
+  whether `readFileRefusingSecrets` refuses to open it.
 
 The files hold printable ASCII alone, every other character as its escape. A text that may have the shape of a
 credential is written in pieces (`textPieces`, `snapshotTextPieces`, `waitingForPieces`), which joined are the text, so
