@@ -179,10 +179,10 @@ run_desktop_names_reference "$WORK_DIR/no-such-ids.txt" en en_US.UTF-8 en_US.UTF
 check "a reference that cannot read its list of ids is exit 2 with nothing printed, never a pass" \
   "$REFERENCE_EXIT/${#REFERENCE_OUTPUT}" "2/0"
 
-# 27 constants + 1 comparison tally + 1 row of the names both languages hold + 6 comparison-fails rows
+# 30 constants + 1 comparison tally + 1 row of the names both languages hold + 6 comparison-fails rows
 # + 7 rows of the app names against the installed GLib (3 languages, 2 search paths, 1 that must differ, 1 that cannot run)
-# = 42.
-EXPECTED_ROWS=42
+# = 45.
+EXPECTED_ROWS=45
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

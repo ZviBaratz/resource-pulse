@@ -21,7 +21,10 @@ It has two parts, and an optional third ([The cockpit service](#the-cockpit-serv
   result as JSON on the session bus (`io.github.zvibaratz.ResourcePulse1`). Its reads are
   synchronous, in its own process, so a slow read delays only its own next sample. It runs in
   `background.slice` at `Nice=10`, capped at `CPUQuota=10%`, `MemoryHigh=16M` and `MemoryMax=32M`, with
-  no swap (`MemorySwapMax=0`); systemd restarts it 5 s after any unplanned end, one no stop asked for
+  no swap (`MemorySwapMax=0`). Its unit sets glibc's allocator as the cockpit service's does, to one arena, with blocks
+  of 64 KiB and more mapped apart (`GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536`), for
+  the thread that samples the sessions once they are asked for ([The sampler's memory](#the-samplers-memory)).
+  systemd restarts it 5 s after any unplanned end, one no stop asked for
   (`Restart=always`: a failure or a clean exit alike; never a stop, a logout or an exit 2, a flag the
   program does not know), at most 5 starts in 5 minutes, and kills it when it stops saying it is alive
   ([The watchdog](#the-watchdog-and-a-machine-without-the-program)). The program is built and installed by
@@ -51,7 +54,9 @@ sessions, their staleness and a click on a session row all use them, and the coc
 A sampler that leaves the bus leaves its latest sessions drawn, and they read stale once a pull finds the sampler
 gone, as the cockpit service's sources do when it leaves; the cockpit service's latest are drawn again as soon as a
 sampler refuses the interface. The sampler in `resource-pulse-sampler/` serves no sessions yet, so for now they come
-from the cockpit service, as before.
+from the cockpit service, as before. The program can sample them already, on a worker thread, so that a herdr that does
+not answer holds up no Sample, but nothing on the bus asks for them yet, so as a service it starts no such thread. Only
+`--print --with-sessions` does ([The compiled sampler](#the-compiled-sampler)).
 
 **Updates.** After you pull a change, two steps bring the services up to date
 ([Updating](#updating)): `scripts/resource-pulse-sampler-build.sh` rebuilds and installs the sampler program when
@@ -382,6 +387,12 @@ Run by hand, outside the unit, the program is safe only in its print
 modes: `--print` (each publish as one line, no bus), `--print-constants` and
 `--source-hash` open no bus, but a bare run would try to own the live service's name.
 
+With `--print`, `--with-sessions` samples the Claude Code sessions too, at the pace of a client that watches them: on
+the first tick and every fifth after it (every fifteenth while the machine runs on battery), each sample a line of its
+own, `{"sessions":{…}}`, beside the Samples'. It asks the live herdr and reads your own `~/.claude`, unless
+`--herdr-socket <path>` and `--sessions-home <path>` name others, as the state tables' do. With `--tick-interval-ms`
+the whole program runs faster or slower, the ages of what the sessions' worker remembers in step with it.
+
 ### The watchdog, and a machine without the program
 
 - **The watchdog.** The program tells systemd it is alive on every tick. After 120 s without that
@@ -481,14 +492,14 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (638 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (672 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
-- `scripts/test-resource-pulse-sampler-constants.sh` (42 checks): the constants against the extension's
+- `scripts/test-resource-pulse-sampler-constants.sh` (45 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`), and the app names against GLib. One constant has a
   value of its own on each side, on purpose, and its row holds both: the longest reply taken from herdr, 8 MiB in the
   cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (39 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (40 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), its lines under the
   journal, and the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
@@ -496,9 +507,14 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
 - `scripts/test-resource-pulse-sampler-build.sh` (57 checks): the build step, against a stub cargo, and its
   `--build-limits-module` option with and without it.
 - `scripts/test-resource-pulse-sampler-release.sh` (4 checks): the release program, and the stub cargo's shape.
-- `scripts/test-resource-pulse-sampler-work.sh` (5 checks): what the program does for one Sample, counted under
-  `strace`: the files it opens, the directories it lists, its system calls, and the processes and threads it starts
-  ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
+- `scripts/test-resource-pulse-sampler-work.sh` (14 checks): what the program does for one Sample, and for one sessions
+  sample of the cockpit work table's desk, counted under `strace`: the files it opens, the directories it lists, its
+  stats and herdr requests, its system calls, which of its two threads makes them, and the processes and threads it
+  starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace`, `gjs` (the fake herdr) and util-linux's
+  `script`.
+- `scripts/test-resource-pulse-sampler-memory.sh` (4 checks): the program's anonymous memory over 1900 sessions samples
+  of the cockpit memory table's desk, with its unit's allocator settings and with glibc's defaults
+  ([The sampler's memory](#the-samplers-memory)). It needs `gjs`, and runs for about five minutes.
 
 Every use of a bus is a private one of the run's own behind a barrier, so no table touches the live session. Each
 asserts its own row total, and refuses to run as root (root ignores the directory permissions some rows deny).
@@ -2253,6 +2269,24 @@ On a desk whose sessions have files of their own, four such copies held 14.2 MiB
 13.4 to 14.6, and four of the version before the session files 14.6, from 14.3 to 15.3: the files take no more memory
 than the requests they replace.
 
+### The sampler's memory
+
+As a service the sampler serves no sessions yet, so what it holds is what its Samples need. What it will hold once it
+samples the sessions is measured by `scripts/test-resource-pulse-sampler-memory.sh`: the debug program, with
+`--print --with-sessions`, over the desk of the cockpit service's memory table, 42 sessions that change, for 1900
+sessions samples. It ticks every 16 ms instead of every 2 s and every age keeps its ratio to the tick, so a run is over
+five hours at the watched pace. A host too slow for that tick skips some turns and takes longer; the work of each
+sample is no less, and the table checks that at least one in three reread the facts, as at the shipped pace.
+
+| Anonymous memory over the last 300 samples, KiB | The unit's allocator settings | glibc's defaults |
+|---|---|---|
+| the debug program, three runs | 1036 to 1068 | 1108 |
+| the release program, one run | 784 | 876 |
+
+The table holds it to 1536 KiB, and its growth over the second half of the run to 128 KiB: it grew by 28 KiB at most. A
+copy that left 1 KiB behind at each sample grew by over 800 KiB there. The unit's settings, which save the cockpit
+service several MiB, save this program 40 to 92 KiB, so the table holds it to the same bounds with glibc's defaults.
+
 ### The work of one sample
 
 What each service does for one sample is counted, and held to its count by a state table. A percentage of one core moves
@@ -2294,7 +2328,8 @@ busy. The table takes both off by what its desk did, so that its rows are the sa
 about 350 for each session, 78 of them its hour. Every full sample sends one, and GNOME Shell parses it. A row of the
 gjs table holds the size (`gnome-shell/tests/cockpitChangedSize.test.js`).
 
-**A Sample of the sampler** (`scripts/test-resource-pulse-sampler-work.sh`), over a fixture root with six apps' cgroups:
+**A Sample of the sampler** (`scripts/test-resource-pulse-sampler-work.sh`), over a fixture root with six apps'
+cgroups:
 
 | The Sample | Files opened | Directories listed | System calls |
 |---|---|---|---|
@@ -2306,6 +2341,28 @@ once, at six system calls a file, and the bound allows seven; the other two call
 `/etc/localtime` for the clock's label. An app scan adds four `cpu.stat` files for the cgroup root and the slices, and
 three files for each app's cgroup. Printing its Samples, as the table runs it, the program starts no process and no
 thread. What it computes, and so the size of a Sample, is held by the golden files.
+
+**A sessions sample of the sampler** (the same table, in a run with `--with-sessions`), over the same desk as the
+cockpit service's, and less what that desk did, as there:
+
+| The sessions sample | herdr requests | Files read | Stats | Directories listed |
+|---|---|---|---|---|
+| the snapshot and the session files alone (two of three at the watched pace) | 1 | 0 | 41 | 1 |
+| a full one | 1 | 43 | 43 | 1 |
+| the one that finds a session opened | 1 | 44 | 43 | 1 |
+| the program's first | 2 | 84 | 353 | 2 |
+
+It is the cockpit service's work with one difference: one stat finds a transcript and dates it, where the service tests
+that it exists and then stats it. So there are no existence tests, each busy session adds one stat to a sample that
+reads the facts, and a search stats the transcript in each project directory in turn.
+
+- **One thread, and no process.** The sessions worker (`rp-sessions`) starts at the first turn, right after the first
+  Sample, lives as long as the program, and does all of the above.
+- **The loop's thread** reads one file more at each turn, the mains supply's `online`, which says whether the machine
+  runs on battery. It lists `/sys/class/power_supply` and reads each supply's `type` once, at the first turn. A Sample's
+  own work is the same with the sessions as without.
+- **Nothing else** is opened, listed, stat'ed or connected to once the program samples: the session files and the
+  transcripts' directories under the home, two files of each session's process, and herdr's socket.
 
 ### Following it over days
 
@@ -2375,7 +2432,7 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 
 ## Tests
 
-Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
+Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
@@ -2410,7 +2467,7 @@ CI's steps, to every table.
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (10 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
-- The compiled sampler's seven tables, each with its total under [The state tables](#the-state-tables).
+- The compiled sampler's eight tables, each with its total under [The state tables](#the-state-tables).
 
 `nameGuard.test.js` holds a sample to each of `lib/nameGuard.js`'s `SECRET_SHAPE_PATTERNS`, and a row fails when a
 pattern has no sample there, so a new shape needs one.

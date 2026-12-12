@@ -14,17 +14,22 @@
 # - A run: the service on a private bus of its own (dbus-run-session, a bus config of this run, no service directory),
 #   under a HOME and XDG directories of its run and a system bus address that names nothing, behind the live-settings
 #   barrier. A fake herdr (gnome-shell/tests/fakeHerdrDesk.js) serves it the desk, and a watch is held, so the sessions
-#   source runs at its watched pace: a sample every 100 ms, where the shipped service takes one every 10 s.
+#   source runs at its watched pace: a sample every 100 ms, where the shipped service takes one every 10 s. The desk
+#   and what stands in for its sessions' processes are scripts/resource-pulse-desk-lib.sh's, which this file sources.
 # - The end of a run: a table that is stopped ends its runs before it removes their directories. After a KILL of the
 #   table alone, which runs no trap, a run's driver must see by itself that the table (TABLE_PID) is gone.
 #
 # Sourced, never run, after scripts/resource-pulse-table-lib.sh and start_table, whose names it uses. It owns no row and
-# no total. Sourcing it defines names and puts the runs' end into the table's exit trap.
+# no total. Sourcing it defines names and puts the runs' end into the table's exit trap. The table sets HERE, its own
+# directory, before that.
 
 [[ -n "${WIRING_TMP:-}" ]] || fatal "start_table runs before scripts/resource-pulse-cockpit-run-lib.sh is sourced"
 
+DESK_LIB="$HERE/resource-pulse-desk-lib.sh"
+# shellcheck source=SCRIPTDIR/resource-pulse-desk-lib.sh
+source "$DESK_LIB" || fatal "cannot source $DESK_LIB"
+
 COCKPIT_UNIT="$REPO_ROOT/systemd/resource-pulse-cockpit.service"
-FAKE_DESK_MODULE="$REPO_ROOT/gnome-shell/tests/fakeHerdrDesk.js"
 # The table's own process, which each run's driver watches for.
 TABLE_PID=$$
 # The copy's speed-up, and what one of the scheduler's seconds becomes in it.
@@ -40,7 +45,6 @@ RUN_TEARDOWN_SECONDS=60
 RUN_KILL_AFTER_SECONDS=10
 # How long the exit trap waits for a run it ended, in tenths of a second.
 RUN_END_WAIT_TENTHS=50
-DESK_SOCKET_WAIT_TENTHS=50
 BUS_NAME_WAIT_SECONDS=15
 WATCH_CALL_TIMEOUT_MS=5000
 
@@ -106,12 +110,6 @@ make_fast_copy() {
   printf '%s\n' "$replacement_summary"
 }
 
-# unit_allocator_settings: the GLIBC_TUNABLES resource-pulse-cockpit.service gives the service; empty when it gives
-# none.
-unit_allocator_settings() {
-  sed -n 's/^Environment=GLIBC_TUNABLES=//p' "$COCKPIT_UNIT" | head -n 1
-}
-
 # fast_copy_summary_as_intended <age name>…: make_fast_copy's summary of a copy rewritten as intended: no shipped
 # timeout left, one fast one, and each age divided once.
 fast_copy_summary_as_intended() {
@@ -133,20 +131,6 @@ require_own_private_bus() {
     exit 2
   fi
   : >"$1/bus-is-up"
-}
-
-# start_fake_desk <run dir> [<claude pid> <session pids>]: starts the fake herdr on the run's herdr socket, with the
-# pids fakeHerdrDesk.js takes, and waits for the socket. Sets desk_pid. The desk writes its counts to
-# <run dir>/snapshot-count, and what it was at each snapshot to <run dir>/snapshot-count.desk.
-start_fake_desk() {
-  local run_dir="$1" desk_socket="$1/config/herdr/herdr.sock" attempt
-  shift
-  gjs -m "$FAKE_DESK_MODULE" "$desk_socket" "$run_dir/home" "$run_dir/snapshot-count" "$@" >>"$run_dir/desk.log" 2>&1 &
-  desk_pid=$!
-  for (( attempt = 0; attempt < DESK_SOCKET_WAIT_TENTHS; attempt++ )); do
-    [[ -S "$desk_socket" ]] && break
-    sleep 0.1
-  done
 }
 
 # set_cockpit_service_environment <run dir>: sets cockpit_service_environment to the assignments the service runs
@@ -199,10 +183,11 @@ start_cockpit_run() {
   while [[ "$1" != -- ]]; do driver_environment+=("$1"); shift; done
   shift
   lay_out_cockpit_run "$run_dir"
-  driver_source="$(declare -f require_own_private_bus start_fake_desk set_cockpit_service_environment \
-    hold_cockpit_watch "$driver_function"); $driver_function \"\$@\""
+  driver_source="$(declare -f require_own_private_bus stand_in_state start_desk_processes start_fake_desk \
+    set_cockpit_service_environment hold_cockpit_watch "$driver_function"); $driver_function \"\$@\""
   env "${LIVE_SETTINGS_BARRIER[@]}" GIO_USE_VFS=local TABLE_PID="$TABLE_PID" FAKE_DESK_MODULE="$FAKE_DESK_MODULE" \
-    DESK_SOCKET_WAIT_TENTHS="$DESK_SOCKET_WAIT_TENTHS" BUS_NAME_WAIT_SECONDS="$BUS_NAME_WAIT_SECONDS" \
+    DESK_SOCKET_RELATIVE_PATH="$DESK_SOCKET_RELATIVE_PATH" DESK_SOCKET_WAIT_TENTHS="$DESK_SOCKET_WAIT_TENTHS" \
+    STAND_IN_WAIT_TENTHS="$STAND_IN_WAIT_TENTHS" BUS_NAME_WAIT_SECONDS="$BUS_NAME_WAIT_SECONDS" \
     COCKPIT_BUS_NAME="$COCKPIT_BUS_NAME" COCKPIT_OBJECT_PATH="$COCKPIT_OBJECT_PATH" \
     WATCH_CALL_TIMEOUT_MS="$WATCH_CALL_TIMEOUT_MS" WATCH_HOLDER_JS="$WATCH_HOLDER_JS" \
     RUN_LIMIT_SECONDS="$run_limit_seconds" "${driver_environment[@]}" \

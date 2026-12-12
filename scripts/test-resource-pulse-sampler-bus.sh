@@ -346,15 +346,15 @@ check "the status script, with a stub systemctl saying the unit is active, reads
   "exit=$STATUS_SCRIPT_BUS_EXIT session=$STATUS_SCRIPT_BUS_SESSION_EXIT line=$STATUS_SCRIPT_BUS_LINE_SHAPE warnings=$(rg -F '  ⚠ ' "$STATUS_SCRIPT_BUS_OUTPUT" 2>/dev/null | wc -l | tr -d ' ') unexpected=$(wc -l <"$STATUS_SCRIPT_BUS_UNEXPECTED_CALLS" | tr -d ' ')" \
   "exit=0 session=0 line=ok warnings=0 unexpected=0"
 
-# 2 runner guards + 1 bus_link guard + 12 bus_link tests
+# 2 runner guards + 1 bus_link guard + 13 bus_link tests
 # + 19 rows of the program on a private bus (one the test double's conformance row; two need no program: the rule of
 #   the comparison that row rests on, and that the Set the last row reads is the one the launcher exports)
 # + 4 rows of the program on a private bus under JOURNAL_STREAM: a warning carries <4> (it took stderr for the journal),
 #   the serving line bare, the clean ending bare with exit 0, and the session's child refusing any bus but its private one
 # + 1 row of the status script asked about the program: the real script and gdbus, a stub systemctl saying the unit is
 #   active, on the private bus beside the real program: its service line and no ⚠
-# = 39.
-EXPECTED_ROWS=39
+# = 40.
+EXPECTED_ROWS=40
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
