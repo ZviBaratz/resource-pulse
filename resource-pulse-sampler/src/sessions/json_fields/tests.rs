@@ -204,3 +204,29 @@ fn a_value_that_is_not_a_list_gives_no_entry() {
         assert_eq!(entries_of(text), [], "{text}");
     }
 }
+
+/// A list read for its first text gives it when it is text, whatever follows it, and a value of
+/// another type gives none.
+#[test]
+fn a_list_read_for_its_first_text_gives_it_when_it_is_text() {
+    let first_text_of = |text: &str| serde_json::from_str::<FirstTextOfList>(text).unwrap().0;
+    assert_eq!(
+        first_text_of(r#"["a",7,{"b":[1e999]},"c"]"#).as_deref(),
+        Some("a")
+    );
+    for text in [
+        "[]",
+        r#"[7,"a"]"#,
+        r#"[["a"]]"#,
+        r#"[null,"a"]"#,
+        r#"{"0":"a"}"#,
+        r#""a""#,
+        "true",
+        "-7",
+        "7",
+        "7.5",
+        "null",
+    ] {
+        assert_eq!(first_text_of(text), None, "{text}");
+    }
+}

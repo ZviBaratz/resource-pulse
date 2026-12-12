@@ -7,6 +7,14 @@ const CLAUDE_PROJECTS_RELATIVE_PATH: &str = ".claude/projects";
 /// home directory.
 const CLAUTH_PROFILES_RELATIVE_PATH: &str = ".clauth/profiles";
 
+/// The extension of a transcript's name, after its session's id.
+const TRANSCRIPT_FILE_EXTENSION: &str = ".jsonl";
+
+/// The name of a session's transcript, in whichever project directory holds it.
+pub(super) fn transcript_file_name(session_id: &str) -> String {
+    format!("{session_id}{TRANSCRIPT_FILE_EXTENSION}")
+}
+
 /// Where to look for one session's transcript, in this order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptPaths {
@@ -33,10 +41,9 @@ impl TranscriptPaths {
         // Claude Code names a project directory after the working directory, with `-` for each `/`
         // and `.`.
         let project_directory_name = cwd.replace(['/', '.'], "-");
+        let file_name = transcript_file_name(session_id);
         Some(Self {
-            exact_path: format!(
-                "{claude_projects_root}/{project_directory_name}/{session_id}.jsonl"
-            ),
+            exact_path: format!("{claude_projects_root}/{project_directory_name}/{file_name}"),
             claude_projects_root,
             clauth_profiles_root: format!("{home_directory}/{CLAUTH_PROFILES_RELATIVE_PATH}"),
         })
