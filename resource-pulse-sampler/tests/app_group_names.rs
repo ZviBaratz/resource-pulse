@@ -24,6 +24,10 @@ fn every_name_of_the_shared_table_has_its_group_key() {
     for row in rows {
         let leaf_name = row["leafName"].as_str().expect("a leaf name is text");
         let group_key = row["groupKey"].as_str().expect("a group key is text");
-        assert_eq!(describe_cgroup(leaf_name).group_key, group_key, "{leaf_name}");
+        assert_eq!(
+            describe_cgroup(leaf_name).group_key,
+            group_key,
+            "{leaf_name}"
+        );
     }
 }
