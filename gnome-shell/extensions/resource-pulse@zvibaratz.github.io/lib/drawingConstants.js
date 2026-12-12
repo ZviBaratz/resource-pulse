@@ -416,5 +416,7 @@ export const PLOT_MOMENT_TIME_CHIP_END_INSET_PX = 7;
 export const PLOT_MOMENT_CHIP_MUTED_INK_HEX = '#999899';
 /** The quiet words on the moment's light time chip (its clock and separators, "no data since"), as '#rrggbb'. */
 export const PLOT_MOMENT_TIME_CHIP_MUTED_INK_HEX = '#5e5e60';
+/** Where a click goes, on a tooltip's last line ("↗ its window"): light teal on its black ground, as '#rrggbb'. */
+export const TOOLTIP_DESTINATION_INK_HEX = '#8fd6e4';
 /** Where a click goes on the moment's time chip ("↗ Resources"): teal on its light ground, as '#rrggbb'. */
 export const PLOT_MOMENT_TIME_CHIP_DESTINATION_INK_HEX = '#0d5c6c';

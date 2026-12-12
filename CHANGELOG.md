@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A click on the cockpit goes to what shows more of the thing clicked. A row of Heaviest brings its app's window
+  forward, or opens Resources where it has none; a lit "CPU wait", "Mem wait", "IO wait" or "Swapping", on a plate or in
+  the dropdown, opens Resources; and Resources starts on the page that matches: the processor's for CPU, memory's for
+  memory, the applications' or the processes' for the rest. Resources already open comes forward on the page it was on.
+- What takes a click now shows a hand, and its tooltip's last line says where the click goes: "↗ Resources", "↗ its
+  window", "↗ its pane", "↗ the first, which has waited longest".
+
+### Changed
+
+- A row of Heaviest says its name whole, what it reads in both rankings and whether it has no window, where it said the
+  control group it was ranked as; and the same app's row in the other ranking lights with it.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

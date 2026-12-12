@@ -13,6 +13,8 @@
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {AGENTS_TRACK_SAMPLES_PER_CELL} from './agentsTrack.js';
+import {LONGEST_WAIT_DESTINATION_LINE, RESOURCES_DESTINATION_LINE, SESSION_DESTINATION_LINE}
+    from './clickDestinations.js';
 import {CaptionSource, CockpitCaption, OFFLINE_CONNECTIVITY} from './cockpitCaptions.js';
 import {idleText, sessionStateWord} from './cockpitFormat.js';
 import {CARD_HISTORY_SAMPLES, PRESSURE_BAND_THRESHOLDS_PERCENT, SAMPLE_INTERVAL_SECONDS, SECONDS_PER_MINUTE}
@@ -21,6 +23,7 @@ import {formatGibibytes, formatMemorySize, formatWholePercent} from './format.js
 import {CAPTION_HOLD_SAMPLES, MachineCaption} from './machineCaptions.js';
 import {PRESSURE_WAIT_BAND, SWAP_GROWTH_SPAN_SAMPLES, SWAP_GROWTH_THRESHOLD_BYTES, isPressureWait}
     from './machineConditions.js';
+import {MonitorLane} from './monitorLanes.js';
 import {isMountSizeFault} from './mountFaults.js';
 import {PlateCaption} from './plateCaptions.js';
 import {
@@ -34,24 +37,12 @@ export const MORE_TOOLTIP_NAME_LIMIT = 20;
 /** The most mounts the Mount caption's tooltip names; the rest are counted. */
 export const MOUNT_TOOLTIP_LIMIT = 5;
 
-/** The monitor tile's lanes that have a tooltip: its two traces, its three pressure strips and its agents strip. */
-export const MonitorLane = Object.freeze({
-    CPU: 'cpu',
-    MEMORY: 'memory',
-    CPU_WAIT: 'cpu-wait',
-    MEM_WAIT: 'mem-wait',
-    IO_WAIT: 'io-wait',
-    AGENTS: 'agents',
-});
-
-/** What every session tooltip ends with: what its memory counts. */
+/** What every session tooltip says last of the session: what its memory counts. */
 const SESSION_MEMORY_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 /** Between a session's name and its pane on its first line. */
 const NAME_PANE_SEPARATOR = ' · ';
 /** What stands before what a waiting session waits for: its ask, or Claude Code's words for it. */
 const WAIT_REASON_SEPARATOR = ': ';
-/** The last line of a lit "N waiting on you" tooltip: what its click does. */
-const WAITING_CLICK_LINE = 'A click goes to the first.';
 /** The one line of "Waiting on you" with no session waiting. */
 const NO_ONE_WAITING_LINE = 'No session is waiting on you.';
 /** Before the count of a list's unnamed rest, under a caption: '+2 more'. */
@@ -233,8 +224,8 @@ function sessionStateLine(row) {
 }
 
 /**
- * A session row's tooltip: its first line, its state and age, its account and context where known, and what its
- * memory counts.
+ * A session row's tooltip: its first line, its state and age, its account and context where known, what its memory
+ * counts, and where a click goes.
  *
  * @param {{name: string, paneId: string|null, state: string, idleSeconds: number|null,
  *     idleFromProcessAge: boolean|null, account: string|null, contextPercent: number|null}} row - A session row.
@@ -246,7 +237,7 @@ export function sessionTooltipLines(row) {
         lines.push(`account ${row.account}`);
     if (isPresent(row.contextPercent))
         lines.push(`context ${formatWholePercent(row.contextPercent)}`);
-    lines.push(SESSION_MEMORY_NOTE);
+    lines.push(SESSION_MEMORY_NOTE, SESSION_DESTINATION_LINE);
     return lines;
 }
 
@@ -277,7 +268,7 @@ export function waitingSessionsTooltipLines(sessionRows) {
         return [NO_ONE_WAITING_LINE];
     const namedLines = waitingRows.slice(0, WAITING_TOOLTIP_SESSION_LIMIT).map(waitingSessionLine);
     const restLines = countedRestLines(waitingRows.length - namedLines.length, CAPTION_REST_PREFIX);
-    return [...namedLines, ...restLines, WAITING_CLICK_LINE];
+    return [...namedLines, ...restLines, LONGEST_WAIT_DESTINATION_LINE];
 }
 
 /**
@@ -365,8 +356,18 @@ function stalledPercentText(avg10Percent) {
 }
 
 /**
- * A wait's tooltip: the share of the last 10 s stalled and the threshold it lights at, and while it is held lit after
- * it clears, that it is.
+ * @param {string} caption - A wait, or Swapping.
+ * @param {CaptionTooltipReadings} readings - What the clients hold now.
+ * @returns {string[]} Where a click on it goes, as its last line: to Resources while it is lit; none while it is not,
+ *     when it takes no click.
+ */
+function resourcesLinesWhileLit(caption, readings) {
+    return readings.litCaptions.includes(caption) ? [RESOURCES_DESTINATION_LINE] : [];
+}
+
+/**
+ * A wait's tooltip: the share of the last 10 s stalled and the threshold it lights at; while it is held lit after it
+ * clears, that it is; and while it is lit, where a click goes.
  *
  * @param {string} caption - CPU wait, Mem wait or IO wait.
  * @param {CaptionTooltipReadings} readings - What the clients hold now.
@@ -374,28 +375,30 @@ function stalledPercentText(avg10Percent) {
  */
 function waitTooltipLines(caption, readings) {
     const avg10Percent = readings.pressureAvg10?.[PRESSURE_RESOURCE_BY_WAIT_CAPTION[caption]] ?? null;
+    const destinationLines = resourcesLinesWhileLit(caption, readings);
     if (!Number.isFinite(avg10Percent))
-        return [`${caption}: ${noReadingText(readings.lastSampleClockLabel)}`];
+        return [`${caption}: ${noReadingText(readings.lastSampleClockLabel)}`, ...destinationLines];
     const stalledText = stalledPercentText(avg10Percent);
     const thresholdText = formatWholePercent(PRESSURE_WAIT_FROM_PERCENT);
     const readingText = `stalled ${stalledText} of the last ${PRESSURE_AVERAGE_SPAN_SECONDS} s`;
     const lines = [`${caption}: ${readingText}; lights from ${thresholdText}`];
     if (readings.litCaptions.includes(caption) && !isPressureWait(avg10Percent))
         lines.push(`held lit for ${CAPTION_HOLD_SECONDS} s after it falls under ${thresholdText}`);
-    return lines;
+    return [...lines, ...destinationLines];
 }
 
 /**
  * Swapping's tooltip: how much swap on disk grew over the span it is judged over and what it holds now, or that it is
- * not growing; and while it is held lit after it stops, that it is.
+ * not growing; while it is held lit after it stops, that it is; and while it is lit, where a click goes.
  *
  * @param {CaptionTooltipReadings} readings - What the clients hold now.
  * @returns {string[]} The lines.
  */
 function swappingTooltipLines(readings) {
     const {diskBytes, growthBytes} = readings.swapOnDisk;
+    const destinationLines = resourcesLinesWhileLit(MachineCaption.SWAPPING, readings);
     if (!Number.isFinite(diskBytes))
-        return [`${MachineCaption.SWAPPING}: ${noReadingText(readings.lastSampleClockLabel)}`];
+        return [`${MachineCaption.SWAPPING}: ${noReadingText(readings.lastSampleClockLabel)}`, ...destinationLines];
     const isGrowing = Number.isFinite(growthBytes) && growthBytes >= SWAP_GROWTH_THRESHOLD_BYTES;
     const diskText = formatMemorySize(diskBytes);
     const thresholdText = formatMemorySize(SWAP_GROWTH_THRESHOLD_BYTES);
@@ -407,7 +410,7 @@ function swappingTooltipLines(readings) {
     const lines = [`${MachineCaption.SWAPPING}: ${readingText}; ${ruleText}`];
     if (readings.litCaptions.includes(MachineCaption.SWAPPING) && !isGrowing)
         lines.push(`held lit for ${CAPTION_HOLD_SECONDS} s after it stops growing`);
-    return lines;
+    return [...lines, ...destinationLines];
 }
 
 /**
@@ -608,19 +611,35 @@ function agentsStripLine(subject, workingCounts) {
  * @param {number|null} [history.memoryTotalBytes] - The memory installed, for memory's lane; null when not known.
  * @param {boolean} [history.isLive] - Whether the pulse client draws Samples now (pulseClient.js isLive).
  * @param {string|null} [history.lastGoodClockLabel] - 'HH:MM' of its last sample with data; null for none.
- * @returns {string[]|null} The one line; null for a lane id it does not know.
+ * @param {boolean} [history.isActivatable] - Whether the tile takes a click, which the last line then says.
+ * @returns {string[]|null} The lines; null for a lane id it does not know.
  */
-export function laneTooltipLines(lane, {values, memoryTotalBytes = null, isLive = true, lastGoodClockLabel = null}) {
+export function laneTooltipLines(lane, {
+    values, memoryTotalBytes = null, isLive = true, lastGoodClockLabel = null, isActivatable = false,
+}) {
     if (!Object.hasOwn(LANE_SUBJECT_BY_LANE, lane))
         return null;
+    const readingLine = laneReadingLine(lane, {values, memoryTotalBytes, isLive, lastGoodClockLabel});
+    return isActivatable ? [readingLine, RESOURCES_DESTINATION_LINE] : [readingLine];
+}
+
+/**
+ * A known lane's one reading, as laneTooltipLines says it.
+ *
+ * @param {string} lane - A MonitorLane value.
+ * @param {{values: Array<*>, memoryTotalBytes: number|null, isLive: boolean,
+ *     lastGoodClockLabel: string|null}} history - What the lane draws.
+ * @returns {string} The line.
+ */
+function laneReadingLine(lane, {values, memoryTotalBytes, isLive, lastGoodClockLabel}) {
     const subject = LANE_SUBJECT_BY_LANE[lane];
     if (!isLive)
-        return [noLaneDataLine(subject, lastGoodClockLabel)];
+        return noLaneDataLine(subject, lastGoodClockLabel);
     if (lane === MonitorLane.CPU)
-        return [traceLaneLine(subject, values, peakValue => formatWholePercent(peakValue * PERCENT_PER_FRACTION))];
+        return traceLaneLine(subject, values, peakValue => formatWholePercent(peakValue * PERCENT_PER_FRACTION));
     if (lane === MonitorLane.MEMORY)
-        return [traceLaneLine(subject, values, peakValue => memoryPeakText(peakValue, memoryTotalBytes))];
+        return traceLaneLine(subject, values, peakValue => memoryPeakText(peakValue, memoryTotalBytes));
     if (lane === MonitorLane.AGENTS)
-        return [agentsStripLine(subject, values.map(cell => cell?.workingCount ?? null))];
-    return [pressureStripLine(subject, values)];
+        return agentsStripLine(subject, values.map(cell => cell?.workingCount ?? null));
+    return pressureStripLine(subject, values);
 }

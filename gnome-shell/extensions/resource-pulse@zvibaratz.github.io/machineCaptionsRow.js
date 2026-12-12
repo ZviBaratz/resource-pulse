@@ -11,9 +11,11 @@
 // changes, whether or not a rule names it, and a restyle ends a fade the cell runs. So an enter changes no pixel,
 // starts no fade and ends none. A hovered cell shows its caption's tooltip, what it means and its reading, in the
 // tooltip the indicator hands the line (lib/hoveredCaptionTooltip.js): its lines asked of the provider at the enter
-// and at each Sample while it stays hovered (refreshHoveredCaption), never for a cell nobody hovers. A primary release
-// on "N waiting on you" calls onWaitingActivated, which closes the menu and goes to the session that has waited
-// longest; any other release goes on.
+// and at each Sample while it stays hovered (refreshHoveredCaption), never for a cell nobody hovers. A cell whose
+// click goes somewhere (lib/clickDestinations.js isLitCaptionClickable) shows a hand, which is no part of its style: a
+// primary release on "N waiting on you" calls onWaitingActivated, which closes the menu and goes to the session that
+// has waited longest, and one on a wait or Swapping onResourcesPageActivated, which closes it and opens Resources; any
+// other release goes on.
 //
 // "Waiting on you" fades in as it lights, where the line is drawn (the menu open) and the change may fade, as the
 // extension's rule says (lib/fadeIn.js waitingLightingOf); it shows at once otherwise, and at a new count. The fade is
@@ -30,6 +32,8 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import {setHandCursor} from './cockpitTileBase.js';
+import {isLitCaptionClickable, resourcesPageOfCaption} from './lib/clickDestinations.js';
 import {CockpitCaption} from './lib/cockpitCaptions.js';
 import {
     FadeLighting, WAITING_BEFORE_FADE_STYLE_CLASS, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf,
@@ -136,8 +140,10 @@ class MachineCaptionsRow extends St.Widget {
      * @param {function(string): string[]} options.captionTooltipLinesNow - A caption's tooltip lines now, given its
      *     id: the extension's, read from what the clients hold at the call.
      * @param {function(): void} options.onWaitingActivated - Called on a primary release on "N waiting on you".
+     * @param {function(string): void} options.onResourcesPageActivated - Called on a primary release on a wait or
+     *     Swapping, with the page that shows more of it (lib/clickDestinations.js ResourcesPage).
      */
-    _init({captionTooltipLinesNow, onWaitingActivated}) {
+    _init({captionTooltipLinesNow, onWaitingActivated, onResourcesPageActivated}) {
         const layout = new WrappedRowsLayout();
         super._init({style_class: CAPTIONS_ROW_STYLE_CLASS, layout_manager: layout, visible: false, x_expand: true});
         this._layout = layout;
@@ -145,6 +151,7 @@ class MachineCaptionsRow extends St.Widget {
         this._shownCaptions = null;
         this._captionTooltipLinesNow = captionTooltipLinesNow;
         this._onWaitingActivated = onWaitingActivated;
+        this._onResourcesPageActivated = onResourcesPageActivated;
         /** The hovered cell and the lines its tooltip shows; null until the line is handed a tooltip. */
         this._captionHover = null;
         // The waiting caption's cell while it has the fading class; null otherwise.
@@ -247,6 +254,7 @@ class MachineCaptionsRow extends St.Widget {
      */
     _addCaptionCell(caption, words, isFadingIn) {
         const cell = newCaptionCell(words, cellStyleClassOf(caption, isFadingIn));
+        setHandCursor(cell, isLitCaptionClickable(caption));
         cell.connect('enter-event', () => this._onCellEntered(caption, cell));
         cell.connect('leave-event', () => this._onCellLeft());
         cell.connect('button-release-event', (_actor, event) => this._onCellReleased(caption, event));
@@ -309,17 +317,21 @@ class MachineCaptionsRow extends St.Widget {
     }
 
     /**
-     * A release on a cell: the primary button on "N waiting on you" (lit wherever the line shows it) goes to the
-     * session that has waited longest, and stops there; any other release goes on.
+     * A release on a cell, lit wherever the line shows it: the primary button on "N waiting on you" goes to the session
+     * that has waited longest, and on a wait or Swapping to its page of Resources, and stops there; any other release
+     * goes on.
      *
      * @param {string} caption - The cell's caption.
      * @param {Clutter.Event} event - The release.
-     * @returns {boolean} Clutter.EVENT_STOP for the waiting click, else Clutter.EVENT_PROPAGATE.
+     * @returns {boolean} Clutter.EVENT_STOP for a click that goes somewhere, else Clutter.EVENT_PROPAGATE.
      */
     _onCellReleased(caption, event) {
-        if (caption !== CockpitCaption.WAITING || event.get_button() !== Clutter.BUTTON_PRIMARY)
+        if (!isLitCaptionClickable(caption) || event.get_button() !== Clutter.BUTTON_PRIMARY)
             return Clutter.EVENT_PROPAGATE;
-        this._onWaitingActivated();
+        if (caption === CockpitCaption.WAITING)
+            this._onWaitingActivated();
+        else
+            this._onResourcesPageActivated(resourcesPageOfCaption(caption));
         return Clutter.EVENT_STOP;
     }
 });

@@ -132,12 +132,12 @@ export function isLongIdleSession(row) {
 }
 
 /**
- * The rows of the apps' two rankings. Each row carries its own entry's group key as its tooltip.
+ * The rows of the apps' two rankings. Each row carries its own entry's group key.
  *
  * @param {{cpuRanking: Array|null, memoryRanking: Array|null}} apps - The sampler's apps rankings.
  * @param {{limit: number}} [options] - The most rows per ranking.
- * @returns {{cpu: Array<{name: string, cpuText: string, cpuFraction: number, tooltip: string[]}>,
- *   memory: Array<{name: string, memoryText: string, memoryFraction: number, tooltip: string[]}>}} Empty lists for a
+ * @returns {{cpu: Array<{name: string, cpuText: string, cpuFraction: number, groupKey: string}>,
+ *   memory: Array<{name: string, memoryText: string, memoryFraction: number, groupKey: string}>}} Empty lists for a
  *   null ranking.
  */
 export function appsRows(apps, {limit = APPS_CARD_ROW_LIMIT} = {}) {
@@ -149,13 +149,13 @@ export function appsRows(apps, {limit = APPS_CARD_ROW_LIMIT} = {}) {
             name: entry.name,
             cpuText: formatWholePercent(entry.cpuPercent),
             cpuFraction: Math.min(1, Math.max(0, entry.cpuPercent / 100)),
-            tooltip: [entry.groupKey],
+            groupKey: entry.groupKey,
         })),
         memory: memoryRanking.map(entry => ({
             name: entry.name,
             memoryText: formatMemorySize(entry.memoryBytes),
             memoryFraction: shareOfLargest(entry.memoryBytes, largestMemoryBytes),
-            tooltip: [entry.groupKey],
+            groupKey: entry.groupKey,
         })),
     };
 }

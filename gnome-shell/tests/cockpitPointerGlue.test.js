@@ -5,11 +5,16 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {
-    MonitorLane, laneTooltipLines, moreLineTooltipLines,
+    laneTooltipLines, moreLineTooltipLines,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
+import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {LineSlotKind, lineSlotOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileSlots.js';
 import {moreLineText} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
-import {isWaitingOnYouLit} from '../extensions/resource-pulse@zvibaratz.github.io/lib/plateCells.js';
+import {CellShape} from '../extensions/resource-pulse@zvibaratz.github.io/lib/plateCells.js';
+import {
+    isLitCaptionClickable, resourcesPageOfCaption, resourcesPageOfLane,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
 import {PlateCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/plateCaptions.js';
 import {longestWaitingSessionOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 import {
@@ -143,11 +148,15 @@ function tileBaseStandIn({isFrozen = false, isInteractive = true} = {}) {
         Clutter: CLUTTER_STAND_IN, areSameLines: tooltipLinesModule.areSameLines, setActorVisible,
         FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
         DRAWN_AT_ONCE: TILE_DRAWN_AT_ONCE,
+        setHandCursor: (actor, isClickable) => {
+            actor.hasHand = isClickable;
+        },
     };
     const tile = {
         _tooltip: new RecordingTooltip(),
         _hoverRows: [],
         _isDestroyed: false,
+        _onRowActivated: null,
         _isInteractive: isInteractive,
         _contentBox: {opacity: OPAQUE_OPACITY_STAND_IN},
         mapped: true,
@@ -165,6 +174,7 @@ function tileBaseStandIn({isFrozen = false, isInteractive = true} = {}) {
         ['_showRowTooltip(hoverRow) {', ['hoverRow']],
         ['_showHoveredRowTooltip() {', []],
         ['_showHoverRow(hoverRow, tooltipLines, rowId = null) {', ['hoverRow', 'tooltipLines', 'rowId = null']],
+        ['_followRowClickable(hoverRow) {', ['hoverRow']],
         ['_setTooltipLinesWhenHovered(hoverRow, tooltipLinesWhenHovered) {', ['hoverRow', 'tooltipLinesWhenHovered']],
         ['_refreshHoveredRow(hoverRow) {', ['hoverRow']],
         ['_hideTooltipIfAnyRowHovered() {', []],
@@ -218,7 +228,7 @@ function enteredCellAsInTheShell(cell, enterHandler) {
 function hoverRowStandIn(name, {isHovered = false, isVisible = true, tooltipLines = []} = {}) {
     return {
         actor: {name, hover: isHovered, visible: isVisible}, tooltipLines, rowId: null,
-        tooltipLinesWhenHovered: null,
+        isClickable: false, tooltipLinesWhenHovered: null,
     };
 }
 
@@ -386,9 +396,10 @@ function historyStandIn(values) {
 
 test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU and memory histories, memory\'s ' +
     'installed size, each pressure history, and the agents strip\'s cells as last drawn; with the client not live, ' +
-    'since when it has had no data, the tile\'s own clock', () => {
+    'since when it has had no data, the tile\'s own clock; on a tile that takes a click, then where it goes', () => {
     const scope = {MonitorLane, laneTooltipLines};
     const monitorStandIn = {
+        _onActivated: null,
         _client: {
             isLive: true, lastGoodClockLabel: '14:02',
             cpuHistory: historyStandIn([0.2, 0.61]),
@@ -408,7 +419,9 @@ test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU a
         [...Object.values(MonitorLane), 'swap'].map(lane => laneTooltipLinesNow.call(monitorStandIn, lane));
     const live = linesOfEveryLane();
     monitorStandIn._client.isLive = false;
-    assertEqual({live, silent: linesOfEveryLane()}, {
+    const silent = linesOfEveryLane();
+    monitorStandIn._onActivated = () => {};
+    assertEqual({live, silent, clickable: linesOfEveryLane().map(lines => lines.slice(1))}, {
         live: [
             ['CPU: peak 61%, now'],
             ['Memory: peak 4.0 GiB, now'],
@@ -422,6 +435,7 @@ test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU a
             ['CPU: no data since 14:02'], ['Memory: no data since 14:02'], ['CPU wait: no data since 14:02'],
             ['Mem wait: no data since 14:02'], ['IO wait: no data since 14:02'], ['Agents: no data since 14:02'], [],
         ],
+        clickable: [...Array.from({length: 6}, () => ['↗ Resources']), []],
     });
 });
 
@@ -606,17 +620,18 @@ test('monitorTile.js: a release on a lane goes on to the tile, whose own release
     const released = compiledMethodOf(TILE_BASE_SOURCE_FILE, '_onHoverRowReleased(hoverRow, event) {',
         ['hoverRow', 'event'], {Clutter: CLUTTER_STAND_IN});
     const tileReleased = compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_onReleased(event) {', ['event'],
-        {Clutter: CLUTTER_STAND_IN});
+        {Clutter: CLUTTER_STAND_IN, resourcesPageOfLane});
     const primaryRelease = {get_button: () => CLUTTER_STAND_IN.BUTTON_PRIMARY};
     const tileStandIn = {
-        _isDestroyed: false, _onActivated: () => activations.push('opened'),
+        _isDestroyed: false, _onActivated: page => activations.push(`opened on ${page}`),
+        _laneOfEvent: () => MonitorLane.CPU,
         _onRowActivated: rowId => activations.push(`row ${rowId}`),
     };
     assertEqual({
         lane: released.call(tileStandIn, hoverRowStandIn('cpu lane'), primaryRelease),
         tile: tileReleased.call(tileStandIn, primaryRelease),
         activations,
-    }, {lane: 'propagate', tile: 'stop', activations: ['opened']});
+    }, {lane: 'propagate', tile: 'stop', activations: ['opened on cpu']});
 });
 
 /**
@@ -771,7 +786,7 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
         return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
     };
     const scope = {
-        Clutter: CLUTTER_STAND_IN, PlateCaption, isWaitingOnYouLit, DRAWN_AT_ONCE: PLATE_DRAWN_AT_ONCE,
+        Clutter: CLUTTER_STAND_IN, PlateCaption, resourcesPageOfCaption, DRAWN_AT_ONCE: PLATE_DRAWN_AT_ONCE,
         FROZEN_CONTENT_OPACITY: FROZEN_OPACITY_STAND_IN, OPAQUE_OPACITY: OPAQUE_OPACITY_STAND_IN,
     };
     const plate = {
@@ -788,7 +803,8 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
         _captionHover: new hoveredCaptionTooltip.HoveredCaptionTooltip({tooltip, captionTooltipLinesNow}),
         _standsForSourceIds: MACHINE_PLATE_SOURCE_IDS,
         _onWaitingActivated: () => activations.push('the longest wait'),
-        _lights: drawnLights, _drawnLights: drawnLights,
+        _onResourcesPageActivated: page => activations.push(`Resources on ${page}`),
+        _lights: drawnLights,
         _cells: [
             {cell: plateCellStandIn(PlateCaption.CPU_WAIT)}, {cell: plateCellStandIn(PlateCaption.WAITING_ON_YOU)},
         ],
@@ -797,7 +813,7 @@ function plateStandIn({isFrozen = false, isInteractive = true, drawnLights = nul
     for (const [declarationLine, parameterNames] of [
         ['_onCellEntered(plateCaption, cell) {', ['plateCaption', 'cell']],
         ['_onCellLeft() {', []],
-        ['_onCellReleased(plateCaption, event) {', ['plateCaption', 'event']],
+        ['_onCellReleased({plateCaption, isClickable}, event) {', ['{plateCaption, isClickable}', 'event']],
         ['refreshHoveredCaption() {', []],
         ['setFrozen(isFrozen) {', ['isFrozen']],
         ['setInteractive(isInteractive) {', ['isInteractive']],
@@ -870,23 +886,66 @@ test('cockpitCaptionPlate.js: a plate builds a caption\'s lines only while a cel
         });
 });
 
-test('cockpitCaptionPlate.js: a primary release on "Waiting on you" drawn lit goes to the session that has waited ' +
-    'longest (the plate\'s onWaitingActivated) and stops there; drawn unlit (lit only since, on a frozen plate), on ' +
-    'any other cell, or by another button, it does nothing and goes on', () => {
+test('cockpitCaptionPlate.js: a primary release on a cell drawn lit whose click goes somewhere stops there: "Waiting ' +
+    'on you" goes to the session that has waited longest (the plate\'s onWaitingActivated), a wait and Swapping to ' +
+    'their page of Resources; a cell that shows no hand, a destroyed plate, or another button, does nothing and the ' +
+    'release goes on', () => {
     const primaryRelease = {get_button: () => CLUTTER_STAND_IN.BUTTON_PRIMARY};
     const secondaryRelease = {get_button: () => SECONDARY_BUTTON};
-    const lit = plateStandIn({drawnLights: {waitingCount: 2}});
-    const drawnUnlit = plateStandIn({drawnLights: {waitingCount: 0}, isFrozen: true});
-    drawnUnlit.plate._lights = {waitingCount: 3};
+    const {plate, activations} = plateStandIn();
+    const releaseOn = (plateCaption, {isClickable = true, release = primaryRelease} = {}) =>
+        plate._onCellReleased({plateCaption, isClickable}, release);
+    const clicked = [
+        PlateCaption.WAITING_ON_YOU, PlateCaption.CPU_WAIT, PlateCaption.MEM_WAIT, PlateCaption.IO_WAIT,
+        PlateCaption.SWAPPING,
+    ].map(plateCaption => releaseOn(plateCaption));
+    const passedOn = [
+        releaseOn(PlateCaption.WAITING_ON_YOU, {release: secondaryRelease}),
+        releaseOn(PlateCaption.WAITING_ON_YOU, {isClickable: false}),
+        releaseOn(PlateCaption.CPU_WAIT, {isClickable: false}),
+    ];
+    plate._isDestroyed = true;
+    passedOn.push(releaseOn(PlateCaption.CPU_WAIT));
+    assertEqual({clicked, passedOn, activations}, {
+        clicked: Array.from({length: 5}, () => 'stop'), passedOn: Array.from({length: 4}, () => 'propagate'),
+        activations: [
+            'the longest wait', 'Resources on cpu', 'Resources on memory', 'Resources on applications',
+            'Resources on memory',
+        ],
+    });
+});
+
+test('cockpitCaptionPlate.js: a cell shows a hand while it is drawn lit and a click on it goes somewhere, set only ' +
+    'where that changed; Offline, Mount and Stale never do, lit or not', () => {
+    const handsSet = [];
+    const followCellClickable = compiledMethodOf(PLATE_SOURCE_FILE, '_followCellClickable(cellActors) {',
+        ['cellActors'], {
+            CellShape, isLitCaptionClickable,
+            setHandCursor: (cell, isClickable) => handsSet.push(`${cell} ${isClickable}`),
+        });
+    const captions = [
+        PlateCaption.CPU_WAIT, PlateCaption.MEM_WAIT, PlateCaption.IO_WAIT, PlateCaption.SWAPPING,
+        PlateCaption.OFFLINE, PlateCaption.MOUNT, PlateCaption.STALE, PlateCaption.WAITING_ON_YOU,
+    ];
+    const handsOver = shapes => captions.flatMap(plateCaption => {
+        const cellActors = {cell: plateCaption, plateCaption, shape: CellShape.UNLIT, isClickable: false};
+        for (const shape of shapes) {
+            cellActors.shape = shape;
+            followCellClickable(cellActors);
+        }
+        return handsSet.splice(0);
+    });
+    const clickableCaptions = [
+        PlateCaption.CPU_WAIT, PlateCaption.MEM_WAIT, PlateCaption.IO_WAIT, PlateCaption.SWAPPING,
+        PlateCaption.WAITING_ON_YOU,
+    ];
     assertEqual({
-        litWaiting: lit.plate._onCellReleased(PlateCaption.WAITING_ON_YOU, primaryRelease),
-        bySecondary: lit.plate._onCellReleased(PlateCaption.WAITING_ON_YOU, secondaryRelease),
-        otherCell: lit.plate._onCellReleased(PlateCaption.CPU_WAIT, primaryRelease),
-        drawnUnlit: drawnUnlit.plate._onCellReleased(PlateCaption.WAITING_ON_YOU, primaryRelease),
-        activations: [...lit.activations, ...drawnUnlit.activations],
+        unlit: handsOver([CellShape.UNLIT]),
+        litTwice: handsOver([CellShape.OUTLINE, CellShape.FILLED]),
+        litThenDark: handsOver([CellShape.OUTLINE, CellShape.UNLIT]),
     }, {
-        litWaiting: 'stop', bySecondary: 'propagate', otherCell: 'propagate', drawnUnlit: 'propagate',
-        activations: ['the longest wait'],
+        unlit: [], litTwice: clickableCaptions.map(caption => `${caption} true`),
+        litThenDark: clickableCaptions.flatMap(caption => [`${caption} true`, `${caption} false`]),
     });
 });
 
@@ -954,7 +1013,7 @@ test('cockpitCaptionPlate.js: each cell tracks no hover of St\'s (its :hover wou
     'whose flag the layer reads at each Sample', () => {
     const buildStatements = methodStatements(PLATE_SOURCE_FILE, '_buildCell(plateCaption) {');
     const initStatements = methodStatements(PLATE_SOURCE_FILE,
-        '_init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated}) {');
+        '_init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated, onResourcesPageActivated}) {');
     const releaseIndex = buildStatements.findIndex(statement => statement.startsWith("'button-release-event'"));
     assertEqual({
         cell: buildStatements.filter(statement => /track_hover|-event'|connectObject/.test(statement)),
@@ -968,7 +1027,7 @@ test('cockpitCaptionPlate.js: each cell tracks no hover of St\'s (its :hover wou
             'cell.connectObject(',
             "'enter-event', () => this._onCellEntered(plateCaption, cell),",
             "'leave-event', () => this._onCellLeft(),",
-            "'button-release-event', (_actor, event) => this._onCellReleased(plateCaption, event),",
+            "'button-release-event', (_actor, event) => this._onCellReleased(cellActors, event),",
         ],
         connectedFor: 'this);',
         cellsBuilt: ['this._cells = plateCaptions.captions.map(plateCaption => this._buildCell(plateCaption));'],
@@ -1070,7 +1129,7 @@ test('extension.js: a caption\'s tooltip is built at the call from what the indi
         agentsPlateStale: captionTooltipLinesNow.call(extensionStandIn, PlateCaption.STALE, ['sessions']),
         groupCaption: captionTooltipLinesNow.call(extensionStandIn, 'Machine'),
     }, {
-        waiting: ['resource-pulse · pane p2, 12m', 'A click goes to the first.'],
+        waiting: ['resource-pulse · pane p2, 12m', '↗ the first, which has waited longest'],
         agentsPlateStale: ['Agents stale: lights when the sessions source stops answering'],
         groupCaption: [],
     });
@@ -1130,7 +1189,7 @@ const STYLESHEET_FILE = 'stylesheet.css';
 /** The style classes of every caption cell: a plate's, and the dropdown line's annunciators. */
 const CAPTION_CELL_CLASS_PATTERN = /\.(?:rp-plate-cell|rp-annunciator|rp-lit-captions)[\w-]*/;
 /** The indicator's prefix for a failed step of the waiting click, as its file declares it. */
-const WAITING_CLICK_PREFIX_PATTERN = /^const WAITING_CLICK_FAILURE_PREFIX = '((?:[^'\\]|\\.)*)';$/m;
+const CLICK_PREFIX_PATTERN = /^const (\w+_CLICK_FAILURE_PREFIX) = '((?:[^'\\]|\\.)*)';$/gm;
 /** The extension's template key for a caption's tooltip that could not be built, as it declares it. */
 const CAPTION_TOOLTIP_FAILURE_KEY_PATTERN = /^const CAPTION_TOOLTIP_FAILURE_LOG_KEY = '((?:[^'\\]|\\.)*)';$/m;
 /** A CSS rule's selector list, the text before its block. */
@@ -1164,6 +1223,7 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
         Clutter: CLUTTER_STAND_IN, CockpitCaption,
         HoveredCaptionTooltip: hoveredCaptionTooltip.HoveredCaptionTooltip,
         FadeLighting, waitingLightingOf, FADING_CAPTION_CELL_STYLE_CLASS: CAPTION_LINE_FADING_CELL_STYLE_CLASS,
+        isLitCaptionClickable, resourcesPageOfCaption,
         isWaitingShownIn: compiledMethodOf(CAPTIONS_ROW_SOURCE_FILE, 'function isWaitingShownIn(', ['litCaptions'],
             {CockpitCaption}),
     };
@@ -1173,6 +1233,7 @@ function captionsRowStandIn({linesByCall = [['CPU wait: one']]} = {}) {
             return linesByCall[Math.min(providerCalls.length - 1, linesByCall.length - 1)];
         },
         _onWaitingActivated: () => activations.push('the longest wait'),
+        _onResourcesPageActivated: page => activations.push(`Resources on ${page}`),
         _captionHover: null, _shownCaptions: null, _fadingCell: null, visible: false, mapped: false,
         destroy_all_children: () => calls.push('destroy the cells'),
         _addCaptionCell: (caption, words) => {
@@ -1230,8 +1291,8 @@ test('machineCaptionsRow.js: until its tooltip is handed, an enter on a cell sho
 });
 
 test('machineCaptionsRow.js: a primary release on "N waiting on you" (lit wherever the line shows it) goes to the ' +
-    'session that has waited longest (onWaitingActivated) and stops there; on any other cell, or by another button, ' +
-    'it does nothing and goes on', () => {
+    'session that has waited longest (onWaitingActivated), one on a wait or Swapping to its page of Resources, and ' +
+    'each stops there; on Offline, Mount or Stale, or by another button, it does nothing and goes on', () => {
     const {captionsRow, activations} = captionsRowStandIn();
     const primaryRelease = {get_button: () => CLUTTER_STAND_IN.BUTTON_PRIMARY};
     const secondaryRelease = {get_button: () => SECONDARY_BUTTON};
@@ -1239,9 +1300,15 @@ test('machineCaptionsRow.js: a primary release on "N waiting on you" (lit wherev
         captionsRow._onCellReleased(PlateCaption.WAITING_ON_YOU, primaryRelease),
         captionsRow._onCellReleased(PlateCaption.WAITING_ON_YOU, secondaryRelease),
         captionsRow._onCellReleased(PlateCaption.CPU_WAIT, primaryRelease),
+        captionsRow._onCellReleased(PlateCaption.CPU_WAIT, secondaryRelease),
+        captionsRow._onCellReleased(PlateCaption.SWAPPING, primaryRelease),
+        ...[PlateCaption.OFFLINE, PlateCaption.MOUNT, MachineCaption.MACHINE_STALE]
+            .map(caption => captionsRow._onCellReleased(caption, primaryRelease)),
     ];
-    assertEqual({results, activations},
-        {results: ['stop', 'propagate', 'propagate'], activations: ['the longest wait']});
+    assertEqual({results, activations}, {
+        results: ['stop', 'propagate', 'stop', 'propagate', 'stop', 'propagate', 'propagate', 'propagate'],
+        activations: ['the longest wait', 'Resources on cpu', 'Resources on memory'],
+    });
 });
 
 test('machineCaptionsRow.js: a new answer forgets the hovered cell (hiding its tooltip) before the cells are ' +
@@ -1284,6 +1351,7 @@ test('machineCaptionsRow.js: each cell, built for each new answer, is reactive (
         flags: ['reactive: true,'],
         addCell: [
             'const cell = newCaptionCell(words, cellStyleClassOf(caption, isFadingIn));',
+            'setHandCursor(cell, isLitCaptionClickable(caption));',
             "cell.connect('enter-event', () => this._onCellEntered(caption, cell));",
             "cell.connect('leave-event', () => this._onCellLeft());",
             "cell.connect('button-release-event', (_actor, event) => this._onCellReleased(caption, event));",
@@ -1300,13 +1368,19 @@ test('machineCaptionsRow.js: each cell, built for each new answer, is reactive (
 
 test('indicator.js: the dropdown\'s lit "N waiting on you" closes the menu first, as a session row\'s click does ' +
     '(itemActivated), then asks the extension to go to the longest wait; each step guarded, so neither throws into ' +
-    'the cell\'s release handler and a failed close still activates; a failure is logged by its own context', () => {
+    'the cell\'s release handler and a failed close still activates; a failure is logged by its own context; a ' +
+    'click on a wait or Swapping does the same with its page of Resources', () => {
     const calls = [];
     const loggedContexts = [];
-    const prefixDeclaration = readExtensionFile(INDICATOR_SOURCE_FILE).match(WAITING_CLICK_PREFIX_PATTERN);
+    const clickPrefixes = Object.fromEntries(
+        [...readExtensionFile(INDICATOR_SOURCE_FILE).matchAll(CLICK_PREFIX_PATTERN)]
+            .map(([, constantName, prefixText]) => [constantName, prefixText.replace(/\\'/g, "'")]));
     const scope = {
-        describeErrorWithStack: error => `${error.message} (stack)`,
-        WAITING_CLICK_FAILURE_PREFIX: prefixDeclaration === null ? null : prefixDeclaration[1].replace(/\\'/g, "'"),
+        describeErrorWithStack: error => `${error.message} (stack)`, ...clickPrefixes,
+        openResourcesApp: page => {
+            calls.push(`open Resources on ${page}`);
+            throw new Error('no app');
+        },
     };
     const indicatorWith = ({isCloseFailing = false} = {}) => {
         const standIn = {
@@ -1320,8 +1394,8 @@ test('indicator.js: the dropdown\'s lit "N waiting on you" closes the menu first
             _onWaitingActivated: () => calls.push('go to the longest wait'),
             _errorLog: {log: (message, context) => loggedContexts.push([message, context])},
         };
-        standIn._runWaitingClickStep = compiledMethodOf(INDICATOR_SOURCE_FILE,
-            '_runWaitingClickStep(stepName, step) {', ['stepName', 'step'], scope);
+        standIn._runCaptionClickStep = compiledMethodOf(INDICATOR_SOURCE_FILE,
+            '_runCaptionClickStep(failurePrefix, stepName, step) {', ['failurePrefix', 'stepName', 'step'], scope);
         return standIn;
     };
     const activateWaiting = compiledMethodOf(INDICATOR_SOURCE_FILE, '_onWaitingCaptionActivated() {', [], scope);
@@ -1329,10 +1403,20 @@ test('indicator.js: the dropdown\'s lit "N waiting on you" closes the menu first
     const inOrder = calls.splice(0);
     activateWaiting.call(indicatorWith({isCloseFailing: true}));
     const contextOfTheClose = 'the dropdown\'s "waiting on you" click could not close the menu';
-    assertEqual({inOrder, afterAFailedClose: calls, loggedContexts}, {
+    const afterAFailedClose = calls.splice(0);
+    const contextsOfTheWaitingClick = loggedContexts.splice(0);
+    compiledMethodOf(INDICATOR_SOURCE_FILE, '_onResourcesCaptionActivated(page) {', ['page'], scope)
+        .call(indicatorWith(), 'memory');
+    const contextOfResources = 'the dropdown\'s click on a wait could not open Resources';
+    assertEqual({
+        inOrder, afterAFailedClose, loggedContexts: contextsOfTheWaitingClick,
+        onAWait: calls, loggedOnAWait: loggedContexts,
+    }, {
         inOrder: ['close the menu', 'go to the longest wait'],
         afterAFailedClose: ['close the menu', 'go to the longest wait'],
         loggedContexts: [[`${contextOfTheClose}: no menu (stack)`, contextOfTheClose]],
+        onAWait: ['close the menu', 'open Resources on memory'],
+        loggedOnAWait: [[`${contextOfResources}: no app (stack)`, contextOfResources]],
     });
 });
 

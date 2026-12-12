@@ -104,6 +104,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {activatableWindowsByStacking} from './activatableWindows.js';
 import {PulseCard} from './card.js';
 import {CockpitClient} from './cockpitClient.js';
 import {CockpitLayer} from './cockpitLayer.js';
@@ -192,11 +193,6 @@ const LENGTHS_ANCHOR_SIZE_PX = 1;
  * to one in the next frame, which decides.
  */
 const PLACEMENTS_OWED_AFTER_STARTUP = 2;
-/**
- * The window types a session row's click may bring forward: ordinary windows and dialogs. Never an override-redirect
- * window (a menu, a tooltip), which Mutter neither activates nor orders by stacking, nor a desktop, dock or panel.
- */
-const ACTIVATABLE_WINDOW_TYPES = new Set([Meta.WindowType.NORMAL, Meta.WindowType.DIALOG]);
 /** The template key of the journal line for an activation that failed (lib/errorLog.js). */
 const SESSION_ACTIVATION_FAILURE_LOG_KEY = 'could not activate a session';
 /** The template key of the journal line for a caption's tooltip that could not be built (lib/errorLog.js). */
@@ -248,31 +244,6 @@ function shellMonitors() {
         index: monitor.index, x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
         isPrimary: monitor.index === primaryIndex,
     }));
-}
-
-/**
- * The windows a session row's click may bring forward, as lib/cockpitInteraction.js pickWindowToActivate takes them:
- * the display's normal and dialog windows (ACTIVATABLE_WINDOW_TYPES, kept before the sort, which cannot order an
- * override-redirect window), in stacking order, bottom first (Meta.Display.sort_windows_by_stacking), so each one's
- * index in that order is its stackIndex; each with its pid, whether it is on the active workspace (or on all of them)
- * and whether it is minimized.
- *
- * @returns {{metaWindows: Meta.Window[], windows: Array<{pid: number, stackIndex: number,
- *     isOnActiveWorkspace: boolean, isMinimized: boolean}>}} The windows bottom first, and each one's reading at the
- *     same index.
- */
-function activatableWindowsByStacking() {
-    const activeWorkspace = global.workspace_manager.get_active_workspace();
-    const activatableWindows = global.display.list_all_windows()
-        .filter(metaWindow => ACTIVATABLE_WINDOW_TYPES.has(metaWindow.get_window_type()));
-    const metaWindows = global.display.sort_windows_by_stacking(activatableWindows);
-    const windows = metaWindows.map((metaWindow, stackIndex) => ({
-        pid: metaWindow.get_pid(),
-        stackIndex,
-        isOnActiveWorkspace: metaWindow.is_on_all_workspaces() || metaWindow.get_workspace() === activeWorkspace,
-        isMinimized: metaWindow.minimized,
-    }));
-    return {metaWindows, windows};
 }
 
 export default class ResourcePulseExtension extends Extension {

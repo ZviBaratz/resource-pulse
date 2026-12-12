@@ -92,31 +92,31 @@ test('cockpitFormat: apps rows cap at the limit, scale to the first memory entry
         memoryBytes: 512 * 1024 ** 2}];
     const rows = cockpitFormat.appsRows({cpuRanking, memoryRanking});
     assertEqual(rows.cpu.length, 6);
-    assertEqual(rows.cpu[0], {name: 'app0', cpuText: '150%', cpuFraction: 1, tooltip: ['g0']});
-    assertEqual(rows.cpu[2], {name: 'app2', cpuText: '110%', cpuFraction: 1, tooltip: ['g2']});
-    assertEqual(rows.cpu[5], {name: 'app5', cpuText: '50%', cpuFraction: 0.5, tooltip: ['g5']});
-    assertEqual(rows.memory, [{name: 'big', memoryText: '2.0G', memoryFraction: 1, tooltip: ['a']},
-        {name: 'small', memoryText: '512M', memoryFraction: 0.25, tooltip: ['b']}]);
+    assertEqual(rows.cpu[0], {name: 'app0', cpuText: '150%', cpuFraction: 1, groupKey: 'g0'});
+    assertEqual(rows.cpu[2], {name: 'app2', cpuText: '110%', cpuFraction: 1, groupKey: 'g2'});
+    assertEqual(rows.cpu[5], {name: 'app5', cpuText: '50%', cpuFraction: 0.5, groupKey: 'g5'});
+    assertEqual(rows.memory, [{name: 'big', memoryText: '2.0G', memoryFraction: 1, groupKey: 'a'},
+        {name: 'small', memoryText: '512M', memoryFraction: 0.25, groupKey: 'b'}]);
     assertEqual(cockpitFormat.appsRows({cpuRanking, memoryRanking}, {limit: 2}).cpu.length, 2);
     assertEqual(cockpitFormat.appsRows({cpuRanking: null, memoryRanking: null}), {cpu: [], memory: []});
 });
 
-test('cockpitFormat: each apps row carries its own ranking entry\'s group key as its tooltip, in both rankings and ' +
-    'under a limit', () => {
+test('cockpitFormat: each apps row carries its own ranking entry\'s group key, in both rankings and under a ' +
+    'limit', () => {
     const cpuRanking = [{groupKey: 'unit-b.scope', name: 'Firefox', cpuPercent: 40},
         {groupKey: 'org.gnome.Ptyxis', name: 'Ptyxis', cpuPercent: 10}];
     const memoryRanking = [{groupKey: 'org.gnome.Ptyxis', name: 'Ptyxis', memoryBytes: 2048},
         {groupKey: 'unit-b.scope', name: 'Firefox', memoryBytes: 1024}];
-    const keysOf = rows => rows.map(row => [row.name, row.tooltip]);
+    const keysOf = rows => rows.map(row => [row.name, row.groupKey]);
     const rows = cockpitFormat.appsRows({cpuRanking, memoryRanking});
     assertEqual({
         cpu: keysOf(rows.cpu),
         memory: keysOf(rows.memory),
         limited: keysOf(cockpitFormat.appsRows({cpuRanking, memoryRanking}, {limit: 1}).memory),
     }, {
-        cpu: [['Firefox', ['unit-b.scope']], ['Ptyxis', ['org.gnome.Ptyxis']]],
-        memory: [['Ptyxis', ['org.gnome.Ptyxis']], ['Firefox', ['unit-b.scope']]],
-        limited: [['Ptyxis', ['org.gnome.Ptyxis']]],
+        cpu: [['Firefox', 'unit-b.scope'], ['Ptyxis', 'org.gnome.Ptyxis']],
+        memory: [['Ptyxis', 'org.gnome.Ptyxis'], ['Firefox', 'unit-b.scope']],
+        limited: [['Ptyxis', 'org.gnome.Ptyxis']],
     });
 });
 
