@@ -42,8 +42,8 @@
 #     which a thread waits for the other or wakes it (THREAD_WAIT_CALLS) are left out of the count: how many there are
 #     goes by which of the two is first.
 #   - A turn that finds the sample before it still running is skipped, as it is in use, before it reads anything: it
-#     leaves no mark in the trace. So the rows count the turns that were not skipped, one for each sample, and hold the
-#     program to no look at the supply while a sample runs.
+#     leaves no mark in the trace. At this pace no turn is skipped, so the rows count one look at the supply for each
+#     sample, and would see one made while a sample runs; that a skipped turn makes none is a `cargo test` row's.
 #
 # Its row helpers, the barrier and the build of the debug program are scripts/resource-pulse-sampler-table-lib.sh's.
 # Nothing here touches the live session bus, the live herdr or the live ~/.claude: every program run is behind
@@ -103,8 +103,8 @@ MEMORY_CALLS='^(brk|mmap|munmap|mremap|madvise|mprotect)$'
 PATH_CALLS='^(open|openat|openat2|creat|stat|lstat|newfstatat|statx|statfs|access|faccessat|faccessat2|readlink|readlinkat'
 PATH_CALLS+='|mkdir|mkdirat|rename|renameat|renameat2|unlink|unlinkat|chdir|inotify_add_watch|connect)$'
 
-# The run with the sessions: its length in sessions samples, past the first replaced session and its transcript and
-# short of the second; how fast it ticks, at five ticks a sample; and how many sessions it may open in place of others,
+# The run with the sessions: its length in sessions samples, past the first replaced session and short of the
+# second and of the first one's transcript; how fast it ticks, at five ticks a sample; and how many sessions it may open in place of others,
 # each with a process of its own.
 END_SESSIONS_SAMPLES=30
 SESSIONS_TICK_INTERVAL_MS=100

@@ -212,16 +212,25 @@ growth_kib() {
   [[ -n "$half_kib" && -n "$last_kib" ]] && printf '%d\n' "$((last_kib - half_kib))"
 }
 
-# work_verdict <run name>: complete when the run printed all its samples and enough of them reread the facts; otherwise
-# both counts.
+# desk_snapshots <run name>: the snapshots the desk answered with. The program prints a sample without sessions while
+# herdr is not there, so a desk that died would otherwise leave a run of samples that cost nothing.
+desk_snapshots() {
+  local snapshots=0
+  read -r snapshots _ 2>/dev/null <"$WORK_DIR/$1/snapshot-count"
+  printf '%d\n' "$snapshots"
+}
+
+# work_verdict <run name>: complete when the run printed all its samples, the desk answered each, and enough of them
+# reread the facts; otherwise the three counts.
 work_verdict() {
-  local samples full
+  local samples snapshots full
   samples="$(printed_samples "$1")"
+  snapshots="$(desk_snapshots "$1")"
   full="$(full_samples "$1")"
-  if (( samples == END_SESSIONS_SAMPLES && full >= LEAST_FULL_SAMPLES )); then
+  if (( samples == END_SESSIONS_SAMPLES && snapshots >= END_SESSIONS_SAMPLES && full >= LEAST_FULL_SAMPLES )); then
     printf 'complete\n'
   else
-    printf 'samples=%d full=%d\n' "$samples" "$full"
+    printf 'samples=%d snapshots=%d full=%d\n' "$samples" "$snapshots" "$full"
   fi
 }
 

@@ -140,10 +140,12 @@ set_cockpit_service_environment() {
     XDG_CACHE_HOME="$1/cache" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$1/no-system-bus" RESOURCE_PULSE_COCKPIT_FIXTURE=)
 }
 
-# hold_cockpit_watch <run dir>: waits for the service's bus name, then holds a watch on the cockpit. Sets watch_pid.
+# hold_cockpit_watch <run dir>: waits for the service's bus name, then holds a watch on the cockpit, cut off from the
+# system bus, where GJS would look for a memory monitor. Sets watch_pid.
 hold_cockpit_watch() {
   timeout "$BUS_NAME_WAIT_SECONDS" gdbus wait --session "$COCKPIT_BUS_NAME" >>"$1/service.log" 2>&1
-  gjs -c "$WATCH_HOLDER_JS" "$COCKPIT_BUS_NAME" "$COCKPIT_OBJECT_PATH" "$WATCH_CALL_TIMEOUT_MS" >>"$1/watch.log" 2>&1 &
+  env DBUS_SYSTEM_BUS_ADDRESS="unix:path=$1/no-system-bus" GIO_USE_MEMORY_MONITOR=psi \
+    gjs -c "$WATCH_HOLDER_JS" "$COCKPIT_BUS_NAME" "$COCKPIT_OBJECT_PATH" "$WATCH_CALL_TIMEOUT_MS" >>"$1/watch.log" 2>&1 &
   watch_pid=$!
 }
 
