@@ -77,6 +77,17 @@ a final newline, which is how `generate.js` wrote them. Keep that layout so a di
 Several fixture roots under `gnome-shell/tests/fixtures/` are read only through a scenario. Before you delete a
 root, search the scenarios for its name.
 
+## The names of control groups: `app-groups/leaf-names.json`
+
+Names of control-group directories, each with the group key the sampler ranks the group under: `leafName`, the last part
+of a process's control group as systemd spells it, and `groupKey`. A click on a Heaviest row finds the app's window by
+the group its process is in, so the extension names a group as the sampler does. Edited by hand, like the scenarios.
+
+What reads it:
+
+- `resource-pulse-sampler/tests/app_group_names.rs` holds the sampler's `describe_cgroup` to every key.
+- `gnome-shell/tests/clickDestinations.test.js` holds `lib/appGroups.js` to every key.
+
 ## The sessions model's files: `sessions/`
 
 The files under `sessions/` hold the compiled sampler's sessions model (`resource-pulse-sampler/src/sessions/`) to the

@@ -183,6 +183,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const SOURCE_DRAWING_MODULE_PATH_PARTS = ['cockpitSourceDrawing.js'];
     const SESSION_ORDER_MODULE_PATH_PARTS = ['lib', 'sessionOrder.js'];
     const SESSIONS_CONTENT_MODULE_PATH_PARTS = ['lib', 'sessionsTileContent.js'];
+    const MONITOR_LANES_MODULE_PATH_PARTS = ['lib', 'monitorLanes.js'];
     /**
      * lib/constants.js COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS: a surface's pacing arms its one-shot fallback at a
      * cockpit event that finds none armed, and the fallback draws what is pending when no Sample came within it.
@@ -417,20 +418,20 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * Loads what the pointer requests judge by from the extension's own modules: the tooltips' words
      * (lib/cockpitTooltipLines.js), what a caption's tooltip reads (lib/captionTooltipReadings.js) and the clock label
      * it writes a stamp with (cockpitSourceDrawing.js), the waiting bay's order (lib/sessionOrder.js) and the Sessions
-     * tile's groups (lib/sessionsTileContent.js).
+     * tile's groups (lib/sessionsTileContent.js), and the monitor's lanes (lib/monitorLanes.js).
      *
      * @returns {Promise<object>} The exports the pointer requests use, by name.
      */
     async function importPointerModules() {
         const modulePathParts = [
             TOOLTIP_LINES_MODULE_PATH_PARTS, CAPTION_READINGS_MODULE_PATH_PARTS, SOURCE_DRAWING_MODULE_PATH_PARTS,
-            SESSION_ORDER_MODULE_PATH_PARTS, SESSIONS_CONTENT_MODULE_PATH_PARTS,
+            SESSION_ORDER_MODULE_PATH_PARTS, SESSIONS_CONTENT_MODULE_PATH_PARTS, MONITOR_LANES_MODULE_PATH_PARTS,
         ];
-        const [tooltipLines, captionReadings, sourceDrawing, sessionOrder, sessionsContent] =
+        const [tooltipLines, captionReadings, sourceDrawing, sessionOrder, sessionsContent, monitorLanes] =
             await Promise.all(modulePathParts.map(pathParts => import(extensionModuleUrl(pathParts))));
         return {
             captionTooltipLines: tooltipLines.captionTooltipLines, laneTooltipLines: tooltipLines.laneTooltipLines,
-            cpuLane: tooltipLines.MonitorLane.CPU, moreLineTooltipLines: tooltipLines.moreLineTooltipLines,
+            cpuLane: monitorLanes.MonitorLane.CPU, moreLineTooltipLines: tooltipLines.moreLineTooltipLines,
             sessionTooltipLines: tooltipLines.sessionTooltipLines,
             captionTooltipReadingsOf: captionReadings.captionTooltipReadingsOf,
             formatClockLabel: sourceDrawing.formatClockLabel,
@@ -635,7 +636,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
             const pulseClient = readField(stateObj, '_client', "the extension's pulse client");
             const {isLive, lastGoodClockLabel} = pulseClient;
             const values = pulseClient.cpuHistory.values();
-            return modules.laneTooltipLines(modules.cpuLane, {values, isLive, lastGoodClockLabel}) ?? [];
+            return modules.laneTooltipLines(modules.cpuLane, {
+                values, isLive, lastGoodClockLabel, isActivatable: true,
+            }) ?? [];
         }
         if (pointedPart.part === MORE_LINE_PART) {
             const listedIds = listedSessionIds(stateObj);

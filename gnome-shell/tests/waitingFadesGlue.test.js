@@ -7,6 +7,7 @@ import {test, assertEqual} from './harness.js';
 import {
     compiledMethodOf, JS_COMMENT_PATTERN, readExtensionFile, stylesheetRulesOf,
 } from './shellSourceReading.js';
+import {isLitCaptionClickable} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
 import {
     FADE_IN_DURATION_MS, FadeLighting, WAITING_BEFORE_FADE_STYLE_CLASS, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/fadeIn.js';
@@ -85,6 +86,7 @@ function plateDrawingMethods() {
     const cellStyleClassName = compiledMethodOf(PLATE_SOURCE_FILE, 'function cellStyleClassName(',
         ['shapeStyleClass', 'isFadingIn'], {CELL_STYLE_CLASS, WAITING_FADE_IN_STYLE_CLASS});
     const scope = {
+        isLitCaptionClickable, setHandCursor: () => {},
         plateCellsOf, waitingLightingOf, FadeLighting, CellShape, cellStyleClassName, DRAWN_AT_ONCE,
         FROZEN_CONTENT_OPACITY: 128, OPAQUE_OPACITY: 255,
         setLabelText: (label, text) => {
@@ -113,6 +115,8 @@ function plateDrawingMethods() {
         _shapeCell: compiledMethodOf(PLATE_SOURCE_FILE,
             '_shapeCell(cellActors, {shape, shapeStyleClass}, {mayFade, isLiveDraw}) {',
             ['cellActors', '{shape, shapeStyleClass}', '{mayFade, isLiveDraw}'], scope),
+        _followCellClickable: compiledMethodOf(PLATE_SOURCE_FILE, '_followCellClickable(cellActors) {',
+            ['cellActors'], scope),
     };
 }
 

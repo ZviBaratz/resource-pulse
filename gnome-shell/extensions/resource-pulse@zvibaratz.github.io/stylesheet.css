@@ -757,3 +757,10 @@
   background-color: rgba(255, 255, 255, 0.92);
   color: #1b1923;
 }
+
+/* ---- what a click goes to ----------------------------------------------- */
+/* Heaviest's counterpart row: in the other ranking, the row of the app the pointer is on, lit more faintly than the
+   pointed row's own :hover (the tiles' block). No transition: it comes and goes at once, as that light does. */
+.rp-heaviest-row-counterpart {
+  background-color: rgba(255, 255, 255, 0.06);
+}

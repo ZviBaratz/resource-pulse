@@ -3,9 +3,9 @@
 // and its heights from the line boxes St measures. Decided here as pure functions, so the St glue (heaviestTile.js)
 // only assigns finished values.
 //
-// - The words and tooltips are lib/cockpitFormat.js appsRows': a ranking's names, its values
-//   ("14%", "11.9G", "640M") and each row's group key. Only the CPU bar differs: here it is against the largest of
-//   its ranking, as the memory bar is, and not the whole machine's share.
+// - The words are lib/cockpitFormat.js appsRows': a ranking's names, its values ("14%", "11.9G", "640M") and each row's
+//   group key. What a row says on hover is lib/heaviestTooltip.js's. Only the CPU bar differs: here it is against the
+//   largest of its ranking, as the memory bar is, and not the whole machine's share.
 // - A width that holds text is a fixed part (lib/drawingConstants.js) and the width of a sample text in the text's own
 //   class (HEAVIEST_WIDTH_SAMPLE_TEXTS), handed in as `textWidthsPx`; a width that is not a usable reading (as a line
 //   box, lib/measuredLengths.js wholeReadingPx) takes its default. Under its stop the tile is narrow: its rankings
@@ -49,7 +49,7 @@ export const DEFAULT_HEAVIEST_TEXT_WIDTHS_PX = Object.freeze({rankingName: 95, r
  * @property {string} name - The app's name.
  * @property {string} valueText - Its CPU share or its memory, in appsRows' words.
  * @property {number} barFraction - Its bar's share of the track: its value over the largest of its ranking, 0 to 1.
- * @property {string[]} tooltipLines - The group it was ranked as.
+ * @property {string} groupKey - The group it was ranked as, by the sampler's key.
  */
 
 /**
@@ -131,13 +131,13 @@ export function heaviestRankingRows(apps, rowCount) {
             name: entry.name,
             valueText: entry.cpuText,
             barFraction: shareOfLargest(entry.cpuFraction, largestCpuFraction),
-            tooltipLines: entry.tooltip,
+            groupKey: entry.groupKey,
         })),
         byMemory: memory.map((entry, rowIndex) => ({
             name: entry.name,
             valueText: entry.memoryText,
             barFraction: shareOfLargest(memoryBytes[rowIndex], largestMemoryBytes),
-            tooltipLines: entry.tooltip,
+            groupKey: entry.groupKey,
         })),
     };
 }

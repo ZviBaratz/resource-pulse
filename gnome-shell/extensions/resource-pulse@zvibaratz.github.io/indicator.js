@@ -71,8 +71,9 @@ const CARD_ITEM_PROPERTIES = {reactive: false, can_focus: false, style_class: CA
 const CARD_ITEM_CAPTIONS_STYLE_CLASS = 'rp-menu-card-item-captions';
 /** The error log's context for a failure following the cockpit's half of the captions. */
 const COCKPIT_CAPTIONS_FAILURE_CONTEXT = 'the top bar\'s captions could not follow the cockpit';
-/** What a failed step of the dropdown's waiting click is logged under, before "could not <step>". */
+/** What a failed step of a click on one of the dropdown's captions is logged under, before "could not <step>". */
 const WAITING_CLICK_FAILURE_PREFIX = 'the dropdown\'s "waiting on you" click';
+const RESOURCES_CLICK_FAILURE_PREFIX = 'the dropdown\'s click on a wait';
 const GRAPH_BOX_STYLE_CLASS = 'resource-pulse-graphs';
 const HOVER_LABEL_STYLE_CLASS = 'resource-pulse-hover-label';
 /** The stylesheet's gap between the indicator's bottom edge and the label's top, as the dash's labels use. */
@@ -242,6 +243,7 @@ class PulseIndicator extends PanelMenu.Button {
         this._captionsRow = new MachineCaptionsRow({
             captionTooltipLinesNow: this._captionTooltipLinesNow,
             onWaitingActivated: () => this._onWaitingCaptionActivated(),
+            onResourcesPageActivated: page => this._onResourcesCaptionActivated(page),
         });
         cardItem.add_child(this._captionsRow);
         this._dropdownCard = new PulseCard(this._client);
@@ -319,23 +321,39 @@ class PulseIndicator extends PanelMenu.Button {
      * @returns {void}
      */
     _onWaitingCaptionActivated() {
-        this._runWaitingClickStep('close the menu', () => this.menu.itemActivated());
-        this._runWaitingClickStep('go to the longest wait', () => this._onWaitingActivated());
+        this._runCaptionClickStep(WAITING_CLICK_FAILURE_PREFIX, 'close the menu', () => this.menu.itemActivated());
+        this._runCaptionClickStep(WAITING_CLICK_FAILURE_PREFIX, 'go to the longest wait',
+            () => this._onWaitingActivated());
     }
 
     /**
-     * Runs one step of the dropdown's waiting click, logging a failure on the shared error log, rate-limited by its
-     * context, so one failure repeating with another error text or stack is written once per interval.
+     * A wait or Swapping lit in the dropdown was clicked: the menu closes first, as for "N waiting on you", then
+     * Resources opens on the page that shows more of it (resourcesApp.js). Neither step throws into the cell's release
+     * handler.
      *
+     * @param {string} page - A ResourcesPage value (lib/clickDestinations.js).
+     * @returns {void}
+     */
+    _onResourcesCaptionActivated(page) {
+        this._runCaptionClickStep(RESOURCES_CLICK_FAILURE_PREFIX, 'close the menu', () => this.menu.itemActivated());
+        this._runCaptionClickStep(RESOURCES_CLICK_FAILURE_PREFIX, 'open Resources', () => openResourcesApp(page));
+    }
+
+    /**
+     * Runs one step of a click on one of the dropdown's captions, logging a failure on the shared error log,
+     * rate-limited by its context, so one failure repeating with another error text or stack is written once per
+     * interval.
+     *
+     * @param {string} failurePrefix - Which click it is, as the journal line starts.
      * @param {string} stepName - What the step does, as "could not ..." words it.
      * @param {function(): void} step - The step.
      * @returns {void}
      */
-    _runWaitingClickStep(stepName, step) {
+    _runCaptionClickStep(failurePrefix, stepName, step) {
         try {
             step();
         } catch (error) {
-            const context = `${WAITING_CLICK_FAILURE_PREFIX} could not ${stepName}`;
+            const context = `${failurePrefix} could not ${stepName}`;
             const errorText = describeErrorWithStack(error);
             this._errorLog.log(`${context}: ${errorText}`, context);
         }

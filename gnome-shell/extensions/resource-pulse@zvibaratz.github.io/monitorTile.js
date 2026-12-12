@@ -24,7 +24,9 @@
 //   its cells did, and the present's edge, like all of those, wherever the layout changed. A sessions count between
 //   Samples shows the agents track at once while the tile can draw; otherwise the next render shows it.
 // - A primary-button release on it calls onActivated, while the tile takes the pointer (the base's setInteractive:
-//   only while nothing covers the desktop). What that opens is its maker's: this file names no app.
+//   only while nothing covers the desktop), with the page that shows more of the lane it lands on, read from its height
+//   on the tile (lib/monitorLanes.js). What that opens is its maker's: this file opens no app. The whole tile shows a
+//   hand, which everything in it takes from it.
 // - The pointer reads the tile through empty areas, hover-tracked, with no style class, so none draws anything of its
 //   own, an enter changes no pixel of the tile and starts no fade, and no :hover rule matches it. Each is a hover row
 //   of the base with no id, so none takes a click: a release on one goes on to the tile's own.
@@ -45,10 +47,11 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {CockpitTileBase, setLabelText, swapStyleClass} from './cockpitTileBase.js';
+import {CockpitTileBase, setHandCursor, setLabelText, swapStyleClass} from './cockpitTileBase.js';
 import {drawPressureMeter, drawPressureStrip} from './graph.js';
 import {areAgentsCellsEqual} from './lib/agentsTrack.js';
-import {MonitorLane, laneTooltipLines} from './lib/cockpitTooltipLines.js';
+import {resourcesPageOfLane} from './lib/clickDestinations.js';
+import {laneTooltipLines} from './lib/cockpitTooltipLines.js';
 import {CARD_HISTORY_SAMPLES} from './lib/constants.js';
 import {
     AGENTS_TRACK_CALM_RGBA, AGENTS_TRACK_ENDED_CAP_RGBA, AGENTS_TRACK_ONGOING_CAP_RGBA, AGENTS_TRACK_WORKING_RGBA,
@@ -61,6 +64,7 @@ import {machineConditions, SwapGrowthWindow} from './lib/machineConditions.js';
 import {traceDrawing} from './lib/halfResolutionTrace.js';
 import {LineKind} from './lib/measuredLengths.js';
 import {MONITOR_CPU_DETAIL_LINE_COUNT, MONITOR_MEMORY_DETAIL_LINE_COUNT, NO_ROOM_BOX} from './lib/monitorGeometry.js';
+import {MonitorLane, monitorLaneAt} from './lib/monitorLanes.js';
 import {MONITOR_MINUTE_LABELS, agentsPresentText, hasTraceReading, monitorText} from './lib/monitorText.js';
 import {DrawnTraceLag, PlotMomentRow} from './lib/plotMoment.js';
 import {areCellBandsEqual, pressureStripsCellBands} from './lib/pressureStrip.js';
@@ -261,8 +265,8 @@ class MonitorTile extends CockpitTileBase {
      *     the traces draw.
      * @param {import('./lib/agentsTrack.js').AgentsTrackRecorder|null} [options.agentsRecorder] - The recorder whose
      *     cells the agents track draws; null for none, and the track draws nothing.
-     * @param {(function(): void)|null} [options.onActivated] - Called when the tile is clicked with the primary
-     *     button; null for a tile that takes no click.
+     * @param {(function(string): void)|null} [options.onActivated] - Called when the tile is clicked with the primary
+     *     button, with the lane's page (lib/clickDestinations.js ResourcesPage); null for a tile that takes no click.
      * @returns {void}
      */
     _init({tooltip, client, agentsRecorder = null, onActivated = null}) {
@@ -295,6 +299,7 @@ class MonitorTile extends CockpitTileBase {
          */
         this._isDrawingSampleLive = false;
         this._buildParts();
+        setHandCursor(this, onActivated !== null);
         this.connect('resource-scale-changed', () => this._redrawLatestRender());
         this.connect('button-release-event', (_actor, event) => this._onReleased(event));
         this.update(client.latestSnapshot, client.lastGoodClockLabel);
@@ -302,7 +307,7 @@ class MonitorTile extends CockpitTileBase {
 
     /**
      * A button released on the tile, which takes the pointer only while interactive: the primary button activates
-     * it (onActivated), any other is left to whatever is under the tile.
+     * it (onActivated) on the page of the lane it lands on, any other is left to whatever is under the tile.
      *
      * @param {Clutter.Event} event - The release.
      * @returns {boolean} Clutter.EVENT_STOP once handled, else Clutter.EVENT_PROPAGATE.
@@ -312,8 +317,20 @@ class MonitorTile extends CockpitTileBase {
             event.get_button() === Clutter.BUTTON_PRIMARY;
         if (!isActivation)
             return Clutter.EVENT_PROPAGATE;
-        this._onActivated();
+        this._onActivated(resourcesPageOfLane(this._laneOfEvent(event)));
         return Clutter.EVENT_STOP;
+    }
+
+    /**
+     * The lane an event's place belongs to.
+     *
+     * @param {Clutter.Event} event - A pointer's event on the tile.
+     * @returns {string|null} A MonitorLane value; null on the "Waiting on" label or the time axis.
+     */
+    _laneOfEvent(event) {
+        const [stageXPx, stageYPx] = event.get_coords();
+        const [isTransformed, , tileYPx] = this.transform_stage_point(stageXPx, stageYPx);
+        return isTransformed ? monitorLaneAt(this._monitorLayout.geometry(), tileYPx) : null;
     }
 
     /**
@@ -508,8 +525,8 @@ class MonitorTile extends CockpitTileBase {
 
     /**
      * A lane's tooltip now: its five-minute peak, or while the client is not live since when it has had no data, as
-     * the tile says (lib/cockpitTooltipLines.js laneTooltipLines). Called only while the lane is hovered (the base's
-     * builder).
+     * the tile says (lib/cockpitTooltipLines.js laneTooltipLines), and where a click goes on a tile that takes one.
+     * Called only while the lane is hovered (the base's builder).
      *
      * @param {string} lane - A MonitorLane value.
      * @returns {string[]} Its lines; none for a lane it does not draw.
@@ -519,7 +536,8 @@ class MonitorTile extends CockpitTileBase {
         if (laneHistory === null)
             return [];
         const {isLive, lastGoodClockLabel} = this._client;
-        return laneTooltipLines(lane, {...laneHistory, isLive, lastGoodClockLabel}) ?? [];
+        const isActivatable = this._onActivated !== null;
+        return laneTooltipLines(lane, {...laneHistory, isLive, lastGoodClockLabel, isActivatable}) ?? [];
     }
 
     /**

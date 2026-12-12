@@ -62,10 +62,10 @@ test('heaviestRankings: a row is the name, the value in the apps card\'s words a
         ],
     }, 6);
     assertEqual({byCpu, byMemory}, {
-        byCpu: [{name: 'Chromium', valueText: '14%', barFraction: 1, tooltipLines: ['app:chromium']}],
+        byCpu: [{name: 'Chromium', valueText: '14%', barFraction: 1, groupKey: 'app:chromium'}],
         byMemory: [
-            {name: 'herdr agents', valueText: '11.9G', barFraction: 1, tooltipLines: ['app:herdr']},
-            {name: 'Ptyxis', valueText: '640M', barFraction: 640 / (11.9 * 1024), tooltipLines: ['app:ptyxis']},
+            {name: 'herdr agents', valueText: '11.9G', barFraction: 1, groupKey: 'app:herdr'},
+            {name: 'Ptyxis', valueText: '640M', barFraction: 640 / (11.9 * 1024), groupKey: 'app:ptyxis'},
         ],
     });
 });
