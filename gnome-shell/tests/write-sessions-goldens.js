@@ -1,9 +1,10 @@
 // Writes the sessions model's golden files: each case's inputs, and the text the JavaScript gives for them. The cases
-// copy the inputs of claudeSessionFiles.test.js and sessionStateHistory.test.js here, of sessions.test.js in
-// sessionsSourceGolden.js and of nameGuard.test.js in nameGuardGolden.js (a row added to a test needs its case added
-// too), with cases beyond them: texts that pin where JSON.parse and the compiled sampler's JSON reader could differ,
-// file names that pin the name's pattern, and runs of samples that pin the history's order. The sampler's port of those
-// modules (resource-pulse-sampler/src/sessions/) is held to them byte for byte by
+// copy the inputs of claudeSessionFiles.test.js, sessionStateHistory.test.js and cockpitSources.test.js's rows of
+// readFileRefusingSecrets here, of sessions.test.js in sessionsSourceGolden.js and of nameGuard.test.js in
+// nameGuardGolden.js (a row added to a test needs its case added too), with cases beyond them: texts that pin where
+// JSON.parse and the compiled sampler's JSON reader could differ, file names that pin the name's pattern, runs of
+// samples that pin the history's order, stat lines, and paths that pin the stat-only pattern. The sampler's port of
+// those modules (resource-pulse-sampler/src/sessions/) is held to them byte for byte by
 // resource-pulse-sampler/tests/sessions_golden.rs, and scripts/test-resource-pulse-sampler.sh writes them again and
 // fails on any difference, so the JavaScript and the committed files cannot drift apart.
 // gnome-shell/tests/golden/README.md says what each file holds.
@@ -12,7 +13,11 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as claudeSessionFiles from '../extensions/resource-pulse@zvibaratz.github.io/lib/claudeSessionFiles.js';
+import * as procPid from '../extensions/resource-pulse@zvibaratz.github.io/lib/procPid.js';
 import * as sessionStateHistory from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionStateHistory.js';
+import {
+    StatOnlyPathRefusedError, readFileRefusingSecrets,
+} from '../extensions/resource-pulse@zvibaratz.github.io/service/sources/sourceIo.js';
 import {sessionFileText} from './claudeSessionFileTexts.js';
 import {nameGuardGolden} from './nameGuardGolden.js';
 import {isCommittable} from './secretShapeSamples.js';
@@ -39,6 +44,13 @@ const KEY_A = '["p1","s1"]';
 const KEY_B = '["p2","s2"]';
 const CELLS_PER_HOUR = 60;
 const UNBUILDABLE_GAP_MINUTES = 2 ** 40;
+
+// cockpitSources.test.js's stat-only paths, under a home that does not exist: a path that is not refused is found
+// missing, so nothing is ever read. Built from parts, so that no guarded path is written whole in this file.
+const MISSING_HOME = '/no-such-home';
+const SECRET_DIRECTORY_FILES = [['.aws', 'credentials'], ['.ssh', 'id_ed25519'], ['.claude', '.credentials.json']];
+const LOCAL_SUFFIX = '.local';
+const LOCAL_DOTFILE_NAME = `.anything${LOCAL_SUFFIX}`;
 
 /**
  * @param {object} changes - Fields to set on the test's idle session file; an undefined one is left out.
@@ -192,12 +204,97 @@ function sessionStateHistoryGolden() {
     };
 }
 
+/**
+ * @param {string} command - The process's command, as its stat line holds it between parentheses.
+ * @param {object} [fields] - What the line says beyond it.
+ * @param {string} [fields.state] - The process's state.
+ * @param {string} [fields.processGroupId] - Its process group.
+ * @param {string} [fields.terminalForegroundGroupId] - Its terminal's foreground group.
+ * @param {string} [fields.startTicks] - When it started.
+ * @returns {string} The text of its /proc/<pid>/stat.
+ */
+function processStatText(command,
+    {state = 'S', processGroupId = '1001', terminalForegroundGroupId = '1001', startTicks = '4000'} = {}) {
+    const fieldsBeforeStartTime = [state, '900', processGroupId, '900', '34816', terminalForegroundGroupId, '4194560',
+        '1', '0', '0', '0', '5', '3', '0', '0', '20', '0', '1', '0'];
+    const fieldsAfterCommand = [...fieldsBeforeStartTime, startTicks, '1', '2'].join(' ');
+    return `1001 (${command}) ${fieldsAfterCommand}\n`;
+}
+
+/**
+ * @returns {object} The process identity's golden: each stat line, and who processIdentityFrom says the process is.
+ */
+function processIdentityGolden() {
+    const statTexts = [
+        processStatText('claude'),
+        // A command a process gave itself, with what ends a command inside it.
+        processStatText('a b) S 1 2 3 (c'), processStatText(')'), processStatText(''),
+        processStatText('claude', {state: 'Z'}),
+        processStatText('claude', {terminalForegroundGroupId: '999'}),
+        processStatText('claude', {terminalForegroundGroupId: '-1'}),
+        processStatText('claude', {processGroupId: '-1', terminalForegroundGroupId: '-1'}),
+        processStatText('claude', {processGroupId: '0', terminalForegroundGroupId: '0'}),
+        processStatText('claude', {startTicks: '0'}), processStatText('claude', {startTicks: '-5'}),
+        processStatText('claude', {startTicks: 'soon'}),
+        '1001 (claude) S 900 1001', '1001 (claude)', '1001 claude S 900 1001 900', '',
+    ];
+    return {
+        description: 'lib/procPid.js: who a process is, by its stat line',
+        statTexts: statTexts.map(statText =>
+            ({statText, outputText: JSON.stringify(procPid.processIdentityFrom(statText))})),
+    };
+}
+
+/**
+ * @param {string} path - A path under MISSING_HOME.
+ * @returns {boolean} Whether readFileRefusingSecrets refuses it; false when it looked for the file and found none.
+ * @throws {Error} For any other outcome: the path is there, or could not be looked for.
+ */
+function isRefused(path) {
+    try {
+        readFileRefusingSecrets(path);
+    } catch (error) {
+        if (error instanceof StatOnlyPathRefusedError)
+            return true;
+        if (error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            return false;
+        throw error;
+    }
+    throw new Error(`${path} exists, and no golden path may`);
+}
+
+/**
+ * @returns {object} The stat-only paths' golden: each path, and whether the sources' reader refuses to open it.
+ */
+function statOnlyPathsGolden() {
+    const relativePaths = [
+        ...SECRET_DIRECTORY_FILES.map(([directoryName, fileName]) => `${directoryName}/${fileName}`),
+        LOCAL_DOTFILE_NAME, `dev/${LOCAL_DOTFILE_NAME}`, `${LOCAL_DOTFILE_NAME}.bak`, `.Foo_bar-1${LOCAL_SUFFIX}`,
+        `.foo.bar${LOCAL_SUFFIX}`,
+        `.config/x${LOCAL_SUFFIX}`, `${LOCAL_SUFFIX}/state/notes.json`, 'dev/notes.json',
+        // Beyond the tests: a name's first character after its dot, a second marker, a file below such a name, and a
+        // fragment without the separators it needs.
+        `.${LOCAL_SUFFIX}`, `.a${LOCAL_SUFFIX}`, `..a${LOCAL_SUFFIX}`, `${LOCAL_SUFFIX}${LOCAL_SUFFIX}`,
+        `${LOCAL_DOTFILE_NAME}/notes.json`, `.a/b${LOCAL_SUFFIX}`, `.a\nb${LOCAL_SUFFIX}`, `.\u00e9${LOCAL_SUFFIX}`,
+        '.ssh', 'x.ssh/notes', '.ssh-old/notes',
+    ];
+    return {
+        description: 'service/sources/sourceIo.js: which paths readFileRefusingSecrets refuses to open',
+        paths: relativePaths.map(relativePath => {
+            const path = `${MISSING_HOME}/${relativePath}`;
+            return {path, outputText: JSON.stringify(isRefused(path))};
+        }),
+    };
+}
+
 /** Each golden file's name, and what writes it. */
 const GOLDENS_BY_FILE_NAME = {
     'claude-session-files.json': claudeSessionFilesGolden,
     'name-guard.json': nameGuardGolden,
+    'process-identity.json': processIdentityGolden,
     'session-state-history.json': sessionStateHistoryGolden,
     'sessions-source.json': sessionsSourceGolden,
+    'stat-only-paths.json': statOnlyPathsGolden,
 };
 
 /**

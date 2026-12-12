@@ -138,7 +138,7 @@ env -u DBUS_SESSION_BUS_ADDRESS GSETTINGS_BACKEND=memory "XDG_RUNTIME_DIR=$BARRI
 check "no bus to reach, at an address or in the runtime directory: no line on stderr holds either path" \
   "$(rg -c -F -e "$BARRIER_BUS_ADDRESS" -e "$WORK_DIR" "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | wc -l | tr -d ' '):$(cat "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | rg -c -F "$CANNOT_OWN_LINE")" "0:2"
 
-# 489 cargo tests (2 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of
+# 538 cargo tests (4 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of
 # the insertion-ordered map, 67 of app naming and ranking, 37 of the scan cadence, 33 of app names from `.desktop`
 # files, 11 of the real reader and lister, 6 of the real clocks, 2 of the rate-limited log, 7 of the panic hook and
 # the catch (3 of them a panic nothing caught, in a child process: under the journal, its backtrace there, and outside
@@ -148,19 +148,20 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # 11 of the call routing, 8 of the bus link without a bus (its receiving thread, the kind of its failures, the
 # stream's three ends and an end given again), 35 of the program's tick loop (3 of them its missed ticks), calls,
 # flags, endings, bus outlet and the priority of its lines, 4 of the journal's line priority (log_line.rs), 2 of the
-# program run whole with --print, 33 of the golden test, 2 of JavaScript's number text, 43 of the sessions model (9 of
+# program run whole with --print, 33 of the golden test, 2 of JavaScript's number text, 54 of the sessions model (9 of
 # its JSON readers, 6 of the session files, 5 of the state history, 2 of herdr's snapshot, 5 of the name guard, 12 of
-# the rows, their waits, ages, order and JSON, 2 of a process's memory, 2 of a transcript's places) and 12 of its
-# golden files)
+# the rows, their waits, ages, order and JSON, 2 of a process's memory, 2 of a transcript's places, 5 of
+# herdr's requests and replies, 2 of the process files, 4 of the paths never opened), 28 of the herdr client against a
+# fake herdr, 6 of the sessions' file reader and 14 of the model's golden files)
 # + 9 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
 #   answers and of which files are hashed; 1 of the print-and-exit precedence)
 # + 1 row of the sessions goldens written again + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a
 #   line's journal priority under JOURNAL_STREAM
-# = 510: 498 cargo tests (489 + 9) + 12. Of the six rows a mutation sweep added, five are cargo tests here
+# = 559: 547 cargo tests (538 + 9) + 12. Of the six rows a mutation sweep added, five are cargo tests here
 # (the listing's UTF-16 order, the probe cap, the name cache's bound, a refused reply's log line, a call with arguments
 # and no interface); the sixth, the reply methods' "no reply expected", is a bus_link test of
 # scripts/test-resource-pulse-sampler-bus.sh.
-EXPECTED_ROWS=510
+EXPECTED_ROWS=559
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

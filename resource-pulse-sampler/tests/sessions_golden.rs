@@ -16,9 +16,11 @@
 
 use resource_pulse_sampler::insertion_ordered_map::InsertionOrderedMap;
 use resource_pulse_sampler::js_number::js_json_number_text;
+use resource_pulse_sampler::sessions::process_files::{process_identity_from, ProcessIdentity};
 use resource_pulse_sampler::sessions::session_files::{
     is_session_file_name, parse_session_file, ClaudeSessionFile,
 };
+use resource_pulse_sampler::sessions::stat_only_paths::is_stat_only_path;
 use resource_pulse_sampler::sessions::state_history::{
     minute_index_of_usec, SessionState, SessionStateHistory,
 };
@@ -34,12 +36,16 @@ mod sessions_source;
 
 /// The golden file of the session files' cases.
 const CLAUDE_SESSION_FILES_GOLDEN: &str = "claude-session-files.json";
+/// The golden file of the stat lines' cases.
+const PROCESS_IDENTITY_GOLDEN: &str = "process-identity.json";
 /// The golden file of the state history's cases.
 const SESSION_STATE_HISTORY_GOLDEN: &str = "session-state-history.json";
 /// The golden file of the name guard's cases.
 const NAME_GUARD_GOLDEN: &str = "name-guard.json";
 /// The golden file of the sessions source's cases.
 const SESSIONS_SOURCE_GOLDEN: &str = "sessions-source.json";
+/// The golden file of the paths' cases.
+const STAT_ONLY_PATHS_GOLDEN: &str = "stat-only-paths.json";
 
 /// `gnome-shell/tests/golden/sessions`, from the crate.
 fn golden_directory() -> PathBuf {
@@ -173,6 +179,35 @@ fn each_time_falls_in_the_javascripts_minute() {
     }
 }
 
+/// `JSON.stringify` of a process's identity, its fields in `processIdentityFrom`'s order.
+fn identity_text(identity: ProcessIdentity) -> String {
+    format!(
+        r#"{{"startTimeTicks":{},"isInTerminalForeground":{}}}"#,
+        identity.start_time_ticks, identity.is_in_terminal_foreground
+    )
+}
+
+/// Each stat line names the process the JavaScript reads in it.
+#[test]
+fn each_stat_line_names_the_javascripts_process() {
+    for case in cases(&golden(PROCESS_IDENTITY_GOLDEN), "statTexts") {
+        let stat_text = case["statText"].as_str().unwrap();
+        let rust_text =
+            process_identity_from(stat_text).map_or_else(|| "null".to_string(), identity_text);
+        assert_eq!(rust_text, output_text(case), "{stat_text:?}");
+    }
+}
+
+/// Each path is stat-only, or is not, as the JavaScript's reader refuses it or does not.
+#[test]
+fn each_path_is_stat_only_as_the_javascript_says() {
+    for case in cases(&golden(STAT_ONLY_PATHS_GOLDEN), "paths") {
+        let path = case["path"].as_str().unwrap();
+        let rust_text = is_stat_only_path(Path::new(path)).to_string();
+        assert_eq!(rust_text, output_text(case), "{path:?}");
+    }
+}
+
 /// The golden directory holds exactly the files these tests read, so a new file needs its test.
 #[test]
 fn the_golden_directory_holds_the_files_read_here() {
@@ -186,8 +221,10 @@ fn the_golden_directory_holds_the_files_read_here() {
         [
             CLAUDE_SESSION_FILES_GOLDEN,
             NAME_GUARD_GOLDEN,
+            PROCESS_IDENTITY_GOLDEN,
             SESSION_STATE_HISTORY_GOLDEN,
-            SESSIONS_SOURCE_GOLDEN
+            SESSIONS_SOURCE_GOLDEN,
+            STAT_ONLY_PATHS_GOLDEN
         ]
     );
 }

@@ -20,11 +20,11 @@ const NO_ACCESS_MODE: u32 = 0o000;
 const OWNER_ACCESS_MODE: u32 = 0o700;
 
 /// A temporary directory removed on drop.
-struct TemporaryDirectory(PathBuf);
+pub(super) struct TemporaryDirectory(pub(super) PathBuf);
 
 impl TemporaryDirectory {
     /// A fresh, empty directory under the temporary directory, named for the test.
-    fn new(label: &str) -> TemporaryDirectory {
+    pub(super) fn new(label: &str) -> TemporaryDirectory {
         let path = std::env::temp_dir().join(format!(
             "resource-pulse-ports-test-{}-{label}",
             std::process::id()
@@ -35,12 +35,12 @@ impl TemporaryDirectory {
     }
 
     /// A path inside it.
-    fn join(&self, relative_path: &str) -> PathBuf {
+    pub(super) fn join(&self, relative_path: &str) -> PathBuf {
         self.0.join(relative_path)
     }
 
     /// A path inside it whose last component is the given bytes, valid UTF-8 or not.
-    fn join_bytes(&self, name_bytes: &[u8]) -> PathBuf {
+    pub(super) fn join_bytes(&self, name_bytes: &[u8]) -> PathBuf {
         self.0.join(std::ffi::OsStr::from_bytes(name_bytes))
     }
 }

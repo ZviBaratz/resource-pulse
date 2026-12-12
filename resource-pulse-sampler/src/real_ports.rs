@@ -1,5 +1,6 @@
 //! The real ports: the reader, which stands for `service/fileIo.js`'s `readFileToEnd`, the lister, which
-//! stood for the gjs sampler's `listSubdirectoryNames`, and the clocks (see `clocks`).
+//! stood for the gjs sampler's `listSubdirectoryNames`, the clocks (see `clocks`), and what the
+//! sessions are read through (`session_files` and `herdr_client`).
 //!
 //! The real reader and lister fail with Gio's own texts (see `gio_texts`), so that a line the sampler
 //! logs about a failed read reads as the gjs sampler's line about the same failure did.
@@ -13,8 +14,13 @@ use crate::gio_texts;
 use crate::ports::{DirectoryLister, FileReader, ReadFailure};
 
 mod clocks;
+mod herdr_client;
+mod session_files;
+mod unix_connect;
 
 pub use clocks::{SystemClock, SystemSuspendClock, SystemWallClock};
+pub use herdr_client::HerdrSocketClient;
+pub use session_files::SessionFileSystem;
 
 /// The reason in an io error's text: `strerror`'s words alone, without the ` (os error N)` that Rust
 /// adds, which is what `g_strerror` gives. An error with no errno keeps its whole text.
@@ -71,27 +77,39 @@ impl DirectoryLister for FileSystemLister {
     /// The subdirectories' names in the order the directory lists them, or why it could not be
     /// listed.
     fn subdirectory_names(&self, path: &Path) -> Result<Vec<String>, ReadFailure> {
-        let entries = fs::read_dir(path).map_err(|error| {
-            vanished_failure_of(&error).unwrap_or_else(|| {
-                ReadFailure::Other(gio_texts::directory_open_failure(
-                    path,
-                    &os_error_reason(&error),
-                ))
-            })
-        })?;
         let mut subdirectory_names = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|error| listing_failure_text(path, &error))?;
-            if !is_directory_entry(&entry)? {
-                continue;
+        for entry in listed_entries(path)? {
+            let entry = entry?;
+            if is_directory_entry(&entry)? {
+                subdirectory_names.push(utf8_entry_name(&entry)?);
             }
-            let name = entry.file_name().into_string().map_err(|name| {
-                ReadFailure::Other(gio_texts::filename_conversion_failure(name.as_bytes()))
-            })?;
-            subdirectory_names.push(name);
         }
         Ok(subdirectory_names)
     }
+}
+
+/// A directory's entries, in the order it lists them, each of which can fail on its own; or why it
+/// could not be opened.
+fn listed_entries(
+    path: &Path,
+) -> Result<impl Iterator<Item = Result<DirEntry, ReadFailure>> + '_, ReadFailure> {
+    let entries = fs::read_dir(path).map_err(|error| {
+        vanished_failure_of(&error).unwrap_or_else(|| {
+            ReadFailure::Other(gio_texts::directory_open_failure(
+                path,
+                &os_error_reason(&error),
+            ))
+        })
+    })?;
+    Ok(entries.map(move |entry| entry.map_err(|error| listing_failure_text(path, &error))))
+}
+
+/// An entry's name, or gjs's failure for one that is not valid UTF-8.
+fn utf8_entry_name(entry: &DirEntry) -> Result<String, ReadFailure> {
+    entry
+        .file_name()
+        .into_string()
+        .map_err(|name| ReadFailure::Other(gio_texts::filename_conversion_failure(name.as_bytes())))
 }
 
 /// A failure while reading a directory's entries, after a good open. Not one of the texts probed

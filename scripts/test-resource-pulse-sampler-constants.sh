@@ -7,7 +7,8 @@
 # with GLib:
 #   - one row per constant, comparing the program's `--print-constants` with the gjs lib/constants.js,
 #     lib/protocol.js and lib/cockpitProtocol.js (gnome-shell/tests/sampler-constants.js), a row that those are every
-#     name both languages hold, and rows proving that comparison fails when a value changes on one side;
+#     name both languages hold, and rows proving that comparison fails when a value changes on one side (a name whose
+#     two values differ on purpose is held to both);
 #   - the app names (src/desktop_names.rs): GLib's own answers, from the installed GLib through
 #     gnome-shell/tests/desktop-names-reference.js under gjs, for every id in the fixtures, once per language setting,
 #     each against the file of answers the Rust tests hold the lookup to, and rows proving the comparison fails when the
@@ -45,7 +46,7 @@ RUST_CONSTANTS_MODULE="$CRATE_DIR/src/constants.rs"
 DESKTOP_NAMES_REFERENCE="$REPO_ROOT/gnome-shell/tests/desktop-names-reference.js"
 DESKTOP_FIXTURES="$CRATE_DIR/tests/fixtures/desktop"
 # How many constant names the program prints and the gjs comparison tallies: the names both languages hold.
-EXPECTED_CONSTANT_NAME_COUNT=19
+EXPECTED_CONSTANT_NAME_COUNT=27
 # A constant's name where the JavaScript exports it and where the crate defines it, one to a line as the house style and
 # rustfmt write each: `export const NAME =` and `pub const NAME:`.
 JAVASCRIPT_CONSTANT_EXPORT_PATTERN='^export const ([A-Za-z_][A-Za-z0-9_]*) ='
@@ -119,6 +120,9 @@ check "a name only the program has: exit 1, it fails as not listed" \
 run_constants_comparison "$(make_edited_program changed-list 's/\[10,25,50\]/[10,25,51]/')"
 check "a list changed on the Rust side: exit 1" \
   "$COMPARISON_EXIT:$(printf '%s\n' "$COMPARISON_OUTPUT" | rg -c '^CONSTANT-ROW fail PRESSURE_BAND_THRESHOLDS_PERCENT ')" "1:1"
+run_constants_comparison "$(make_edited_program same-reply-cap 's/^HERDR_REPLY_MAX_BYTES=1048576$/HERDR_REPLY_MAX_BYTES=8388608/')"
+check "a value that differs on purpose, made the same on the Rust side: exit 1, that one name fails" \
+  "$COMPARISON_EXIT:$(printf '%s\n' "$COMPARISON_OUTPUT" | rg -c '^CONSTANT-ROW fail HERDR_REPLY_MAX_BYTES javascript 8388608 and program 8388608, not ')" "1:1"
 run_constants_comparison "$WORK_DIR/no-such-program"
 check "a program that cannot run is exit 2, never a pass" "$COMPARISON_EXIT" 2
 
@@ -175,10 +179,10 @@ run_desktop_names_reference "$WORK_DIR/no-such-ids.txt" en en_US.UTF-8 en_US.UTF
 check "a reference that cannot read its list of ids is exit 2 with nothing printed, never a pass" \
   "$REFERENCE_EXIT/${#REFERENCE_OUTPUT}" "2/0"
 
-# 19 constants + 1 comparison tally + 1 row of the names both languages hold + 5 comparison-fails rows
+# 27 constants + 1 comparison tally + 1 row of the names both languages hold + 6 comparison-fails rows
 # + 7 rows of the app names against the installed GLib (3 languages, 2 search paths, 1 that must differ, 1 that cannot run)
-# = 33.
-EXPECTED_ROWS=33
+# = 42.
+EXPECTED_ROWS=42
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

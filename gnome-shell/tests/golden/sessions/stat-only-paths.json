@@ -1,0 +1,93 @@
+{
+  "description": "service/sources/sourceIo.js: which paths readFileRefusingSecrets refuses to open",
+  "paths": [
+    {
+      "path": "/no-such-home/.aws/credentials",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.ssh/id_ed25519",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.claude/.credentials.json",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.anything.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/dev/.anything.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.anything.local.bak",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.Foo_bar-1.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.foo.bar.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.config/x.local",
+      "outputText": "false"
+    },
+    {
+      "path": "/no-such-home/.local/state/notes.json",
+      "outputText": "false"
+    },
+    {
+      "path": "/no-such-home/dev/notes.json",
+      "outputText": "false"
+    },
+    {
+      "path": "/no-such-home/..local",
+      "outputText": "false"
+    },
+    {
+      "path": "/no-such-home/.a.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/..a.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.local.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.anything.local/notes.json",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.a/b.local",
+      "outputText": "false"
+    },
+    {
+      "path": "/no-such-home/.a\nb.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.\u00e9.local",
+      "outputText": "true"
+    },
+    {
+      "path": "/no-such-home/.ssh",
+      "outputText": "false"
+    },
+    {
+      "path": "/no-such-home/x.ssh/notes",
+      "outputText": "false"
+    },
+    {
+      "path": "/no-such-home/.ssh-old/notes",
+      "outputText": "false"
+    }
+  ]
+}

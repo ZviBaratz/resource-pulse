@@ -35,6 +35,22 @@ const JAVASCRIPT_CONSTANTS = {
     COCKPIT_REDACTED_NAME: constants.COCKPIT_REDACTED_NAME,
     COCKPIT_ID_MAX_CHARS: constants.COCKPIT_ID_MAX_CHARS,
     COCKPIT_SESSION_ID_MAX_CHARS: constants.COCKPIT_SESSION_ID_MAX_CHARS,
+    HERDR_SOCKET_RELATIVE_PATH: constants.HERDR_SOCKET_RELATIVE_PATH,
+    HERDR_REQUEST_TIMEOUT_MS: constants.HERDR_REQUEST_TIMEOUT_MS,
+    HERDR_FOCUS_REQUEST_TIMEOUT_MS: constants.HERDR_FOCUS_REQUEST_TIMEOUT_MS,
+    FOCUS_SESSION_REPLY_MARGIN_MS: constants.FOCUS_SESSION_REPLY_MARGIN_MS,
+    DBUS_CALL_TIMEOUT_MS: constants.DBUS_CALL_TIMEOUT_MS,
+    HERDR_ERROR_MESSAGE_MAX_CHARS: constants.HERDR_ERROR_MESSAGE_MAX_CHARS,
+    HERDR_REPLY_MAX_BYTES: constants.HERDR_REPLY_MAX_BYTES,
+    STAT_ONLY_PATH_FRAGMENTS: constants.STAT_ONLY_PATH_FRAGMENTS,
+};
+
+const BYTES_PER_MIB = 1024 * 1024;
+// The names whose values differ on purpose, with both values, so that neither side can change one alone.
+// HERDR_REPLY_MAX_BYTES: the cockpit service takes a reply of up to 8 MiB. The sampler's unit is held to 16 MiB
+// (MemoryHigh), which such a reply and what is read of it could reach; 1 MiB is over ten times a full desk's snapshot.
+const DELIBERATELY_DIFFERENT_CONSTANTS = {
+    HERDR_REPLY_MAX_BYTES: {javascript: 8 * BYTES_PER_MIB, program: BYTES_PER_MIB},
 };
 
 /**
@@ -92,10 +108,32 @@ function printRow(passed, name, detail) {
 }
 
 /**
+ * Compares one name's two values: equal, or exactly the two DELIBERATELY_DIFFERENT_CONSTANTS gives for it.
+ *
+ * @param {string} name - A constant both sides have.
+ * @param {*} javascriptValue - The JavaScript's value.
+ * @param {string} programText - The program's, as it prints it.
+ * @returns {{passed: boolean, detail: string}} Whether they are as they must be, and the values.
+ */
+function compareValues(name, javascriptValue, programText) {
+    const javascriptText = renderAsProgramPrints(javascriptValue);
+    const differing = DELIBERATELY_DIFFERENT_CONSTANTS[name];
+    if (differing === undefined) {
+        const areEqual = javascriptText === programText;
+        const difference = `javascript ${javascriptText} but program ${programText}`;
+        return {passed: areEqual, detail: areEqual ? javascriptText : difference};
+    }
+    const areAsMeant = javascriptText === String(differing.javascript) && programText === String(differing.program);
+    const meaning = `javascript ${differing.javascript} and program ${differing.program} on purpose`;
+    const difference = `javascript ${javascriptText} and program ${programText}, not ${meaning}`;
+    return {passed: areAsMeant, detail: areAsMeant ? meaning : difference};
+}
+
+/**
  * Compares every name from either side and prints a row for each.
  *
  * @param {string} programPath - Path of the compiled sampler.
- * @returns {boolean} True when every name agrees.
+ * @returns {boolean} True when every name's two values are as they must be.
  */
 function compareAll(programPath) {
     const printed = readProgramConstants(programPath);
@@ -110,12 +148,8 @@ function compareAll(programPath) {
             detail = 'the program prints it and the comparison does not list it';
         else if (!inProgram)
             detail = 'the program does not print it';
-        else {
-            const javascriptText = renderAsProgramPrints(JAVASCRIPT_CONSTANTS[name]);
-            const programText = printed.get(name);
-            passed = javascriptText === programText;
-            detail = passed ? javascriptText : `javascript ${javascriptText} but program ${programText}`;
-        }
+        else
+            ({passed, detail} = compareValues(name, JAVASCRIPT_CONSTANTS[name], printed.get(name)));
         printRow(passed, name, detail);
         everyNameAgrees &&= passed;
     }
