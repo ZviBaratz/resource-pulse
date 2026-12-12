@@ -41,8 +41,8 @@ use super::process_reader::ProcessReader;
 use super::session_facts::{SampleReads, SampleTimes, SessionFactsReader};
 use super::session_files::ClaudeSessionFile;
 use super::session_row::session_key_of;
-use super::session_times::USEC_PER_SECOND;
 use super::session_waits::history_state_of;
+use super::sessions_ages::SessionsAges;
 use super::sessions_source::{SessionFacts, SessionsInputs, SessionsSource};
 use super::state_history::{minute_index_of_usec, SessionState, SessionStateHistory};
 use crate::constants::HERDR_REQUEST_TIMEOUT_MS;
@@ -52,11 +52,10 @@ use crate::rate_limited_log::RateLimitedLog;
 
 /// herdr's method that says what every pane holds.
 const SNAPSHOT_METHOD: &str = "session.snapshot";
-/// How old the last full sample's facts may be for a sample to reuse them and take the snapshot and
+/// How old, at the shipped pace, the last full sample's facts may be for a sample to reuse them and take the snapshot and
 /// the session files alone. Below 30 s by more than a tick's jitter, so that at the watched pace
 /// (10 s) every third sample reads them again; at the unwatched pace (60 s) every sample does.
 pub const SESSION_FACTS_MAX_AGE_SECONDS: u64 = 25;
-const SESSION_FACTS_MAX_AGE_USEC: u64 = SESSION_FACTS_MAX_AGE_SECONDS * USEC_PER_SECOND;
 /// The template key of the line for a herdr that refuses its connection.
 const CONNECT_REFUSED_LOG_KEY: &str = "sessions: herdr: connect-refused";
 
@@ -117,10 +116,11 @@ impl FullSample {
         claude_agents: &[ClaudeAgent],
         session_file_by_session_id: &HashMap<String, ClaudeSessionFile>,
         now_monotonic_usec: u64,
+        max_age_usec: u64,
     ) -> bool {
         let is_young = now_monotonic_usec
             .checked_sub(self.times.monotonic_usec)
-            .is_some_and(|age_usec| age_usec < SESSION_FACTS_MAX_AGE_USEC);
+            .is_some_and(|age_usec| age_usec < max_age_usec);
         let has_facts_of = |agent: &ClaudeAgent| self.session_keys.contains(&session_key_of(agent));
         let has_lost_its_file = |session_id: &str| {
             self.session_ids_read_from_file.contains(session_id)
@@ -163,6 +163,7 @@ impl ObjectFields for SnapshotReply {
 /// sample fails, the panes it asked about and the transcripts it found are kept.
 pub struct SessionsSampler<Herdr> {
     places: SessionsPlaces,
+    ages: SessionsAges,
     herdr: Herdr,
     files: Box<dyn SessionFileReader>,
     clock: Box<dyn Clock>,
@@ -179,16 +180,20 @@ pub struct SessionsSampler<Herdr> {
 
 impl<Herdr: HerdrRequester> SessionsSampler<Herdr> {
     /// A sampler that has read nothing yet. Does no I/O.
-    pub fn new(places: SessionsPlaces, ports: SessionsPorts<Herdr>) -> Self {
+    pub fn new(places: SessionsPlaces, ages: SessionsAges, ports: SessionsPorts<Herdr>) -> Self {
         Self {
-            kept_session_files: KeptSessionFiles::new(&places.home_directory),
+            kept_session_files: KeptSessionFiles::new(
+                &places.home_directory,
+                ages.process_confirmation_usec,
+            ),
             places,
+            ages,
             herdr: ports.herdr,
             files: ports.files,
             clock: ports.clock,
             wall_clock: ports.wall_clock,
             error_log: RateLimitedLog::new(ports.log),
-            facts_reader: SessionFactsReader::default(),
+            facts_reader: SessionFactsReader::new(ages.process_info_usec),
             last_full_sample: None,
             state_history: SessionStateHistory::new(),
         }
@@ -290,6 +295,7 @@ impl<Herdr: HerdrRequester> SessionsSampler<Herdr> {
                 claude_agents,
                 session_file_by_session_id,
                 times.monotonic_usec,
+                self.ages.facts_usec,
             );
             if can_serve {
                 return Ok(Rc::clone(last_full_sample));

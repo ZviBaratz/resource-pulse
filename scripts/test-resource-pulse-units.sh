@@ -57,6 +57,8 @@ EXPECTED_UNIT_SETTINGS=(
   '[Service]RestartSec=5'
   '[Service]RestartPreventExitStatus=2'
   '[Service]Slice=background.slice'
+  # glibc's allocator held to one arena, with blocks of 64 KiB and more mapped apart: the unit's comment on it says why.
+  '[Service]Environment=GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536'
   '[Service]Nice=10'
   '[Service]CPUQuota=10%'
   '[Service]MemoryHigh=16M'

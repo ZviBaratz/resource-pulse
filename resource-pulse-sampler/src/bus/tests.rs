@@ -85,6 +85,12 @@ fn describe(received: Received) -> String {
         Received::Message(IncomingMessage::StreamEnded(stream_end)) => {
             format!("StreamEnded({stream_end:?})")
         }
+        Received::Message(IncomingMessage::SessionsOutcome(outcome)) => {
+            format!("SessionsOutcome({outcome:?})")
+        }
+        Received::Message(IncomingMessage::ReceivingThreadEnded) => {
+            "the thread's own word".to_string()
+        }
         Received::TimedOut => "TimedOut".to_string(),
         Received::ReceivingThreadEnded => "ReceivingThreadEnded".to_string(),
     }
@@ -152,6 +158,29 @@ fn after_a_message_whose_handling_panics_the_next_one_is_handed_over() {
             "StreamEnded(EndedWithoutClose)".to_string(),
         ]
     );
+}
+
+/// The thread's end is told though the channel is still open, as it is while the loop can give the
+/// sessions worker a sender; every later wait gives it again, at once.
+#[test]
+fn the_receiving_threads_end_is_told_while_another_sender_keeps_the_channel_open() {
+    let (message_sender, receiver) = mpsc::channel();
+    let _worker_sender = message_sender.clone();
+    let mut dying_channel = IncomingChannel::new(receiver);
+    drop(ReceivingThreadEndNotice(message_sender));
+    let after_death: Vec<String> = (0..2)
+        .map(|_| describe(dying_channel.receive(CHANNEL_WAIT)))
+        .collect();
+    assert_eq!(after_death, ["ReceivingThreadEnded"; 2]);
+
+    let (message_sender, receiver) = mpsc::channel();
+    let _worker_sender = message_sender.clone();
+    let mut ending_channel = IncomingChannel::new(receiver);
+    forward_incoming_messages(MessagesThenEnd(VecDeque::new()), message_sender, pass_on);
+    let after_end: Vec<String> = (0..3)
+        .map(|_| describe(ending_channel.receive(CHANNEL_WAIT)))
+        .collect();
+    assert_eq!(after_end, ["StreamEnded(EndedWithoutClose)"; 3]);
 }
 
 /// A receiving thread that ends without the stream having ended (it died) is its own event, not

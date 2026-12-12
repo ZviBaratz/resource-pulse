@@ -2,11 +2,13 @@
 
 use std::io::{self, Write};
 use std::ops::ControlFlow;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
 use crate::bus::{BusEvent, StreamEnd};
 use crate::log_line::{write_log_line, LinePriority};
+use crate::sessions::sessions_worker::SessionsOutcome;
 use crate::tick_schedule::next_tick_at_usec;
 use crate::watchdog::Notification;
 
@@ -68,13 +70,16 @@ pub(super) fn run_tick_loop(
     }
 }
 
-/// Runs one tick and hands its Sample to the outlet.
+/// Runs one tick and hands its Sample to the outlet, then gives the sessions their turn when the tick
+/// is one, so that a turn never holds up a Sample.
 pub(super) fn run_one_tick(
     service: &mut SamplerService,
     outlet: &mut dyn TickLoopOutlet,
 ) -> ControlFlow<LoopEnd> {
     let sample_text = service.run_tick();
-    outlet.finish_tick(service, sample_text.as_deref())
+    outlet.finish_tick(service, sample_text.as_deref())?;
+    service.run_sessions_turn();
+    ControlFlow::Continue(())
 }
 
 /// Does the outlet's work until the monotonic clock reaches `tick_at_usec`.
@@ -92,9 +97,24 @@ pub(super) fn work_until(
     }
 }
 
-/// `--print`'s outlet: each Sample a line, flushed at once; it waits by sleeping.
+/// `--print`'s outlet: each Sample a line, flushed at once, and each source of the sessions too. It
+/// waits by sleeping, or, with the sessions on, on the channel their outcomes come through, for as
+/// long.
 pub(super) struct PrintOutlet<Output: Write> {
     pub(super) output: Output,
+    /// Where the sessions' outcomes come from; `None` without the sessions.
+    pub(super) sessions_outcomes: Option<Receiver<SessionsOutcome>>,
+}
+
+impl<Output: Write> PrintOutlet<Output> {
+    /// Writes one line and flushes it; a write that fails ends the loop.
+    fn write_line(&mut self, line: &str) -> ControlFlow<LoopEnd> {
+        let written = writeln!(self.output, "{line}").and_then(|()| self.output.flush());
+        match written {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(error) => ControlFlow::Break(LoopEnd::OutputFailed(error)),
+        }
+    }
 }
 
 impl<Output: Write> TickLoopOutlet for PrintOutlet<Output> {
@@ -107,24 +127,35 @@ impl<Output: Write> TickLoopOutlet for PrintOutlet<Output> {
         _service: &mut SamplerService,
         sample_text: Option<&str>,
     ) -> ControlFlow<LoopEnd> {
-        let Some(sample_text) = sample_text else {
-            return ControlFlow::Continue(());
-        };
-        let written = writeln!(self.output, "{sample_text}").and_then(|()| self.output.flush());
-        match written {
-            Ok(()) => ControlFlow::Continue(()),
-            Err(error) => ControlFlow::Break(LoopEnd::OutputFailed(error)),
+        match sample_text {
+            Some(sample_text) => self.write_line(sample_text),
+            None => ControlFlow::Continue(()),
         }
     }
 
-    /// Sleeps: there are no calls to answer.
+    /// Sleeps: there are no calls to answer. With the sessions on, it wakes for an outcome, and
+    /// writes the source it brings as `{"sessions":<source>}`.
     fn wait_for_work(
         &mut self,
-        _service: &mut SamplerService,
+        service: &mut SamplerService,
         wait: Duration,
     ) -> ControlFlow<LoopEnd> {
-        thread::sleep(wait);
-        ControlFlow::Continue(())
+        let Some(sessions_outcomes) = &self.sessions_outcomes else {
+            thread::sleep(wait);
+            return ControlFlow::Continue(());
+        };
+        match sessions_outcomes.recv_timeout(wait) {
+            Ok(outcome) => match service.take_sessions_outcome(outcome) {
+                Some(source_text) => self.write_line(&format!("{{\"sessions\":{source_text}}}")),
+                None => ControlFlow::Continue(()),
+            },
+            Err(RecvTimeoutError::Timeout) => ControlFlow::Continue(()),
+            // Nobody is left to send an outcome: the wait is slept, never spun through.
+            Err(RecvTimeoutError::Disconnected) => {
+                thread::sleep(wait);
+                ControlFlow::Continue(())
+            }
+        }
     }
 }
 
@@ -174,6 +205,10 @@ impl<Bus: ProgramBus> TickLoopOutlet for BusOutlet<Bus> {
             Ok(Some(BusEvent::Call(call))) => answer_call(&self.bus, service, &call),
             Ok(Some(BusEvent::NameVanished(unique_name))) => {
                 drop_vanished_caller(&self.bus, service, &unique_name);
+            }
+            // Kept as the latest source. No client can ask for it yet, so nothing is sent.
+            Ok(Some(BusEvent::SessionsOutcome(outcome))) => {
+                service.take_sessions_outcome(outcome);
             }
             Ok(Some(BusEvent::MessageFailed(failure))) => {
                 answer_failed_message(&self.bus, service, failure);

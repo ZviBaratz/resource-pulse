@@ -50,6 +50,12 @@ pub const COCKPIT_REDACTED_NAME: &str = "—";
 pub const COCKPIT_ID_MAX_CHARS: usize = 128;
 /// The longest row id published, in characters: a workspace id, a colon and a pane id.
 pub const COCKPIT_SESSION_ID_MAX_CHARS: usize = 2 * COCKPIT_ID_MAX_CHARS + 1;
+/// Seconds between samples of the sessions while a client watches them.
+pub const SESSIONS_WATCHED_INTERVAL_SECONDS: u64 = 10;
+/// Seconds between samples of the sessions while none does.
+pub const SESSIONS_UNWATCHED_INTERVAL_SECONDS: u64 = 60;
+/// How many times longer both are while the machine runs on battery.
+pub const BATTERY_CADENCE_MULTIPLIER: u64 = 3;
 /// herdr's API socket's path under the user's config home (`XDG_CONFIG_HOME`).
 pub const HERDR_SOCKET_RELATIVE_PATH: &str = "herdr/herdr.sock";
 /// Milliseconds herdr has to answer one request: connect, send and the reply together.
@@ -159,6 +165,9 @@ pub fn constant_lines() -> Vec<String> {
         format!("COCKPIT_REDACTED_NAME={COCKPIT_REDACTED_NAME}"),
         format!("COCKPIT_ID_MAX_CHARS={COCKPIT_ID_MAX_CHARS}"),
         format!("COCKPIT_SESSION_ID_MAX_CHARS={COCKPIT_SESSION_ID_MAX_CHARS}"),
+        format!("SESSIONS_WATCHED_INTERVAL_SECONDS={SESSIONS_WATCHED_INTERVAL_SECONDS}"),
+        format!("SESSIONS_UNWATCHED_INTERVAL_SECONDS={SESSIONS_UNWATCHED_INTERVAL_SECONDS}"),
+        format!("BATTERY_CADENCE_MULTIPLIER={BATTERY_CADENCE_MULTIPLIER}"),
         format!("HERDR_SOCKET_RELATIVE_PATH={HERDR_SOCKET_RELATIVE_PATH}"),
         format!("HERDR_REQUEST_TIMEOUT_MS={HERDR_REQUEST_TIMEOUT_MS}"),
         format!("HERDR_FOCUS_REQUEST_TIMEOUT_MS={HERDR_FOCUS_REQUEST_TIMEOUT_MS}"),

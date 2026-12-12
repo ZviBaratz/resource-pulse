@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use serde_json::{json, Value};
 
 use super::*;
+use crate::constants::SAMPLE_INTERVAL_SECONDS;
 use crate::sessions::session_row::SessionRow;
 use crate::sessions::test_fakes::{
     session_file_path, session_file_text, stat_path, stat_text, status_path, status_text,
@@ -123,7 +124,8 @@ impl Desk {
             wall_clock: Box::new(SettableWallClock(Rc::clone(&self.wall_clock_usec))),
             log: Box::new(move |line| logged_lines.borrow_mut().push(line.to_string())),
         };
-        SessionsSampler::new(places, ports)
+        let ages = SessionsAges::at_tick_interval(SAMPLE_INTERVAL_SECONDS * USEC_PER_SECOND);
+        SessionsSampler::new(places, ages, ports)
     }
 
     /// Has herdr answer with the agents and workspaces as they are now.

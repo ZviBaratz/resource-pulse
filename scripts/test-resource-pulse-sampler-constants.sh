@@ -46,7 +46,7 @@ RUST_CONSTANTS_MODULE="$CRATE_DIR/src/constants.rs"
 DESKTOP_NAMES_REFERENCE="$REPO_ROOT/gnome-shell/tests/desktop-names-reference.js"
 DESKTOP_FIXTURES="$CRATE_DIR/tests/fixtures/desktop"
 # How many constant names the program prints and the gjs comparison tallies: the names both languages hold.
-EXPECTED_CONSTANT_NAME_COUNT=27
+EXPECTED_CONSTANT_NAME_COUNT=30
 # A constant's name where the JavaScript exports it and where the crate defines it, one to a line as the house style and
 # rustfmt write each: `export const NAME =` and `pub const NAME:`.
 JAVASCRIPT_CONSTANT_EXPORT_PATTERN='^export const ([A-Za-z_][A-Za-z0-9_]*) ='

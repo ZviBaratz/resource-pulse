@@ -27,6 +27,7 @@ use std::fmt;
 use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,7 @@ use zbus::{Connection, DBusError, MatchRule, Message, MessageStream, OwnedVarian
 
 use crate::caught_panic::catching_panic;
 use crate::constants::{RESOURCE_PULSE_INTERFACE_NAME, RESOURCE_PULSE_OBJECT_PATH};
+use crate::sessions::sessions_worker::{SendSessionsOutcome, SessionsOutcome};
 
 /// How long a call to the bus daemon (asking for the name, following and unfollowing a caller) may
 /// wait for its answer before it fails: D-Bus's default reply time-out, libdbus's and GDBus's own.
@@ -83,6 +85,8 @@ pub enum BusEvent {
     Call(IncomingCall),
     /// A unique name the program followed has left the bus. It is followed no more.
     NameVanished(String),
+    /// What came of a sessions sample, from the sessions worker's thread.
+    SessionsOutcome(SessionsOutcome),
     /// A message whose handling on the receiving thread panicked. That message is lost; the
     /// program logs the failure and, when the message was a call, answers it with an error.
     MessageFailed(MessageFailure),
@@ -259,7 +263,8 @@ impl From<zbus::Error> for BusError {
     }
 }
 
-/// What the receiving thread passes on: only what [`BusLink::next_event`] can act on.
+/// What the threads beside the loop pass on: the receiving thread, only what
+/// [`BusLink::next_event`] can act on, and the sessions worker, what came of its samples.
 #[derive(Debug)]
 enum IncomingMessage {
     Call(IncomingCall),
@@ -269,6 +274,23 @@ enum IncomingMessage {
     HandlingFailed(MessageFailure),
     /// The stream of incoming messages has ended, as the end says.
     StreamEnded(StreamEnd),
+    /// The receiving thread has ended, whether it sent the stream's end first or died. It says so
+    /// itself, as the channel cannot: the channel is open for as long as the loop can give a sender
+    /// to the sessions worker.
+    ReceivingThreadEnded,
+    /// What came of a sessions sample.
+    SessionsOutcome(SessionsOutcome),
+}
+
+/// Says that the receiving thread has ended, when it is dropped: at the thread's end, a panic's
+/// included.
+struct ReceivingThreadEndNotice(Sender<IncomingMessage>);
+
+impl Drop for ReceivingThreadEndNotice {
+    /// A send fails only once the BusLink is gone, and then nobody is left to tell.
+    fn drop(&mut self) {
+        let _ = self.0.send(IncomingMessage::ReceivingThreadEnded);
+    }
 }
 
 /// The connection, the channel the receiving thread fills, and the names being followed.
@@ -287,6 +309,8 @@ enum IncomingMessage {
 pub struct BusLink {
     connection: Connection,
     incoming_messages: IncomingChannel,
+    /// The channel's sending end, for the sessions worker.
+    message_sender: Sender<IncomingMessage>,
     /// Unique names whose departure is reported as [`BusEvent::NameVanished`].
     followed_names: RefCell<HashSet<String>>,
     /// Events found outside [`BusLink::next_event`], which it hands out first.
@@ -305,13 +329,17 @@ impl BusLink {
         // while nothing is listening.
         let incoming_stream = MessageStream::from(&connection);
         let (message_sender, incoming_messages) = mpsc::channel();
+        let receiving_thread_sender = message_sender.clone();
         thread::Builder::new()
             .name(RECEIVING_THREAD_NAME.to_owned())
-            .spawn(move || forward_incoming_messages(incoming_stream, message_sender, pass_on))
+            .spawn(move || {
+                forward_incoming_messages(incoming_stream, receiving_thread_sender, pass_on)
+            })
             .map_err(BusError::ReceivingThread)?;
         Ok(BusLink {
             connection,
             incoming_messages: IncomingChannel::new(incoming_messages),
+            message_sender,
             followed_names: RefCell::default(),
             pending_events: RefCell::default(),
         })
@@ -325,6 +353,17 @@ impl BusLink {
         self.connection
             .unique_name()
             .map_or("", |unique_name| unique_name.as_str())
+    }
+
+    /// What puts a sessions sample's outcome, from any thread, into the channel
+    /// [`BusLink::next_event`] waits on, so that the loop wakes for it and everything sent on the
+    /// bus still leaves from the loop's thread.
+    pub fn sessions_outcome_sender(&self) -> SendSessionsOutcome {
+        let message_sender = self.message_sender.clone();
+        // A send fails only once the BusLink is gone, and then nobody is left to tell.
+        Arc::new(move |outcome| {
+            let _ = message_sender.send(IncomingMessage::SessionsOutcome(outcome));
+        })
     }
 
     /// Asks for the name with DO_NOT_QUEUE only.
@@ -362,6 +401,13 @@ impl BusLink {
             };
             match incoming_message {
                 IncomingMessage::Call(call) => return Ok(Some(BusEvent::Call(call))),
+                IncomingMessage::SessionsOutcome(outcome) => {
+                    return Ok(Some(BusEvent::SessionsOutcome(outcome)))
+                }
+                // The channel gives this as `Received::ReceivingThreadEnded`, or as the stream's end.
+                IncomingMessage::ReceivingThreadEnded => {
+                    return Ok(Some(BusEvent::ReceivingThreadEnded))
+                }
                 IncomingMessage::HandlingFailed(failure) => {
                     return Ok(Some(BusEvent::MessageFailed(failure)))
                 }
@@ -537,6 +583,7 @@ fn forward_incoming_messages<IncomingStream>(
 ) where
     IncomingStream: Stream<Item = zbus::Result<Message>>,
 {
+    let _end_notice = ReceivingThreadEndNotice(message_sender.clone());
     zbus::block_on(async move {
         let mut incoming_stream = pin!(incoming_stream);
         loop {
@@ -592,6 +639,8 @@ struct IncomingChannel {
     receiver: Receiver<IncomingMessage>,
     /// How the stream ended, once that has come through; given again on every later wait.
     stream_end: Option<StreamEnd>,
+    /// Whether the receiving thread has said it ended.
+    has_thread_ended: bool,
 }
 
 /// What one wait on the channel gave.
@@ -609,13 +658,21 @@ impl IncomingChannel {
         IncomingChannel {
             receiver,
             stream_end: None,
+            has_thread_ended: false,
         }
     }
 
     /// The next message within `wait`, or why there is none: the wait passed, or the thread is
     /// gone. A thread gone after the stream's end is that same end again, never a death.
     fn receive(&mut self, wait: Duration) -> Received {
+        if self.has_thread_ended {
+            return self.end_of_thread();
+        }
         match self.receiver.recv_timeout(wait) {
+            Ok(IncomingMessage::ReceivingThreadEnded) | Err(RecvTimeoutError::Disconnected) => {
+                self.has_thread_ended = true;
+                self.end_of_thread()
+            }
             Ok(incoming_message) => {
                 if let IncomingMessage::StreamEnded(stream_end) = &incoming_message {
                     self.stream_end = Some(stream_end.clone());
@@ -623,14 +680,15 @@ impl IncomingChannel {
                 Received::Message(incoming_message)
             }
             Err(RecvTimeoutError::Timeout) => Received::TimedOut,
-            // The thread sends the stream's end before it ends, so its end with none sent first
-            // is its death, and the connection may still be up.
-            Err(RecvTimeoutError::Disconnected) => match &self.stream_end {
-                Some(stream_end) => {
-                    Received::Message(IncomingMessage::StreamEnded(stream_end.clone()))
-                }
-                None => Received::ReceivingThreadEnded,
-            },
+        }
+    }
+
+    /// What every wait gives once the thread is gone. The thread sends the stream's end before it
+    /// ends, so its end with none sent first is its death, and the connection may still be up.
+    fn end_of_thread(&self) -> Received {
+        match &self.stream_end {
+            Some(stream_end) => Received::Message(IncomingMessage::StreamEnded(stream_end.clone())),
+            None => Received::ReceivingThreadEnded,
         }
     }
 }

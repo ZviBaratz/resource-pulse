@@ -11,6 +11,11 @@
 //!   carried out inside a catch and answered, with an error reply when the catch caught something.
 //!   Everything is sent from this thread, so a state reply carrying sequence N leaves after Sample N
 //!   and before Sample N+1, and a watch's reveal leaves before the watch call's reply.
+//! - **The sessions are sampled off the loop**, on a worker thread of their own, so a herdr that
+//!   hangs holds up no tick. The loop gives the worker a sample on some of its ticks, after that
+//!   tick's Sample has gone, and takes what comes of it from the channel it waits on already. The
+//!   thread starts at the first ask, which only `--print --with-sessions` makes: nothing on the bus
+//!   asks for the sessions yet.
 //! - **A fault costs one tick or one call, never the process:** a panic is caught, logged
 //!   rate-limited under a stable key, and the next tick runs.
 //! - **Ticks do not drift, and a missed one is skipped** (`tick_schedule.rs`); a tick's number
@@ -37,18 +42,22 @@
 mod calls;
 mod ending;
 mod sampler_service;
+mod sessions_sampling;
 mod tick_loop;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{mpsc, Arc};
 
 use crate::bus::{BusError, BusLink, NameOutcome};
 use crate::constants::{constant_lines, RESOURCE_PULSE_BUS_NAME};
-use crate::log_line::LinePriority;
+use crate::log_line::{write_log_line, LinePriority};
 use crate::watchdog::notify_alive;
 use ending::{ending_of_loop, ending_of_name_not_owned, ending_of_output_failure, exit_with};
 use sampler_service::SamplerService;
+use sessions_sampling::sessions_turns_with_real_ports;
+pub use sessions_sampling::SessionsSettings;
 use tick_loop::{run_tick_loop, BusOutlet, PrintOutlet};
 
 /// Exit status when the name was never owned: another copy holds it, or there is no bus.
@@ -80,6 +89,7 @@ const SAMPLE_SEND_FAILURE_LOG_KEY: &str = "cannot send a Sample";
 const REPLY_FAILURE_LOG_KEY: &str = "cannot answer a call";
 const WATCHDOG_FAILURE_LOG_KEY: &str = "cannot notify the watchdog";
 const BUS_LINK_FAILURE_LOG_KEY: &str = "bus link failed";
+const SESSIONS_TURN_FAILURE_LOG_KEY: &str = "sessions turn failed";
 const MESSAGE_FAILURE_LOG_KEY: &str = "receiving a message failed";
 
 /// Where the sampler reads and how fast it ticks.
@@ -129,12 +139,27 @@ fn print_lines<Line: AsRef<str>>(lines: &[Line]) -> ExitCode {
 }
 
 /// `--print`: `initialize`, then the tick loop with no bus, each Sample a line on stdout, until stdout
-/// closes.
-pub fn print_samples(settings: &SamplerSettings) -> ExitCode {
+/// closes. With `sessions`, the sessions are sampled too, at the pace of a client that watches them,
+/// and each source is a line of its own.
+pub fn print_samples(settings: &SamplerSettings, sessions: Option<&SessionsSettings>) -> ExitCode {
     let mut service = SamplerService::with_real_ports(&settings.fs_root);
     service.initialize();
+    let sessions_outcomes = sessions.map(|sessions| {
+        let (outcome_sender, outcomes) = mpsc::channel();
+        let environment = |name: &str| std::env::var(name).ok();
+        service.sample_sessions(sessions_turns_with_real_ports(
+            settings,
+            sessions.locations(&environment),
+            true,
+            // The loop holds the receiver for the life of the process.
+            Arc::new(move |outcome| drop(outcome_sender.send(outcome))),
+            write_log_line,
+        ));
+        outcomes
+    });
     let mut outlet = PrintOutlet {
         output: io::stdout().lock(),
+        sessions_outcomes,
     };
     let loop_end = run_tick_loop(&mut service, settings.tick_interval_usec, &mut outlet);
     exit_with(&ending_of_loop(loop_end))

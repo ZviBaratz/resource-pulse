@@ -13,10 +13,14 @@ use crate::real_ports::{
 };
 use crate::sampler::{Publish, Sampler, SamplerPorts};
 use crate::service::ServiceFace;
+use crate::sessions::sessions_json::sessions_source_text;
+use crate::sessions::sessions_turns::SessionsTurns;
+use crate::sessions::sessions_worker::SessionsOutcome;
+use crate::tick_schedule::slot_number_at;
 
 use super::{
     failure_log_writer, WriteLogLine, HOME_VARIABLE, INITIALIZE_FAILURE_LOG_KEY,
-    TICK_FAILURE_LOG_KEY,
+    SESSIONS_TURN_FAILURE_LOG_KEY, TICK_FAILURE_LOG_KEY,
 };
 
 /// Everything the tick loop works on, in either mode: the sampler, its face on the bus, the clocks,
@@ -40,6 +44,16 @@ pub(super) struct SamplerService {
     /// Whether any watch is held, as the sampler last took it (`_isDetailWatchedForSampler`):
     /// recorded only once `set_detail_watched` returned.
     is_detail_watched_for_sampler: bool,
+    /// The sessions' turns; `None` while nobody has asked for the sessions, which then cost nothing.
+    sessions_turns: Option<SessionsTurns>,
+    tick_grid: TickGrid,
+}
+
+/// The grid the ticks run on, which the sessions' turns are told by.
+#[derive(Debug, Default, Clone, Copy)]
+struct TickGrid {
+    first_tick_at_usec: u64,
+    interval_usec: u64,
 }
 
 impl SamplerService {
@@ -64,6 +78,8 @@ impl SamplerService {
             error_log: RateLimitedLog::new(log_writer),
             ticks_run: 0,
             is_detail_watched_for_sampler: false,
+            sessions_turns: None,
+            tick_grid: TickGrid::default(),
         }
     }
 
@@ -107,6 +123,10 @@ impl SamplerService {
     /// never read as late.
     pub(super) fn start_tick_grid(&mut self, first_tick_at_usec: u64, interval_usec: u64) {
         self.missed_tick_counter = MissedTickCounter::new(first_tick_at_usec, interval_usec);
+        self.tick_grid = TickGrid {
+            first_tick_at_usec,
+            interval_usec,
+        };
     }
 
     /// Logs a failure of the program's own, at most once per ten minutes for its key.
@@ -145,6 +165,46 @@ impl SamplerService {
                 None
             }
         }
+    }
+
+    /// Samples the sessions from the next tick on, by these turns.
+    pub(super) fn sample_sessions(&mut self, sessions_turns: SessionsTurns) {
+        self.sessions_turns = Some(sessions_turns);
+    }
+
+    /// Gives the sessions their turn when this tick is one, inside a catch: a panic is logged, and
+    /// costs the turn alone. Nothing to do while nobody has asked for the sessions.
+    pub(super) fn run_sessions_turn(&mut self) {
+        let Some(sessions_turns) = &mut self.sessions_turns else {
+            return;
+        };
+        let (clock, error_log) = (self.clock.as_ref(), &mut self.error_log);
+        let grid = self.tick_grid;
+        let turned = catching_panic(|| {
+            let now_usec = clock.monotonic_usec();
+            let tick_slot = slot_number_at(grid.first_tick_at_usec, grid.interval_usec, now_usec);
+            sessions_turns.take_tick(tick_slot.unwrap_or_default(), &mut |line, template_key| {
+                error_log.log(clock, line, template_key)
+            });
+        });
+        if let Err(panic_text) = turned {
+            self.log_failure(
+                &format!("sessions turn failed: {panic_text}"),
+                SESSIONS_TURN_FAILURE_LOG_KEY,
+            );
+        }
+    }
+
+    /// Takes what came of a sessions sample, a failure being logged, and gives the JSON text of the
+    /// source it made.
+    pub(super) fn take_sessions_outcome(&mut self, outcome: SessionsOutcome) -> Option<String> {
+        let (clock, error_log) = (self.clock.as_ref(), &mut self.error_log);
+        self.sessions_turns
+            .as_mut()?
+            .take_outcome(outcome, &mut |line, template_key| {
+                error_log.log(clock, line, template_key)
+            })
+            .map(sessions_source_text)
     }
 
     /// The ticks missed before the tick that runs now, from the two clocks read in turn: the

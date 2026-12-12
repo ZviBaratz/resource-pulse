@@ -66,13 +66,21 @@ impl SharedReads<'_> {
 
 /// Reads the sessions' facts, and remembers across samples what makes the next ones cheaper: each
 /// pane's Claude process, and where each transcript was found.
-#[derive(Default)]
 pub(super) struct SessionFactsReader {
     pane_processes: PaneProcesses,
     transcript_search: TranscriptSearch,
 }
 
 impl SessionFactsReader {
+    /// A reader that remembers nothing yet, and will remember a pane's process for
+    /// `process_info_max_age_usec`.
+    pub fn new(process_info_max_age_usec: u64) -> Self {
+        Self {
+            pane_processes: PaneProcesses::new(process_info_max_age_usec),
+            transcript_search: TranscriptSearch::default(),
+        }
+    }
+
     /// Reads each session's facts, from its session file's process where it has one, otherwise from
     /// its pane's; then forgets what it remembers of the panes and sessions not among these.
     ///

@@ -27,6 +27,9 @@ const SAMPLER_PROGRAM_PATH: &str = env!("CARGO_BIN_EXE_resource-pulse-sampler");
 const FAST_TICK_INTERVAL_MS: &str = "50";
 /// How many Samples the print row reads before it lets go of the pipe.
 const PRINTED_SAMPLE_COUNT: u64 = 3;
+/// The lines up to the second sessions source: turns come at the first tick and the sixth, and the
+/// seventh Sample is more than a source takes to follow its own.
+const LINES_OF_TWO_SESSIONS_TURNS: usize = 9;
 /// The variable a C library reads the local time zone from.
 const TIME_ZONE_VARIABLE: &str = "TZ";
 /// The two zones of the label row, nine hours apart all year (neither has summer time).
@@ -39,23 +42,33 @@ const LABEL_TOLERANCE_MINUTES: i64 = 1;
 const MINUTES_PER_HOUR: i64 = 60;
 const MINUTES_PER_DAY: i64 = 24 * MINUTES_PER_HOUR;
 
-/// Starts `--print` on root-a, ticking fast, its stdout and stderr piped, with `TZ` set when given.
-fn spawn_print_mode(time_zone: Option<&str>) -> (ChildGuard, BufReader<ChildStdout>) {
+/// `--print` on root-a, ticking fast.
+fn print_mode_command() -> Command {
     let mut command = Command::new(SAMPLER_PROGRAM_PATH);
     common::pin_data_directories(&mut command);
     command
         .arg("--print")
         .arg("--fs-root")
         .arg(fixture_root("root-a"))
-        .args(["--tick-interval-ms", FAST_TICK_INTERVAL_MS])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(time_zone) = time_zone {
-        command.env(TIME_ZONE_VARIABLE, time_zone);
-    }
+        .args(["--tick-interval-ms", FAST_TICK_INTERVAL_MS]);
+    command
+}
+
+/// Starts the command, its stdout and stderr piped.
+fn spawn_piped(mut command: Command) -> (ChildGuard, BufReader<ChildStdout>) {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = ChildGuard(command.spawn().expect("the program starts"));
     let stdout = BufReader::new(child.0.stdout.take().expect("a stdout pipe"));
     (child, stdout)
+}
+
+/// Starts [`print_mode_command`], with `TZ` set when given.
+fn spawn_print_mode(time_zone: Option<&str>) -> (ChildGuard, BufReader<ChildStdout>) {
+    let mut command = print_mode_command();
+    if let Some(time_zone) = time_zone {
+        command.env(TIME_ZONE_VARIABLE, time_zone);
+    }
+    spawn_piped(command)
 }
 
 /// The next line on the program's stdout, parsed.
@@ -113,6 +126,34 @@ fn print_writes_one_sample_per_publish_and_ends_quietly_with_0_once_its_reader_l
             String::new()
         )
     );
+}
+
+/// `--with-sessions` writes the sessions' source on a line of its own beside the Samples: here that of
+/// a herdr that is not running, as at a home with no socket, at the watched pace.
+#[test]
+fn with_sessions_print_writes_the_sessions_source_too() {
+    let no_such_place = std::env::temp_dir().join("rp-print-mode-no-such-place");
+    let mut command = print_mode_command();
+    command
+        .arg("--with-sessions")
+        .arg("--sessions-home")
+        .arg(&no_such_place)
+        .arg("--herdr-socket")
+        .arg(no_such_place.join("herdr.sock"));
+    let (_child, mut stdout) = spawn_piped(command);
+    let lines: Vec<Value> = (0..LINES_OF_TWO_SESSIONS_TURNS)
+        .map(|_| read_sample(&mut stdout))
+        .collect();
+    let sources: Vec<&Value> = lines
+        .iter()
+        .filter_map(|line| line.get("sessions"))
+        .collect();
+    assert_eq!(sources.len(), 2, "{lines:?}");
+    for source in sources {
+        assert_eq!(source["herdrRunning"], Value::Bool(false));
+        assert_eq!(source["intervalSeconds"], Value::from(10));
+        assert_eq!(source["rows"], Value::Array(Vec::new()));
+    }
 }
 
 /// The clock label is local time: the first label under `TZ=UTC` and
