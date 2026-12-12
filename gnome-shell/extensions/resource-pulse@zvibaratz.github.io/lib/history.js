@@ -43,6 +43,13 @@ export class RingBuffer {
     }
 
     /**
+     * @returns {boolean} True while it holds its capacity: each push drops the oldest sample.
+     */
+    get isFull() {
+        return this._items.length === this._capacity;
+    }
+
+    /**
      * @param {number} count - How many of the newest samples to return.
      * @returns {Array<number|null>} The newest samples, oldest first.
      */

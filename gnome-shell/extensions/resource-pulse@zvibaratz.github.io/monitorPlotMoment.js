@@ -339,7 +339,7 @@ export class MonitorPlotMoment {
         const chipMarkups = this._chipMarkups;
         const {monitorLayout} = this._plotMomentTile;
         const places = plotMomentPlaces({
-            geometry: monitorLayout.geometry(), rowWordsPx: monitorLayout.rowWordsPx(), slot: this._pointedSlot,
+            geometry: monitorLayout.geometry(), rowWordsPx: monitorLayout.rowWordsPx(), slot: readings.slot,
             isLineShown: readings.isLineShown,
             dotFractions: {cpu: readings.cpu?.fraction ?? null, memory: readings.memory?.fraction ?? null},
             chipSizesPx: {

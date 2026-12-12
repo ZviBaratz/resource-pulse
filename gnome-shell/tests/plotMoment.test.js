@@ -82,6 +82,25 @@ function wordsOf(pieces) {
  *     null for no pressure history) or anything plotMomentReadings takes.
  * @returns {object} plotMomentReadings' answer.
  */
+test('plotMoment: the left edge while the traces lag a repaint: a full history has since dropped the oldest Samples ' +
+    'drawn, so the moment moves right to the oldest Sample still held, line and all; a short one dropped none, and ' +
+    'the slots left of its trace read none', () => {
+    const fullLagged = tonedReadingsAt({slot: 0, traceLagSlotCount: 1});
+    const shortHistory = historyOf(index => index / 200, 100);
+    const shortLagged = tonedReadingsAt({slot: 0, traceLagSlotCount: 1, cpuValues: shortHistory,
+        memoryValues: shortHistory});
+    assertEqual({
+        fullLagged: [fullLagged.slot, wordsOf(fullLagged.cpu.pieces), wordsOf(fullLagged.time)],
+        shortLagged: [shortLagged.slot, shortLagged.cpu.fraction],
+        heldSlots: [[0, 1, true], [0, 3, true], [5, 3, true], [0, 1, false], [LAST_SLOT, 1, true]]
+            .map(([slot, lag, isHistoryFull]) => plotMoment.heldPlotMomentSlot(slot, lag, isHistoryFull)),
+    }, {
+        fullLagged: [1, '0%', '4m 58s ago · 13:57:38  ↗ Resources'],
+        shortLagged: [0, null],
+        heldSlots: [1, 3, 5, 0, LAST_SLOT],
+    });
+});
+
 function tonedReadingsAt({cpuValues = CPU_VALUES, memoryValues = MEMORY_VALUES, pressureValues = PRESSURE_VALUES,
     ...changes}) {
     return plotMoment.plotMomentReadings({
