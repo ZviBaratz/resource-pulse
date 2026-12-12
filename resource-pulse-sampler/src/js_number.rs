@@ -42,14 +42,30 @@ pub fn js_number_text(value: f64) -> String {
 }
 
 /// The fewest significant digits that read back as `value`, and where the decimal point goes:
-/// `value` is `0.<digits> × 10^point_position`, as ECMA-262 names them `s` and `n`. Rust's
-/// shortest exponent form (`{:e}`) gives the same digits JavaScript picks: the fewest, and of
-/// those the closest to the value.
+/// `value` is `0.<digits> × 10^point_position`, as ECMA-262 names them `s` and `n`.
+///
+/// Rust's shortest exponent form (`{:e}`) gives as many digits as JavaScript writes, and of those
+/// the closest to the value. A value halfway between two such texts takes the larger there and the
+/// even one in JavaScript, as Rust's form with a number of digits asked for does. That form of
+/// some powers of two reads back as the number below, as the gap below one is half the gap above,
+/// and the shortest form stands then.
 fn shortest_digits(value: f64) -> (String, i32) {
-    let exponent_form = format!("{value:e}");
+    let shortest_form = format!("{value:e}");
+    let (digits, point_position) = digits_and_point_position(&shortest_form);
+    let digits_after_first = digits.len().saturating_sub(1);
+    let even_on_tie_form = format!("{value:.digits_after_first$e}");
+    if even_on_tie_form.parse() == Ok(value) {
+        digits_and_point_position(&even_on_tie_form)
+    } else {
+        (digits, point_position)
+    }
+}
+
+/// The digits of a number in Rust's exponent form (`1.5e-7`), and its point position.
+fn digits_and_point_position(exponent_form: &str) -> (String, i32) {
     let (mantissa, exponent_text) = exponent_form
         .split_once('e')
-        .unwrap_or((exponent_form.as_str(), "0"));
+        .unwrap_or((exponent_form, "0"));
     let exponent: i32 = exponent_text.parse().unwrap_or(0);
     let digits: String = mantissa
         .chars()

@@ -1,22 +1,29 @@
 // Writes the sessions model's golden files: each case's inputs, and the text the JavaScript gives for them. The cases
-// copy the inputs of claudeSessionFiles.test.js and sessionStateHistory.test.js (a row added there needs its case added
-// here too), with cases beyond them: texts that pin where JSON.parse and the compiled sampler's JSON reader could
-// differ, file names that pin the name's pattern, and runs of samples that pin the history's order. The sampler's port
-// of those modules (resource-pulse-sampler/src/sessions/) is held to them byte for byte by
+// copy the inputs of claudeSessionFiles.test.js and sessionStateHistory.test.js here, of sessions.test.js in
+// sessionsSourceGolden.js and of nameGuard.test.js in nameGuardGolden.js (a row added to a test needs its case added
+// too), with cases beyond them: texts that pin where JSON.parse and the compiled sampler's JSON reader could differ,
+// file names that pin the name's pattern, and runs of samples that pin the history's order. The sampler's port of those
+// modules (resource-pulse-sampler/src/sessions/) is held to them byte for byte by
 // resource-pulse-sampler/tests/sessions_golden.rs, and scripts/test-resource-pulse-sampler.sh writes them again and
 // fails on any difference, so the JavaScript and the committed files cannot drift apart.
 // gnome-shell/tests/golden/README.md says what each file holds.
 //   gjs -m gnome-shell/tests/write-sessions-goldens.js <directory to write into>
-// Exit 2 when it could not write.
+// Exit 1, with the error, when a file would hold the shape of a credential; exit 2 when it could not write.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as claudeSessionFiles from '../extensions/resource-pulse@zvibaratz.github.io/lib/claudeSessionFiles.js';
 import * as sessionStateHistory from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionStateHistory.js';
 import {sessionFileText} from './claudeSessionFileTexts.js';
+import {nameGuardGolden} from './nameGuardGolden.js';
+import {isCommittable} from './secretShapeSamples.js';
+import {sessionsSourceGolden} from './sessionsSourceGolden.js';
 
 const COULD_NOT_WRITE_EXIT_CODE = 2;
 /** How the files are laid out: indented JSON with two spaces and a final newline, so a diff shows what changed. */
 const JSON_INDENT_SPACES = 2;
+/** Matches each UTF-16 unit the files hold as an escape: all but printable ASCII and the indentation's line ends. */
+const ESCAPED_UNIT_PATTERN = /[^\n -~]/g;
+const UNICODE_ESCAPE_DIGITS = 4;
 
 // claudeSessionFiles.test.js's inputs.
 const STATUS_SINCE_MS = 1_796_200_000_123;
@@ -188,19 +195,34 @@ function sessionStateHistoryGolden() {
 /** Each golden file's name, and what writes it. */
 const GOLDENS_BY_FILE_NAME = {
     'claude-session-files.json': claudeSessionFilesGolden,
+    'name-guard.json': nameGuardGolden,
     'session-state-history.json': sessionStateHistoryGolden,
+    'sessions-source.json': sessionsSourceGolden,
 };
+
+/**
+ * @param {object} golden - A golden file's content.
+ * @returns {string} The file's text: indented JSON in printable ASCII, so no file holds a character nobody can see.
+ */
+function goldenFileText(golden) {
+    const escapeOf = unit => `\\u${unit.charCodeAt(0).toString(16).padStart(UNICODE_ESCAPE_DIGITS, '0')}`;
+    const jsonText = JSON.stringify(golden, null, JSON_INDENT_SPACES);
+    return `${jsonText.replace(ESCAPED_UNIT_PATTERN, escapeOf)}\n`;
+}
 
 /**
  * Writes every golden file into a directory.
  *
  * @param {string} directoryPath - The directory; made when missing.
  * @returns {void}
+ * @throws {Error} When a file would hold the shape of a credential.
  */
 function writeGoldens(directoryPath) {
     GLib.mkdir_with_parents(directoryPath, 0o755);
     for (const [fileName, buildGolden] of Object.entries(GOLDENS_BY_FILE_NAME)) {
-        const text = `${JSON.stringify(buildGolden(), null, JSON_INDENT_SPACES)}\n`;
+        const text = goldenFileText(buildGolden());
+        if (!isCommittable(text))
+            throw new Error(`${fileName} would hold the shape of a credential: write that text as its pieces`);
         const file = Gio.File.new_for_path(GLib.build_filenamev([directoryPath, fileName]));
         file.replace_contents(new TextEncoder().encode(text), null, false, Gio.FileCreateFlags.NONE, null);
     }

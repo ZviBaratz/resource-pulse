@@ -27,7 +27,8 @@ pub mod proc;
 #[cfg(test)]
 mod tests;
 
-/// Bytes in one kibibyte, the unit `/proc/meminfo` and `/proc/swaps` count in.
+/// Bytes in one kibibyte, the unit `/proc/meminfo`, `/proc/swaps` and `/proc/<pid>/status` count
+/// in.
 pub(crate) const BYTES_PER_KIB: u64 = 1024;
 /// The radix of every number these files hold.
 const DECIMAL_RADIX: u32 = 10;

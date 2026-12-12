@@ -47,7 +47,7 @@ pub struct ClaudeSessionFile {
     /// When that status began, in microseconds since the epoch; `None` when not known.
     pub status_since_usec: Option<f64>,
     /// What a waiting session waits for, such as `permission prompt`, as the file says it
-    /// (unguarded); `None` when it does not wait or does not say.
+    /// (unguarded), never empty; `None` when it does not wait or does not say.
     pub waiting_for: Option<String>,
 }
 

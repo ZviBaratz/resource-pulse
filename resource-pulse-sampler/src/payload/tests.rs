@@ -31,13 +31,6 @@ const GJS_STATE_BEFORE_ANY_SAMPLE_TEXT: &str = r#"{"protocol":1,"serviceStartedA
 /// The gjs text of GetState after two publishes, with empty histories.
 const GJS_STATE_WITH_SNAPSHOT_TEXT: &str = r#"{"protocol":1,"serviceStartedAtUsec":1794000000000000,"latestSampledAtUsec":1794000004000000,"sequence":2,"snapshot":{"takenAtUsec":123000000,"takenAtClockLabel":"14:02","cpuBusyPercent":50,"cpuClusters":{"performancePercent":60.5,"efficiencyPercent":20},"memory":{"usedBytes":8000000000,"totalBytes":32000000000},"swap":{"zramUsedBytes":0,"zramRamBytes":0,"diskBytes":0},"pressureAvg10":{"cpu":0.5,"memory":0,"io":null},"apps":{"topCpu":{"groupKey":"app:org.example.Editor","name":"Editor","cpuPercent":31.25},"topMemory":{"groupKey":"app:org.example.Editor","name":"Editor","memoryBytes":2000000000},"cpuRanking":[{"groupKey":"app:org.example.Editor","name":"Editor","cpuPercent":31.25}],"memoryRanking":[{"groupKey":"app:org.example.Editor","name":"Editor","memoryBytes":2000000000}]},"isComplete":true},"histories":{"cpu":[],"memory":[],"pressureAvg10":{"cpu":[],"memory":[],"io":[]}}}"#;
 
-/// The text of a name written as a JSON string.
-fn string_text(value: &str) -> String {
-    let mut text = String::new();
-    push_string(&mut text, value);
-    text
-}
-
 /// What `serde_json` (rounding correctly) reads a number text back as.
 fn parsed_bits(number_text: &str) -> u64 {
     let parsed: serde_json::Value = serde_json::from_str(number_text).unwrap();
@@ -562,31 +555,6 @@ fn an_integer_field_is_written_from_the_integer_never_through_a_float() {
     assert!(state.starts_with(
         r#"{"protocol":1,"serviceStartedAtUsec":18446744073709551615,"latestSampledAtUsec":18446744073709551613,"sequence":18446744073709551614,"#
     ));
-}
-
-#[test]
-fn a_name_is_escaped_as_json_requires_and_parses_back_to_itself() {
-    let control_characters: String = (0_u8..0x20).map(char::from).collect();
-    let names = [
-        "plain".to_string(),
-        r#"quote " here"#.to_string(),
-        r"back \ slash".to_string(),
-        control_characters,
-        "del \u{7f} and café and 日本 and \u{2028}".to_string(),
-        "astral \u{1F600} and \u{10FFFF}".to_string(),
-        String::new(),
-    ];
-    for name in &names {
-        let text = string_text(name);
-        assert!(
-            !text.chars().any(|character| character < ' '),
-            "a raw control character in {text:?}"
-        );
-        let parsed: String = serde_json::from_str(&text).unwrap();
-        assert_eq!(&parsed, name, "{name:?} written as {text}");
-    }
-    assert_eq!(string_text("a\"b\\c\n"), r#""a\"b\\c\n""#);
-    assert_eq!(string_text("\u{1}"), r#""\u0001""#);
 }
 
 #[test]

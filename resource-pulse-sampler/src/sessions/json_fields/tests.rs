@@ -132,4 +132,75 @@ fn a_number_beyond_a_double_is_skipped_unread_and_refused_read() {
         Some("a".to_string())
     );
     assert_eq!(parse_json_object::<TestFields>(r#"{"number":1e400}"#), None);
+    assert!(serde_json::from_str::<EntriesOfList<TestEntry>>("[1e400]").is_err());
+}
+
+/// A string escape that is half of a surrogate pair is skipped where no reader reads it, and
+/// refuses the whole document where one does (`JSON.parse` reads it; see the module documentation).
+#[test]
+fn half_of_a_surrogate_pair_is_skipped_unread_and_refused_read() {
+    for text in [
+        r#"{"skipped":"\ud800","text":"a"}"#,
+        r#"{"skipped":{"\ud800":1},"text":"a"}"#,
+        r#"{"number":{"b":"\ud800"},"text":"a"}"#,
+    ] {
+        assert_eq!(fields_of(text).0, Some("a".to_string()), "{text}");
+    }
+    for text in [
+        r#"{"\ud800":1}"#,
+        r#"{"text":"\ud800"}"#,
+        r#"{"number":{"\ud800":1}}"#,
+        r#"{"inner":{"\ud800":1}}"#,
+    ] {
+        assert_eq!(parse_json_object::<TestFields>(text), None, "{text}");
+    }
+    for text in [r#"["\ud800"]"#, r#"[{"\ud800":1}]"#] {
+        let entries = serde_json::from_str::<EntriesOfList<TestEntry>>(text);
+        assert!(entries.is_err(), "{text}");
+    }
+}
+
+/// An entry of a test list: the text of an object that has one.
+#[derive(Debug, PartialEq)]
+struct TestEntry(String);
+
+impl ListEntry for TestEntry {
+    type Fields = InnerFields;
+
+    fn from_fields(fields: InnerFields) -> Option<Self> {
+        fields.value.0.map(Self)
+    }
+}
+
+/// The entries read from a JSON text.
+fn entries_of(text: &str) -> Vec<TestEntry> {
+    serde_json::from_str::<EntriesOfList<TestEntry>>(text)
+        .unwrap()
+        .0
+}
+
+/// A list gives the entries the model keeps, in order, whatever else it holds.
+#[test]
+fn a_list_gives_the_entries_the_model_keeps() {
+    let text = r#"[{"value":"a"},null,5,-5,0.5,true,"a",[{"value":"b"}],{"value":6},{},{"value":"c","x":[]}]"#;
+    assert_eq!(
+        entries_of(text),
+        [TestEntry("a".to_string()), TestEntry("c".to_string())]
+    );
+}
+
+/// A value that is not a list gives no entry and no failure.
+#[test]
+fn a_value_that_is_not_a_list_gives_no_entry() {
+    for text in [
+        "null",
+        "true",
+        "5",
+        "-5",
+        "0.5",
+        r#""a""#,
+        r#"{"value":{"value":"a"}}"#,
+    ] {
+        assert_eq!(entries_of(text), [], "{text}");
+    }
 }

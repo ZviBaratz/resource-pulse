@@ -2,7 +2,7 @@ use super::*;
 
 /// Numbers and the text gjs gives each (`String(value)`), across the four layouts and their
 /// edges.
-const JS_TEXTS: [(f64, &str); 20] = [
+const JS_TEXTS: [(f64, &str); 23] = [
     (1.0, "1"),
     (0.5, "0.5"),
     (62.5, "62.5"),
@@ -23,6 +23,12 @@ const JS_TEXTS: [(f64, &str); 20] = [
     (-0.0, "0"),
     (1.5e300, "1.5e+300"),
     (100.0, "100"),
+    // Halfway between two texts of the fewest digits (100.000030517578125, 1125899906842625.25): the
+    // even one.
+    (100.0 + 1.0 / 32_768.0, "100.00003051757812"),
+    (1_125_899_906_842_625.0 + 0.25, "1125899906842625.2"),
+    // A power of two: the closest text of as many digits reads back as the number below it.
+    (7.120_236_347_223_045e-307, "7.120236347223045e-307"),
 ];
 
 /// Each number is written as gjs writes it.
