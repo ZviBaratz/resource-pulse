@@ -148,17 +148,45 @@ fn a_turn_is_skipped_while_a_sample_runs_and_the_next_one_samples() {
     turns.take_tick(0);
     assert_eq!(turns.next_job(), SAMPLE_JOB);
     turns.take_tick(WATCHED_TURN_TICKS);
-    assert!(turns.turns.is_sample_running);
+    assert!(turns.turns.running_sample_slot.is_some());
+    assert_eq!(turns.battery_reads.get(), 1);
     turns.take_outcome(source_taken_at(1));
     // The skipped turn is not made up for: the next one is a whole interval after it.
     turns.take_tick(WATCHED_TURN_TICKS + 1);
-    assert!(!turns.turns.is_sample_running);
+    assert!(turns.turns.running_sample_slot.is_none());
     turns.take_tick(2 * WATCHED_TURN_TICKS);
     assert_eq!(turns.next_job(), SAMPLE_JOB);
     assert!(
         turns.given_jobs.try_recv().is_err(),
         "a skipped turn's job was given"
     );
+}
+
+#[test]
+fn a_sample_that_never_ends_is_logged_at_the_turns_after_a_minute() {
+    let mut turns = TestTurns::watched();
+    for tick_slot in 0..LONGEST_QUIET_SAMPLE_TICKS {
+        turns.take_tick(tick_slot);
+    }
+    assert!(turns.logged.borrow().is_empty());
+    turns.take_tick(LONGEST_QUIET_SAMPLE_TICKS);
+    assert_eq!(
+        *turns.logged.borrow(),
+        ["sessions: a sample has not ended for a minute or more; none is taken until it does"]
+    );
+}
+
+#[test]
+fn a_watcher_that_comes_while_a_sample_runs_gets_one_at_the_first_tick_after_it() {
+    let mut turns = TestTurns::watched();
+    turns.take_tick(0);
+    assert_eq!(turns.next_job(), SAMPLE_JOB);
+    turns.turns.set_watched(false);
+    turns.turns.set_watched(true);
+    turns.take_tick(1);
+    turns.take_outcome(source_taken_at(1));
+    turns.take_tick(2);
+    assert_eq!(turns.next_job(), SAMPLE_JOB);
 }
 
 #[test]

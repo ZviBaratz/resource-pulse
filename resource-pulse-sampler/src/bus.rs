@@ -293,7 +293,7 @@ impl Drop for ReceivingThreadEndNotice {
     }
 }
 
-/// The connection, the channel the receiving thread fills, and the names being followed.
+/// The connection, the channel the receiving thread and the sessions worker fill, and the names being followed.
 ///
 /// Dropping a `BusLink` does not close its connection at once: the receiving thread holds the stream
 /// of incoming messages, and with it the connection, until the next message arrives, when it finds
@@ -633,7 +633,7 @@ fn call_of_failed_message(message: Message) -> Option<IncomingCall> {
     read_as_call.ok().flatten()
 }
 
-/// The receiving end of the channel the receiving thread fills, and the stream's end once it has
+/// The receiving end of the channel the loop waits on, and the stream's end once it has
 /// come through it: the thread ends only after it has sent the stream's end, unless it died.
 struct IncomingChannel {
     receiver: Receiver<IncomingMessage>,

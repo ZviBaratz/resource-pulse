@@ -54,3 +54,12 @@ fn places_that_were_given_win_over_the_environments() {
         places("/made-up", "/fake.sock")
     );
 }
+
+#[test]
+fn an_environment_without_an_absolute_home_reads_nothing_relative() {
+    let settings = SessionsSettings::default();
+    let no_home = places("/", "/.config/herdr/herdr.sock");
+    assert_eq!(locations_of(&settings, &[]), no_home);
+    let relative = [("HOME", "somewhere"), ("XDG_CONFIG_HOME", "config")];
+    assert_eq!(locations_of(&settings, &relative), no_home);
+}

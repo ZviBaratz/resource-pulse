@@ -17,7 +17,8 @@ pub struct SessionsCadence {
     is_watched: bool,
     /// What the power supplies said at the latest turn: a change of power takes effect at the next.
     is_on_battery: bool,
-    /// The grid slot of the latest turn; `None` while the next tick is a turn, whatever its slot.
+    /// The grid slot of the latest turn, a skipped one included; `None` while the next tick is a
+    /// turn, whatever its slot.
     last_turn_slot: Option<u64>,
 }
 
@@ -53,6 +54,14 @@ impl SessionsCadence {
         self.last_turn_slot = Some(tick_slot);
         self.is_on_battery = is_on_battery;
         self.interval_seconds()
+    }
+
+    /// Passes over the turn of this tick, which gives no sample. One that becoming watched made is
+    /// owed still, and comes at the next tick: a watcher is not to wait an interval for it.
+    pub fn skip_turn(&mut self, tick_slot: u64) {
+        if self.last_turn_slot.is_some() {
+            self.last_turn_slot = Some(tick_slot);
+        }
     }
 
     /// The seconds between two turns as things stand, at the shipped pace.

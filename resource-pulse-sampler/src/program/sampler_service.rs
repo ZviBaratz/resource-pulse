@@ -14,13 +14,14 @@ use crate::real_ports::{
 use crate::sampler::{Publish, Sampler, SamplerPorts};
 use crate::service::ServiceFace;
 use crate::sessions::sessions_json::sessions_source_text;
+use crate::sessions::sessions_source::SessionsSource;
 use crate::sessions::sessions_turns::SessionsTurns;
 use crate::sessions::sessions_worker::SessionsOutcome;
 use crate::tick_schedule::slot_number_at;
 
 use super::{
     failure_log_writer, WriteLogLine, HOME_VARIABLE, INITIALIZE_FAILURE_LOG_KEY,
-    SESSIONS_TURN_FAILURE_LOG_KEY, TICK_FAILURE_LOG_KEY,
+    SESSIONS_OUTCOME_FAILURE_LOG_KEY, SESSIONS_TURN_FAILURE_LOG_KEY, TICK_FAILURE_LOG_KEY,
 };
 
 /// Everything the tick loop works on, in either mode: the sampler, its face on the bus, the clocks,
@@ -198,13 +199,33 @@ impl SamplerService {
     /// Takes what came of a sessions sample, a failure being logged, and gives the JSON text of the
     /// source it made.
     pub(super) fn take_sessions_outcome(&mut self, outcome: SessionsOutcome) -> Option<String> {
+        self.take_sessions_outcome_writing_it_with(outcome, sessions_source_text)
+    }
+
+    /// [`SamplerService::take_sessions_outcome`], the source written by `text_of_source`, inside a
+    /// catch: a panic is logged, and costs the outcome alone. The writer is a parameter so that a row
+    /// can make it panic.
+    pub(super) fn take_sessions_outcome_writing_it_with(
+        &mut self,
+        outcome: SessionsOutcome,
+        text_of_source: impl FnOnce(&SessionsSource) -> String,
+    ) -> Option<String> {
+        let sessions_turns = self.sessions_turns.as_mut()?;
         let (clock, error_log) = (self.clock.as_ref(), &mut self.error_log);
-        self.sessions_turns
-            .as_mut()?
-            .take_outcome(outcome, &mut |line, template_key| {
-                error_log.log(clock, line, template_key)
-            })
-            .map(sessions_source_text)
+        let taken = catching_panic(|| {
+            sessions_turns
+                .take_outcome(outcome, &mut |line, template_key| {
+                    error_log.log(clock, line, template_key)
+                })
+                .map(text_of_source)
+        });
+        taken.unwrap_or_else(|panic_text| {
+            self.log_failure(
+                &format!("taking a sessions sample failed: {panic_text}"),
+                SESSIONS_OUTCOME_FAILURE_LOG_KEY,
+            );
+            None
+        })
     }
 
     /// The ticks missed before the tick that runs now, from the two clocks read in turn: the

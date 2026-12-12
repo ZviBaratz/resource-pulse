@@ -17,8 +17,11 @@ use super::{failure_log_writer, SamplerSettings, WriteLogLine, HOME_VARIABLE};
 
 /// The variable whose value is the user's config home, where herdr's socket is.
 const CONFIG_HOME_VARIABLE: &str = "XDG_CONFIG_HOME";
-/// The config home under the user's home, when the variable is unset or empty.
+/// The config home under the user's home, when the variable does not give one.
 const DEFAULT_CONFIG_HOME_RELATIVE_PATH: &str = ".config";
+
+/// The home read when the environment gives none, which holds no session.
+const NO_HOME_DIRECTORY: &str = "/";
 
 /// Where the sessions are read, when not where the environment says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,19 +40,23 @@ pub(super) struct SessionsLocations {
 }
 
 impl SessionsSettings {
-    /// The places these settings give, and for those they do not, the user's, by `environment`.
+    /// The places these settings give, and for those they do not, the user's, by `environment`. A
+    /// variable that is unset or holds no absolute path gives none: a relative one would read
+    /// relative to wherever the program was started.
     pub(super) fn locations(
         &self,
         environment: &dyn Fn(&str) -> Option<String>,
     ) -> SessionsLocations {
-        let user_home = environment(HOME_VARIABLE).unwrap_or_default();
+        let absolute_path_of = |variable_name: &str| {
+            environment(variable_name).filter(|path| Path::new(path).is_absolute())
+        };
+        let user_home =
+            absolute_path_of(HOME_VARIABLE).unwrap_or_else(|| NO_HOME_DIRECTORY.to_owned());
         let herdr_socket_path = self.herdr_socket_path.clone().unwrap_or_else(|| {
-            let config_home = environment(CONFIG_HOME_VARIABLE)
-                .filter(|config_home| !config_home.is_empty())
-                .map_or_else(
-                    || Path::new(&user_home).join(DEFAULT_CONFIG_HOME_RELATIVE_PATH),
-                    PathBuf::from,
-                );
+            let config_home = absolute_path_of(CONFIG_HOME_VARIABLE).map_or_else(
+                || Path::new(&user_home).join(DEFAULT_CONFIG_HOME_RELATIVE_PATH),
+                PathBuf::from,
+            );
             herdr_socket_path(&config_home)
         });
         SessionsLocations {

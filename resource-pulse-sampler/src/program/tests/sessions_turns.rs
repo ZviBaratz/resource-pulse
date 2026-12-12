@@ -1,10 +1,12 @@
 //! The sessions' turns in the tick loop's service: which ticks are turns on its grid, and a turn
-//! that panics.
+//! or an outcome that panics.
 
 use std::io;
 
 use super::*;
+use crate::sessions::sessions_source::SessionsSource;
 use crate::sessions::sessions_turns::{SessionsTurns, SessionsTurnsPorts};
+use crate::sessions::sessions_worker::SessionsOutcome;
 
 const ROOT_NAME: &str = "root-a";
 const TURN_PANIC_MESSAGE: &str = "power supplies exploded";
@@ -63,4 +65,22 @@ fn a_turn_that_panics_is_logged_and_the_next_one_runs() {
     test.advance_clock(INTERVAL_USEC);
     test.service.run_sessions_turn();
     assert_eq!(turn_count.get(), 2);
+}
+
+#[test]
+fn an_outcome_whose_taking_panics_is_logged_and_the_next_one_is_taken() {
+    let mut test = TestService::at_fixture(ROOT_NAME, &[]);
+    test.service
+        .sample_sessions(counted_turns(&Rc::default(), None));
+    let outcome = || SessionsOutcome::Sampled(Ok(SessionsSource::without_herdr(1, 10)));
+    let text_of_panicked = test
+        .service
+        .take_sessions_outcome_writing_it_with(outcome(), |_| panic!("the writer exploded"));
+    assert_eq!(text_of_panicked, None);
+    let logged = test.logged().join("\n");
+    assert!(
+        logged.contains("taking a sessions sample failed: the writer exploded"),
+        "{logged}"
+    );
+    assert!(test.service.take_sessions_outcome(outcome()).is_some());
 }

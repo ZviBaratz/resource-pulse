@@ -74,3 +74,16 @@ fn no_longer_being_watched_lengthens_the_wait_from_the_latest_turn() {
     assert!(!cadence.is_turn_due(39));
     assert!(cadence.is_turn_due(40));
 }
+
+#[test]
+fn a_skipped_turn_is_passed_over_but_one_owed_to_a_watcher_comes_at_the_next_tick() {
+    let mut cadence = SessionsCadence::new(true);
+    cadence.start_turn(0, true);
+    cadence.skip_turn(15);
+    assert!(!cadence.is_turn_due(16));
+    assert!(cadence.is_turn_due(30));
+    cadence.set_watched(false);
+    cadence.set_watched(true);
+    cadence.skip_turn(17);
+    assert!(cadence.is_turn_due(18));
+}

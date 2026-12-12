@@ -7,7 +7,8 @@ use crate::constants::SAMPLE_INTERVAL_SECONDS;
 
 /// The ages, in microseconds. Each keeps its shipped ratio to the interval between ticks, so that a
 /// program made to tick fast samples as the shipped one does, only faster: every third watched
-/// sample reads the facts, and as many samples pass before a process is checked again.
+/// sample reads the facts (on battery, every one), and as many samples pass before a process is
+/// checked again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionsAges {
     /// [`SESSION_FACTS_MAX_AGE_SECONDS`] at the shipped pace.

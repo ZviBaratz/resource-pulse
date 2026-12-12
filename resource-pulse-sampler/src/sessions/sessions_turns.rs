@@ -7,6 +7,7 @@ use std::io;
 use super::sessions_cadence::SessionsCadence;
 use super::sessions_source::SessionsSource;
 use super::sessions_worker::{SessionsJob, SessionsOutcome};
+use crate::constants::SAMPLE_INTERVAL_SECONDS;
 use crate::worker::Worker;
 
 /// The template keys of the lines about the sessions, each logged at most once per ten minutes.
@@ -14,6 +15,14 @@ use crate::worker::Worker;
 const SAMPLE_FAILURE_LOG_KEY: &str = "sample failed: sessions";
 const WORKER_ENDED_LOG_KEY: &str = "sessions: the worker ended";
 const WORKER_START_FAILURE_LOG_KEY: &str = "sessions: cannot start the worker";
+
+const ENDLESS_SAMPLE_LOG_KEY: &str = "sessions: a sample does not end";
+
+/// How long a sample may run before its turns say so in the journal. herdr's requests have
+/// deadlines; a file's read has none, and one that never returns (a home on a network that went
+/// away) would otherwise end the sampling in silence.
+const LONGEST_QUIET_SAMPLE_SECONDS: u64 = 60;
+const LONGEST_QUIET_SAMPLE_TICKS: u64 = LONGEST_QUIET_SAMPLE_SECONDS / SAMPLE_INTERVAL_SECONDS;
 
 /// Where a journal line goes: the line, and its template key.
 pub type LogSessionsLine<'a> = dyn FnMut(&str, &str) + 'a;
@@ -32,8 +41,8 @@ pub struct SessionsTurns {
     ports: SessionsTurnsPorts,
     /// `None` before the first turn, and after a start the system refused.
     worker: Option<Worker<SessionsJob>>,
-    /// Whether the worker has a sample whose outcome has not come back.
-    is_sample_running: bool,
+    /// The grid slot of the tick that gave the worker a sample whose outcome has not come back.
+    running_sample_slot: Option<u64>,
     /// The latest sample that succeeded; `None` before the first.
     latest_source: Option<SessionsSource>,
 }
@@ -45,7 +54,7 @@ impl SessionsTurns {
             cadence: SessionsCadence::new(is_watched),
             ports,
             worker: None,
-            is_sample_running: false,
+            running_sample_slot: None,
             latest_source: None,
         }
     }
@@ -56,24 +65,27 @@ impl SessionsTurns {
     }
 
     /// Gives the worker a sample when the tick of this grid slot is a turn. A turn that comes while
-    /// a sample still runs is skipped. A worker that is not there is started first, and one that
+    /// a sample still runs is skipped, and logged once that sample has run for
+    /// [`LONGEST_QUIET_SAMPLE_SECONDS`]. A worker that is not there is started first, and one that
     /// ended by itself is replaced and logged: the new one knows nothing of the last hour's states.
     pub fn take_tick(&mut self, tick_slot: u64, log: &mut LogSessionsLine) {
         if !self.cadence.is_turn_due(tick_slot) {
             return;
         }
-        let is_on_battery = (self.ports.is_on_battery)();
-        let interval_seconds = self.cadence.start_turn(tick_slot, is_on_battery);
         self.forget_ended_worker(log);
-        if self.is_sample_running {
+        if let Some(sample_slot) = self.running_sample_slot {
+            self.cadence.skip_turn(tick_slot);
+            log_endless_sample(tick_slot.saturating_sub(sample_slot), log);
             return;
         }
+        let is_on_battery = (self.ports.is_on_battery)();
+        let interval_seconds = self.cadence.start_turn(tick_slot, is_on_battery);
         let Some(worker) = self.running_worker(log) else {
             return;
         };
         // A worker that ended since it was looked at takes no job: the next turn replaces it.
         let given = worker.give(SessionsJob::Sample { interval_seconds });
-        self.is_sample_running = given.is_ok();
+        self.running_sample_slot = given.is_ok().then_some(tick_slot);
     }
 
     /// Takes what came of a sample, and gives its source when it has one. A failure is logged, and
@@ -83,7 +95,7 @@ impl SessionsTurns {
         outcome: SessionsOutcome,
         log: &mut LogSessionsLine,
     ) -> Option<&SessionsSource> {
-        self.is_sample_running = false;
+        self.running_sample_slot = None;
         let failure_text = match outcome {
             SessionsOutcome::Sampled(Ok(source)) => return Some(self.latest_source.insert(source)),
             SessionsOutcome::Sampled(Err(failure)) => failure.to_string(),
@@ -102,7 +114,7 @@ impl SessionsTurns {
     fn forget_ended_worker(&mut self, log: &mut LogSessionsLine) {
         if self.worker.as_ref().is_some_and(Worker::has_ended) {
             self.worker = None;
-            self.is_sample_running = false;
+            self.running_sample_slot = None;
             log(
                 "sessions: the worker thread ended; starting another",
                 WORKER_ENDED_LOG_KEY,
@@ -123,6 +135,16 @@ impl SessionsTurns {
             }
         }
         self.worker.as_ref()
+    }
+}
+
+/// Says so when the running sample was given this many ticks ago, and that is too long.
+fn log_endless_sample(ticks_run: u64, log: &mut LogSessionsLine) {
+    if ticks_run >= LONGEST_QUIET_SAMPLE_TICKS {
+        log(
+            "sessions: a sample has not ended for a minute or more; none is taken until it does",
+            ENDLESS_SAMPLE_LOG_KEY,
+        );
     }
 }
 

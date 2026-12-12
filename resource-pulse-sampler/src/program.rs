@@ -13,10 +13,10 @@
 //!   and before Sample N+1, and a watch's reveal leaves before the watch call's reply.
 //! - **The sessions are sampled off the loop**, on a worker thread of their own, so a herdr that
 //!   hangs holds up no tick. The loop gives the worker a sample on some of its ticks, after that
-//!   tick's Sample has gone, and takes what comes of it from the channel it waits on already. The
-//!   thread starts at the first ask, which only `--print --with-sessions` makes: nothing on the bus
-//!   asks for the sessions yet.
-//! - **A fault costs one tick or one call, never the process:** a panic is caught, logged
+//!   tick's Sample has gone, and takes what comes of it from the channel it waits on: the
+//!   bus's own, or one that `--print --with-sessions` waits on instead of sleeping. The thread starts
+//!   at the first ask, which only that flag makes: nothing on the bus asks for the sessions yet.
+//! - **A fault costs one tick, one call or one sessions sample, never the process:** a panic is caught, logged
 //!   rate-limited under a stable key, and the next tick runs.
 //! - **Ticks do not drift, and a missed one is skipped** (`tick_schedule.rs`); a tick's number
 //!   counts the ticks run, so the tick after a stall is the previous one plus one, as in gjs.
@@ -90,6 +90,7 @@ const REPLY_FAILURE_LOG_KEY: &str = "cannot answer a call";
 const WATCHDOG_FAILURE_LOG_KEY: &str = "cannot notify the watchdog";
 const BUS_LINK_FAILURE_LOG_KEY: &str = "bus link failed";
 const SESSIONS_TURN_FAILURE_LOG_KEY: &str = "sessions turn failed";
+const SESSIONS_OUTCOME_FAILURE_LOG_KEY: &str = "taking a sessions sample failed";
 const MESSAGE_FAILURE_LOG_KEY: &str = "receiving a message failed";
 
 /// Where the sampler reads and how fast it ticks.
