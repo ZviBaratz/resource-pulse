@@ -122,7 +122,7 @@ printf '%s\n' 'const message = `a first line' '// a line of the string that read
   "const continued = 'a string \\" "continued';" 'const oneLine = `whole on its line`;' >"$MULTI_LINE_STRING_SAMPLE"
 check "nested: no file ask_nested hands the nested shell's Eval (found from the script's calls) holds a string over several lines, a template literal or a string continued with a backslash, whose lines the comment stripper could take for comments; a planted file's are found" \
   "files=${eval_file_count}[$eval_file_summary ] planted=$(multi_line_string_lines "$MULTI_LINE_STRING_SAMPLE")" \
-  "files=4[ cockpit-check.js:0 cockpit-check-tools.js:0 cockpit-layout-check.js:0 pointer.js:0 ] planted=3"
+  "files=5[ cockpit-check.js:0 cockpit-check-tools.js:0 cockpit-layout-check.js:0 moment-probe.js:0 pointer.js:0 ] planted=3"
 
 # Refusals, each before the stand-in gjs starts or busctl is asked anything it
 # acts with. Each prints exit/its own message/busctl calls/windows started.
@@ -401,7 +401,7 @@ request_routing_summary+=" shared-handlers=$(grep -c 'HANDLERS_BY_REQUEST = {' "
 request_routing_summary+=" sent-without-their-file=[$(sort -u "$CHECK_UNHANDLED_CALLS" | tr '\n' ' ')]"
 check "nested: each request of check cockpit goes to the one file that holds it: the layout file's handler table holds exactly the requests the script routes to it, cockpit-check.js none of those, the shared file no handler table, and in a healthy pass every request is sent with the file that holds it" \
   "$request_routing_summary" \
-  "layout-table-is-routed=1 in-both=0 check-file-requests=35 shared-handlers=0 sent-without-their-file=[]"
+  "layout-table-is-routed=1 in-both=0 check-file-requests=36 shared-handlers=0 sent-without-their-file=[]"
 
 # In that same pass, where the check asks of the composition past its own step (the row is at the table's end, with
 # its faulted passes): the kept composition's watch armed and read, for KEPT_WATCH_SAMPLES Samples and one event of

@@ -24,6 +24,10 @@ import './compactCardGeometry.test.js';
 import './monitorGeometry.test.js';
 import './monitorText.test.js';
 import './monitorGraph.test.js';
+import './plotMoment.test.js';
+import './plotMomentPlaces.test.js';
+import './chipMarkup.test.js';
+import './monitorPresentBoxes.test.js';
 import './agentsTrack.test.js';
 import './traceGraph.test.js';
 import './traceRaster.test.js';
@@ -99,6 +103,7 @@ import './topbarColumns.test.js';
 import './lifecycle.test.js';
 import './nestedHarness.test.js';
 import './perfProbe.test.js';
+import './momentProbe.test.js';
 import './cockpitCheck.test.js';
 import './imports.test.js';
 

@@ -111,7 +111,8 @@ fi
 # (sessionsTileCells.js through the base), so plain gjs stops at Clutter, as at compactCardLayout.js above. Getting
 # there proves the file parsed.
 for tile_file in cockpitTileBase.js heaviestTile.js connectionsTile.js sessionsTile.js sessionsTileColumns.js \
-  sessionsTileRow.js sessionsTileStrip.js sessionsTileCells.js monitorTile.js monitorLayout.js cockpitCaptionPlate.js; do
+  sessionsTileRow.js sessionsTileStrip.js sessionsTileCells.js monitorTile.js monitorLayout.js monitorPlotMoment.js \
+  cockpitCaptionPlate.js; do
   tile_path="$EXT_DIR/$tile_file"
   row_name="$tile_file parses and gets as far as its Clutter import"
   if [[ ! -r "$tile_path" ]]; then
@@ -891,7 +892,11 @@ sorted_closure() {
 # heaviestRankings, measuredMonitorHeights, measuredTextWidths and
 # monitorGeometry, whose widths and height need it measures the monitor with).
 # The layer brings the other three tiles and the caption plate: monitorTile.js
-# with monitorLayout.js, monitorGraph.js and lib/monitorText.js, heaviestTile.js,
+# with monitorLayout.js, monitorGraph.js and lib/monitorText.js, and the moment
+# under the pointer on its plots (monitorPlotMoment.js, lib/plotMoment.js,
+# lib/plotMomentPlaces.js and its chips' markup, lib/chipMarkup.js) with each
+# lane's present in the now column
+# (lib/monitorPresentBoxes.js), heaviestTile.js,
 # connectionsTile.js with lib/connectionsLinks.js, and cockpitCaptionPlate.js
 # with lib/plateCells.js and lib/hoveredCaptionTooltip.js; and lib/cockpitLayerParts.js, which says what each is
 # handed. The extension brings what composes the cockpit: lib/cockpitComposition.js
@@ -905,7 +910,8 @@ EXPECTED_SHELL_CLOSURE='card.js cockpitCaptionPlate.js cockpitClient.js cockpitL
 EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
 EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
 EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js heaviestTile.js indicator.js '
-EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/captionTooltipReadings.js lib/cardRepaint.js lib/cockpitCaptions.js '
+EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/captionTooltipReadings.js lib/cardRepaint.js lib/chipMarkup.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionGroups.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
@@ -921,8 +927,9 @@ EXPECTED_SHELL_CLOSURE+='lib/hoveredCaptionTooltip.js lib/jsonFields.js '
 EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machineCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
 EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '
-EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/monitorText.js lib/mountFaults.js lib/plateCaptions.js '
-EXPECTED_SHELL_CLOSURE+='lib/plateCells.js lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
+EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/monitorPresentBoxes.js lib/monitorText.js lib/mountFaults.js '
+EXPECTED_SHELL_CLOSURE+='lib/plateCaptions.js lib/plateCells.js lib/plotMoment.js lib/plotMomentPlaces.js '
+EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
 EXPECTED_SHELL_CLOSURE+='lib/protocol.js lib/pulseSnapshots.js lib/sessionOrder.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsColumnCount.js lib/sessionsFlow.js lib/sessionsProtocol.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsTileContent.js '
@@ -930,9 +937,9 @@ EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js li
 EXPECTED_SHELL_CLOSURE+='lib/teardown.js lib/tileLineBoxes.js lib/tileRenderGate.js lib/topbarColumns.js '
 EXPECTED_SHELL_CLOSURE+='lib/traceRaster.js lib/visibility.js lib/wiring.js lib/wrappedRows.js '
 EXPECTED_SHELL_CLOSURE+='machineCaptionsRow.js machineMark.js monitorGraph.js monitorLayout.js '
-EXPECTED_SHELL_CLOSURE+='monitorTile.js pulseClient.js pulseServiceStart.js resourcesApp.js '
-EXPECTED_SHELL_CLOSURE+='samplerSessionsClient.js serviceLink.js '
-EXPECTED_SHELL_CLOSURE+='sessionsTile.js sessionsTileCells.js sessionsTileColumns.js sessionsTileRow.js '
+EXPECTED_SHELL_CLOSURE+='monitorPlotMoment.js monitorTile.js pulseClient.js pulseServiceStart.js '
+EXPECTED_SHELL_CLOSURE+='resourcesApp.js samplerSessionsClient.js serviceLink.js sessionsTile.js '
+EXPECTED_SHELL_CLOSURE+='sessionsTileCells.js sessionsTileColumns.js sessionsTileRow.js '
 EXPECTED_SHELL_CLOSURE+='sessionsTileStrip.js traceGraph.js wrappedRowsLayout.js '
 check "closure: on the real tree, extension.js gives exactly the modules it imports, directly or not" \
   "$(sorted_closure "$EXT_DIR" extension.js)" "${EXPECTED_SHELL_CLOSURE}exit=0"
@@ -1189,7 +1196,7 @@ check "no file under service/ or lib/ names a stat-only path outside lib/constan
   "real: $(stat_only_mentions "$EXT_DIR") fixture: $(stat_only_mentions "$STAT_ONLY_FIXTURE_DIR")" \
   "real: named-in=[] list=closed fixture: named-in=[lib/constants.js service/sources/planted.js service/sources/plantedLocal.js] list=closed"
 
-EXPECTED_ROWS=67
+EXPECTED_ROWS=68
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

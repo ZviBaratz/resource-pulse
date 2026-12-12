@@ -8,6 +8,8 @@ export class RingBuffer {
             throw new Error(`RingBuffer capacity must be a positive integer, got ${capacity}`);
         this._capacity = capacity;
         this._items = [];
+        /** The samples pushed since it was made or last cleared, those dropped since included. */
+        this._pushCount = 0;
     }
 
     /**
@@ -18,6 +20,7 @@ export class RingBuffer {
      */
     push(value) {
         this._items.push(value);
+        this._pushCount += 1;
         if (this._items.length > this._capacity)
             this._items.shift();
     }
@@ -27,6 +30,27 @@ export class RingBuffer {
      */
     values() {
         return [...this._items];
+    }
+
+    /**
+     * One sample by its age, counted back from the newest, read in place: no copy of the history is made.
+     *
+     * @param {number} ageSlots - How many samples older than the newest it is: 0 for the newest.
+     * @returns {number|null} The sample; null for a gap, and for an age that is not a whole number from 0 or is
+     *     past the oldest sample.
+     */
+    valueAtAge(ageSlots) {
+        if (!Number.isInteger(ageSlots) || ageSlots < 0 || ageSlots >= this._items.length)
+            return null;
+        return this._items[this._items.length - 1 - ageSlots];
+    }
+
+    /**
+     * @returns {number} The samples pushed since it was made or last cleared, those dropped since included: what it
+     *     held some pushes ago is told by this count less those pushes.
+     */
+    get pushCount() {
+        return this._pushCount;
     }
 
     /**
@@ -44,5 +68,6 @@ export class RingBuffer {
      */
     clear() {
         this._items = [];
+        this._pushCount = 0;
     }
 }

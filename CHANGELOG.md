@@ -13,6 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   sampler whenever it serves them and has sampled them, from the cockpit service otherwise. The sampler serves none
   yet, so nothing drawn changes now; a later update can move the sessions source without a blank tile.
 
+- Point at the monitor's plots to read a moment: one line through CPU, memory, the pressure strips and the agents
+  track at the moment under the pointer, a dot on each trace, and what each read then, beside its own label: "28%",
+  "24.1 GiB", "cpu 15%  mem 1%  io 34%  ·  7 working", and "8s ago · 14:02:28  ↗ Resources" under the plot. A gap
+  says "no reading", and while the sampler is silent only the time is shown, saying since when there has been no
+  data. The pointed lane's label turns white. Each lane's five-minute peak, which pointing at the lane showed, is now
+  shown by pointing at its figure, meter or agents line beside the plot.
+
 ### Changed
 
 - The cockpit stands up to 24 px above the middle of the room the top bar and any dock that reserves room leave it,

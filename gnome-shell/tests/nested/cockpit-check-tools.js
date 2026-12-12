@@ -23,8 +23,8 @@
 //
 // GNOME 50.1's Eval awaits the value its code evaluates to (shellDBus.js EvalAsync), so lock-path, text-scaling and
 // dropdown-open's isJudgedAtFirstFrame answer with a Promise and wait inside the shell (composition-geometry's,
-// dropdown-tile's, pointer-part's and part-tooltip's Promises only load the extension's modules). Every other request
-// answers at once; the harness does the waiting between requests. Its state outlives each Eval in
+// dropdown-tile's, pointer-part's, part-tooltip's and part-hover's Promises only load the extension's modules). Every
+// other request answers at once; the harness does the waiting between requests. Its state outlives each Eval in
 // globalThis.__resourcePulseCockpitCheck (a remembered window snapshot, a FocusSession count, a draw watch and its
 // final answer, the kept composition's watch and its final answer, the dropdown's tile watched while closed, the text
 // measurer's reads counted, the part a pointer step pointed at), and each handler it connects is removed when its

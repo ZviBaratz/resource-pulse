@@ -144,7 +144,7 @@
 #       idle CPU 0.2-1.5%, light 2-14%, busy a walk between 15% and 90%; strained busy's
 #       walk under a 150 s cycle in which cpu and io pressure pass 25% and then 50%
 #       and come back, while swap on disk grows by 1 MiB a tick and then stops
-#   scripts/resource-pulse-nested.sh perf
+#   scripts/resource-pulse-nested.sh perf [--pointer]
 #       measure a live run started with --gc-log --replay against the count budgets,
 #       in about nine minutes: open one gnome-calculator window, then for each state
 #       (disabled; card covered, idle input; covered, busy; top bar hidden, covered,
@@ -181,18 +181,52 @@
 #       covered states and all of them in visible-busy; the top bar hidden only
 #       in topbar-hidden-covered)
 #       stops it there, with exit 2.
+#       With --pointer (refused, before it acts, in a run started with
+#       --no-cockpit), perf first rests the pointer off the cockpit at check
+#       cockpit's rest point, before the disabled state, and four more states
+#       follow visible-busy, about seven minutes more, each with busy input and
+#       the card and the cockpit visible, its pointer put first:
+#       pointer-away, the pointer at the rest point; pointer-parked, on the
+#       centre of the middle slot of the monitor tile's CPU plot for the whole
+#       window;
+#       pointer-sweep-control, down the rest point's column, off the cockpit,
+#       in the sweep's own steps; pointer-sweep, across that plot from left to
+#       right through each of its 150 slots, a third of a slot a step, 445
+#       steps one every 100 ms, each sweep started once the probe is attached.
+#       The plot is the monitor tile's area over the CPU trace, found as check
+#       cockpit finds it (pointer-part cpu-plot), and its hover is read before
+#       and after each window: hovered on the plot, not hovered off the
+#       cockpit. On the plot, the moment under the pointer is counted too: its
+#       draws at the pointer over the window, each call of its draw outside a
+#       Sample's refresh (tests/nested/moment-probe.js), the moment shown at
+#       both ends and never dismissed between. Each prints its readings and
+#       cockpit lines and one more naming where its pointer was, its steps and
+#       the slots of the plot it crossed, on the plot the moment's draws, and
+#       for pointer-sweep its CPU over the control's; a third verdict line holds
+#       each to every count and cockpit budget of an enabled state, three to a
+#       frame bound against a state of the same run, and the moment to no draw
+#       parked and at most one a slot crossed on the sweep (exit 1). A pointer
+#       that cannot be rested or never arrives, a plot not found or narrower
+#       than a pixel a slot, a plot not hovered as named, a moment whose draws
+#       cannot be counted, that is not shown or that was dismissed during the
+#       window, a sweep's moment that drew more than one fewer than the slots
+#       crossed, or a pointer that did not stay or sweep as its state names
+#       within the window stops perf with exit 2.
 #       Every exit once it acts on the run (a breach, a failure or a signal too)
 #       puts the run back: its window and its background measurement ended, the
-#       extension enabled and the top bar shown again. A TERM or an interrupt is
-#       taken once perf's current wait ends (up to a minute); perf then says on
-#       stderr that it is putting the run back, and ignores TERM and INT until it
-#       has (a HUP or a QUIT still ends it, so start it under `nohup`): seconds
-#       while the nested shell answers, up to about two minutes more when it does
-#       not (two requests of up to a minute each), so up to about three from the
-#       stop. A KILL ends it sooner and leaves the run changed. Send its output
-#       to a file. With stderr on a pipe whose reader has gone (`| tee`, then
-#       Ctrl-C) the stop line raises SIGPIPE: the status is 141, and a note
-#       printed during the put-back ends it
+#       extension enabled and the top bar shown again, and once --pointer has
+#       moved the pointer, the pointer rested off the cockpit (a move, which ends
+#       a sweep still running). A TERM or an interrupt is taken once perf's
+#       current wait ends (up to a minute); perf then says on stderr that it is
+#       putting the run back, and ignores TERM and INT until it has (a HUP or a
+#       QUIT still ends it, so start it under `nohup`): seconds while the nested
+#       shell answers, up to about two minutes more when it does not (two
+#       requests of up to a minute each, a third once --pointer has moved the
+#       pointer), so up to about three (four) from the stop. A KILL ends it
+#       sooner and leaves the run changed. Send its output to a file. With
+#       stderr on a pipe whose reader has gone (`| tee`, then Ctrl-C) the stop
+#       line raises SIGPIPE: the status is 141, and a note printed during the
+#       put-back ends it
 #   scripts/resource-pulse-nested.sh window <title>
 #       open a small Gtk 4 window titled <title> (a plain name) in a live run whose
 #       cockpit serves the run's fixture, as a client of the nested shell only (see
@@ -401,6 +435,8 @@ readonly PERF_MAJOR_COLLECTIONS_ALLOWANCE=1
 # would pass a budget measured against it.
 readonly PERF_MAX_DISABLED_MAJOR_COLLECTIONS=4
 readonly PERF_FRAMES_OVER_SAMPLES_ALLOWANCE=2
+# The name an enabled state's breach of that frame bound leads with (perf_enabled_state_count_breaches).
+readonly PERF_FRAMES_PER_SAMPLE_BREACH_NAME='frames-per-sample'
 readonly PERF_COVERED_IDLE_FRAMES_ALLOWANCE=3
 readonly PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED=0
 readonly PERF_WANTED_CARD_REDIRECT='ALWAYS'
@@ -530,6 +566,78 @@ readonly PERF_RESTORE_TOPBAR_JS="(() => {
     return indicator ? 'shown' : 'no indicator';
 })()"
 
+# perf --pointer (PERF_POINTER_OPTION): four more states after visible-busy, each set up and measured as it is (busy
+# input, the card and the cockpit visible, the top bar shown), with the pointer put first: off the cockpit at the rest
+# point (pointer_rest_point), on the centre of the middle slot of the monitor tile's CPU plot, sweeping down the rest
+# point's column off the cockpit in the sweep's own steps (the control, whose frames the sweep is held against), or
+# sweeping that plot from left to right. Before the disabled state, perf rests the pointer at the rest point, so that
+# the states it measures before these have the pointer away too.
+readonly PERF_POINTER_OPTION='--pointer'
+readonly PERF_POINTER_AWAY_STATE='pointer-away'
+readonly PERF_POINTER_PARKED_STATE='pointer-parked'
+readonly PERF_POINTER_SWEEP_CONTROL_STATE='pointer-sweep-control'
+readonly PERF_POINTER_SWEEP_STATE='pointer-sweep'
+readonly -a PERF_POINTER_STATE_NAMES=("$PERF_POINTER_AWAY_STATE" "$PERF_POINTER_PARKED_STATE"
+    "$PERF_POINTER_SWEEP_CONTROL_STATE" "$PERF_POINTER_SWEEP_STATE")
+# The CPU plot, as check cockpit's pointer-part names it: the monitor tile's area over the CPU trace (monitorTile.js
+# _plotAreaRows' first), which takes the pointer for the moment under it, so pointer-part's rectangle is the plot's on
+# the stage. The area is hover-tracked, so its hover (check cockpit's part-hover) says whether the pointer is on the
+# plot. (The CPU lane's own area, cpu-lane, is its present in the now column, where its tooltip shows.)
+readonly PERF_PLOT_PART='cpu-plot'
+# The plot's Samples, lib/constants.js CARD_HISTORY_SAMPLES (a table holds the two equal), drawn a slot apart: the
+# plot's width over one fewer. A slot is a Sample's place as the extension reads the pointer over the plot: the Sample
+# nearest the pointer's x, round(x / width * (PERF_PLOT_SLOT_COUNT - 1)) from the plot's left edge, so the two end
+# slots are half as wide as the others.
+readonly PERF_PLOT_SLOT_COUNT=150
+# The sweep: a third of a slot a step, from a third of a slot in from the plot's left edge to a third of a slot in from
+# its right (two thirds of a slot short of the plot's width), so that by that rule each step crosses at most one slot,
+# no point lies on a slot's edge, and the sweep goes from the first slot to the last, crossing one fewer than
+# PERF_PLOT_SLOT_COUNT (perf_sweep_slots_crossed). Its steps, about 45 s of them, end inside the window
+# (PERF_WINDOW_SECONDS).
+readonly PERF_SWEEP_STEPS_PER_SLOT=3
+readonly PERF_SWEEP_STEP_COUNT=$(( (PERF_PLOT_SLOT_COUNT - 1) * PERF_SWEEP_STEPS_PER_SLOT - 2 ))
+readonly PERF_SWEEP_STEP_INTERVAL_MS=100
+# The decimals of the sweep's step as the shell is given it. The shell puts each point at the start plus its index
+# times the step, so the step's rounding is multiplied by up to PERF_SWEEP_STEP_COUNT: to a thousandth of a pixel it
+# put the last point of a plot 158 px wide in slot 148; to a billionth it stays under a millionth of a pixel.
+readonly PERF_SWEEP_STEP_DECIMALS=9
+# The slot the parked pointer stands on: the plot's middle one, at its centre (perf_parked_point), half a slot from
+# either of its edges by the slot rule, so that no rounding of the pointer's place moves it to the next slot.
+readonly PERF_PARKED_SLOT=$(( PERF_PLOT_SLOT_COUNT / 2 ))
+# How many fewer draws at the pointer than the slots its pointer crossed pointer-sweep's moment may make and still be
+# judged. Never more: the moment draws only where the slot under the pointer changed, which a sweep to the right does
+# once a slot, and only a dismiss (which perf refuses: read_perf_moment_draws) makes it draw a slot again. Fewer comes
+# from the shell merging motions: with three points to each slot, event handling that lags the sweep's timer by about
+# three steps can deliver the motions queued meanwhile as their last, and one merged across two slot edges draws once
+# for both slots. A stall of the whole main loop merges nothing, since the sweep's timer runs on that loop too.
+readonly PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE=1
+# The ways pointer.js sweeps: the plot's sweep to the right, the control's down its column.
+readonly PERF_SWEEP_RIGHT_DIRECTION='right'
+readonly PERF_SWEEP_DOWN_DIRECTION='down'
+# The control's column, centred on the rest point (half the stage's height), starts at least this far below the
+# stage's top, so that it never meets the top bar (32 logical px tall in the default theme): a plot too wide for the
+# column to fit below it has no control.
+readonly PERF_CONTROL_SWEEP_TOP_CLEARANCE_PX=64
+# A number of the plot's rectangle, as pointer-part answers it: a non-negative decimal.
+readonly PERF_PLOT_NUMBER_PATTERN='^[0-9]+([.][0-9]+)?$'
+# The rest point, as pointer_rest_point prints it: two whole numbers.
+readonly PERF_POINTER_REST_POINT_PATTERN='^[0-9]+ [0-9]+$'
+# A pointer state's record for perf_pointer_verdict: its count record, its cockpit record and its motion record, the
+# steps its pointer made within the window, the slots of the CPU plot it crossed and the draws the moment under it made
+# at the pointer, outside a Sample's refresh (PERF_MOMENT_NOT_COUNTED_WORD where they are not counted: off the
+# cockpit).
+readonly PERF_POINTER_MOTION_RECORD_WORD_COUNT=3
+readonly PERF_MOMENT_NOT_COUNTED_WORD='-'
+readonly PERF_POINTER_RECORD_WORD_COUNT=$(( PERF_ENABLED_RECORD_WORD_COUNT + PERF_COCKPIT_RECORD_WORD_COUNT +
+    PERF_POINTER_MOTION_RECORD_WORD_COUNT ))
+# How many more frames beyond its Samples a still pointer's state may draw than its reference state of the same run
+# (perf_pointer_verdict): pointer-away than visible-busy, pointer-parked than pointer-away.
+readonly PERF_POINTER_AWAY_FRAMES_OVER_VISIBLE_ALLOWANCE=1
+readonly PERF_POINTER_PARKED_FRAMES_OVER_AWAY_ALLOWANCE=2
+# Where a pointer state's hover is read, in the words of a state found not set up as named.
+readonly PERF_BEFORE_WINDOW_WORDS='before its window'
+readonly PERF_AFTER_WINDOW_WORDS='after its window'
+
 # start's options, and the run value each records as requested (name=1) in state/run.values.
 readonly GC_LOG_OPTION='--gc-log'
 readonly REPLAY_OPTION='--replay'
@@ -622,6 +730,14 @@ text-scaling dropdown-spacer captions-room lock-path'
 readonly COCKPIT_CHECK_FUNCTION_NAME='resourcePulseCockpitCheck'
 readonly POINTER_SCRIPT_PATH="$NESTED_FILES_DIR/pointer.js"
 readonly POINTER_FUNCTION_NAME='resourcePulseNestedPointer'
+# perf --pointer's count of the draws the moment under the pointer on the monitor tile's plots makes at the pointer
+# (each call of its draw outside a Sample's refresh): attached before a plot state's window, read after it, and ended by
+# perf's exit while one may be attached.
+readonly MOMENT_PROBE_PATH="$NESTED_FILES_DIR/moment-probe.js"
+readonly MOMENT_PROBE_FUNCTION_NAME='resourcePulseMomentProbe'
+readonly MOMENT_PROBE_ATTACH_REQUEST='attach-moment'
+readonly MOMENT_PROBE_READ_REQUEST='read-moment'
+readonly MOMENT_PROBE_DETACH_REQUEST='detach-moment'
 readonly PROBE_WINDOW_SCRIPT_PATH="$NESTED_FILES_DIR/probe-window.js"
 # window: a title is a plain name; the run records each window it opened by pid and start time, under its title.
 readonly WINDOW_TITLE_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*$'
@@ -864,6 +980,7 @@ readonly CHECK_LOG_READ_OFFSET_RUN_VALUE_NAME='check-log-read-offset'
 # pass of the run within the interval of that time cannot judge that step.
 readonly EXTENSION_LOG_REPEAT_INTERVAL_USEC=600000000
 readonly USEC_PER_SECOND=1000000
+readonly MS_PER_SECOND=1000
 readonly NO_WINDOW_LOGGED_RUN_VALUE_NAME='check-no-window-logged-usec'
 readonly NOT_FOCUSED_LOGGED_RUN_VALUE_NAME='check-not-focused-logged-usec'
 # What a pass records when the nested shell's clock could not be read: a later pass then cannot judge the step.
@@ -1067,6 +1184,34 @@ PERF_IS_CARD_ALONE=false
 # commas), in PERF_ENABLED_STATE_NAMES' order, for perf_card_alone_fallback_verdict: the cover check's fallback is the
 # card's own, so it is judged with no layer too.
 PERF_CARD_ALONE_FALLBACK_RECORDS=()
+# Whether perf measures the pointer states too (perf --pointer).
+PERF_IS_POINTER_RUN=false
+# Each pointer state's count record, cockpit record and motion record ("<steps made> <slots crossed> <moment draws>"),
+# in PERF_POINTER_STATE_NAMES' order, for perf_pointer_verdict.
+PERF_POINTER_COUNT_RECORDS=()
+PERF_POINTER_COCKPIT_RECORDS=()
+PERF_POINTER_MOTION_RECORDS=()
+# The control's CPU (pointer-sweep-control's window), which pointer-sweep's line reports its own over.
+PERF_POINTER_CONTROL_CPU_PERCENT=""
+# Where perf's exit rests the pointer (restore_perf_pointer), as "<x> <y>": set just before perf first moves it, so it
+# is empty while perf has not.
+PERF_POINTER_REST_POINT=""
+# Whether a count of the moment's draws may be attached in the nested shell, for perf's exit to end
+# (end_perf_moment_count): true from just before an attach is asked until a read has answered.
+PERF_IS_MOMENT_ATTACHED=false
+# The pointer state under way: where its pointer was put ("<x> <y>"), the parked point on the CPU plot
+# (perf_parked_point, "<x> <y>"), the plot's rectangle ("<x> <y> <width> <height>"), its sweep's path ("<start x> <start
+# y> <step px> <end x> <end y>": perf_sweep_path, or perf_control_sweep_path for the control) and direction, the steps
+# its pointer made and the slots of the plot it crossed, and the draws of the moment under it at the pointer
+# (PERF_MOMENT_NOT_COUNTED_WORD off the cockpit).
+PERF_STATE_POINTER_POINT=""
+PERF_STATE_PARKED_POINT=""
+PERF_STATE_PLOT_RECT=""
+PERF_STATE_SWEEP_PATH=""
+PERF_STATE_SWEEP_DIRECTION=""
+PERF_STATE_STEPS_MADE=""
+PERF_STATE_SLOTS_CROSSED=""
+PERF_STATE_MOMENT_DRAWS=""
 
 #######################################
 # Print a message to stderr.
@@ -1115,7 +1260,7 @@ usage: scripts/resource-pulse-nested.sh start [--gc-log] [--replay] [--monitor-s
        scripts/resource-pulse-nested.sh eval <javascript>|-
        scripts/resource-pulse-nested.sh screenshot <name.png> [x y width height]
        scripts/resource-pulse-nested.sh scenario <idle|light|busy|strained>
-       scripts/resource-pulse-nested.sh perf
+       scripts/resource-pulse-nested.sh perf [--pointer]
        scripts/resource-pulse-nested.sh window <title>
        scripts/resource-pulse-nested.sh pointer <x> <y> [click]
        scripts/resource-pulse-nested.sh check cockpit
@@ -3073,10 +3218,108 @@ perf_fade_breaches() {
 }
 
 #######################################
+# Print why an enabled state's count record cannot be judged, and succeed; print
+# nothing and fail when it can be: four whole numbers, the card's redirect and
+# PERF_FADE_ANSWER_FIELDS' whole numbers, and, in a state measured with the
+# card visible (is_perf_visible_state), a frame, a Sample and a top-bar paint
+# counted, since each must happen there (a probe that is not counting would
+# make every budget pass). Pure.
+# Arguments:
+#   $1 - state name
+#   $2 - its record, as perf_count_verdict takes one
+#######################################
+why_count_record_unjudgeable() {
+    local state_name="$1" state_record="$2" unjudgeable_reason
+    local -a record_words
+    read -r -a record_words <<<"$state_record"
+    if (( ${#record_words[@]} != PERF_ENABLED_RECORD_WORD_COUNT )) || ! are_counts "${record_words[@]:0:4}" ||
+        ! are_counts "${record_words[@]:PERF_RECORD_WORDS_BEFORE_FADES}"; then
+        unjudgeable_reason="$state_name's record is not four whole numbers, the card's redirect and"
+        unjudgeable_reason+=" ${#PERF_FADE_ANSWER_FIELDS[@]} whole numbers"
+        printf '%s' "$unjudgeable_reason: '$state_record'"
+        return 0
+    fi
+    if is_perf_visible_state "$state_name" &&
+        (( record_words[1] == 0 || record_words[2] == 0 || record_words[3] == 0 )); then
+        unjudgeable_reason="the probe counted no frame, Sample or top-bar paint in $state_name,"
+        printf '%s' "$unjudgeable_reason where each must happen: it is not counting"
+        return 0
+    fi
+    return 1
+}
+
+#######################################
+# Print each count budget an enabled state's record breaks, one a line, and
+# nothing when it breaks none: its major collections, at most the disabled
+# state's plus PERF_MAJOR_COLLECTIONS_ALLOWANCE; its frames, at most its Samples
+# plus the disabled state's frames plus PERF_FRAMES_OVER_SAMPLES_ALLOWANCE plus
+# the extra frames given; covered and idle, its frames at most the disabled
+# state's plus PERF_COVERED_IDLE_FRAMES_ALLOWANCE; either frame bound plus
+# PERF_FADE_FRAMES_ALLOWANCE for each fade counted; the fade budgets
+# (perf_fade_breaches); with the top bar hidden, no top-bar paint; and the
+# card's offscreen redirect ALWAYS. Pure; the record is one that
+# why_count_record_unjudgeable passes.
+# Arguments:
+#   $1 - state name
+#   $2 - the disabled state's major collections
+#   $3 - the disabled state's frames
+#   $4 - the frames the state may draw over its Samples' bound for what it does
+#        beyond the others (0 for none: a pointer state's slots crossed)
+#   $5 - the clause naming them in a frames breach (empty for none)
+#   $6 - its record, as perf_count_verdict takes one
+#######################################
+perf_enabled_state_count_breaches() {
+    local state_name="$1" disabled_major_collections="$2" disabled_frames="$3" extra_frames_allowed="$4"
+    local extra_frames_clause="$5" state_record="$6" breach major_collections frames samples topbar_paints
+    local card_redirect fade_words_text all_fades fade_frames_allowed fades_clause major_collections_limit
+    local frames_limit covered_idle_frames_limit
+    local -a fade_words
+    read -r major_collections frames samples topbar_paints card_redirect fade_words_text <<<"$state_record"
+    read -r -a fade_words <<<"$fade_words_text"
+    all_fades="$(perf_all_fades "${fade_words[@]}")"
+    fade_frames_allowed=$(( all_fades * PERF_FADE_FRAMES_ALLOWANCE ))
+    fades_clause="$(perf_fades_clause "${fade_words[@]}")"
+    major_collections_limit=$(( disabled_major_collections + PERF_MAJOR_COLLECTIONS_ALLOWANCE ))
+    frames_limit=$(( samples + disabled_frames + PERF_FRAMES_OVER_SAMPLES_ALLOWANCE + fade_frames_allowed ))
+    frames_limit=$(( frames_limit + extra_frames_allowed ))
+    covered_idle_frames_limit=$(( disabled_frames + PERF_COVERED_IDLE_FRAMES_ALLOWANCE + fade_frames_allowed ))
+    if (( major_collections > major_collections_limit )); then
+        breach="collections: $state_name had $major_collections major collections,"
+        breach+=" more than the disabled state's $disabled_major_collections plus $PERF_MAJOR_COLLECTIONS_ALLOWANCE"
+        printf '%s\n' "$breach"
+    fi
+    if (( frames > frames_limit )); then
+        breach="$PERF_FRAMES_PER_SAMPLE_BREACH_NAME: $state_name drew $frames frames, more than its $samples Samples"
+        breach+=" plus the disabled state's $disabled_frames frames plus $PERF_FRAMES_OVER_SAMPLES_ALLOWANCE"
+        breach+="$fades_clause$extra_frames_clause"
+        printf '%s\n' "$breach"
+    fi
+    if [[ "$state_name" == "$PERF_COVERED_IDLE_STATE" ]] && (( frames > covered_idle_frames_limit )); then
+        breach="covered-idle-frames: $state_name drew $frames frames,"
+        breach+=" more than the disabled state's $disabled_frames frames plus $PERF_COVERED_IDLE_FRAMES_ALLOWANCE"
+        breach+="$fades_clause"
+        printf '%s\n' "$breach"
+    fi
+    perf_fade_breaches "$state_name" "${fade_words[@]}"
+    if [[ "$state_name" == "$PERF_TOPBAR_HIDDEN_STATE" ]] &&
+        (( topbar_paints > PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED )); then
+        breach="hidden-topbar-paints: $state_name painted the top bar while it was hidden"
+        breach+=" (top-bar paints $topbar_paints, allowed $PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED)"
+        printf '%s\n' "$breach"
+    fi
+    if [[ "$card_redirect" != "$PERF_WANTED_CARD_REDIRECT" ]]; then
+        breach="card-redirect: $state_name found the card's offscreen redirect $card_redirect,"
+        breach+=" not $PERF_WANTED_CARD_REDIRECT"
+        printf '%s\n' "$breach"
+    fi
+}
+
+#######################################
 # Judge a perf run's counts against the count budgets and print one line: the
 # pass, each broken budget by name, or why the counts cannot be judged. Pure:
 # it reads no file and starts nothing. Every enabled state is judged against
-# the disabled state of the same run: its major collections, at most the
+# the disabled state of the same run (perf_enabled_state_count_breaches): its
+# major collections, at most the
 # disabled state's plus PERF_MAJOR_COLLECTIONS_ALLOWANCE; its frames, at most
 # its Samples plus the disabled state's frames plus
 # PERF_FRAMES_OVER_SAMPLES_ALLOWANCE; covered and idle, its frames at most the
@@ -3102,12 +3345,10 @@ perf_fade_breaches() {
 #   counting would make every budget pass)
 #######################################
 perf_count_verdict() {
-    local disabled_major_collections="${1:-}" disabled_frames="${2:-}" state_index state_name breach listed_breach
-    local major_collections frames samples topbar_paints card_redirect joined_breaches budget_noun unjudgeable_reason
-    local major_collections_limit frames_limit covered_idle_frames_limit fade_words_text all_fades fade_frames_allowed
-    local fades_clause
+    local disabled_major_collections="${1:-}" disabled_frames="${2:-}" state_index breach listed_breach
+    local joined_breaches budget_noun unjudgeable_reason
     local expected_argument_count=$(( 2 + ${#PERF_ENABLED_STATE_NAMES[@]} ))
-    local -a enabled_records=("${@:3}") record_words fade_words state_fade_breaches breaches=()
+    local -a enabled_records=("${@:3}") state_breaches breaches=()
     if (( $# != expected_argument_count )); then
         unjudgeable_reason="wanted the disabled state's two counts and a record per enabled state"
         print_unjudgeable_counts "$unjudgeable_reason ($expected_argument_count arguments), got $#"
@@ -3120,19 +3361,9 @@ perf_count_verdict() {
     fi
     # Every record is checked before any is judged: a count that cannot be trusted voids the run, breaches included.
     for state_index in "${!PERF_ENABLED_STATE_NAMES[@]}"; do
-        state_name="${PERF_ENABLED_STATE_NAMES[state_index]}"
-        read -r -a record_words <<<"${enabled_records[state_index]}"
-        if (( ${#record_words[@]} != PERF_ENABLED_RECORD_WORD_COUNT )) || ! are_counts "${record_words[@]:0:4}" ||
-            ! are_counts "${record_words[@]:PERF_RECORD_WORDS_BEFORE_FADES}"; then
-            unjudgeable_reason="$state_name's record is not four whole numbers, the card's redirect and"
-            unjudgeable_reason+=" ${#PERF_FADE_ANSWER_FIELDS[@]} whole numbers"
-            print_unjudgeable_counts "$unjudgeable_reason: '${enabled_records[state_index]}'"
-            return "$EXIT_REFUSED"
-        fi
-        if [[ "$state_name" == "$PERF_VISIBLE_BUSY_STATE" ]] &&
-            (( record_words[1] == 0 || record_words[2] == 0 || record_words[3] == 0 )); then
-            unjudgeable_reason="the probe counted no frame, Sample or top-bar paint in $state_name,"
-            print_unjudgeable_counts "$unjudgeable_reason where each must happen: it is not counting"
+        if unjudgeable_reason="$(why_count_record_unjudgeable "${PERF_ENABLED_STATE_NAMES[state_index]}" \
+            "${enabled_records[state_index]}")"; then
+            print_unjudgeable_counts "$unjudgeable_reason"
             return "$EXIT_REFUSED"
         fi
     done
@@ -3141,47 +3372,10 @@ perf_count_verdict() {
         breach+=" more than $PERF_MAX_DISABLED_MAJOR_COLLECTIONS: something outlives disable(), or the run is not idle"
         breaches+=("$breach")
     fi
-    major_collections_limit=$(( disabled_major_collections + PERF_MAJOR_COLLECTIONS_ALLOWANCE ))
     for state_index in "${!PERF_ENABLED_STATE_NAMES[@]}"; do
-        state_name="${PERF_ENABLED_STATE_NAMES[state_index]}"
-        read -r major_collections frames samples topbar_paints card_redirect fade_words_text \
-            <<<"${enabled_records[state_index]}"
-        read -r -a fade_words <<<"$fade_words_text"
-        all_fades="$(perf_all_fades "${fade_words[@]}")"
-        fade_frames_allowed=$(( all_fades * PERF_FADE_FRAMES_ALLOWANCE ))
-        fades_clause="$(perf_fades_clause "${fade_words[@]}")"
-        frames_limit=$(( samples + disabled_frames + PERF_FRAMES_OVER_SAMPLES_ALLOWANCE + fade_frames_allowed ))
-        covered_idle_frames_limit=$(( disabled_frames + PERF_COVERED_IDLE_FRAMES_ALLOWANCE + fade_frames_allowed ))
-        if (( major_collections > major_collections_limit )); then
-            breach="collections: $state_name had $major_collections major collections,"
-            breach+=" more than the disabled state's $disabled_major_collections plus $PERF_MAJOR_COLLECTIONS_ALLOWANCE"
-            breaches+=("$breach")
-        fi
-        if (( frames > frames_limit )); then
-            breach="frames-per-sample: $state_name drew $frames frames, more than its $samples Samples"
-            breach+=" plus the disabled state's $disabled_frames frames plus $PERF_FRAMES_OVER_SAMPLES_ALLOWANCE"
-            breach+="$fades_clause"
-            breaches+=("$breach")
-        fi
-        if [[ "$state_name" == "$PERF_COVERED_IDLE_STATE" ]] && (( frames > covered_idle_frames_limit )); then
-            breach="covered-idle-frames: $state_name drew $frames frames,"
-            breach+=" more than the disabled state's $disabled_frames frames plus $PERF_COVERED_IDLE_FRAMES_ALLOWANCE"
-            breach+="$fades_clause"
-            breaches+=("$breach")
-        fi
-        mapfile -t state_fade_breaches < <(perf_fade_breaches "$state_name" "${fade_words[@]}")
-        breaches+=("${state_fade_breaches[@]}")
-        if [[ "$state_name" == "$PERF_TOPBAR_HIDDEN_STATE" ]] &&
-            (( topbar_paints > PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED )); then
-            breach="hidden-topbar-paints: $state_name painted the top bar while it was hidden"
-            breach+=" (top-bar paints $topbar_paints, allowed $PERF_HIDDEN_TOPBAR_PAINTS_ALLOWED)"
-            breaches+=("$breach")
-        fi
-        if [[ "$card_redirect" != "$PERF_WANTED_CARD_REDIRECT" ]]; then
-            breach="card-redirect: $state_name found the card's offscreen redirect $card_redirect,"
-            breach+=" not $PERF_WANTED_CARD_REDIRECT"
-            breaches+=("$breach")
-        fi
+        mapfile -t state_breaches < <(perf_enabled_state_count_breaches "${PERF_ENABLED_STATE_NAMES[state_index]}" \
+            "$disabled_major_collections" "$disabled_frames" 0 '' "${enabled_records[state_index]}")
+        breaches+=("${state_breaches[@]}")
     done
     if (( ${#breaches[@]} == 0 )); then
         printf 'perf: PASS: every count within its budget\n'
@@ -3198,9 +3392,33 @@ perf_count_verdict() {
 }
 
 #######################################
+# Succeed for a state perf measures with the card and every tile of the cockpit
+# visible and the top bar shown: visible-busy, and each pointer state.
+# Arguments:
+#   $1 - state name
+#######################################
+is_perf_visible_state() {
+    [[ "$1" == "$PERF_VISIBLE_BUSY_STATE" ]] || is_perf_pointer_state "$1"
+}
+
+#######################################
+# Succeed for one of perf --pointer's states (PERF_POINTER_STATE_NAMES).
+# Arguments:
+#   $1 - state name
+#######################################
+is_perf_pointer_state() {
+    local pointer_state_name
+    for pointer_state_name in "${PERF_POINTER_STATE_NAMES[@]}"; do
+        [[ "$1" == "$pointer_state_name" ]] && return 0
+    done
+    return 1
+}
+
+#######################################
 # Succeed when an enabled state was set up as it is named, from the probe's two
 # facts read at the end of its window: the card covered (not visible) in the
-# covered states and visible in visible-busy; the top bar indicator unmapped
+# covered states and visible in visible-busy and the pointer states
+# (is_perf_visible_state); the top bar indicator unmapped
 # in topbar-hidden-covered and mapped in every other. Otherwise print why,
 # naming the state and what was expected, and return 2: a window that did not
 # maximize or minimize, or a top bar not hidden or not shown again, would
@@ -3208,12 +3426,12 @@ perf_count_verdict() {
 # which is neither a pass nor a breach. Pure: it reads no file and starts
 # nothing.
 # Arguments:
-#   $1 - state name (one of PERF_ENABLED_STATE_NAMES)
+#   $1 - state name (one of PERF_ENABLED_STATE_NAMES or PERF_POINTER_STATE_NAMES)
 #   $2 - whether the card counts as visible: true or false
 #   $3 - whether the indicator is mapped: true or false
 # Returns:
 #   0 set up as named; 2 not, a fact that is not true or false, or a name that
-#   is not an enabled state's
+#   is not an enabled state's or a pointer state's
 #######################################
 check_perf_state_setup() {
     local state_name="$1" is_card_visible="$2" is_indicator_mapped="$3" expected_indicator_mapped=true
@@ -3226,19 +3444,21 @@ check_perf_state_setup() {
         "$PERF_COVERED_IDLE_STATE" | "$PERF_COVERED_BUSY_STATE" | "$PERF_TOPBAR_HIDDEN_STATE" | \
             "$PERF_VISIBLE_BUSY_STATE") ;;
         *)
-            printf "perf: could not measure '%s': not an enabled state\n" "$state_name"
-            return "$EXIT_REFUSED" ;;
+            if ! is_perf_pointer_state "$state_name"; then
+                printf "perf: could not measure '%s': not an enabled state\n" "$state_name"
+                return "$EXIT_REFUSED"
+            fi ;;
     esac
     if [[ ! "$is_card_visible" =~ $PERF_FACT_PATTERN || ! "$is_indicator_mapped" =~ $PERF_FACT_PATTERN ]]; then
         printf "perf: could not measure %s: the probe's facts are not true or false: %s\n" "$state_name" "$facts_text"
         return "$EXIT_REFUSED"
     fi
     # The covered states: perf's window, maximized, covers the card.
-    if [[ "$state_name" != "$PERF_VISIBLE_BUSY_STATE" && "$is_card_visible" != false ]]; then
+    if ! is_perf_visible_state "$state_name" && [[ "$is_card_visible" != false ]]; then
         mismatches+=("expected the card covered (not visible), and it counts as visible")
     fi
-    # visible-busy: that window minimized, the card can be seen.
-    if [[ "$state_name" == "$PERF_VISIBLE_BUSY_STATE" && "$is_card_visible" != true ]]; then
+    # visible-busy and the pointer states: that window minimized, the card can be seen.
+    if is_perf_visible_state "$state_name" && [[ "$is_card_visible" != true ]]; then
         mismatches+=("expected the card visible, and it counts as covered")
     fi
     # The top bar: hidden only in topbar-hidden-covered, and shown again before visible-busy.
@@ -3428,9 +3648,49 @@ restore_perf_extension() {
 }
 
 #######################################
+# Rest the nested shell's pointer off the cockpit again, at
+# PERF_POINTER_REST_POINT, once perf --pointer has moved it (the variable is
+# set just before the first move, so while it is empty nothing is asked): one
+# move (tests/nested/pointer.js), which also ends a sweep still running. A
+# failure is only reported.
+#######################################
+restore_perf_pointer() {
+    local rest_x rest_y rest_options
+    [[ -n "$PERF_ADDRESS" && -n "$PERF_POINTER_REST_POINT" ]] || return 0
+    if [[ ! "$PERF_POINTER_REST_POINT" =~ $PERF_POINTER_REST_POINT_PATTERN ]]; then
+        note "perf could not rest the pointer: its rest point is not two whole numbers: '$PERF_POINTER_REST_POINT'"
+        return 0
+    fi
+    read -r rest_x rest_y <<<"$PERF_POINTER_REST_POINT"
+    # Two whole numbers, checked above, so built without jq.
+    rest_options="{\"x\":$rest_x,\"y\":$rest_y}"
+    run_nested_request "$PERF_ADDRESS" "$POINTER_SCRIPT_PATH" "$POINTER_FUNCTION_NAME" move "$rest_options" \
+        >/dev/null || note "perf could not rest the pointer off the cockpit in the nested shell"
+    return 0
+}
+
+#######################################
+# End the count of the moment's draws (tests/nested/moment-probe.js), while one
+# may be attached in the nested shell (PERF_IS_MOMENT_ATTACHED): one detach,
+# which deletes its wrappers, so that _draw, refresh and dismiss are the
+# class's again, and does nothing where none is attached. A failure is only
+# reported.
+#######################################
+end_perf_moment_count() {
+    [[ -n "$PERF_ADDRESS" && "$PERF_IS_MOMENT_ATTACHED" == true ]] || return 0
+    run_nested_request "$PERF_ADDRESS" "$MOMENT_PROBE_PATH" "$MOMENT_PROBE_FUNCTION_NAME" \
+        "$MOMENT_PROBE_DETACH_REQUEST" '{}' >/dev/null \
+        || note "perf could not end the count of the moment's draws in the nested shell"
+    PERF_IS_MOMENT_ATTACHED=false
+    return 0
+}
+
+#######################################
 # perf's exit, on every path once it has started acting on the run (the EXIT
-# trap): end the window it opened and its background measurement job, then
-# enable the extension and show the top bar again. Each step is guarded, so one
+# trap): end the window it opened and its background measurement job, then the
+# count of the moment's draws while one may be attached, then enable the
+# extension and show the top bar again, then rest the pointer once perf
+# --pointer has moved it. Each step is guarded, so one
 # that fails never skips the others, and none exits: it acts on the nested run
 # and perf's own children only. No TERM or INT can cut it short: on a signal's
 # path they are ignored before the exit (exit_with_signals_ignored), and on any
@@ -3440,18 +3700,23 @@ end_perf_run() {
     trap '' TERM INT
     end_perf_window
     end_perf_cost_job
+    end_perf_moment_count
     restore_perf_extension
+    restore_perf_pointer
     return 0
 }
 
 #######################################
 # Say on stderr, as a signal stops perf, that it is putting the run back and
-# how long that can take (its two requests to the nested shell, up to
-# EVAL_TIMEOUT_SECONDS each).
+# how long that can take (its two requests to the nested shell, a third once
+# perf --pointer has moved the pointer, a fourth while a count of the moment's
+# steps may be attached, up to EVAL_TIMEOUT_SECONDS each).
 #######################################
 note_perf_stopping() {
-    note "perf is stopping: putting the run back first (its window and measurement ended, the extension enabled," \
-        "the top bar shown): seconds while the nested shell answers, up to about two minutes when it does not;" \
+    note "perf is stopping: putting the run back first (its window and measurement ended, the moment's count ended," \
+        "the extension enabled, the top bar shown, the pointer rested once --pointer has moved it): seconds while the" \
+        "nested shell answers, up to about two minutes (three once the pointer has moved, four while the moment's" \
+        "steps are counted) when it does not;" \
         "until then it ignores TERM and INT (a HUP or a QUIT still ends it, so start it under nohup), and a KILL" \
         "would leave the run changed"
 }
@@ -3534,7 +3799,8 @@ measure_perf_window() {
 # Keep and print one state's readings: the window's (measure_perf_window) and
 # the probe's read. The disabled state's are kept for the others, with its
 # Samples counted by time (no client); an enabled state's record is appended to
-# PERF_ENABLED_STATE_RECORDS, and its CPU reported over the disabled state's,
+# PERF_ENABLED_STATE_RECORDS (a pointer state's to PERF_POINTER_COUNT_RECORDS),
+# and its CPU reported over the disabled state's,
 # once the probe's facts show it set up as it is named (check_perf_state_setup):
 # exit 2 otherwise, with nothing kept or printed under its name.
 # Arguments:
@@ -3577,7 +3843,11 @@ record_perf_state() {
         fade_words+=("$(perf_probe_answer_field "$probe_answer" "$fade_field")")
     done
     state_record="$PERF_WINDOW_MAJOR_COLLECTIONS $frames $samples $topbar_paints $card_redirect ${fade_words[*]}"
-    PERF_ENABLED_STATE_RECORDS+=("$state_record")
+    if is_perf_pointer_state "$state_name"; then
+        PERF_POINTER_COUNT_RECORDS+=("$state_record")
+    else
+        PERF_ENABLED_STATE_RECORDS+=("$state_record")
+    fi
     cpu_over_disabled="$(awk -v state_percent="$PERF_WINDOW_CPU_PERCENT" \
         -v disabled_percent="$PERF_DISABLED_CPU_PERCENT" 'BEGIN { printf "%+.3f", state_percent - disabled_percent }')"
     cpu_report="$PERF_WINDOW_CPU_PERCENT% ($cpu_over_disabled over disabled)"
@@ -3592,11 +3862,11 @@ record_perf_state() {
 # probe's read-cockpit words: in every enabled state the layer draws the cards
 # the run's fixture lays out (PERF_FIXTURE_DRAWN_CARD_IDS_WORD: no layer is no
 # cockpit drawn, never one that passes); in the covered states no tile of it
-# can be seen; in visible-busy every one can. Otherwise print why, naming the
-# state and what was expected, and return 2, as check_perf_state_setup does.
-# Pure.
+# can be seen; in visible-busy and the pointer states every one can. Otherwise
+# print why, naming the state and what was expected, and return 2, as
+# check_perf_state_setup does. Pure.
 # Arguments:
-#   $1 - state name (one of PERF_ENABLED_STATE_NAMES)
+#   $1 - state name (one of PERF_ENABLED_STATE_NAMES or PERF_POINTER_STATE_NAMES)
 #   $2 - the ids that can be seen, as one word (PERF_NONE_WORD for none)
 #   $3 - the ids the layer draws, as one word, or PERF_NO_LAYER_WORD
 # Returns:
@@ -3609,8 +3879,10 @@ check_perf_cockpit_setup() {
         "$PERF_COVERED_IDLE_STATE" | "$PERF_COVERED_BUSY_STATE" | "$PERF_TOPBAR_HIDDEN_STATE" | \
             "$PERF_VISIBLE_BUSY_STATE") ;;
         *)
-            printf "perf: could not measure '%s': not an enabled state\n" "$state_name"
-            return "$EXIT_REFUSED" ;;
+            if ! is_perf_pointer_state "$state_name"; then
+                printf "perf: could not measure '%s': not an enabled state\n" "$state_name"
+                return "$EXIT_REFUSED"
+            fi ;;
     esac
     if [[ "$drawn_word" != "$PERF_FIXTURE_DRAWN_CARD_IDS_WORD" ]]; then
         mismatch="expected the layer to draw the fixture's cards ($PERF_FIXTURE_DRAWN_CARD_IDS_WORD), and"
@@ -3619,7 +3891,7 @@ check_perf_cockpit_setup() {
         else
             mismatch+=" it draws $drawn_word"
         fi
-    elif [[ "$state_name" != "$PERF_VISIBLE_BUSY_STATE" ]]; then
+    elif ! is_perf_visible_state "$state_name"; then
         # The covered states: perf's window, maximized over the work area the cockpit is drawn in, covers every tile.
         [[ "$visible_word" == "$PERF_NONE_WORD" ]] && return 0
         mismatch="expected no tile of the cockpit visible, and $visible_word can be seen"
@@ -3683,11 +3955,12 @@ record_perf_card_alone_state() {
 # Keep and print one enabled state's cockpit facts, from the probe's
 # read-cockpit answer, once they show the cockpit set up as the state is named
 # (check_perf_cockpit_setup): its record is appended to
-# PERF_COCKPIT_STATE_RECORDS. Exit 2 when the facts are not of their types (or
+# PERF_COCKPIT_STATE_RECORDS (a pointer state's to
+# PERF_POINTER_COCKPIT_RECORDS). Exit 2 when the facts are not of their types (or
 # a name is not one plain word), or the cockpit was not set up as named, with
 # nothing kept or printed under the state's name.
 # Arguments:
-#   $1 - state name (one of PERF_ENABLED_STATE_NAMES)
+#   $1 - state name (one of PERF_ENABLED_STATE_NAMES or PERF_POINTER_STATE_NAMES)
 #   $2 - the probe's read-cockpit answer
 #######################################
 record_perf_cockpit_state() {
@@ -3700,7 +3973,11 @@ record_perf_cockpit_state() {
         exit "$EXIT_REFUSED"
     fi
     check_perf_cockpit_setup "$state_name" "$visible_word" "$drawn_word" || exit "$EXIT_REFUSED"
-    PERF_COCKPIT_STATE_RECORDS+=("$redirects_word $timers_word")
+    if is_perf_pointer_state "$state_name"; then
+        PERF_POINTER_COCKPIT_RECORDS+=("$redirects_word $timers_word")
+    else
+        PERF_COCKPIT_STATE_RECORDS+=("$redirects_word $timers_word")
+    fi
     printf '%s: cockpit visible-cards=%s drawn-cards=%s redirects=%s armed-fallbacks=%s\n' "$state_name" \
         "$visible_word" "$drawn_word" "$redirects_word" "$timers_word"
 }
@@ -3742,39 +4019,70 @@ print_unjudgeable_cockpit() {
 # Succeed when an enabled state's cockpit record can be judged: two words, the
 # redirects "<part>:<name>" pairs of known parts that read every part of
 # PERF_REDIRECT_PART_NAMES (no layer, PERF_NO_LAYER_WORD, reads none). Otherwise
-# print why (print_unjudgeable_cockpit) and fail.
+# print why (print_unjudgeable_cockpit, or the function given) and fail.
 # Arguments:
 #   $1 - state name
 #   $2 - its record
+#   $3 - optional: the function that prints why (default print_unjudgeable_cockpit)
 #######################################
 is_judgeable_cockpit_record() {
-    local state_name="$1" cockpit_record="$2" redirect_pair part_name
+    local state_name="$1" cockpit_record="$2" print_unjudgeable="${3:-print_unjudgeable_cockpit}" redirect_pair
+    local part_name
     local -a record_words redirect_pairs
     local -A is_part_read=()
     read -r -a record_words <<<"$cockpit_record"
     if (( ${#record_words[@]} != PERF_COCKPIT_RECORD_WORD_COUNT )); then
-        print_unjudgeable_cockpit "$state_name's record is not the redirects and the armed fallbacks: '$cockpit_record'"
+        "$print_unjudgeable" "$state_name's record is not the redirects and the armed fallbacks: '$cockpit_record'"
         return 1
     fi
     if [[ "${record_words[0]}" == "$PERF_NO_LAYER_WORD" ]]; then
-        print_unjudgeable_cockpit "$state_name drew no layer: there is no redirect to judge"
+        "$print_unjudgeable" "$state_name drew no layer: there is no redirect to judge"
         return 1
     fi
     IFS=, read -r -a redirect_pairs <<<"${record_words[0]}"
     for redirect_pair in "${redirect_pairs[@]}"; do
         if [[ ! "$redirect_pair" =~ $PERF_REDIRECT_PAIR_PATTERN ]] ||
             ! wanted_cockpit_redirect "${redirect_pair%%:*}" >/dev/null; then
-            print_unjudgeable_cockpit "$state_name's redirect '$redirect_pair' is not a known part and its redirect"
+            "$print_unjudgeable" "$state_name's redirect '$redirect_pair' is not a known part and its redirect"
             return 1
         fi
         is_part_read["${redirect_pair%%:*}"]=1
     done
     for part_name in "${PERF_REDIRECT_PART_NAMES[@]}"; do
         if [[ -z "${is_part_read[$part_name]:-}" ]]; then
-            print_unjudgeable_cockpit "$state_name's record reads no redirect for $part_name"
+            "$print_unjudgeable" "$state_name's record reads no redirect for $part_name"
             return 1
         fi
     done
+}
+
+#######################################
+# Print each cockpit budget an enabled state's cockpit record breaks, one a
+# line, and nothing when it breaks none: each part's offscreen redirect as
+# wanted (wanted_cockpit_redirect), and no fallback armed. Pure; the record is
+# one that is_judgeable_cockpit_record passes.
+# Arguments:
+#   $1 - state name
+#   $2 - its cockpit record, "<redirects> <armed fallbacks>"
+#######################################
+perf_cockpit_state_breaches() {
+    local state_name="$1" redirects_word timers_word redirect_pair part_name redirect_name wanted_redirect breach
+    local -a redirect_pairs
+    read -r redirects_word timers_word <<<"$2"
+    IFS=, read -r -a redirect_pairs <<<"$redirects_word"
+    for redirect_pair in "${redirect_pairs[@]}"; do
+        part_name="${redirect_pair%%:*}"
+        redirect_name="${redirect_pair#*:}"
+        wanted_redirect="$(wanted_cockpit_redirect "$part_name")"
+        if [[ "$redirect_name" != "$wanted_redirect" ]]; then
+            breach="cockpit-redirect: $state_name found $part_name's offscreen redirect $redirect_name,"
+            breach+=" not $wanted_redirect"
+            printf '%s\n' "$breach"
+        fi
+    done
+    if [[ "$timers_word" != "$PERF_NONE_WORD" ]]; then
+        printf '%s\n' "$(fallback_timers_breach "$state_name" "$timers_word")"
+    fi
 }
 
 #######################################
@@ -3793,9 +4101,8 @@ is_judgeable_cockpit_record() {
 #   state missing, or a record it cannot read
 #######################################
 perf_cockpit_verdict() {
-    local expected_record_count=${#PERF_ENABLED_STATE_NAMES[@]} state_index state_name redirects_word timers_word
-    local redirect_pair part_name redirect_name wanted_redirect breach joined_breaches listed_breach budget_noun
-    local -a cockpit_records=("$@") redirect_pairs breaches=()
+    local expected_record_count=${#PERF_ENABLED_STATE_NAMES[@]} state_index joined_breaches listed_breach budget_noun
+    local -a cockpit_records=("$@") state_breaches breaches=()
     if (( $# != expected_record_count )); then
         print_unjudgeable_cockpit "wanted a cockpit record per enabled state ($expected_record_count), got $#"
         return "$EXIT_REFUSED"
@@ -3806,22 +4113,9 @@ perf_cockpit_verdict() {
             || return "$EXIT_REFUSED"
     done
     for state_index in "${!PERF_ENABLED_STATE_NAMES[@]}"; do
-        state_name="${PERF_ENABLED_STATE_NAMES[state_index]}"
-        read -r redirects_word timers_word <<<"${cockpit_records[state_index]}"
-        IFS=, read -r -a redirect_pairs <<<"$redirects_word"
-        for redirect_pair in "${redirect_pairs[@]}"; do
-            part_name="${redirect_pair%%:*}"
-            redirect_name="${redirect_pair#*:}"
-            wanted_redirect="$(wanted_cockpit_redirect "$part_name")"
-            if [[ "$redirect_name" != "$wanted_redirect" ]]; then
-                breach="cockpit-redirect: $state_name found $part_name's offscreen redirect $redirect_name,"
-                breach+=" not $wanted_redirect"
-                breaches+=("$breach")
-            fi
-        done
-        if [[ "$timers_word" != "$PERF_NONE_WORD" ]]; then
-            breaches+=("$(fallback_timers_breach "$state_name" "$timers_word")")
-        fi
+        mapfile -t state_breaches < <(perf_cockpit_state_breaches "${PERF_ENABLED_STATE_NAMES[state_index]}" \
+            "${cockpit_records[state_index]}")
+        breaches+=("${state_breaches[@]}")
     done
     if (( ${#breaches[@]} == 0 )); then
         printf "perf: cockpit: PASS: the cockpit's offscreen redirects are as wanted, and no fallback armed\n"
@@ -3893,6 +4187,338 @@ perf_card_alone_fallback_verdict() {
 }
 
 #######################################
+# Print the line perf_pointer_verdict prints for records it cannot judge.
+# Arguments:
+#   $1 - why
+#######################################
+print_unjudgeable_pointer() {
+    printf 'perf: pointer: could not judge: %s\n' "$1"
+}
+
+#######################################
+# Check one pointer state's record before perf_pointer_verdict judges any:
+# PERF_POINTER_RECORD_WORD_COUNT words, a count record and a cockpit record the
+# other verdicts can judge (why_count_record_unjudgeable,
+# is_judgeable_cockpit_record), and a motion record of two whole numbers that
+# moves as the state names: no step and no slot crossed for a still pointer
+# (pointer-away, pointer-parked), steps and no slot for the control, steps and
+# slots for the sweep; then the moment's draws at the pointer, a whole number
+# on the plot (is_perf_plot_pointer_state) and PERF_MOMENT_NOT_COUNTED_WORD off
+# it, and on the sweep no more than PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE
+# fewer than the slots crossed (why_moment_draws_unjudgeable). Print why it
+# cannot be judged (print_unjudgeable_pointer) and fail; succeed, printing
+# nothing, when it can. Pure.
+# Arguments:
+#   $1 - state name (one of PERF_POINTER_STATE_NAMES)
+#   $2 - its record, as perf_pointer_verdict takes one
+#######################################
+is_judgeable_pointer_record() {
+    local state_name="$1" pointer_record="$2" count_record cockpit_record steps_made slots_crossed moment_draws
+    local motion_word_index=$(( PERF_ENABLED_RECORD_WORD_COUNT + PERF_COCKPIT_RECORD_WORD_COUNT ))
+    local unjudgeable_reason motion_words
+    local -a record_words
+    read -r -a record_words <<<"$pointer_record"
+    if (( ${#record_words[@]} != PERF_POINTER_RECORD_WORD_COUNT )); then
+        unjudgeable_reason="$state_name's record is not its counts, its cockpit record, the steps and the slots of its"
+        unjudgeable_reason+=" pointer and its moment's draws ($PERF_POINTER_RECORD_WORD_COUNT words)"
+        print_unjudgeable_pointer "$unjudgeable_reason: '$pointer_record'"
+        return 1
+    fi
+    count_record="${record_words[*]:0:PERF_ENABLED_RECORD_WORD_COUNT}"
+    cockpit_record="${record_words[*]:PERF_ENABLED_RECORD_WORD_COUNT:PERF_COCKPIT_RECORD_WORD_COUNT}"
+    steps_made="${record_words[motion_word_index]}"
+    slots_crossed="${record_words[motion_word_index + 1]}"
+    moment_draws="${record_words[motion_word_index + 2]}"
+    if unjudgeable_reason="$(why_count_record_unjudgeable "$state_name" "$count_record")"; then
+        print_unjudgeable_pointer "$unjudgeable_reason"
+        return 1
+    fi
+    is_judgeable_cockpit_record "$state_name" "$cockpit_record" print_unjudgeable_pointer || return 1
+    if ! are_counts "$steps_made" "$slots_crossed"; then
+        unjudgeable_reason="the steps and the slots of $state_name's pointer are not whole numbers"
+        print_unjudgeable_pointer "$unjudgeable_reason: '$steps_made' '$slots_crossed'"
+        return 1
+    fi
+    motion_words="$state_name's pointer made $steps_made steps and crossed $slots_crossed slots of the CPU plot,"
+    unjudgeable_reason=""
+    case "$state_name" in
+        "$PERF_POINTER_SWEEP_STATE")
+            (( steps_made > 0 && slots_crossed > 0 )) || unjudgeable_reason="$motion_words where it sweeps the plot" ;;
+        "$PERF_POINTER_SWEEP_CONTROL_STATE")
+            (( steps_made > 0 && slots_crossed == 0 )) \
+                || unjudgeable_reason="$motion_words where it sweeps a column off the cockpit" ;;
+        *)
+            (( steps_made == 0 && slots_crossed == 0 )) || unjudgeable_reason="$motion_words where it stays still" ;;
+    esac
+    if [[ -z "$unjudgeable_reason" ]]; then
+        unjudgeable_reason="$(why_moment_draws_unjudgeable "$state_name" "$moment_draws" "$slots_crossed")"
+    fi
+    if [[ -n "$unjudgeable_reason" ]]; then
+        print_unjudgeable_pointer "$unjudgeable_reason"
+        return 1
+    fi
+}
+
+#######################################
+# Print why a pointer state's moment draws at the pointer cannot be judged, and
+# nothing when they can: on the plot (is_perf_plot_pointer_state) a whole
+# number, and on the sweep no more than
+# PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE fewer than the slots its pointer
+# crossed (fewer means the moment did not draw at each slot, or the shell
+# merged more of the pointer's motions than the allowance covers: the draws
+# then do not show one a slot); off the cockpit PERF_MOMENT_NOT_COUNTED_WORD,
+# the moment not counted there. Pure.
+# Arguments:
+#   $1 - state name
+#   $2 - its moment draws, as its record holds them
+#   $3 - the slots of the CPU plot its pointer crossed (a whole number)
+#######################################
+why_moment_draws_unjudgeable() {
+    local state_name="$1" moment_draws="$2" slots_crossed="$3"
+    if ! is_perf_plot_pointer_state "$state_name"; then
+        [[ "$moment_draws" == "$PERF_MOMENT_NOT_COUNTED_WORD" ]] && return 0
+        printf "%s's moment draws are '%s', where its pointer is off the cockpit and they are not counted" \
+            "$state_name" "$moment_draws"
+        return 0
+    fi
+    if [[ ! "$moment_draws" =~ $WHOLE_NUMBER_PATTERN ]]; then
+        printf "%s's moment draws are not a whole number: '%s'" "$state_name" "$moment_draws"
+    elif [[ "$state_name" == "$PERF_POINTER_SWEEP_STATE" ]] &&
+        (( moment_draws < slots_crossed - PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE )); then
+        printf "%s's moment drew %s times at the pointer while its pointer crossed %s slots of the CPU plot, more" \
+            "$state_name" "$moment_draws" "$slots_crossed"
+        printf ' than %s fewer, so its draws do not show one a slot' "$PERF_SWEEP_MOMENT_MISSED_DRAWS_ALLOWANCE"
+    fi
+}
+
+#######################################
+# Print the breach of a pointer state's frame bound against a reference state
+# of the same run, and nothing within it: the frames the state drew beyond its
+# Samples, at most the reference's beyond its own plus an allowance, plus
+# PERF_FADE_FRAMES_ALLOWANCE for each fade the state counted beyond the
+# reference's (whose own fades are in its frames already). Pure; both records
+# are ones why_count_record_unjudgeable passes.
+# Arguments:
+#   $1 - state name
+#   $2 - its count record
+#   $3 - the reference state's name
+#   $4 - its count record
+#   $5 - the allowance, in frames
+#   $6 - the clause naming what the allowance is for (empty for none)
+#######################################
+perf_frames_over_reference_breach() {
+    local state_name="$1" state_record="$2" reference_name="$3" reference_record="$4" allowance_frames="$5"
+    local allowance_clause="$6" frames samples reference_frames reference_samples fade_words_text fade_frames_allowed
+    local reference_fade_words_text state_fades reference_fades fades_beyond_reference
+    local frames_beyond_samples reference_frames_beyond_samples frames_beyond_limit breach
+    local -a fade_words reference_fade_words
+    read -r _ frames samples _ _ fade_words_text <<<"$state_record"
+    read -r -a fade_words <<<"$fade_words_text"
+    read -r _ reference_frames reference_samples _ _ reference_fade_words_text <<<"$reference_record"
+    read -r -a reference_fade_words <<<"$reference_fade_words_text"
+    frames_beyond_samples=$(( frames - samples ))
+    reference_frames_beyond_samples=$(( reference_frames - reference_samples ))
+    state_fades="$(perf_all_fades "${fade_words[@]}")"
+    reference_fades="$(perf_all_fades "${reference_fade_words[@]}")"
+    fades_beyond_reference=$(( state_fades > reference_fades ? state_fades - reference_fades : 0 ))
+    fade_frames_allowed=$(( fades_beyond_reference * PERF_FADE_FRAMES_ALLOWANCE ))
+    frames_beyond_limit=$(( reference_frames_beyond_samples + allowance_frames + fade_frames_allowed ))
+    (( frames_beyond_samples > frames_beyond_limit )) || return 0
+    breach="frames-over-$reference_name: $state_name drew $frames_beyond_samples frames beyond its $samples Samples,"
+    breach+=" more than $reference_name's $reference_frames_beyond_samples plus $allowance_frames$allowance_clause"
+    if (( reference_fades == 0 )); then
+        breach+="$(perf_fades_clause "${fade_words[@]}")"
+    elif (( fades_beyond_reference > 0 )); then
+        breach+=" plus $PERF_FADE_FRAMES_ALLOWANCE for each of its $fades_beyond_reference fades beyond"
+        breach+=" $reference_name's $reference_fades"
+    fi
+    printf '%s\n' "$breach"
+}
+
+#######################################
+# Judge perf --pointer's states and print one line: the pass, each broken
+# budget by name, or why the records cannot be judged. Pure. Each pointer state
+# is held to every count budget of an enabled state
+# (perf_enabled_state_count_breaches) and every cockpit budget
+# (perf_cockpit_state_breaches), and three to a frame bound against a
+# reference state of the same run (perf_frames_over_reference_breach), on the
+# frames each drew beyond its Samples: pointer-away's at most visible-busy's
+# plus PERF_POINTER_AWAY_FRAMES_OVER_VISIBLE_ALLOWANCE, pointer-parked's at
+# most pointer-away's plus PERF_POINTER_PARKED_FRAMES_OVER_AWAY_ALLOWANCE, and
+# pointer-sweep's at most the control's plus one for each slot of the CPU plot
+# its pointer crossed, since the plot's moment changes as the pointer crosses
+# into a slot. The control's own frame bound is raised by one frame for each
+# step its pointer made, since a headless monitor may draw the cursor at every
+# motion; the sweep's is the one against the control alone, the cursor's frames
+# being in both. Those frames cannot tell a moment that draws once a slot from
+# one that draws at every motion, so the moment's own draws at the pointer are
+# held too (perf_moment_draws_breach): none for pointer-parked, whose pointer
+# stays on one slot (a Sample's refresh draws through refresh, and is not
+# counted), and for pointer-sweep at most one for each slot its pointer crossed
+# (a window in which the moment was dismissed, after which it may draw a slot
+# again, is one perf does not judge: read_perf_moment_draws).
+# Arguments:
+#   $1 - the disabled state's major collections
+#   $2 - the disabled state's frames
+#   $3 - visible-busy's count record (as perf_count_verdict takes one)
+#   $4.. - each pointer state's record, in PERF_POINTER_STATE_NAMES' order:
+#          its count record, its cockpit record (as perf_cockpit_verdict takes
+#          one), then the steps its pointer made within the window, the slots
+#          of the CPU plot it crossed and the draws of the moment under it
+#          at the pointer
+#          (PERF_MOMENT_NOT_COUNTED_WORD off the cockpit)
+# Returns:
+#   0 every budget held; 1 a budget broken; 2 the records cannot be judged: a
+#   state missing, the disabled state's counts not whole numbers, visible-busy's
+#   record one the count verdict cannot judge, or a record
+#   is_judgeable_pointer_record does not pass
+#######################################
+perf_pointer_verdict() {
+    local disabled_major_collections="${1:-}" disabled_frames="${2:-}" visible_busy_record="${3:-}" state_index
+    local state_name steps_made slots_crossed moment_draws extra_frames_allowed extra_frames_clause reference_name
+    local reference_allowance reference_clause listed_breach joined_breaches budget_noun unjudgeable_reason
+    local motion_word_index=$(( PERF_ENABLED_RECORD_WORD_COUNT + PERF_COCKPIT_RECORD_WORD_COUNT ))
+    local expected_argument_count=$(( 3 + ${#PERF_POINTER_STATE_NAMES[@]} ))
+    local -a pointer_records=("${@:4}") record_words state_breaches breaches=()
+    local -A count_record_by_state=()
+    if (( $# != expected_argument_count )); then
+        unjudgeable_reason="wanted the disabled state's two counts, visible-busy's record and a record per pointer"
+        print_unjudgeable_pointer "$unjudgeable_reason state ($expected_argument_count arguments), got $#"
+        return "$EXIT_REFUSED"
+    fi
+    if ! are_counts "$disabled_major_collections" "$disabled_frames"; then
+        unjudgeable_reason="the disabled state's counts are not whole numbers"
+        print_unjudgeable_pointer "$unjudgeable_reason: '$disabled_major_collections' '$disabled_frames'"
+        return "$EXIT_REFUSED"
+    fi
+    if unjudgeable_reason="$(why_count_record_unjudgeable "$PERF_VISIBLE_BUSY_STATE" "$visible_busy_record")"; then
+        print_unjudgeable_pointer "$unjudgeable_reason"
+        return "$EXIT_REFUSED"
+    fi
+    # Every record is checked before any is judged, as the other verdicts do.
+    for state_index in "${!PERF_POINTER_STATE_NAMES[@]}"; do
+        is_judgeable_pointer_record "${PERF_POINTER_STATE_NAMES[state_index]}" "${pointer_records[state_index]}" \
+            || return "$EXIT_REFUSED"
+        state_name="${PERF_POINTER_STATE_NAMES[state_index]}"
+        read -r -a record_words <<<"${pointer_records[state_index]}"
+        count_record_by_state["$state_name"]="${record_words[*]:0:PERF_ENABLED_RECORD_WORD_COUNT}"
+    done
+    count_record_by_state["$PERF_VISIBLE_BUSY_STATE"]="$visible_busy_record"
+    for state_index in "${!PERF_POINTER_STATE_NAMES[@]}"; do
+        state_name="${PERF_POINTER_STATE_NAMES[state_index]}"
+        read -r -a record_words <<<"${pointer_records[state_index]}"
+        steps_made="${record_words[motion_word_index]}"
+        slots_crossed="${record_words[motion_word_index + 1]}"
+        moment_draws="${record_words[motion_word_index + 2]}"
+        extra_frames_allowed=0
+        extra_frames_clause=""
+        reference_clause=""
+        case "$state_name" in
+            "$PERF_POINTER_AWAY_STATE")
+                reference_name="$PERF_VISIBLE_BUSY_STATE"
+                reference_allowance="$PERF_POINTER_AWAY_FRAMES_OVER_VISIBLE_ALLOWANCE" ;;
+            "$PERF_POINTER_PARKED_STATE")
+                reference_name="$PERF_POINTER_AWAY_STATE"
+                reference_allowance="$PERF_POINTER_PARKED_FRAMES_OVER_AWAY_ALLOWANCE" ;;
+            "$PERF_POINTER_SWEEP_CONTROL_STATE")
+                reference_name=""
+                extra_frames_allowed="$steps_made"
+                extra_frames_clause=" plus $steps_made for the $steps_made steps its pointer made" ;;
+            *)
+                reference_name="$PERF_POINTER_SWEEP_CONTROL_STATE"
+                reference_allowance="$slots_crossed"
+                reference_clause=" for the $slots_crossed slots of the CPU plot its pointer crossed" ;;
+        esac
+        mapfile -t state_breaches < <(perf_enabled_state_count_breaches "$state_name" "$disabled_major_collections" \
+            "$disabled_frames" "$extra_frames_allowed" "$extra_frames_clause" \
+            "${count_record_by_state["$state_name"]}")
+        for listed_breach in "${state_breaches[@]}"; do
+            # The sweep's frame bound is the one against its control alone.
+            if [[ "$state_name" == "$PERF_POINTER_SWEEP_STATE" &&
+                "$listed_breach" == "$PERF_FRAMES_PER_SAMPLE_BREACH_NAME: "* ]]; then
+                continue
+            fi
+            breaches+=("$listed_breach")
+        done
+        if [[ -n "$reference_name" ]]; then
+            mapfile -t state_breaches < <(perf_frames_over_reference_breach "$state_name" \
+                "${count_record_by_state["$state_name"]}" "$reference_name" \
+                "${count_record_by_state["$reference_name"]}" "$reference_allowance" "$reference_clause")
+            breaches+=("${state_breaches[@]}")
+        fi
+        mapfile -t state_breaches < <(perf_cockpit_state_breaches "$state_name" \
+            "${record_words[*]:PERF_ENABLED_RECORD_WORD_COUNT:PERF_COCKPIT_RECORD_WORD_COUNT}")
+        breaches+=("${state_breaches[@]}")
+        mapfile -t state_breaches < <(perf_moment_draws_breach "$state_name" "$moment_draws" "$slots_crossed")
+        breaches+=("${state_breaches[@]}")
+    done
+    if (( ${#breaches[@]} == 0 )); then
+        printf 'perf: pointer: PASS: every budget held with the pointer away, parked, sweeping off the cockpit and'
+        printf ' sweeping the CPU plot\n'
+        return 0
+    fi
+    joined_breaches="${breaches[0]}"
+    for listed_breach in "${breaches[@]:1}"; do
+        joined_breaches+="; $listed_breach"
+    done
+    budget_noun='budgets'
+    (( ${#breaches[@]} == 1 )) && budget_noun='budget'
+    printf 'perf: pointer: FAIL: %s pointer %s broken: %s\n' "${#breaches[@]}" "$budget_noun" "$joined_breaches"
+    return "$EXIT_REQUEST_FAILED"
+}
+
+#######################################
+# Print the breach of a pointer state's moment draws at the pointer, and
+# nothing within them: pointer-parked's moment never draws at the pointer, its
+# pointer staying on one slot, and pointer-sweep's draws at most once for each
+# slot its pointer crossed, the moment never dismissed in between. The states
+# off the cockpit count none. Pure; the draws are ones
+# why_moment_draws_unjudgeable passes.
+# Arguments:
+#   $1 - state name
+#   $2 - its moment draws
+#   $3 - the slots of the CPU plot its pointer crossed
+#######################################
+perf_moment_draws_breach() {
+    local state_name="$1" moment_draws="$2" slots_crossed="$3"
+    case "$state_name" in
+        "$PERF_POINTER_PARKED_STATE")
+            (( moment_draws == 0 )) && return 0
+            printf "moment-draws: %s's moment drew %s times at the pointer, where its pointer stayed on one slot" \
+                "$state_name" "$moment_draws"
+            printf ' of the CPU plot\n' ;;
+        "$PERF_POINTER_SWEEP_STATE")
+            (( moment_draws <= slots_crossed )) && return 0
+            printf "moment-draws: %s's moment drew %s times at the pointer, more than once for each of the %s slots" \
+                "$state_name" "$moment_draws" "$slots_crossed"
+            printf ' of the CPU plot its pointer crossed\n' ;;
+    esac
+    return 0
+}
+
+#######################################
+# perf --pointer's verdict line (perf_pointer_verdict), on the disabled state's
+# counts, visible-busy's record and each pointer state's records as perf kept
+# them; returns its status.
+#######################################
+judge_perf_pointer_states() {
+    local state_index pointer_record visible_busy_record=""
+    local -a pointer_records=()
+    for state_index in "${!PERF_ENABLED_STATE_NAMES[@]}"; do
+        if [[ "${PERF_ENABLED_STATE_NAMES[state_index]}" == "$PERF_VISIBLE_BUSY_STATE" ]]; then
+            visible_busy_record="${PERF_ENABLED_STATE_RECORDS[state_index]:-}"
+        fi
+    done
+    for state_index in "${!PERF_POINTER_COUNT_RECORDS[@]}"; do
+        pointer_record="${PERF_POINTER_COUNT_RECORDS[state_index]} ${PERF_POINTER_COCKPIT_RECORDS[state_index]:-}"
+        pointer_record+=" ${PERF_POINTER_MOTION_RECORDS[state_index]:-}"
+        pointer_records+=("$pointer_record")
+    done
+    perf_pointer_verdict "$PERF_DISABLED_MAJOR_COLLECTIONS" "$PERF_DISABLED_FRAMES" "$visible_busy_record" \
+        "${pointer_records[@]}"
+}
+
+#######################################
 # Print the worse of two verdicts' statuses: a broken budget (1) before a
 # verdict that could not judge (2), either before a pass (0). A breach found is
 # a breach, whatever else could not be judged.
@@ -3916,10 +4542,12 @@ worse_verdict_status() {
 # In a card-alone run (PERF_IS_CARD_ALONE) the cockpit line says the layer's
 # budgets were not judged, and the fallback verdict judges the one cockpit
 # budget the card has without a layer, the fallback timers
-# (perf_card_alone_fallback_verdict).
+# (perf_card_alone_fallback_verdict). In a --pointer run (PERF_IS_POINTER_RUN)
+# the pointer verdict follows, its own line, and the worst of the three is
+# returned.
 #######################################
 judge_perf_run() {
-    local count_status cockpit_status
+    local count_status cockpit_status pointer_status run_status
     perf_count_verdict "$PERF_DISABLED_MAJOR_COLLECTIONS" "$PERF_DISABLED_FRAMES" "${PERF_ENABLED_STATE_RECORDS[@]}"
     count_status=$?
     if [[ "$PERF_IS_CARD_ALONE" == true ]]; then
@@ -3928,11 +4556,17 @@ judge_perf_run() {
         printf ' drew a layer\n'
         perf_card_alone_fallback_verdict "${PERF_CARD_ALONE_FALLBACK_RECORDS[@]}"
         cockpit_status=$?
-        return "$(worse_verdict_status "$count_status" "$cockpit_status")"
+    else
+        perf_cockpit_verdict "${PERF_COCKPIT_STATE_RECORDS[@]}"
+        cockpit_status=$?
     fi
-    perf_cockpit_verdict "${PERF_COCKPIT_STATE_RECORDS[@]}"
-    cockpit_status=$?
-    return "$(worse_verdict_status "$count_status" "$cockpit_status")"
+    run_status="$(worse_verdict_status "$count_status" "$cockpit_status")"
+    if [[ "$PERF_IS_POINTER_RUN" == true ]]; then
+        judge_perf_pointer_states
+        pointer_status=$?
+        run_status="$(worse_verdict_status "$run_status" "$pointer_status")"
+    fi
+    return "$run_status"
 }
 
 #######################################
@@ -3976,6 +4610,611 @@ measure_perf_state() {
         record_perf_card_alone_state "$state_name" "$cockpit_answer"
     else
         record_perf_cockpit_state "$state_name" "$cockpit_answer"
+    fi
+}
+
+#######################################
+# Print the sweep's path over the CPU plot, as "<start x> <y> <step px> <end x>
+# <y>", the step to PERF_SWEEP_STEP_DECIMALS decimals and the rest to a
+# thousandth of a pixel, trailing zeros dropped: a third of a slot a step
+# (PERF_SWEEP_STEPS_PER_SLOT; a slot is the Samples' spacing, the plot's width
+# over PERF_PLOT_SLOT_COUNT - 1), PERF_SWEEP_STEP_COUNT steps from a third of a
+# slot in from the plot's left edge, at mid-height. The shell puts point k at
+# the start plus k steps, so each point is the plot's left edge plus k + 1
+# thirds of a slot, rounded once with the start: the step's own rounding,
+# multiplied by k, stays under a millionth of a pixel. By the slot rule the
+# extension reads the pointer with (the Sample nearest the pointer's x,
+# round(x / width * (PERF_PLOT_SLOT_COUNT - 1)) from the left edge), each step
+# crosses at most one slot, no point lies on a slot's edge, and the last point,
+# a third of a slot in from the right edge, is in the last slot. The end is the
+# start plus the steps, as the shell's sweep goes, to a thousandth. Fail,
+# printing nothing, for a word that is not a number,
+# a plot with no height, or one narrower than a pixel a slot (its width under
+# PERF_PLOT_SLOT_COUNT - 1: the moment's places at its slots could not all be
+# told apart). Pure.
+# Arguments:
+#   $1 - the plot's left edge, in stage pixels
+#   $2 - its top edge
+#   $3 - its width
+#   $4 - its height
+#######################################
+perf_sweep_path() {
+    local plot_number
+    (( $# == 4 )) || return 1
+    for plot_number in "$@"; do
+        [[ "$plot_number" =~ $PERF_PLOT_NUMBER_PATTERN ]] || return 1
+    done
+    awk -v plot_x="$1" -v plot_y="$2" -v plot_width="$3" -v plot_height="$4" \
+        -v slot_count="$PERF_PLOT_SLOT_COUNT" -v steps_per_slot="$PERF_SWEEP_STEPS_PER_SLOT" \
+        -v step_count="$PERF_SWEEP_STEP_COUNT" -v step_decimals="$PERF_SWEEP_STEP_DECIMALS" '
+        function rounded_pixels(pixels, decimals) {
+            return sprintf("%." decimals "f", pixels) + 0
+        }
+        function trimmed_pixels(pixels, decimals, pixels_text) {
+            pixels_text = sprintf("%." decimals "f", pixels)
+            sub(/\.?0+$/, "", pixels_text)
+            return pixels_text
+        }
+        BEGIN {
+            if (plot_width < slot_count - 1 || plot_height <= 0)
+                exit 1
+            step_px = rounded_pixels(plot_width / (slot_count - 1) / steps_per_slot, step_decimals)
+            start_x = rounded_pixels(plot_x + plot_width / (slot_count - 1) / steps_per_slot, 3)
+            sweep_y = trimmed_pixels(plot_y + plot_height / 2, 3)
+            printf "%s %s %s %s %s", trimmed_pixels(start_x, 3), sweep_y, trimmed_pixels(step_px, step_decimals),
+                trimmed_pixels(start_x + step_count * step_px, 3), sweep_y
+        }'
+}
+
+#######################################
+# Print the slots of the CPU plot a sweep from one point to another crosses,
+# going right: the slot of its last point less that of its first, each by the
+# slot rule (perf_sweep_path), round(x / width * (PERF_PLOT_SLOT_COUNT - 1))
+# from the plot's left edge, within 0 and PERF_PLOT_SLOT_COUNT - 1 as the
+# extension keeps it. Fail, printing nothing, for a word that is not a number
+# or a plot with no width. Pure.
+# Arguments:
+#   $1 - the plot's left edge, in stage pixels
+#   $2 - its width
+#   $3 - the sweep's first point's x
+#   $4 - its last point's x
+#######################################
+perf_sweep_slots_crossed() {
+    local sweep_number
+    (( $# == 4 )) || return 1
+    for sweep_number in "$@"; do
+        [[ "$sweep_number" =~ $PERF_PLOT_NUMBER_PATTERN ]] || return 1
+    done
+    awk -v plot_x="$1" -v plot_width="$2" -v first_x="$3" -v last_x="$4" -v slot_count="$PERF_PLOT_SLOT_COUNT" '
+        function slot_at(pixel_x, slot) {
+            slot = int((pixel_x - plot_x) / plot_width * (slot_count - 1) + 0.5)
+            if (slot < 0)
+                return 0
+            return slot > slot_count - 1 ? slot_count - 1 : slot
+        }
+        BEGIN {
+            if (plot_width <= 0)
+                exit 1
+            printf "%d", slot_at(last_x) - slot_at(first_x)
+        }'
+}
+
+#######################################
+# Print the parked pointer's point on the CPU plot, as "<x> <y>", each to a
+# thousandth of a pixel with trailing zeros dropped: the centre of slot
+# PERF_PARKED_SLOT, PERF_PARKED_SLOT / (PERF_PLOT_SLOT_COUNT - 1) of the width
+# in from the plot's left edge, half a slot from either of its edges by the
+# slot rule (perf_sweep_path), at mid-height. Fail, printing nothing, for the
+# plots perf_sweep_path has no path over. Pure.
+# Arguments:
+#   $1 - the plot's left edge, in stage pixels
+#   $2 - its top edge
+#   $3 - its width
+#   $4 - its height
+#######################################
+perf_parked_point() {
+    perf_sweep_path "$@" >/dev/null || return 1
+    awk -v plot_x="$1" -v plot_y="$2" -v plot_width="$3" -v plot_height="$4" \
+        -v slot_count="$PERF_PLOT_SLOT_COUNT" -v parked_slot="$PERF_PARKED_SLOT" '
+        function trimmed_pixels(pixels, pixels_text) {
+            pixels_text = sprintf("%.3f", pixels)
+            sub(/\.?0+$/, "", pixels_text)
+            return pixels_text
+        }
+        BEGIN {
+            printf "%s %s", trimmed_pixels(plot_x + parked_slot * plot_width / (slot_count - 1)),
+                trimmed_pixels(plot_y + plot_height / 2)
+        }'
+}
+
+#######################################
+# Print the control's path, as perf_sweep_path prints the sweep's: down the
+# rest point's column, off the cockpit, PERF_SWEEP_STEP_COUNT steps of the
+# sweep's own step, as given, centred on the rest point, the start to a
+# thousandth of a pixel and the end the start plus the steps. Fail, printing
+# nothing, for a
+# word that is not a number, a step that is not positive, or a column whose
+# start would be within PERF_CONTROL_SWEEP_TOP_CLEARANCE_PX of the stage's
+# top, where the top bar is (the rest point is half way down the stage, so its
+# end is then as far above the bottom). Pure.
+# Arguments:
+#   $1 - the rest point's x, in stage pixels
+#   $2 - its y
+#   $3 - the sweep's step, in pixels
+#######################################
+perf_control_sweep_path() {
+    local control_number
+    (( $# == 3 )) || return 1
+    for control_number in "$@"; do
+        [[ "$control_number" =~ $PERF_PLOT_NUMBER_PATTERN ]] || return 1
+    done
+    awk -v column_x="$1" -v rest_y="$2" -v step_px="$3" -v step_count="$PERF_SWEEP_STEP_COUNT" \
+        -v top_clearance_px="$PERF_CONTROL_SWEEP_TOP_CLEARANCE_PX" '
+        function trimmed_pixels(pixels, pixels_text) {
+            pixels_text = sprintf("%.3f", pixels)
+            sub(/\.?0+$/, "", pixels_text)
+            return pixels_text
+        }
+        BEGIN {
+            if (step_px <= 0)
+                exit 1
+            sweep_length_px = step_count * step_px
+            start_y = sprintf("%.3f", rest_y - sweep_length_px / 2) + 0
+            if (start_y < top_clearance_px)
+                exit 1
+            printf "%s %s %s %s %s", trimmed_pixels(column_x), trimmed_pixels(start_y), step_px,
+                trimmed_pixels(column_x), trimmed_pixels(start_y + sweep_length_px)
+        }'
+}
+
+#######################################
+# Print the header's clause on the pointer states, for perf --pointer. Pure.
+#######################################
+perf_pointer_clause() {
+    printf '; with %s, four more states with the cockpit visible and busy input: %s (the pointer off the cockpit),' \
+        "$PERF_POINTER_OPTION" "$PERF_POINTER_AWAY_STATE"
+    printf " %s (on the centre of the middle slot of the monitor tile's CPU plot), %s (down a column off the" \
+        "$PERF_POINTER_PARKED_STATE" "$PERF_POINTER_SWEEP_CONTROL_STATE"
+    printf " cockpit, in the sweep's"
+    printf " steps) and %s (across that plot left to right through each of its %s slots, a third of a slot a step," \
+        "$PERF_POINTER_SWEEP_STATE" "$PERF_PLOT_SLOT_COUNT"
+    printf ' %s steps one every %s ms)' "$PERF_SWEEP_STEP_COUNT" "$PERF_SWEEP_STEP_INTERVAL_MS"
+}
+
+#######################################
+# Succeed for a pointer state whose pointer sweeps: the control or the sweep.
+# Arguments:
+#   $1 - state name
+#######################################
+is_perf_sweep_state() {
+    [[ "$1" == "$PERF_POINTER_SWEEP_CONTROL_STATE" || "$1" == "$PERF_POINTER_SWEEP_STATE" ]]
+}
+
+#######################################
+# Succeed for a pointer state whose pointer is on the CPU plot, so that the
+# plot's area is hovered and the moment under the pointer shows: the parked
+# pointer or the sweep.
+# Arguments:
+#   $1 - state name
+#######################################
+is_perf_plot_pointer_state() {
+    [[ "$1" == "$PERF_POINTER_PARKED_STATE" || "$1" == "$PERF_POINTER_SWEEP_STATE" ]]
+}
+
+#######################################
+# Find the monitor tile's CPU plot as check cockpit finds a part
+# (pointer-part's PERF_PLOT_PART, asked again while bad: a draw may still be
+# on its way), and keep its rectangle (PERF_STATE_PLOT_RECT), the sweep's path
+# over it (PERF_STATE_SWEEP_PATH) and the parked point on it
+# (PERF_STATE_PARKED_POINT). Exit 2 when it cannot be found, or pointer-part
+# gives no rectangle at least a pixel a slot wide and with a height. Needs
+# CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name, for the message
+#######################################
+find_perf_plot() {
+    local state_name="$1" plot_options plot_rect_words sweep_path
+    local -a plot_rect_numbers
+    plot_options="$(part_options_json "$LAYER_SURFACE" "$PERF_PLOT_PART")"
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check pointer-part "$plot_options"
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] \
+        || die "perf could not find the CPU plot for $state_name: $CHECK_DETAIL"
+    plot_rect_words="$(jq -r '.rect | [.x, .y, .width, .height] | map(tostring) | join(" ")' <<<"$CHECK_ANSWER" \
+        2>/dev/null)"
+    read -r -a plot_rect_numbers <<<"$plot_rect_words"
+    sweep_path="$(perf_sweep_path "${plot_rect_numbers[@]}")" \
+        || die "perf could not find the CPU plot for $state_name: pointer-part gave no rectangle at least a pixel a" \
+            "slot wide ($(( PERF_PLOT_SLOT_COUNT - 1 )) px) and with a height: '$plot_rect_words'"
+    PERF_STATE_PLOT_RECT="$plot_rect_words"
+    PERF_STATE_SWEEP_PATH="$sweep_path"
+    PERF_STATE_PARKED_POINT="$(perf_parked_point "${plot_rect_numbers[@]}")"
+}
+
+#######################################
+# Put the pointer where a pointer state names, and wait until the shell has
+# moved it there (drive_nested_pointer): pointer-away at the rest point
+# (PERF_POINTER_REST_POINT); pointer-parked at the centre of the CPU plot's
+# middle slot (perf_parked_point);
+# the control at the top of its column (perf_control_sweep_path, its step the
+# sweep's over the plot); pointer-sweep at its start, a third of a slot into
+# the plot (find_perf_plot). Keeps the point in PERF_STATE_POINTER_POINT, and a
+# sweep's path and direction in PERF_STATE_SWEEP_PATH and
+# PERF_STATE_SWEEP_DIRECTION. Exit 2 when the plot cannot be found, the
+# control's column does not fit below the top bar, or the pointer never
+# arrives. Needs CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name (one of PERF_POINTER_STATE_NAMES)
+#######################################
+place_perf_pointer() {
+    local state_name="$1" pointer_x pointer_y rest_x rest_y step_px control_path
+    PERF_STATE_PARKED_POINT=""
+    PERF_STATE_PLOT_RECT=""
+    PERF_STATE_SWEEP_PATH=""
+    PERF_STATE_SWEEP_DIRECTION=""
+    case "$state_name" in
+        "$PERF_POINTER_AWAY_STATE")
+            PERF_STATE_POINTER_POINT="$PERF_POINTER_REST_POINT" ;;
+        "$PERF_POINTER_PARKED_STATE")
+            find_perf_plot "$state_name"
+            PERF_STATE_POINTER_POINT="$PERF_STATE_PARKED_POINT" ;;
+        "$PERF_POINTER_SWEEP_CONTROL_STATE")
+            find_perf_plot "$state_name"
+            read -r rest_x rest_y <<<"$PERF_POINTER_REST_POINT"
+            read -r _ _ step_px _ <<<"$PERF_STATE_SWEEP_PATH"
+            control_path="$(perf_control_sweep_path "$rest_x" "$rest_y" "$step_px")" \
+                || die "perf could not place the column of $state_name: $PERF_SWEEP_STEP_COUNT steps of $step_px px" \
+                    "centred on ($rest_x, $rest_y) would start within $PERF_CONTROL_SWEEP_TOP_CLEARANCE_PX px of the" \
+                    "stage's top, where the top bar is"
+            PERF_STATE_SWEEP_PATH="$control_path"
+            PERF_STATE_SWEEP_DIRECTION="$PERF_SWEEP_DOWN_DIRECTION"
+            read -r pointer_x pointer_y _ <<<"$control_path"
+            PERF_STATE_POINTER_POINT="$pointer_x $pointer_y" ;;
+        *)
+            find_perf_plot "$state_name"
+            PERF_STATE_SWEEP_DIRECTION="$PERF_SWEEP_RIGHT_DIRECTION"
+            read -r pointer_x pointer_y _ <<<"$PERF_STATE_SWEEP_PATH"
+            PERF_STATE_POINTER_POINT="$pointer_x $pointer_y" ;;
+    esac
+    read -r pointer_x pointer_y <<<"$PERF_STATE_POINTER_POINT"
+    drive_nested_pointer "$pointer_x" "$pointer_y" 0
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] \
+        || die "perf could not put the pointer where $state_name names: $CHECK_DETAIL"
+}
+
+#######################################
+# Check that the CPU plot's hover is as a pointer state names (check cockpit's
+# part-hover, the plot area's own hover): hovered with the pointer on the plot
+# (is_perf_plot_pointer_state), not hovered with it off the cockpit. Otherwise
+# print why, naming the state and when, and exit 2: a hover read otherwise
+# (bad) as a state not set up as named, and one that could not be read (the
+# shell not answering, the plot's area missing) as a hover it could not judge.
+# Needs CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name (one of PERF_POINTER_STATE_NAMES)
+#   $2 - when it is read: PERF_BEFORE_WINDOW_WORDS or PERF_AFTER_WINDOW_WORDS
+#######################################
+check_perf_pointer_hover() {
+    local state_name="$1" when_words="$2" is_hover_wanted=false hover_options
+    is_perf_plot_pointer_state "$state_name" && is_hover_wanted=true
+    hover_options="$(jq -cn --arg surface "$LAYER_SURFACE" --arg part "$PERF_PLOT_PART" \
+        --argjson is_hovered "$is_hover_wanted" '{surface: $surface, part: $part, isHovered: $is_hovered}')"
+    ask_check part-hover "$hover_options"
+    case "$CHECK_VERDICT" in
+        "$CHECK_OK_VERDICT") return 0 ;;
+        "$CHECK_BAD_VERDICT")
+            printf 'perf: could not measure %s: it was not set up as named: %s, %s\n' "$state_name" "$when_words" \
+                "$CHECK_DETAIL" ;;
+        *)
+            printf "perf: could not measure %s: could not judge the CPU plot's hover %s: %s\n" "$state_name" \
+                "$when_words" "$CHECK_DETAIL" ;;
+    esac
+    exit "$EXIT_REFUSED"
+}
+
+#######################################
+# Ask a request of moment-probe.js (ask_nested).
+# Arguments:
+#   $1 - request
+#######################################
+ask_moment_probe() {
+    ask_nested "$MOMENT_PROBE_PATH" "$MOMENT_PROBE_FUNCTION_NAME" "$1" '{}'
+}
+
+#######################################
+# Start counting the moment's draws at the pointer for a plot state
+# (moment-probe.js attach-moment), PERF_IS_MOMENT_ATTACHED set first, so that
+# perf's exit ends the count whatever the answer. A moment the probe cannot
+# find, or one not shown (isShown not true: a hidden moment draws nothing at
+# the pointer, so its count would say nothing), is a count perf cannot take:
+# print why, naming the state, and exit 2. Needs CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name (pointer-parked or pointer-sweep)
+#######################################
+attach_perf_moment_count() {
+    local state_name="$1"
+    PERF_IS_MOMENT_ATTACHED=true
+    ask_moment_probe "$MOMENT_PROBE_ATTACH_REQUEST"
+    if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
+        printf "perf: could not measure %s: could not count its moment's draws: %s\n" "$state_name" "$CHECK_DETAIL"
+        exit "$EXIT_REFUSED"
+    fi
+    if [[ "$(check_answer_field isShown)" != true ]]; then
+        printf "perf: could not measure %s: could not count its moment's draws: the moment is not shown at the" \
+            "$state_name"
+        printf ' attach: %s\n' "$CHECK_DETAIL"
+        exit "$EXIT_REFUSED"
+    fi
+}
+
+#######################################
+# Read the moment's draws at the pointer counted for a plot state
+# (moment-probe.js read-moment), which ends the count, into
+# PERF_STATE_MOMENT_DRAWS. A read that does not answer a whole count with the
+# moment shown and no dismiss of it counted (no count attached, the moment
+# gone or hidden by the read, the shell not answering) is a count perf cannot
+# take, and a dismiss during the window one it cannot judge: a dismissed moment
+# forgets its slot, so the next motion draws that slot again, shown again or
+# not. Print why, naming the state, and exit 2; until a read answers, perf's
+# exit is left to end the count. Needs CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name (pointer-parked or pointer-sweep)
+#######################################
+read_perf_moment_draws() {
+    local state_name="$1" moment_draws moment_dismisses
+    local cannot_count_lead="perf: could not measure $state_name: could not count its moment's draws:"
+    ask_moment_probe "$MOMENT_PROBE_READ_REQUEST"
+    if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
+        printf '%s %s\n' "$cannot_count_lead" "$CHECK_DETAIL"
+        exit "$EXIT_REFUSED"
+    fi
+    # The read answered, so it ended the count.
+    PERF_IS_MOMENT_ATTACHED=false
+    if [[ "$(check_answer_field isShown)" != true ]]; then
+        printf '%s the moment is not shown at the read: %s\n' "$cannot_count_lead" "$CHECK_DETAIL"
+        exit "$EXIT_REFUSED"
+    fi
+    moment_draws="$(check_answer_field pointerDraws)"
+    if [[ ! "$moment_draws" =~ $WHOLE_NUMBER_PATTERN ]]; then
+        printf "%s the count read is not a whole number: '%s'\n" "$cannot_count_lead" "$moment_draws"
+        exit "$EXIT_REFUSED"
+    fi
+    moment_dismisses="$(check_answer_field dismisses)"
+    if [[ ! "$moment_dismisses" =~ $WHOLE_NUMBER_PATTERN ]]; then
+        printf "%s the dismisses read are not a whole number: '%s'\n" "$cannot_count_lead" "$moment_dismisses"
+        exit "$EXIT_REFUSED"
+    fi
+    if (( moment_dismisses > 0 )); then
+        printf '%s the moment was dismissed %s times during the window, so its %s draws' "$cannot_count_lead" \
+            "$moment_dismisses" "$moment_draws"
+        printf ' may hold a slot drawn again\n'
+        exit "$EXIT_REFUSED"
+    fi
+    PERF_STATE_MOMENT_DRAWS="$moment_draws"
+}
+
+#######################################
+# Start a sweeping state's sweep (pointer.js 'sweep'), from where the pointer
+# was put, PERF_SWEEP_STEP_COUNT steps of its path's step, one every
+# PERF_SWEEP_STEP_INTERVAL_MS, in its direction, on a timer of the nested
+# shell's own, so that no Eval runs in the window; exit 2 when the shell does
+# not start it.
+# Arguments:
+#   $1 - state name (the control or the sweep)
+#######################################
+start_perf_sweep() {
+    local state_name="$1" start_x start_y step_px sweep_options
+    read -r start_x start_y step_px _ <<<"$PERF_STATE_SWEEP_PATH"
+    sweep_options="$(jq -cn --argjson x "$start_x" --argjson y "$start_y" --argjson step_px "$step_px" \
+        --argjson step_count "$PERF_SWEEP_STEP_COUNT" --argjson step_interval_ms "$PERF_SWEEP_STEP_INTERVAL_MS" \
+        --arg direction "$PERF_STATE_SWEEP_DIRECTION" \
+        '{x: $x, y: $y, stepPx: $step_px, stepCount: $step_count, stepIntervalMs: $step_interval_ms,
+          direction: $direction}')" \
+        || die "perf could not start the sweep of $state_name: its path is not numbers: '$PERF_STATE_SWEEP_PATH'"
+    ask_pointer sweep "$sweep_options"
+    [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || die "perf could not start the sweep of $state_name: $CHECK_DETAIL"
+}
+
+#######################################
+# After a pointer state's window, check that its pointer did as the state
+# names, and keep the steps it made and the slots of the CPU plot it crossed
+# in PERF_STATE_STEPS_MADE and PERF_STATE_SLOTS_CROSSED: a still pointer
+# (pointer-away, pointer-parked) still at its point, no step and none crossed;
+# a sweep done, every step made, its last no more than the window's length
+# after the sweep began (the window starts after it, so the step came within
+# the window, where the probe counted its frames), and the pointer at its last
+# point: PERF_SWEEP_STEP_COUNT steps, and for pointer-sweep the slots its
+# path's first and last points lie apart (perf_sweep_slots_crossed). Then the
+# CPU plot's hover, as the
+# state names (check_perf_pointer_hover). Otherwise print why, naming the
+# state, and exit 2, as a state not set up as named. Needs CHECK_ADDRESS.
+# Arguments:
+#   $1 - state name (one of PERF_POINTER_STATE_NAMES)
+#######################################
+check_perf_pointer_end() {
+    local state_name="$1" end_x end_y steps_made is_sweep_done last_step_after_start_ms start_x plot_x plot_width
+    local window_ms=$(( PERF_WINDOW_SECONDS * MS_PER_SECOND ))
+    local not_set_up_lead="perf: could not measure $state_name: it was not set up as named:"
+    read -r end_x end_y <<<"$PERF_STATE_POINTER_POINT"
+    PERF_STATE_STEPS_MADE=0
+    PERF_STATE_SLOTS_CROSSED=0
+    if is_perf_sweep_state "$state_name"; then
+        ask_pointer sweep-read
+        if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
+            printf '%s its sweep could not be read: %s\n' "$not_set_up_lead" "$CHECK_DETAIL"
+            exit "$EXIT_REFUSED"
+        fi
+        steps_made="$(check_answer_field stepsMade)"
+        is_sweep_done="$(check_answer_field isDone)"
+        last_step_after_start_ms="$(check_answer_field lastStepAfterStartMs)"
+        if [[ "$is_sweep_done" != true || "$steps_made" != "$PERF_SWEEP_STEP_COUNT" ]]; then
+            printf '%s its sweep made %s of its %s steps by the end of the window\n' "$not_set_up_lead" \
+                "$steps_made" "$PERF_SWEEP_STEP_COUNT"
+            exit "$EXIT_REFUSED"
+        fi
+        if [[ ! "$last_step_after_start_ms" =~ $WHOLE_NUMBER_PATTERN ]] ||
+            (( last_step_after_start_ms > window_ms )); then
+            printf '%s its sweep made its last step %s ms after it started, more than the window'"'"'s %s s, so a' \
+                "$not_set_up_lead" "$last_step_after_start_ms" "$PERF_WINDOW_SECONDS"
+            printf ' step may have come after the window\n'
+            exit "$EXIT_REFUSED"
+        fi
+        PERF_STATE_STEPS_MADE="$steps_made"
+        read -r start_x _ _ end_x end_y <<<"$PERF_STATE_SWEEP_PATH"
+        if [[ "$state_name" == "$PERF_POINTER_SWEEP_STATE" ]]; then
+            read -r plot_x _ plot_width _ <<<"$PERF_STATE_PLOT_RECT"
+            PERF_STATE_SLOTS_CROSSED="$(perf_sweep_slots_crossed "$plot_x" "$plot_width" "$start_x" "$end_x")" \
+                || die "perf could not count the slots $state_name's path crosses: '$PERF_STATE_SWEEP_PATH' over" \
+                    "'$PERF_STATE_PLOT_RECT'"
+        fi
+    fi
+    ask_pointer at "$(jq -cn --argjson x "$end_x" --argjson y "$end_y" '{x: $x, y: $y}')"
+    if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
+        printf '%s %s\n' "$not_set_up_lead" "$CHECK_DETAIL"
+        exit "$EXIT_REFUSED"
+    fi
+    check_perf_pointer_hover "$state_name" "$PERF_AFTER_WINDOW_WORDS"
+}
+
+#######################################
+# Print a pointer state's own line: where its pointer was, the CPU plot it
+# pointed at (none off the cockpit) or the path it swept, the steps it made
+# and the slots of the plot it crossed, on the plot the moment's draws at the
+# pointer, and for pointer-sweep its CPU over the control's
+# (PERF_POINTER_CONTROL_CPU_PERCENT; '-' when the control was not measured).
+# Arguments:
+#   $1 - state name (one of PERF_POINTER_STATE_NAMES)
+#######################################
+print_perf_pointer_line() {
+    local state_name="$1" pointer_x pointer_y plot_x plot_y plot_width plot_height plot_words start_x start_y
+    local step_px end_x end_y path_words steps_words motion_words cpu_over_control='-'
+    read -r pointer_x pointer_y <<<"$PERF_STATE_POINTER_POINT"
+    read -r plot_x plot_y plot_width plot_height <<<"$PERF_STATE_PLOT_RECT"
+    read -r start_x start_y step_px end_x end_y <<<"$PERF_STATE_SWEEP_PATH"
+    plot_words="the monitor tile's CPU plot, ${plot_width}x${plot_height} at ($plot_x, $plot_y)"
+    path_words="from ($start_x, $start_y) to ($end_x, $end_y)"
+    steps_words="$PERF_SWEEP_STEP_COUNT steps of $step_px px"
+    motion_words="steps=$PERF_STATE_STEPS_MADE slots-crossed=$PERF_STATE_SLOTS_CROSSED"
+    is_perf_plot_pointer_state "$state_name" && motion_words+=" moment-draws=$PERF_STATE_MOMENT_DRAWS"
+    case "$state_name" in
+        "$PERF_POINTER_AWAY_STATE")
+            printf '%s: pointer at (%s, %s), off the cockpit; %s\n' "$state_name" "$pointer_x" "$pointer_y" \
+                "$motion_words" ;;
+        "$PERF_POINTER_PARKED_STATE")
+            printf '%s: pointer at (%s, %s), the centre of slot %s of %s; %s\n' "$state_name" "$pointer_x" \
+                "$pointer_y" "$PERF_PARKED_SLOT" "$plot_words" "$motion_words" ;;
+        "$PERF_POINTER_SWEEP_CONTROL_STATE")
+            printf "%s: pointer swept down %s, off the cockpit, %s one every %s ms, as %s's; %s\n" "$state_name" \
+                "$path_words" "$steps_words" "$PERF_SWEEP_STEP_INTERVAL_MS" "$PERF_POINTER_SWEEP_STATE" \
+                "$motion_words" ;;
+        *)
+            if [[ -n "$PERF_POINTER_CONTROL_CPU_PERCENT" ]]; then
+                cpu_over_control="$(awk -v state_percent="$PERF_WINDOW_CPU_PERCENT" \
+                    -v control_percent="$PERF_POINTER_CONTROL_CPU_PERCENT" \
+                    'BEGIN { printf "%+.3f", state_percent - control_percent }')"
+            fi
+            printf '%s: pointer swept %s, left to right %s, %s (a third of a slot) one every %s ms; %s' \
+                "$state_name" "$plot_words" "$path_words" "$steps_words" "$PERF_SWEEP_STEP_INTERVAL_MS" \
+                "$motion_words"
+            printf ' cpu-over-control=%s\n' "$cpu_over_control" ;;
+    esac
+}
+
+#######################################
+# Measure one pointer state as measure_perf_state measures visible-busy, which
+# it follows: request its busy scenario, put the pointer where the state names
+# (place_perf_pointer), wait PERF_WARM_UP_SECONDS, check the CPU plot's hover
+# (check_perf_pointer_hover), on the plot start counting the moment's draws
+# (attach_perf_moment_count, before the probe, so that no Eval of its own
+# falls in the probe's count), attach the probe, start the sweep for the
+# control and pointer-sweep alone, measure one window with no eval running,
+# read the probe and the cockpit's facts, on the plot read the moment's draws
+# (read_perf_moment_draws), check that the pointer stayed or swept as named and
+# the plot's hover again (check_perf_pointer_end), then keep and print the
+# readings, the cockpit's facts and a line of the pointer's own, its motion in
+# PERF_POINTER_MOTION_RECORDS, and for the control its CPU in
+# PERF_POINTER_CONTROL_CPU_PERCENT. Exit 2 at the first step that fails, with
+# nothing kept under its name.
+# Arguments:
+#   $1 - run directory
+#   $2 - verified private bus address
+#   $3 - the nested shell's pid
+#   $4 - state name (one of PERF_POINTER_STATE_NAMES)
+#######################################
+measure_perf_pointer_state() {
+    local run_dir="$1" address="$2" shell_pid="$3" state_name="$4" probe_answer cockpit_answer
+    local settling_note="$BUSY_SCENARIO_NAME input, the pointer put where it names, $PERF_WARM_UP_SECONDS s to settle,"
+    settling_note+=" then a $PERF_WINDOW_SECONDS s window"
+    note "perf: $state_name: $settling_note"
+    request_perf_scenario "$run_dir" "$BUSY_SCENARIO_NAME"
+    CHECK_ADDRESS="$address"
+    place_perf_pointer "$state_name"
+    sleep "$PERF_WARM_UP_SECONDS"
+    check_perf_pointer_hover "$state_name" "$PERF_BEFORE_WINDOW_WORDS"
+    PERF_STATE_MOMENT_DRAWS="$PERF_MOMENT_NOT_COUNTED_WORD"
+    if is_perf_plot_pointer_state "$state_name"; then
+        attach_perf_moment_count "$state_name"
+    fi
+    run_perf_probe "$address" "$PERF_PROBE_ATTACH_ENABLED_REQUEST" "$PERF_PROBE_ENABLED_MODE" >/dev/null
+    # Started once the probe is attached, so the probe counts every frame of the sweep.
+    if is_perf_sweep_state "$state_name"; then
+        start_perf_sweep "$state_name"
+    fi
+    measure_perf_window "$run_dir" "$shell_pid"
+    probe_answer="$(run_perf_probe "$address" "$PERF_PROBE_READ_REQUEST" "$PERF_PROBE_ENABLED_MODE")" \
+        || exit "$EXIT_REFUSED"
+    cockpit_answer="$(run_perf_probe "$address" "$PERF_PROBE_READ_COCKPIT_REQUEST" "$PERF_PROBE_ENABLED_MODE")" \
+        || exit "$EXIT_REFUSED"
+    if is_perf_plot_pointer_state "$state_name"; then
+        read_perf_moment_draws "$state_name"
+    fi
+    check_perf_pointer_end "$state_name"
+    record_perf_state "$state_name" "$probe_answer"
+    record_perf_cockpit_state "$state_name" "$cockpit_answer"
+    PERF_POINTER_MOTION_RECORDS+=("$PERF_STATE_STEPS_MADE $PERF_STATE_SLOTS_CROSSED $PERF_STATE_MOMENT_DRAWS")
+    if [[ "$state_name" == "$PERF_POINTER_SWEEP_CONTROL_STATE" ]]; then
+        PERF_POINTER_CONTROL_CPU_PERCENT="$PERF_WINDOW_CPU_PERCENT"
+    fi
+    print_perf_pointer_line "$state_name"
+}
+
+#######################################
+# Measure perf's states in order: with --pointer (PERF_IS_POINTER_RUN), first
+# rest the pointer off the cockpit at the rest point, kept from then for perf's
+# exit to rest it again (restore_perf_pointer), so that every state from the
+# disabled one on is measured with the pointer away; then the disabled state
+# and the four enabled ones; then, with --pointer, the pointer states. Exit 2
+# when the pointer cannot be rested, before any state is measured.
+# Arguments:
+#   $1 - run directory
+#   $2 - verified private bus address
+#   $3 - the nested shell's pid
+#   $4 - the rest point, "<x> <y>" (pointer_rest_point; unused without --pointer)
+#######################################
+measure_perf_states() {
+    local run_dir="$1" address="$2" shell_pid="$3" rest_point="$4" rest_x rest_y pointer_state_name
+    if [[ "$PERF_IS_POINTER_RUN" == true ]]; then
+        # From here, perf's exit rests the pointer at this point again (restore_perf_pointer).
+        PERF_POINTER_REST_POINT="$rest_point"
+        CHECK_ADDRESS="$address"
+        read -r rest_x rest_y <<<"$rest_point"
+        drive_nested_pointer "$rest_x" "$rest_y" 0
+        [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] \
+            || die "perf could not rest the pointer off the cockpit, at ($rest_x, $rest_y), before the" \
+                "$PERF_DISABLED_STATE state: $CHECK_DETAIL"
+    fi
+    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_DISABLED_STATE" "$IDLE_SCENARIO_NAME" \
+        "$PERF_DISABLE_EXTENSION_JS"
+    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_COVERED_IDLE_STATE" "$IDLE_SCENARIO_NAME" \
+        "$PERF_ENABLE_EXTENSION_JS" "$PERF_COVER_CARD_JS"
+    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_COVERED_BUSY_STATE" "$BUSY_SCENARIO_NAME"
+    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_TOPBAR_HIDDEN_STATE" "$BUSY_SCENARIO_NAME" \
+        "$PERF_HIDE_TOPBAR_JS"
+    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_VISIBLE_BUSY_STATE" "$BUSY_SCENARIO_NAME" \
+        "$PERF_SHOW_TOPBAR_JS" "$PERF_UNCOVER_CARD_JS"
+    if [[ "$PERF_IS_POINTER_RUN" == true ]]; then
+        for pointer_state_name in "${PERF_POINTER_STATE_NAMES[@]}"; do
+            measure_perf_pointer_state "$run_dir" "$address" "$shell_pid" "$pointer_state_name"
+        done
     fi
 }
 
@@ -4027,11 +5266,15 @@ perf_animations_clause() {
 # included (in a run started with --no-cockpit: no layer at all). Returns
 # judge_perf_run's status, the worse of the count verdict's and the cockpit
 # verdict's (with --no-cockpit, the fallback verdict's in the cockpit's
-# place): 0 within every
-# budget, 1 a budget broken, 2 what could not be judged.
+# place; with --pointer, the pointer verdict's too): 0 within every
+# budget, 1 a budget broken, 2 what could not be judged. With --pointer
+# (PERF_IS_POINTER_RUN), refuses a run started with --no-cockpit before it acts,
+# rests the pointer off the cockpit before the disabled state, and measures the
+# pointer states after visible-busy (measure_perf_states).
 #######################################
 perf_subcommand() {
     local run_dir address shell_pid window_command_path window_count verdict_status header_line are_animations_on
+    local rest_point=""
     require_tools stat
     run_dir="$(resolve_run_directory)" || exit "$EXIT_REFUSED"
     verified_run_suffix "$run_dir" >/dev/null || die "not a run directory of this script: $run_dir"
@@ -4056,6 +5299,13 @@ perf_subcommand() {
     header_line="$(perf_header_line "$run_dir" "$shell_pid")" \
         || die "refusing: the run's recorded monitor size or scale is not one (see $run_dir/state/run.values)"
     is_requested_in_run "$run_dir" "$NO_COCKPIT_RUN_VALUE_NAME" && PERF_IS_CARD_ALONE=true
+    if [[ "$PERF_IS_POINTER_RUN" == true ]]; then
+        [[ "$PERF_IS_CARD_ALONE" != true ]] \
+            || die "refusing: perf $PERF_POINTER_OPTION points at the cockpit's monitor tile, and the run started no" \
+                "cockpit service ($NO_COCKPIT_OPTION)"
+        rest_point="$(pointer_rest_point "$run_dir")" \
+            || die "refusing: the run's recorded monitor size or scale gives no rest point for the pointer"
+    fi
 
     window_count="$(eval_in_nested_shell "$address" "$PERF_COUNT_WINDOWS_JS")" || exit "$EXIT_REFUSED"
     [[ "$window_count" == 0 ]] \
@@ -4064,6 +5314,7 @@ perf_subcommand() {
     [[ "$are_animations_on" =~ $PERF_FACT_PATTERN ]] \
         || die "refusing: the nested shell's St animations setting reads '$are_animations_on', not true or false"
     header_line+="$(perf_animations_clause "$are_animations_on")"
+    [[ "$PERF_IS_POINTER_RUN" == true ]] && header_line+="$(perf_pointer_clause)"
     # From here perf acts on the run: every exit, a failure, a breach or a signal included, puts it back.
     PERF_ADDRESS="$address"
     install_perf_exit_traps
@@ -4071,15 +5322,7 @@ perf_subcommand() {
     wait_for_perf_window "$address" || die "the $PERF_WINDOW_COMMAND_NAME window did not open (see $run_dir/log/)"
 
     printf '%s\n' "$header_line"
-    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_DISABLED_STATE" "$IDLE_SCENARIO_NAME" \
-        "$PERF_DISABLE_EXTENSION_JS"
-    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_COVERED_IDLE_STATE" "$IDLE_SCENARIO_NAME" \
-        "$PERF_ENABLE_EXTENSION_JS" "$PERF_COVER_CARD_JS"
-    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_COVERED_BUSY_STATE" "$BUSY_SCENARIO_NAME"
-    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_TOPBAR_HIDDEN_STATE" "$BUSY_SCENARIO_NAME" \
-        "$PERF_HIDE_TOPBAR_JS"
-    measure_perf_state "$run_dir" "$address" "$shell_pid" "$PERF_VISIBLE_BUSY_STATE" "$BUSY_SCENARIO_NAME" \
-        "$PERF_SHOW_TOPBAR_JS" "$PERF_UNCOVER_CARD_JS"
+    measure_perf_states "$run_dir" "$address" "$shell_pid" "$rest_point"
     judge_perf_run
     verdict_status=$?
     return "$verdict_status"
@@ -5091,8 +6334,9 @@ own words for its session"
 # Step 4b: a pointer over each kind of part whose tooltip explains it shows the
 # extension's own words for it after the hover delay, above it, and changes
 # none of its look: the agents plate's "Waiting on you", the machine plate's
-# CPU wait, the monitor tile's CPU lane, and a "+N more" line where the
-# Sessions tile shows one (none is ok only while the tile lists every session).
+# CPU wait, the monitor tile's CPU lane (its present in the now column, where
+# the lane's tooltip shows), and a "+N more" line where the Sessions tile shows
+# one (none is ok only while the tile lists every session).
 #######################################
 check_cockpit_part_tooltip_steps() {
     check_part_tooltip_step plate-waiting-tooltip "$LAYER_SURFACE" waiting \
@@ -6541,7 +7785,11 @@ main() {
             (( $# == 2 )) || usage_error "scenario takes one word: ${REPLAY_SCENARIO_NAMES[*]}"
             scenario_subcommand "$2" ;;
         perf)
-            (( $# == 1 )) || usage_error "perf takes no arguments"
+            if (( $# == 2 )) && [[ "$2" == "$PERF_POINTER_OPTION" ]]; then
+                PERF_IS_POINTER_RUN=true
+            elif (( $# != 1 )); then
+                usage_error "perf takes no argument but $PERF_POINTER_OPTION"
+            fi
             perf_subcommand ;;
         window)
             (( $# == 2 )) || usage_error "window takes one title"

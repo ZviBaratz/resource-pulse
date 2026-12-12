@@ -62,6 +62,21 @@ export class PressureHistories {
     }
 
     /**
+     * The three readings of one age, counted back from the newest Sample, each read in place (RingBuffer valueAtAge).
+     *
+     * @param {number} ageSlots - How many slots older than the newest it is: 0 for the newest.
+     * @returns {{cpu: number|null, memory: number|null, io: number|null}} Each percent; null for a gap, and for an age
+     *     past the history's oldest, or every one while the histories are empty.
+     */
+    valuesAtAge(ageSlots) {
+        return {
+            cpu: this.cpu.valueAtAge(ageSlots),
+            memory: this.memory.valueAtAge(ageSlots),
+            io: this.io.valueAtAge(ageSlots),
+        };
+    }
+
+    /**
      * Takes a state's pressure histories whole, and with them whether the sampler publishes them.
      *
      * @param {import('./protocol.js').PressureHistories|null} statePressureHistories - parseStatePayload's

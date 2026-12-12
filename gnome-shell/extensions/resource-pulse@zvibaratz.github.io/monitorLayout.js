@@ -7,8 +7,14 @@
 //   present's rule, a unit stands on its figure's baseline and a percentage after its meter's name.
 // - A part with no room (a strip without a pressure history, the agents track where there is none) is allocated
 //   0 × 0, never hidden.
-// - Each lane's area (monitorTile.js) is allocated at its lane's own box: a trace's whole box at any resolution, a
-//   strip's, the agents strip's; so a lane with no room has an area with none, which no pointer reaches.
+// - The plot's three areas for the moment under the pointer (monitorTile.js) are allocated at their pieces of the
+//   plot: each trace's at its whole box at any resolution, and "Waiting on"'s over its strips and the agents strip
+//   (lib/plotMomentPlaces.js plotMomentWaitingOnBox), so an area with no room has none, which no pointer reaches.
+//   Each lane's present area is allocated at its present in the now column (lib/monitorPresentBoxes.js).
+// - Where each label row's words stand (rowWordsPx), between which the moment stands its chips, is measured at its
+//   first read after a new layout or an allocation, not at either: an allocation follows every Sample's new figures,
+//   so with nobody pointing no word is measured. A new layout marks them too, since a frame's motion events come
+//   before its relayout.
 // - A trace drawn at half resolution (the layout's isTraceHalfResolution) is allocated half its box and scaled back
 //   up from its top left (lib/halfResolutionTrace.js traceAllocation); otherwise its own box, at scale 1.
 //
@@ -23,6 +29,8 @@ import {traceAllocation} from './lib/halfResolutionTrace.js';
 import {
     monitorGeometry, monitorMeterPercentLeftOffsetPx, monitorUnitPlacement, NO_ROOM_BOX,
 } from './lib/monitorGeometry.js';
+import {monitorPresentBoxes} from './lib/monitorPresentBoxes.js';
+import {plotMomentWaitingOnBox} from './lib/plotMomentPlaces.js';
 
 /**
  * @typedef {object} MonitorTraceTrackParts One traced track's actors.
@@ -32,7 +40,8 @@ import {
  * @property {St.Label} figure - The reading now.
  * @property {St.Label} unit - Its unit.
  * @property {St.Label[]} detailLines - The lines under the figure.
- * @property {St.Widget} laneArea - The area over its trace that takes the pointer for its tooltip.
+ * @property {St.Widget} plotArea - The area over its trace that takes the pointer for the moment under it.
+ * @property {St.Widget} nowArea - The area over its figure and lines that takes the pointer for its tooltip.
  */
 
 /**
@@ -41,7 +50,7 @@ import {
  * @property {St.DrawingArea} meter - Its meter's cells.
  * @property {St.Label} name - 'cpu', 'mem' or 'io'.
  * @property {St.Label} percent - Its avg10 now.
- * @property {St.Widget} laneArea - The area over its strip that takes the pointer for its tooltip.
+ * @property {St.Widget} nowArea - The area over its meter's row that takes the pointer for its tooltip.
  */
 
 /**
@@ -51,9 +60,27 @@ import {
  * @property {St.Label[]} minuteLabels - "5 min" to "1 min".
  * @property {St.Label} axisNow - 'now'.
  * @property {St.Label} waitingOn - The Waiting-on track's label.
+ * @property {St.Widget} waitingOnArea - The area over the Waiting-on track's piece of the plot, its strips and the
+ *     agents strip, that takes the pointer for the moment under it.
  * @property {MonitorMeterParts[]} meters - CPU, memory and io.
- * @property {{strip: St.DrawingArea, present: St.Label, laneArea: St.Widget}} agents - The agents track's strip,
- *     its present, and the area over the strip that takes the pointer for its tooltip.
+ * @property {{strip: St.DrawingArea, present: St.Label, nowArea: St.Widget}} agents - The agents track's strip, its
+ *     present, and the area over its present that takes the pointer for its tooltip.
+ */
+
+/**
+ * @typedef {object} MonitorRowWords Where a label row's words stand, in the geometry's coordinates, as last allocated.
+ * @property {number} nameRightPx - Where the row's name ends ("CPU", "Memory", "Waiting on").
+ * @property {number} [scaleLeftPx] - Where its scale's label starts: CPU's and memory's rows.
+ * @property {number} topPx - The row's top.
+ * @property {number} heightPx - Its name's line box.
+ */
+
+/**
+ * @typedef {object} MonitorRowsWords Each label row's words, as last allocated.
+ * @property {MonitorRowWords} cpu - CPU's label row.
+ * @property {MonitorRowWords} memory - Memory's label row.
+ * @property {MonitorRowWords} waitingOn - "Waiting on"'s row.
+ * @property {{topPx: number, heightPx: number}} axis - The time axis's row.
  */
 
 /**
@@ -98,10 +125,20 @@ class MonitorLayout extends Clutter.LayoutManager {
         this._state = null;
         /** @type {import('./lib/monitorGeometry.js').MonitorGeometry|null} The held layout's, computed as it is taken. */
         this._geometry = null;
+        /** @type {import('./lib/monitorGeometry.js').MonitorBox[]} Each lane's present, computed with the geometry. */
+        this._presentBoxes = [];
+        /** @type {import('./lib/monitorGeometry.js').MonitorBox} "Waiting on"'s plot area, with the geometry. */
+        this._waitingOnPlotBox = NO_ROOM_BOX;
+        /** @type {MonitorRowsWords|null} Each label row's words, as last measured; null before the first layout. */
+        this._rowWordsPx = null;
+        /** A layout or an allocation came after the words were last measured: they are measured at their next read. */
+        this._areRowWordsStale = false;
     }
 
     /**
-     * Takes a new layout, and queues a relayout when it differs from the one held.
+     * Takes a new layout, and queues a relayout when it differs from the one held. It marks the rows' words stale
+     * too: a frame's motion events come before its relayout, so a step between this and the next allocation reads
+     * words measured where the new geometry places them, never the old layout's.
      *
      * @param {MonitorLayoutState} state - The layout.
      * @returns {boolean} Whether it changed.
@@ -113,6 +150,11 @@ class MonitorLayout extends Clutter.LayoutManager {
             return false;
         this._state = {...state};
         this._geometry = monitorGeometry(this._state);
+        this._presentBoxes = monitorPresentBoxes({
+            geometry: this._geometry, lineBoxesPx: state.lineBoxesPx, nowColumnWidthPx: state.nowColumnWidthPx,
+        });
+        this._waitingOnPlotBox = plotMomentWaitingOnBox(this._geometry) ?? NO_ROOM_BOX;
+        this._areRowWordsStale = true;
         this.layout_changed();
         return true;
     }
@@ -134,6 +176,21 @@ class MonitorLayout extends Clutter.LayoutManager {
      */
     geometry() {
         return this._geometry;
+    }
+
+    /**
+     * Where each label row's words stand: measured here, at the first read after a new layout or an allocation, and
+     * kept until the next, so a layout or an allocation nobody reads the words after measures nothing; null before the
+     * first layout.
+     *
+     * @returns {MonitorRowsWords|null} The rows' words.
+     */
+    rowWordsPx() {
+        if (this._areRowWordsStale && this._geometry !== null) {
+            this._rowWordsPx = this._rowsWords(this._geometry);
+            this._areRowWordsStale = false;
+        }
+        return this._rowWordsPx;
     }
 
     /**
@@ -173,7 +230,7 @@ class MonitorLayout extends Clutter.LayoutManager {
                 allocateAt(child, origin, NO_ROOM_BOX);
             return;
         }
-        const {tracks, presentEdge, minuteLabels, axisNow, waitingOn, meters, agents} = this._parts;
+        const {tracks, presentEdge, minuteLabels, axisNow, waitingOn, waitingOnArea, meters, agents} = this._parts;
         tracks.forEach((trackParts, trackIndex) =>
             this._allocateTraceTrack(trackParts, geometry.tracks[trackIndex], geometry, origin));
         allocateAt(presentEdge, origin, geometry.presentEdgeBox);
@@ -185,8 +242,40 @@ class MonitorLayout extends Clutter.LayoutManager {
         meters.forEach((meterParts, meterIndex) =>
             this._allocateMeter(meterParts, geometry.meterRows[meterIndex], origin));
         allocateAt(agents.strip, origin, geometry.agentsTrack.stripBox);
-        allocateAt(agents.laneArea, origin, geometry.agentsTrack.stripBox);
+        allocateAt(waitingOnArea, origin, this._waitingOnPlotBox);
         allocateLabelAt(agents.present, origin, geometry.agentsTrack.presentLeftPx, geometry.agentsTrack.presentTopPx);
+        const nowAreas = [...tracks.map(({nowArea}) => nowArea), ...meters.map(({nowArea}) => nowArea), agents.nowArea];
+        nowAreas.forEach((nowArea, laneIndex) => allocateAt(nowArea, origin, this._presentBoxes[laneIndex]));
+        this._areRowWordsStale = true;
+    }
+
+    /**
+     * Where each label row's words stand now, at their natural sizes (by then the ones the last allocation asked
+     * for), where the geometry places them.
+     *
+     * @param {import('./lib/monitorGeometry.js').MonitorGeometry} geometry - Every part's place.
+     * @returns {MonitorRowsWords} The rows' words.
+     */
+    _rowsWords(geometry) {
+        const {tracks, waitingOn, axisNow} = this._parts;
+        const [cpuWords, memoryWords] = tracks.map(({label, scaleLabel}, trackIndex) => {
+            const track = geometry.tracks[trackIndex];
+            const labelSize = naturalSize(label);
+            return {
+                nameRightPx: geometry.plotLeftPx + labelSize.widthPx,
+                scaleLeftPx: track.scaleRightPx - naturalSize(scaleLabel).widthPx,
+                topPx: track.labelTopPx, heightPx: labelSize.heightPx,
+            };
+        });
+        const waitingOnSize = naturalSize(waitingOn);
+        return {
+            cpu: cpuWords, memory: memoryWords,
+            waitingOn: {
+                nameRightPx: geometry.plotLeftPx + waitingOnSize.widthPx, topPx: geometry.waitingOnLabelTopPx,
+                heightPx: waitingOnSize.heightPx,
+            },
+            axis: {topPx: geometry.axisTopPx, heightPx: naturalSize(axisNow).heightPx},
+        };
     }
 
     /**
@@ -200,7 +289,7 @@ class MonitorLayout extends Clutter.LayoutManager {
      * @returns {void}
      */
     _allocateTraceTrack(trackParts, track, geometry, origin) {
-        const {label, scaleLabel, trace, figure, unit, detailLines, laneArea} = trackParts;
+        const {label, scaleLabel, trace, figure, unit, detailLines, plotArea} = trackParts;
         allocateLabelAt(label, origin, geometry.plotLeftPx, track.labelTopPx);
         const scaleLeftPx = track.scaleRightPx - naturalSize(scaleLabel).widthPx;
         allocateLabelAt(scaleLabel, origin, scaleLeftPx, track.scaleTopPx);
@@ -209,7 +298,7 @@ class MonitorLayout extends Clutter.LayoutManager {
         });
         allocateAt(trace, origin, traceAllocationBox);
         trace.set_scale(scaleX, scaleY);
-        allocateAt(laneArea, origin, track.traceBox);
+        allocateAt(plotArea, origin, track.traceBox);
         allocateLabelAt(figure, origin, geometry.nowColumnLeftPx, track.figureTopPx);
         const {unitLeftOffsetPx, unitTopOffsetPx} = monitorUnitPlacement(textPart(figure), textPart(unit));
         allocateLabelAt(unit, origin, geometry.nowColumnLeftPx + unitLeftOffsetPx, track.figureTopPx + unitTopOffsetPx);
@@ -227,9 +316,8 @@ class MonitorLayout extends Clutter.LayoutManager {
      * @returns {void}
      */
     _allocateMeter(meterParts, meterRow, origin) {
-        const {strip, meter, name, percent, laneArea} = meterParts;
+        const {strip, meter, name, percent} = meterParts;
         allocateAt(strip, origin, meterRow.stripBox);
-        allocateAt(laneArea, origin, meterRow.stripBox);
         allocateAt(meter, origin, meterRow.meterBox);
         allocateLabelAt(name, origin, meterRow.nameLeftPx, meterRow.nameTopPx);
         const percentLeftPx = meterRow.nameLeftPx + monitorMeterPercentLeftOffsetPx(textPart(name));

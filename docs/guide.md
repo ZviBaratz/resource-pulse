@@ -867,12 +867,15 @@ as the group beside it.
 the desktop card too, has one surface: a dark vertical gradient, a faint highlight along its top edge and a faint
 border, with no shadow. CPU is teal and memory purple, as in the top bar; a working session and a VPN that is up
 take the CPU's teal. A row of Heaviest, Connections or Sessions shows a tooltip once the pointer has rested on it
-for 300 ms, and so do each lane of the monitor and a "+N more" line of Sessions.
+for 300 ms, and so do each lane's present in the monitor's now column and a "+N more" line of Sessions.
 
 - **The monitor** stands for the desktop card: CPU and memory over five minutes, the pressure under them and the
   agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor), as a click on the
-  grid's system card did; the desktop card itself takes no click. Each lane's tooltip gives its peak over the five
-  minutes it draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`,
+  grid's system card did; the desktop card itself takes no click. Pointing at its plots reads the moment under the
+  pointer, in every lane at once ("The moment under the pointer", below). Each lane's tooltip, on its present in the
+  now column (CPU's or memory's figure and the lines under it, a meter's row while the sampler publishes a pressure
+  history, the agents line), gives its peak over
+  the five minutes it draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`,
   `Memory: peak 16.0 GiB, 3m ago`, `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the
   agents strip's the most sessions working at once. While the sampler is silent, each says since when it has had no
   data, as the tile does: `CPU: no data since 14:02`. A lane takes no click of its own: the monitor's opens
@@ -1009,6 +1012,30 @@ card. In its wide, medium and small forms:
   ended. Herdr not running is a reading: no session waits, so every
   wait has ended. With no reading at all (the cockpit service gone, or its sessions source stale) nothing is judged:
   each cap keeps what it last showed, amber where amber, and the present reads a dash, until a reading comes back.
+- **The moment under the pointer** (`monitorPlotMoment.js`, its words from `lib/plotMoment.js` and its places from
+  `lib/plotMomentPlaces.js`). Pointing at the plot, at a trace or anywhere on "Waiting on"'s strips and agents strip
+  (the gaps between them too, so moving down them keeps the line), draws one line through every lane at the
+  pointer's moment, a dot on each trace where it has a reading, and four chips: CPU's and memory's readings in their
+  label rows (`28%`, `24.1 GiB`), the strips' and the agents' in "Waiting on"'s
+  (`cpu 15%  mem 1%  io 34%  ·  7 working`, the agents only in the wide form with the agents track), and the time in
+  the axis row (`8s ago · 14:02:28  ↗ Resources`, where a click on the tile goes). A chip's readings are white (the
+  age dark on the light time chip), its other words grey, and "↗ Resources" teal (`lib/chipMarkup.js`). Every chip
+  names the same moment: the slot under the pointer in the traces as drawn, which stand a Sample behind the
+  histories between two repaints, so a dot sits on the line it marks. Where the history was already full at the last
+  repaint, the Sample drawn at the left edge has since left it, so a moment pointed there moves to the oldest Sample
+  still held, a slot to the right. A lane with no reading then (a gap, or a moment left of its trace as drawn) has no
+  dot, and its chip says `no reading`; without a pressure history the "Waiting on" chip has the agents alone. While
+  the sampler is silent there is no line and no lane chip, and the time chip says since when there has been no data.
+  The pointed lane's label (CPU, Memory, or "Waiting on" for the strips and the agents strip) turns white. Each chip
+  is centred on the line, and kept between its row's own words, never flipped: after the lane's name and before the
+  scale, the strips' ending at the plot's right edge at most and the time's 7 px before it, clear of "now". The
+  moment's parts stand over the tile, not in it, so a step redraws them alone, and take no pointer. They are built at
+  the first pointer over the plot, step only when the moment or the plot area pointed at changes, read one Sample of
+  each history where it stands (no history is copied), take a Sample's words in that Sample's own draw, and have no
+  timer, animation or fade of their own. Where the rows' words stand, between which the chips are kept, is measured at
+  the first step after the tile is laid out again, so with nobody pointing nothing is measured. They hide as the
+  pointer leaves the plot's area, and wherever the tile hides its tooltip: a cover, the overview, a new layout, ding's
+  window; a pointer still at the reveal shows them again at its next move.
 - **What is kept across a lock.** The extension is disabled while the screen is locked. It keeps the agents track's
   recorder across that, as it keeps the last good time: built once, with the extension, and told from each enable on
   of every Sample (what the histories gained: `pulseClient.js` `newestHistoryChange`) and every sessions reading of the
@@ -1144,10 +1171,10 @@ Should the measurer fail, one line in the shell's journal says so and the tile d
 window (ding's) shows on the cockpit monitor, since that window would take the clicks. With ding on the cockpit
 is display-only: no tooltip and no click. Turning ding off is step 3 of turning the cockpit on (above); it costs
 the desktop's icons and its right-click menu. The dropdown's captions and rows take the pointer whenever it is
-open. The tooltips of the captions, the monitor's lanes and "+N more" are built only while their part is hovered,
-so with nobody pointing at them a Sample builds none; a row of Sessions, Heaviest or Connections keeps the lines made
-with it at each draw. A part revealed under a still pointer shows its tooltip again, and one hidden by the overview
-hides it.
+open. The tooltips of the captions, the monitor's lanes and "+N more", and the moment on the monitor's plots, are
+built only while their part is hovered, so with nobody pointing at them a Sample builds none; a row of Sessions,
+Heaviest or Connections keeps the lines made with it at each draw. A part revealed under a still pointer shows its
+tooltip again (the moment waits for the pointer's next move), and one hidden by the overview hides it.
 
 **Without the file,** the extension draws exactly what it draws with no cockpit: the card top right of the
 primary monitor, and the dropdown with its system card and **Open Resources**. systemd skips the unit at each
@@ -1436,95 +1463,80 @@ refuses the run before either service starts.
   its size, and nothing is asked. A line is stripped by its first characters alone, so no in-shell file may
   hold a string over several lines (a template literal, or a string continued with a backslash); a table row holds
   each to that.
-- `check cockpit` judges the cockpit, in a run started with `--gc-log --replay` whose session has no window
-  yet, one line a step: `ok`, `bad` or `could not judge`, never `ok` for a step it could not judge. The
-  steps: the extension active and its log free of errors; the layer (one, on the monitor DisplayConfig names, the
-  desktop card drawn nowhere and frozen) and the composition (the one the extension keeps is the one its own module
-  gives for the work area, which the check reads from the shell, and for what the extension holds beside it: the
-  layout, which must be the cockpit client's, the lengths its measurer last read, which must not be stale, and the
-  held count of the Sessions tile's columns; every tile and caption plate stands at its rectangle of it, inside the
-  work
-  area and over no other, each tile in the form the composition gives it, one plate for each group that draws a
-  card, its caption shown; once the sessions are known a count is held, and it is the tile's; each of the two steps
-  is asked again for up
-  to 5 s while bad, since DisplayConfig's answer, which places the layer again, may come just after `start`
-  returns); Heaviest's rows against the rankings the replay sends, as many of each as the composition gives; that
-  composition kept, the same object, the layer still placed by it and no count of the Sessions tile's columns
-  decided, across a session renamed in the fixture and three Samples (a Sample asks for no composition by itself;
-  the rename is a `Changed`, and every event of the cockpit client asks for the cockpit's placement, here with no
-  input of one changed); hover (the layer taking the pointer on its rows, its plates' caption cells, the monitor
-  tile's lanes and any "+N more" line shown, and a session row's tooltip in the extension's own words for its
-  session); the tooltips of a plate's "Waiting on you" and CPU wait, the monitor tile's CPU lane and a "+N more"
-  line, each in the extension's own words for what the clients hold (`lib/cockpitTooltipLines.js`), above its part,
-  and with no change to the part's look (its theme node paints as before the hover); no "+N more" line is right only
-  while the Sessions tile lists every session; the clicks, with two windows of its own (from another window's focus,
-  from every window minimized, a reply naming no window, one not focused, two quick clicks, and a plate's "Waiting on
-  you", one `FocusSession` for the session waiting longest); cover and reveal, and between them one session more
-  blocked in the fixture, which the top bar's disc
-  must count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is judged
-  by its own cover, as a tile is); its two windows tiled side by side with their seam
-  across a tile, which together freeze every tile, then that seam opened by one pixel, which shows the tiles
-  and plates that column crosses and no other, and closed again; the two windows over every tile with the band of
-  plates above them open, which leaves every plate seen and live and the watch held, then one window raised over
-  its plate, which freezes that plate alone, then both, where five `changed` signals of the theme read nothing,
-  and a smaller text size, set while every part is covered, reads nothing either and lays the cockpit out once
-  from the last read, as the smaller top bar moves the work area; then the first lowered again, which reads the
-  text sizes once, finds the cockpit composed at the new size and decides the count of the Sessions tile's columns
-  once more, as laid out anew, before the size is put back (the windows leave a few pixels' room, so the
-  placement at the return leaves the same parts covered and open); a source made stale and put back (the tile's
-  line standing in place of its data, then the data again); the layout taken away (an
-  unreadable `cockpit.json`, so the card goes back top right, drawn again and not frozen) and given back (every tile
-  and plate at its rectangle
-  again, heard with
-  nothing of the cockpit seen and no dropdown opened); the layout edited, its first caption a letter shorter, and
-  put back (each time the layer it finds is rebuilt and not replaced: the same layer, its layout the cockpit
-  client's, its plate reading the caption, every tile and plate at its rectangle of the composition kept for that
-  layout); the dropdown (its Sessions tile judged in the request that
-  opens the menu, before any frame: each group of the fixture's sessions, in urgency order, as its heading with its
-  count, its first sessions by urgency, and "+N more" where it lists some and not all; then, once allocated, the
-  tile unfrozen, as wide as the system card, as high as `lib/dropdownSessionsLayout.js` gives for the sessions its
-  headings count and the menu's max-height less the rest of the menu, the menu's content not squeezed under its
-  max-height and the menu inside the work area, no strip, drawn
-  through its own texture, no label cut but a session's name, no label of its header (which none cuts)
-  squeezed or past its edge, and its title's word and memory shown just where the extension's own header rule
-  shows them; a header too wide to show whole, from a session it does not list made to hold an
-  absurd memory, leaving a part out and the rest whole; a list shorter than the room (the fixture cut to one
-  session of each of three groups) giving a tile as tall as the list, under the room; a text size changed while the
-  menu is closed reaching
-  nothing until the next open, whose first frame draws the tile at its new height (the menu given a short screen's
-  room first by a spacer of the check's own, as the tile stands at its cap at either size on a tall monitor), while
-  the cockpit's composition, judged again at the new size, is the one for it (drawn, or held back with no layer where
-  the work area no longer holds it, the desktop card then back top right and not frozen) and is drawn again once
-  the size is put back; in
-  that room, with the menu open, the captions' line narrowed to the one row the fixture's own captions take (a
-  padding of the check's own), so that Offline, lit beside them (the fixture's network made offline), takes a
-  second row: the tile judged after the next Sample, the line's rows and the tile's height both changed from
-  before (a line that kept its rows, or a tile left the same room, cannot be judged), and again once the fixture
-  is put back and Offline has gone out; closed, the tile frozen,
-  handed nothing, and its tooltip gone; a row's click closing the menu and focusing the probe; and its "Waiting on
-  you", its tooltip in the extension's own words above the menu, and its click closing the menu and making one
+- `check cockpit` judges the cockpit, in a run started with `--gc-log --replay` whose session has no window yet, one
+  line a step: `ok`, `bad` or `could not judge`, never `ok` for a step it could not judge. The steps: the extension
+  active and its log free of errors; the layer (one, on the monitor DisplayConfig names, the desktop card drawn nowhere
+  and frozen) and the composition (the one the extension keeps is the one its own module gives for the work area, which
+  the check reads from the shell, and for what the extension holds beside it: the layout, which must be the cockpit
+  client's, the lengths its measurer last read, which must not be stale, and the held count of the Sessions tile's
+  columns; every tile and caption plate stands at its rectangle of it, inside the work area and over no other, each tile
+  in the form the composition gives it, one plate for each group that draws a card, its caption shown; once the sessions
+  are known a count is held, and it is the tile's; each of the two steps is asked again for up to 5 s while bad, since
+  DisplayConfig's answer, which places the layer again, may come just after `start` returns); Heaviest's rows against
+  the rankings the replay sends, as many of each as the composition gives; that composition kept, the same object, the
+  layer still placed by it and no count of the Sessions tile's columns decided, across a session renamed in the fixture
+  and three Samples (a Sample asks for no composition by itself; the rename is a `Changed`, and every event of the
+  cockpit client asks for the cockpit's placement, here with no input of one changed); hover (the layer taking the
+  pointer on its rows, its plates' caption cells, the monitor tile's lanes and any "+N more" line shown, and a session
+  row's tooltip in the extension's own words for its session); the tooltips of a plate's "Waiting on you" and CPU wait,
+  the monitor tile's CPU lane (on its present in the now column) and a "+N more" line, each in the extension's own words
+  for what the clients hold (`lib/cockpitTooltipLines.js`), above its part, and with no change to the part's look (its
+  theme node paints as before the hover); no "+N more" line is right only while the Sessions tile lists every session;
+  the clicks, with two windows of its own (from another window's focus, from every window minimized, a reply naming no
+  window, one not focused, two quick clicks, and a plate's "Waiting on you", one `FocusSession` for the session waiting
+  longest); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc must
+  count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is judged by its own
+  cover, as a tile is); its two windows tiled side by side with their seam across a tile, which together freeze every
+  tile, then that seam opened by one pixel, which shows the tiles and plates that column crosses and no other, and
+  closed again; the two windows over every tile with the band of plates above them open, which leaves every plate seen
+  and live and the watch held, then one window raised over its plate, which freezes that plate alone, then both, where
+  five `changed` signals of the theme read nothing, and a smaller text size, set while every part is covered, reads
+  nothing either and lays the cockpit out once from the last read, as the smaller top bar moves the work area; then the
+  first lowered again, which reads the text sizes once, finds the cockpit composed at the new size and decides the count
+  of the Sessions tile's columns once more, as laid out anew, before the size is put back (the windows leave a few
+  pixels' room, so the placement at the return leaves the same parts covered and open); a source made stale and put back
+  (the tile's line standing in place of its data, then the data again); the layout taken away (an unreadable
+  `cockpit.json`, so the card goes back top right, drawn again and not frozen) and given back (every tile and plate at
+  its rectangle again, heard with nothing of the cockpit seen and no dropdown opened); the layout edited, its first
+  caption a letter shorter, and put back (each time the layer it finds is rebuilt and not replaced: the same layer, its
+  layout the cockpit client's, its plate reading the caption, every tile and plate at its rectangle of the composition
+  kept for that layout); the dropdown (its Sessions tile judged in the request that opens the menu, before any frame:
+  each group of the fixture's sessions, in urgency order, as its heading with its count, its first sessions by urgency,
+  and "+N more" where it lists some and not all; then, once allocated, the tile unfrozen, as wide as the system card, as
+  high as `lib/dropdownSessionsLayout.js` gives for the sessions its headings count and the menu's max-height less the
+  rest of the menu, the menu's content not squeezed under its max-height and the menu inside the work area, no strip,
+  drawn through its own texture, no label cut but a session's name, no label of its header (which none cuts) squeezed or
+  past its edge, and its title's word and memory shown just where the extension's own header rule shows them; a header
+  too wide to show whole, from a session it does not list made to hold an absurd memory, leaving a part out and the rest
+  whole; a list shorter than the room (the fixture cut to one session of each of three groups) giving a tile as tall as
+  the list, under the room; a text size changed while the menu is closed reaching nothing until the next open, whose
+  first frame draws the tile at its new height (the menu given a short screen's room first by a spacer of the check's
+  own, as the tile stands at its cap at either size on a tall monitor), while the cockpit's composition, judged again at
+  the new size, is the one for it (drawn, or held back with no layer where the work area no longer holds it, the desktop
+  card then back top right and not frozen) and is drawn again once the size is put back; in that room, with the menu
+  open, the captions' line narrowed to the one row the fixture's own captions take (a padding of the check's own), so
+  that Offline, lit beside them (the fixture's network made offline), takes a second row: the tile judged after the next
+  Sample, the line's rows and the tile's height both changed from before (a line that kept its rows, or a tile left the
+  same room, cannot be judged), and again once the fixture is put back and Offline has gone out; closed, the tile
+  frozen, handed nothing, and its tooltip gone; a row's click closing the menu and focusing the probe; and its "Waiting
+  on you", its tooltip in the extension's own words above the menu, and its click closing the menu and making one
   `FocusSession`, for the session waiting longest); "Waiting on you" put out and lit again with the cockpit seen
-  (`waiting-fades-in`: the check's windows minimized, the run's fixture rewritten with no session waiting until
-  nothing waiting is drawn, then put back): the plate's cell, each waiting row's amber edge and age, and the top
-  bar's disc faded in, and the dropdown's cell, its menu closed, lit at once; the lock path (disable, leaving no actor
-  of the extension's on the stage,
-  no tile's, no plate's and no hidden parent of the lengths measurer's among them, no measurer held, the one it held
-  destroyed and its anchor gone from the shell's uiGroup; then enable, with a new anchor, the cockpit back at once
-  from the kept layout, every tile and plate where it stood and the same count of the Sessions tile's columns held
-  (a count, where the sessions were known before the disable),
-  the layer and the composition then judged again as at the start, and the
-  new dropdown's Sessions tile judged again as at the first open, and the top bar's disc lit at once with the
-  fixture's count, neither it nor the ring faded in, and "Waiting on you" lit at once on its plate and in the
-  Sessions tile); a
-  screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log; and the count budgets
-  through `perf`, about nine minutes more. Exit 1 when a
-  step is bad, else 2 when one could not be judged. It rewrites only the run's copy of the fixture. It may
-  run again in the same run:
-  each pass judges the log from where the last one stopped reading, and cannot judge the clicks whose one
-  journal line the extension's 10-minute limit still holds from an earlier pass, and says how long is left.
-  A pass takes about 9 minutes, its `perf` pass included, and a run lives 20 minutes by default, so start a run
-  meant for it with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised, as above: an hour holds a pass, a fix and a
-  second pass.
+  (`waiting-fades-in`: the check's windows minimized, the run's fixture rewritten with no session waiting until nothing
+  waiting is drawn, then put back): the plate's cell, each waiting row's amber edge and age, and the top bar's disc
+  faded in, and the dropdown's cell, its menu closed, lit at once; the lock path (disable, leaving no actor of the
+  extension's on the stage, no tile's, no plate's and no hidden parent of the lengths measurer's among them, no measurer
+  held, the one it held destroyed and its anchor gone from the shell's uiGroup; then enable, with a new anchor, the
+  cockpit back at once from the kept layout, every tile and plate where it stood and the same count of the Sessions
+  tile's columns held (a count, where the sessions were known before the disable), the layer and the composition then
+  judged again as at the start, and the new dropdown's Sessions tile judged again as at the first open, and the top
+  bar's disc lit at once with the fixture's count, neither it nor the ring faded in, and "Waiting on you" lit at once on
+  its plate and in the Sessions tile); a screenshot, `shots/cockpit-<pass>.png`, once window effects are over; the log;
+  and the count budgets through `perf`, about nine minutes more. Exit 1 when a step is bad, else 2 when one could not be
+  judged. It rewrites only the run's copy of the fixture. It may run again in the same run: each pass judges the log
+  from where the last one stopped reading, and cannot judge the clicks whose one journal line the extension's 10-minute
+  limit still holds from an earlier pass, and says how long is left. A pass takes about 9 minutes, its `perf` pass
+  included, and a run lives 20 minutes by default, so start a run meant for it with
+  `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised, as above: an hour holds a pass, a fix and a second pass.
 
 **Stopping a `check cockpit` or a `perf`.** A stopped one first puts the run back: its windows closed, the
 extension enabled, the top bar shown, the fixture restored. That takes about a minute, and up to a few
@@ -1556,6 +1568,10 @@ not. In a 60 s window:
 | major collections in any enabled state | at most one more than disabled |
 | frames in any enabled state | at most the Samples, plus the disabled state's frames, plus 2, plus 13 for each fade (of the top bar's mark, a caption plate or the waiting bay) |
 | frames with the card covered and idle input | at most the disabled state's frames plus 3, plus 13 for each fade |
+| frames beyond the Samples with the pointer off the cockpit (`perf --pointer`) | at most the visible state's of the same run, plus 1, plus 13 for each fade beyond that state's |
+| frames beyond the Samples with the pointer parked on the monitor tile's CPU plot (`perf --pointer`) | at most those with the pointer off the cockpit, plus 2, plus 13 for each fade beyond that state's |
+| frames beyond the Samples with the pointer sweeping the CPU plot (`perf --pointer`) | at most those of the same sweep down a column off the cockpit, plus 1 for each of the plot's slots the pointer crossed, plus 13 for each fade beyond that sweep's |
+| draws of the moment at the pointer on the CPU plot, outside a Sample's refresh (`perf --pointer`) | none with the pointer parked; while it sweeps the plot, at most one for each slot it crossed (more than one fewer, or a dismiss of the moment during the window, cannot be judged) |
 | top-bar paints while the top bar is hidden | none |
 | fades of the top bar's mark | at most its changes of face that fade (nothing to the ring; nothing or the ring to the disc), each in at most 13 frames |
 | fades of the mark while the top bar is hidden | none |
@@ -1613,6 +1629,7 @@ desktop:
 ```bash
 scripts/resource-pulse-nested.sh start --gc-log --replay   # or with --no-cockpit: the card alone
 nohup scripts/resource-pulse-nested.sh perf >perf.txt 2>&1   # about 9 minutes; exit 1 names every count budget it found broken
+nohup scripts/resource-pulse-nested.sh perf --pointer >perf.txt 2>&1   # or this: about 16 minutes, the pointer states too
 scripts/resource-pulse-nested.sh stop
 ```
 
@@ -1629,6 +1646,67 @@ scripts/resource-pulse-nested.sh stop
   reads the cockpit (a line a state, beginning `<state>: cockpit`), and a second verdict line names each broken
   cockpit budget, the last
   three rows above. A state not set up as it is named stops it with exit 2.
+- **The pointer on the plots (`--pointer`).** `perf --pointer` first rests the pointer off the cockpit, at the
+  stage's left edge half way down (where `check cockpit` rests it), before the disabled state, so that the five
+  states are measured with the pointer away. It then measures four more states after the visible one, each with
+  busy input and the cockpit visible, its pointer put first and waited for there, and each over its own 60 s window
+  after its 40 s to settle:
+  - `pointer-away`: the pointer at that rest point. This is the visible state again, with the pointer known to be
+    away.
+  - `pointer-parked`: the pointer on the monitor tile's CPU plot for the whole window, at the centre of its middle
+    slot (75 of 0 to 149, 75/149 of the width in from its left edge, at mid-height): half a slot from either of the
+    slot's edges, so no rounding of its place moves it to the next slot.
+  - `pointer-sweep-control`: the pointer down the rest point's column, off the cockpit, centred on the rest point,
+    in the sweep's own steps, as many and as fast. A headless monitor draws the cursor on the stage, so each motion
+    may draw a frame of its own; this state measures what the motion costs without the plot.
+  - `pointer-sweep`: the pointer across that plot from left to right, a third of a slot a step, from a third of a slot
+    in from its left edge to a third of a slot in from its right. A slot is the place of one of the plot's 150 Samples
+    as the extension reads the pointer: the Sample nearest it, round(x / width × 149) from the left edge. So each step
+    crosses at most one slot and no point lies on a slot's edge, and the sweep crosses 149, counted from its first and
+    last points' slots. Each point is the start plus its index times the step, which the shell is given to a billionth
+    of a pixel, so rounding never moves the last point out of the last slot, however narrow the plot. Its 445 steps, one
+    every 100 ms, last about 45 s of the window.
+
+  The two sweeps are made by the nested shell's own timer, started once the probe is attached, so no Eval runs in the
+  window. The plot's place comes from the cockpit itself: `check cockpit`'s `pointer-part` request for the monitor
+  tile's CPU plot (`cpu-plot`: the area the tile lays over the CPU trace, which takes the pointer for the moment under
+  it) answers the area's rectangle on the stage. The area is hover-tracked, and its `part-hover` request reads its own
+  hover before each window and after it: hovered with the pointer on the plot, not hovered with it off the cockpit. With
+  the pointer on the plot, `perf` also counts the moment's draws at the pointer over the window
+  (`tests/nested/moment-probe.js`): each call of the moment's draw made outside a Sample's refresh. The moment draws in
+  two ways: as a pointer over the plot crosses into another slot, and at each Sample's render, which draws the same slot
+  again with the Sample's words; only the first is counted, whatever the draw changes on screen. It also counts the
+  moment's dismisses, wherever they come from (a render that changes the tile's layout, a cover, a leave): a dismissed
+  moment forgets its slot, so the next motion draws that same slot again. The count wraps the moment's own draw, refresh
+  and dismiss for the window alone, and the read, a detach and `perf`'s exit put them back. The moment must be shown, a
+  slot pointed at and its parts visible, when the count is attached and when it is read, and never dismissed between: a
+  hidden moment draws nothing at the pointer, so its count would say nothing, and one dismissed and shown again may have
+  drawn a slot twice. The frames alone cannot tell a moment that draws once a slot from one that draws at every motion,
+  since a cursor drawn on the stage draws a frame at every motion either way. Each state prints its readings line (CPU
+  included) and its cockpit line like the others, and one more naming where its pointer was, ending
+  `steps=N slots-crossed=N`, on the plot `moment-draws=N`, and for `pointer-sweep` its CPU over the control's
+  (`cpu-over-control=`, reported, not gated). A third verdict line, `perf: pointer:`, holds each to every count and
+  cockpit budget of an enabled state, three to the frames they drew beyond their Samples against a state of the same
+  run, and the moment to its draws: `pointer-away` at most the visible state's frames plus 1, `pointer-parked` at most
+  `pointer-away`'s plus 2 and its moment never drawing at the pointer, and `pointer-sweep` at most the control's frames
+  plus one for each slot its pointer crossed and its moment drawing at most once for each. The moment draws only where
+  the slot under the pointer changed, so only a dismiss could make it draw more, and more is a broken budget (exit 1).
+  One fewer passes: with three points to each slot, event handling that lags the sweep's timer by about three steps can
+  deliver the motions queued meanwhile as their last, and one merged across two slot edges draws once for both (a stall
+  of the whole main loop merges nothing, since the sweep's timer runs on that loop too). More than one fewer is one it
+  cannot judge (exit 2), since the moment then did not draw at each slot. Each frame bound is plus 13 for each fade the
+  state counted beyond its reference's, whose own fades are in its frames already. `pointer-away` and `pointer-parked`
+  keep an enabled state's own frame bound as well; the control's is raised by one frame for each step its pointer made,
+  and the sweep's is the one against the control. `perf` stops with exit 2 when the pointer cannot be rested or never
+  arrives, the plot cannot be found or is narrower than a pixel a slot (149 px), the control's column would reach the
+  top bar, the plot is not hovered as the state names or its hover cannot be read, the moment's draws cannot be counted
+  (the moment not found, not shown when the count is attached or read, or built again during the window) or the moment
+  was dismissed during the window, a sweep made fewer than its 445 steps by the end of the window or its last step more
+  than the window's 60 s after it started (the sweep starts before the window, so a step within 60 s of its start falls
+  within it), or a parked pointer is found elsewhere after its window. Its exit ends a count of the moment's draws still
+  attached, and rests the pointer off the cockpit again, which also ends a sweep still running. The four states add
+  about seven minutes, so start the run with `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised. A run started with
+  `--no-cockpit` has no monitor tile, and `perf --pointer` refuses it before it acts.
 - **The card alone.** A run started with `--no-cockpit` starts no cockpit service, so the extension draws only
   the desktop card, top right, and a stand-in for systemd answers its `StartUnit` as a default install with no
   cockpit does: the cockpit's start skipped on its condition, never retried. `perf` then measures the same five
@@ -2273,9 +2351,9 @@ Resource Pulse has these nineteen state tables, `scripts/test-resource-pulse*.sh
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1855 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1905 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
-- `scripts/test-resource-pulse-source.sh` (67 checks): what the extension's files say: the Shell glue's parse and the
+- `scripts/test-resource-pulse-source.sh` (68 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
@@ -2296,8 +2374,8 @@ CI's steps, to every table.
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (46 checks): the nested-shell harness before anything starts: its usage,
-  eval's run lookup, scenario and perf.
+- `scripts/test-resource-pulse-nested.sh` (62 checks): the nested-shell harness before anything starts: its usage,
+  eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
 - `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
   its buses, environment, services, build, fixture and monitor config.
 - `scripts/test-resource-pulse-nested-check.sh` (51 checks): the harness's window, pointer and `check cockpit`,
