@@ -120,6 +120,10 @@ What reads them:
 
 - `resource-pulse-sampler/tests/sessions_golden.rs` runs the Rust port over each case and compares its text with
   `outputText`. One of its tests fails when the directory holds a file it does not read.
+- `resource-pulse-sampler/src/sessions/sessions_sampler/tests/golden_cases.rs` makes of each case of
+  `sessions-source.json` the made-up files and herdr replies that hold its inputs, has the sampler take one sample of
+  them, and compares its text with `outputText`, the state histories apart: one sample holds a single minute. It counts
+  the cases one sample can give, so adding such a case to the file moves that count.
 - `scripts/test-resource-pulse-sampler.sh` runs the script again into a directory of its own and fails on any
   difference from the committed files, so a change to a module, or to its inputs, shows in the diff of the pull request
   that makes it. After such a change, run the script and commit what it writes.

@@ -5,8 +5,10 @@
 
 use super::session_files::ClaudeSessionFile;
 
-/// Microseconds in a second.
-pub(super) const MICROSECONDS_PER_SECOND: f64 = 1e6;
+/// Microseconds in a second, where a time is a whole number.
+pub(super) const USEC_PER_SECOND: u64 = 1_000_000;
+/// Microseconds in a second, where a time is a double.
+pub(super) const MICROSECONDS_PER_SECOND: f64 = USEC_PER_SECOND as f64;
 
 /// What is known about a session's activity.
 #[derive(Debug, Clone, Copy)]

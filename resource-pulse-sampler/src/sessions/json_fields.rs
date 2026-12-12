@@ -65,6 +65,18 @@ pub trait ListEntry: Sized {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntriesOfList<Entry>(pub Vec<Entry>);
 
+impl<Entry> Default for EntriesOfList<Entry> {
+    /// No entry.
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+/// A value read as the first element of a list, when that is text: `None` for an empty list, a first
+/// element of another type, or a value that is not a list. The other elements are never kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FirstTextOfList(pub Option<String>);
+
 /// Parses JSON text whose top level must be an object (`parseJsonObject`).
 ///
 /// Returns the object's fields; `None` for invalid JSON, or JSON that is not an object.
@@ -189,67 +201,92 @@ impl<'de, Fields: ObjectFields> Deserialize<'de> for ObjectOrNull<Fields> {
     }
 }
 
-/// The visitor of [`EntriesOfList`].
-struct EntriesOfListVisitor<Entry>(PhantomData<Entry>);
+/// What a reader makes of a list; any other value gives its default.
+trait FromList: Default {
+    /// Reads the list's elements.
+    fn from_elements<'de, Sequence: SeqAccess<'de>>(
+        elements: Sequence,
+    ) -> Result<Self, Sequence::Error>;
+}
 
-impl<Entry> EntriesOfListVisitor<Entry> {
-    /// What a value that is not a list gives.
-    fn no_entries<Failure>() -> Result<EntriesOfList<Entry>, Failure> {
-        Ok(EntriesOfList(Vec::new()))
+impl<Entry: ListEntry> FromList for EntriesOfList<Entry> {
+    fn from_elements<'de, Sequence: SeqAccess<'de>>(
+        mut elements: Sequence,
+    ) -> Result<Self, Sequence::Error> {
+        let mut entries = Vec::new();
+        while let Some(element) = elements.next_element::<ObjectOrNull<Entry::Fields>>()? {
+            entries.extend(element.0.and_then(Entry::from_fields));
+        }
+        Ok(Self(entries))
     }
 }
 
-impl<'de, Entry: ListEntry> Visitor<'de> for EntriesOfListVisitor<Entry> {
-    type Value = EntriesOfList<Entry>;
+impl FromList for FirstTextOfList {
+    fn from_elements<'de, Sequence: SeqAccess<'de>>(
+        mut elements: Sequence,
+    ) -> Result<Self, Sequence::Error> {
+        let first_element = elements.next_element::<TextOrNull>()?.unwrap_or_default();
+        while elements.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Self(first_element.0))
+    }
+}
+
+/// The visitor of a value read as a list.
+struct ListVisitor<List>(PhantomData<List>);
+
+impl<'de, List: FromList> Visitor<'de> for ListVisitor<List> {
+    type Value = List;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("any JSON value")
     }
 
-    fn visit_bool<Failure: serde::de::Error>(self, _value: bool) -> Result<Self::Value, Failure> {
-        Self::no_entries()
+    fn visit_bool<Failure: serde::de::Error>(self, _value: bool) -> Result<List, Failure> {
+        Ok(List::default())
     }
 
-    fn visit_i64<Failure: serde::de::Error>(self, _number: i64) -> Result<Self::Value, Failure> {
-        Self::no_entries()
+    fn visit_i64<Failure: serde::de::Error>(self, _number: i64) -> Result<List, Failure> {
+        Ok(List::default())
     }
 
-    fn visit_u64<Failure: serde::de::Error>(self, _number: u64) -> Result<Self::Value, Failure> {
-        Self::no_entries()
+    fn visit_u64<Failure: serde::de::Error>(self, _number: u64) -> Result<List, Failure> {
+        Ok(List::default())
     }
 
-    fn visit_f64<Failure: serde::de::Error>(self, _number: f64) -> Result<Self::Value, Failure> {
-        Self::no_entries()
+    fn visit_f64<Failure: serde::de::Error>(self, _number: f64) -> Result<List, Failure> {
+        Ok(List::default())
     }
 
-    fn visit_str<Failure: serde::de::Error>(self, _text: &str) -> Result<Self::Value, Failure> {
-        Self::no_entries()
+    fn visit_str<Failure: serde::de::Error>(self, _text: &str) -> Result<List, Failure> {
+        Ok(List::default())
     }
 
-    fn visit_unit<Failure: serde::de::Error>(self) -> Result<Self::Value, Failure> {
-        Self::no_entries()
+    fn visit_unit<Failure: serde::de::Error>(self) -> Result<List, Failure> {
+        Ok(List::default())
     }
 
-    fn visit_map<Map: MapAccess<'de>>(self, mut map: Map) -> Result<Self::Value, Map::Error> {
+    fn visit_map<Map: MapAccess<'de>>(self, mut map: Map) -> Result<List, Map::Error> {
         while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Self::no_entries()
+        Ok(List::default())
     }
 
     fn visit_seq<Sequence: SeqAccess<'de>>(
         self,
-        mut sequence: Sequence,
-    ) -> Result<Self::Value, Sequence::Error> {
-        let mut entries = Vec::new();
-        while let Some(element) = sequence.next_element::<ObjectOrNull<Entry::Fields>>()? {
-            entries.extend(element.0.and_then(Entry::from_fields));
-        }
-        Ok(EntriesOfList(entries))
+        sequence: Sequence,
+    ) -> Result<List, Sequence::Error> {
+        List::from_elements(sequence)
     }
 }
 
 impl<'de, Entry: ListEntry> Deserialize<'de> for EntriesOfList<Entry> {
     fn deserialize<Source: Deserializer<'de>>(source: Source) -> Result<Self, Source::Error> {
-        source.deserialize_any(EntriesOfListVisitor(PhantomData))
+        source.deserialize_any(ListVisitor(PhantomData))
+    }
+}
+
+impl<'de> Deserialize<'de> for FirstTextOfList {
+    fn deserialize<Source: Deserializer<'de>>(source: Source) -> Result<Self, Source::Error> {
+        source.deserialize_any(ListVisitor(PhantomData))
     }
 }
 

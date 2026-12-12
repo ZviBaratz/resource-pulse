@@ -17,6 +17,28 @@ fn a_processs_files_are_under_the_root_given() {
     );
 }
 
+/// The kernel's statistics are beside the processes, under the root given.
+#[test]
+fn the_kernels_statistics_are_under_the_root_given() {
+    assert_eq!(
+        kernel_statistics_path(Path::new("/fixture")),
+        Path::new("/fixture/proc/stat")
+    );
+}
+
+/// A pid is a positive whole number, of a value the kernel's own type holds.
+#[test]
+fn a_pid_is_a_positive_whole_number() {
+    assert_eq!(
+        [1.0, 1001.0, 4_294_967_295.0].map(pid_from_number),
+        [Some(1), Some(1001), Some(u32::MAX)]
+    );
+    assert_eq!(
+        [0.0, -1.0, 1.5, 4_294_967_296.0, f64::NAN, f64::INFINITY].map(pid_from_number),
+        [None; 6]
+    );
+}
+
 /// The boot time is the first line with the key and one number.
 #[test]
 fn the_boot_time_is_the_btime_lines_number() {

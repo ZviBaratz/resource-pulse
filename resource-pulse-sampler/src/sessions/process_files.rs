@@ -33,6 +33,8 @@ const START_TIME_INDEX_AFTER_COMMAND: usize = 19;
 /// The state of a process that exited and that its parent has not reaped: `/proc` keeps its stat
 /// line until then.
 const ZOMBIE_STATE: &str = "Z";
+/// The kernel's statistics, under [`PROC_DIRECTORY`]: they hold the boot time.
+const KERNEL_STATISTICS_FILE_NAME: &str = "stat";
 /// The key of the boot time's line in `/proc/stat`.
 const BOOT_TIME_KEY: &str = "btime";
 
@@ -45,6 +47,21 @@ pub struct ProcessIdentity {
     /// Whether its process group is its terminal's foreground group, which is the group herdr's
     /// `foreground_processes` lists.
     pub is_in_terminal_foreground: bool,
+}
+
+/// A number another program gives as a pid: a positive whole number (`isPid`), of a value a `u32`
+/// holds. The JavaScript keeps a larger one too, and then finds no process of that pid.
+pub(super) fn pid_from_number(number: f64) -> Option<u32> {
+    let is_pid = number.fract() == 0.0 && number > 0.0 && number <= f64::from(u32::MAX);
+    is_pid.then_some(number as u32)
+}
+
+/// The path of the kernel's statistics, which say when the machine booted
+/// ([`boot_time_seconds_from`]), under the root `fs_root`.
+pub fn kernel_statistics_path(fs_root: &Path) -> PathBuf {
+    fs_root
+        .join(PROC_DIRECTORY)
+        .join(KERNEL_STATISTICS_FILE_NAME)
 }
 
 /// The directory of a process's files, under the root `fs_root`.

@@ -10,6 +10,7 @@
 use serde::de::{IgnoredAny, MapAccess};
 
 use super::json_fields::{parse_json_object, NumberOrNull, ObjectFields, TextOrNull};
+use super::process_files::pid_from_number;
 
 /// Where Claude Code keeps its session files, under the home directory.
 pub const CLAUDE_SESSIONS_RELATIVE_PATH: &str = ".claude/sessions";
@@ -126,7 +127,7 @@ pub fn parse_session_file(text: &str) -> Option<ClaudeSessionFile> {
     let fields = parse_json_object::<SessionFileFields>(text)?;
     let session_id = non_empty_text(fields.session_id)?;
     let status = non_empty_text(fields.status)?;
-    let pid = fields.pid.0.filter(|&pid| is_pid(pid)).and_then(pid_of)?;
+    let pid = fields.pid.0.and_then(pid_from_number)?;
     let start_time_ticks = fields.process_start.0.as_deref().and_then(start_time_of)?;
     let status_updated_at_ms = fields
         .status_updated_at
@@ -155,17 +156,6 @@ pub fn parse_session_file(text: &str) -> Option<ClaudeSessionFile> {
 /// The text of a field, when it is text and not empty.
 fn non_empty_text(field: TextOrNull) -> Option<String> {
     field.0.filter(|text| !text.is_empty())
-}
-
-/// Whether `value` is a pid as `isPid` (`lib/procPid.js`) says: a positive whole number.
-fn is_pid(value: f64) -> bool {
-    value.fract() == 0.0 && value > 0.0
-}
-
-/// A positive whole number as a pid, when a `u32` holds it.
-fn pid_of(pid: f64) -> Option<u32> {
-    // Whole and positive already, so the comparison is the only bound to check.
-    (pid <= f64::from(u32::MAX)).then_some(pid as u32)
 }
 
 /// `procStart` read as a start time: digits alone, of a value a `u64` holds.
