@@ -8,6 +8,8 @@ export class RingBuffer {
             throw new Error(`RingBuffer capacity must be a positive integer, got ${capacity}`);
         this._capacity = capacity;
         this._items = [];
+        /** The samples pushed since it was made or last cleared, those dropped since included. */
+        this._pushCount = 0;
     }
 
     /**
@@ -18,6 +20,7 @@ export class RingBuffer {
      */
     push(value) {
         this._items.push(value);
+        this._pushCount += 1;
         if (this._items.length > this._capacity)
             this._items.shift();
     }
@@ -43,10 +46,11 @@ export class RingBuffer {
     }
 
     /**
-     * @returns {boolean} True while it holds its capacity: each push drops the oldest sample.
+     * @returns {number} The samples pushed since it was made or last cleared, those dropped since included: what it
+     *     held some pushes ago is told by this count less those pushes.
      */
-    get isFull() {
-        return this._items.length === this._capacity;
+    get pushCount() {
+        return this._pushCount;
     }
 
     /**
@@ -64,5 +68,6 @@ export class RingBuffer {
      */
     clear() {
         this._items = [];
+        this._pushCount = 0;
     }
 }

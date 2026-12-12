@@ -12,8 +12,9 @@
 //   its slot (five slots a cell, grouped from the newest, lib/agentsTrack.js). A history shorter than the plot stands
 //   at its right end, so a moment older than its oldest Sample reads none; so does a gap.
 // - A full history drops its oldest Sample at each push, so while the traces lag, the Samples drawn at the plot's left
-//   edge are no longer held. A moment pointed there moves right to the oldest Sample still held (heldPlotMomentSlot),
-//   its line with it, rather than read none beside a drawn trace.
+//   edge may be held no longer. A moment pointed there moves right to the oldest Sample still held
+//   (heldPlotMomentSlot), its line with it, rather than read none beside a drawn trace. Left of the trace as drawn
+//   (a history that was short when the traces were drawn) it stays, and reads none.
 // - Each lane's chip says what its lane read, or "no reading": CPU's percentage, memory's GiB of the memory installed
 //   (a percentage where that is not known), and in "Waiting on"'s row the three strips' percentages and, where the
 //   agents track is drawn, how many sessions were working. Without a pressure history the strips have no room, so that
@@ -99,7 +100,7 @@ export const PlotMomentRow = Object.freeze({
  * @typedef {object} HistoryReadByAge A history a moment reads one Sample of, in place (lib/history.js RingBuffer).
  * @property {function(number): (number|null)} valueAtAge - Its Sample of an age, counted back from the newest; null
  *     for a gap, or an age past its oldest.
- * @property {boolean} isFull - It holds its capacity, so each push drops its oldest Sample.
+ * @property {number} pushCount - The Samples pushed since it was made or last cleared, those dropped since included.
  */
 
 /**
@@ -135,18 +136,22 @@ export function plotMomentAgeSlots(slot, traceLagSlotCount) {
 }
 
 /**
- * The slot a moment reads: the slot pointed at, or, where the traces as drawn lag a full history, the oldest slot whose
- * Sample is still held. The Samples drawn left of it were dropped since the traces were drawn.
+ * The slot a moment reads: the slot pointed at, or, on the trace as drawn, no further left than the oldest Sample the
+ * histories still hold. The traces drew the Samples pushed until the lag began, at most the plot's 150, right-aligned;
+ * a full history has dropped one of them at each push since, from the left.
  *
  * @param {number} slot - The slot pointed at (plotMomentSlot).
  * @param {number} traceLagSlotCount - The slots appended since the traces were last drawn (DrawnTraceLag).
- * @param {boolean} isHistoryFull - The histories hold their capacity (lib/history.js isFull).
+ * @param {number} historyPushCount - The Samples pushed to the histories (lib/history.js pushCount).
  * @returns {number} The slot read.
  */
-export function heldPlotMomentSlot(slot, traceLagSlotCount, isHistoryFull) {
-    if (!isHistoryFull)
+export function heldPlotMomentSlot(slot, traceLagSlotCount, historyPushCount) {
+    const drawnSampleCount = Math.min(CARD_HISTORY_SAMPLES, Math.max(0, historyPushCount - traceLagSlotCount));
+    const firstDrawnSlot = CARD_HISTORY_SAMPLES - drawnSampleCount;
+    if (slot < firstDrawnSlot)
         return slot;
-    return Math.min(PLOT_LAST_SLOT, Math.max(slot, traceLagSlotCount));
+    const droppedSinceDrawnCount = Math.max(0, drawnSampleCount + traceLagSlotCount - CARD_HISTORY_SAMPLES);
+    return Math.min(PLOT_LAST_SLOT, Math.max(slot, firstDrawnSlot + droppedSinceDrawnCount));
 }
 
 /**
@@ -375,7 +380,7 @@ export function plotMomentReadings({
         const noDataPiece = chipPiece(noDataSince(lastGoodClockLabel), ChipTone.MUTED);
         return {slot, isLineShown: false, cpu: null, memory: null, strips: null, time: [noDataPiece]};
     }
-    const readSlot = heldPlotMomentSlot(slot, traceLagSlotCount, cpuHistory.isFull);
+    const readSlot = heldPlotMomentSlot(slot, traceLagSlotCount, cpuHistory.pushCount);
     const ageSlots = plotMomentAgeSlots(readSlot, traceLagSlotCount);
     return {
         slot: readSlot,

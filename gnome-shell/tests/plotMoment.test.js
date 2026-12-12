@@ -82,25 +82,6 @@ function wordsOf(pieces) {
  *     null for no pressure history) or anything plotMomentReadings takes.
  * @returns {object} plotMomentReadings' answer.
  */
-test('plotMoment: the left edge while the traces lag a repaint: a full history has since dropped the oldest Samples ' +
-    'drawn, so the moment moves right to the oldest Sample still held, line and all; a short one dropped none, and ' +
-    'the slots left of its trace read none', () => {
-    const fullLagged = tonedReadingsAt({slot: 0, traceLagSlotCount: 1});
-    const shortHistory = historyOf(index => index / 200, 100);
-    const shortLagged = tonedReadingsAt({slot: 0, traceLagSlotCount: 1, cpuValues: shortHistory,
-        memoryValues: shortHistory});
-    assertEqual({
-        fullLagged: [fullLagged.slot, wordsOf(fullLagged.cpu.pieces), wordsOf(fullLagged.time)],
-        shortLagged: [shortLagged.slot, shortLagged.cpu.fraction],
-        heldSlots: [[0, 1, true], [0, 3, true], [5, 3, true], [0, 1, false], [LAST_SLOT, 1, true]]
-            .map(([slot, lag, isHistoryFull]) => plotMoment.heldPlotMomentSlot(slot, lag, isHistoryFull)),
-    }, {
-        fullLagged: [1, '0%', '4m 58s ago · 13:57:38  ↗ Resources'],
-        shortLagged: [0, null],
-        heldSlots: [1, 3, 5, 0, LAST_SLOT],
-    });
-});
-
 function tonedReadingsAt({cpuValues = CPU_VALUES, memoryValues = MEMORY_VALUES, pressureValues = PRESSURE_VALUES,
     ...changes}) {
     return plotMoment.plotMomentReadings({
@@ -222,6 +203,30 @@ test('plotMoment: the trace lag: while the traces skip a repaint they stand the 
             '2s ago · 14:02:34  ↗ Resources'],
         laggedByGaps: ['37%', '24s ago · 14:02:12  ↗ Resources'],
         ages: [0, 1, 12, 151],
+    });
+});
+
+test('plotMoment: the left edge while the traces lag a repaint: a history that has dropped the Samples drawn there ' +
+    'since moves the moment right to the oldest Sample still held, line and all; over the plot left of the trace as ' +
+    'drawn, as while a history first fills, the moment stays and reads none', () => {
+    const longRunning = {cpuValues: [0.9, ...CPU_VALUES], memoryValues: [0.9, ...MEMORY_VALUES]};
+    const droppedLagged = tonedReadingsAt({slot: 0, traceLagSlotCount: 1, ...longRunning});
+    const justFilledLagged = tonedReadingsAt({slot: 0, traceLagSlotCount: 1});
+    const shortHistory = historyOf(index => index / 200, 100);
+    const shortLagged = tonedReadingsAt({slot: 0, traceLagSlotCount: 1, cpuValues: shortHistory,
+        memoryValues: shortHistory});
+    assertEqual({
+        droppedLagged: [droppedLagged.slot, wordsOf(droppedLagged.cpu.pieces), wordsOf(droppedLagged.time)],
+        justFilledLagged: [justFilledLagged.slot, justFilledLagged.cpu.fraction, justFilledLagged.memory.fraction],
+        shortLagged: [shortLagged.slot, shortLagged.cpu.fraction],
+        heldSlots: [[0, 1, 1000], [0, 3, 1000], [5, 3, 1000], [LAST_SLOT, 1, 1000], [0, 1, 150], [1, 1, 150],
+            [1, 2, 151], [0, 1, 100], [0, 0, 1000]]
+            .map(([slot, lag, pushCount]) => plotMoment.heldPlotMomentSlot(slot, lag, pushCount)),
+    }, {
+        droppedLagged: [1, '0%', '4m 58s ago · 13:57:38  ↗ Resources'],
+        justFilledLagged: [0, null, null],
+        shortLagged: [0, null],
+        heldSlots: [1, 3, 5, LAST_SLOT, 0, 1, 2, 0, 0],
     });
 });
 

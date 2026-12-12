@@ -1021,21 +1021,21 @@ card. In its wide, medium and small forms:
   the axis row (`8s ago · 14:02:28  ↗ Resources`, where a click on the tile goes). A chip's readings are white (the
   age dark on the light time chip), its other words grey, and "↗ Resources" teal (`lib/chipMarkup.js`). Every chip
   names the same moment: the slot under the pointer in the traces as drawn, which stand a Sample behind the
-  histories between two repaints, so a dot sits on the line it marks. Then the Sample drawn at the left edge has
-  already left a full history, so a moment pointed there moves to the oldest Sample still held, a slot to the right.
-  A lane with no reading then (a gap, or a moment before its history starts) has no dot, and its chip says
-  `no reading`; without a pressure history the "Waiting on" chip has the agents alone. While the sampler is silent
-  there is no line and no lane chip, and the time chip says since when there has been no data. The pointed lane's
-  label (CPU, Memory, or "Waiting on" for the strips and the agents strip) turns white. Each chip is centred on the
-  line, and kept between its row's own words, never flipped: after the lane's name and before the scale, the strips'
-  ending at the plot's right edge at most and the time's 7 px before it, clear of "now". The moment's parts stand over
-  the tile, not in it, so a step redraws them alone, and take no pointer. They are built at the first pointer over the
-  plot, step only when the moment or the plot area pointed at changes, read one Sample of each history where it stands
-  (no history is copied), take a Sample's words in that Sample's own draw, and have no timer, animation or fade of
-  their own. Where the rows' words stand, between which the chips are kept, is measured at the first step after the
-  tile is laid out again, so with nobody pointing nothing is measured. They hide as the pointer leaves the plot's
-  area, and wherever the tile hides its tooltip: a cover, the overview, a new layout, ding's window; a pointer still
-  at the reveal shows them again at its next move.
+  histories between two repaints, so a dot sits on the line it marks. Where the history was already full at the last
+  repaint, the Sample drawn at the left edge has since left it, so a moment pointed there moves to the oldest Sample
+  still held, a slot to the right. A lane with no reading then (a gap, or a moment left of its trace as drawn) has no
+  dot, and its chip says `no reading`; without a pressure history the "Waiting on" chip has the agents alone. While
+  the sampler is silent there is no line and no lane chip, and the time chip says since when there has been no data.
+  The pointed lane's label (CPU, Memory, or "Waiting on" for the strips and the agents strip) turns white. Each chip
+  is centred on the line, and kept between its row's own words, never flipped: after the lane's name and before the
+  scale, the strips' ending at the plot's right edge at most and the time's 7 px before it, clear of "now". The
+  moment's parts stand over the tile, not in it, so a step redraws them alone, and take no pointer. They are built at
+  the first pointer over the plot, step only when the moment or the plot area pointed at changes, read one Sample of
+  each history where it stands (no history is copied), take a Sample's words in that Sample's own draw, and have no
+  timer, animation or fade of their own. Where the rows' words stand, between which the chips are kept, is measured at
+  the first step after the tile is laid out again, so with nobody pointing nothing is measured. They hide as the
+  pointer leaves the plot's area, and wherever the tile hides its tooltip: a cover, the overview, a new layout, ding's
+  window; a pointer still at the reveal shows them again at its next move.
 - **What is kept across a lock.** The extension is disabled while the screen is locked. It keeps the agents track's
   recorder across that, as it keeps the last good time: built once, with the extension, and told from each enable on
   of every Sample (what the histories gained: `pulseClient.js` `newestHistoryChange`) and every sessions reading of the
