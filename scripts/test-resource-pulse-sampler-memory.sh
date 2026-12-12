@@ -90,14 +90,15 @@ PROCESS_LIFETIME_SECONDS=$((RUN_LIMIT_SECONDS + 60))
 READING_INTERVAL_SECONDS=0.5
 # The least samples of a run that reread the facts: see the header.
 LEAST_FULL_SAMPLES=$((END_SESSIONS_SAMPLES / 3))
-# The bounds, against what three runs of the debug program read on an 8-core laptop, in KiB:
-#   - over the last window it held 1036 to 1068 with the unit's settings and 1108 with glibc's defaults (the release
-#     program, in one run, 784 and 876). The bound is over a third above the highest of them, since another glibc can
-#     keep its heap otherwise;
-#   - from window to window that grew by 0 to 8 with the settings and by 4 to 12 with the defaults (the release program
-#     by 8 and 28). Within a run's second half the medians over 100 samples lay up to 36 apart, and single readings up
-#     to 168. The bound is over three times the first. From the middle of one window to the middle of the other are 650
-#     samples, 1.8 hours at the watched pace, so it is about 70 KiB an hour there.
+# The bounds, against what four runs of the debug program read on an 8-core laptop, in KiB:
+#   - over the last window it held 1036 to 1068 with the unit's settings and 1104 to 1108 with glibc's defaults (the
+#     release program, in one run, 784 and 876). The bound is over a third above the highest of them, since another
+#     glibc can keep its heap otherwise;
+#   - from window to window that grew by 0 to 8 with the settings in three runs and by 56 in the fourth, and by 4 to 12
+#     with the defaults (the release program by 8 and 28). Within the second half of the first three runs the medians
+#     over 100 samples lay up to 36 apart, and single readings up to 168. The bound is over twice the most that it grew.
+#     From the middle of one window to the middle of the other are 650 samples, 1.8 hours at the watched pace, so it is
+#     about 70 KiB an hour there.
 # A program changed to leave 1 KiB behind at each sample held more than 3000 over the last window and grew by more than
 # 800.
 ANON_MAX_KIB=1536

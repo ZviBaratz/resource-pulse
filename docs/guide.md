@@ -2280,12 +2280,13 @@ sample is no less, and the table checks that at least one in three reread the fa
 
 | Anonymous memory over the last 300 samples, KiB | The unit's allocator settings | glibc's defaults |
 |---|---|---|
-| the debug program, three runs | 1036 to 1068 | 1108 |
+| the debug program, four runs | 1036 to 1068 | 1104 to 1108 |
 | the release program, one run | 784 | 876 |
 
-The table holds it to 1536 KiB, and its growth over the second half of the run to 128 KiB: it grew by 28 KiB at most. A
-copy that left 1 KiB behind at each sample grew by over 800 KiB there. The unit's settings, which save the cockpit
-service several MiB, save this program 40 to 92 KiB, so the table holds it to the same bounds with glibc's defaults.
+The table holds it to 1536 KiB, and its growth over the second half of the run to 128 KiB: it grew by 56 KiB at most in
+these runs. A copy that left 1 KiB behind at each sample grew by over 800 KiB there. The unit's settings, which save the
+cockpit service several MiB, save this program 40 to 92 KiB, so the table holds it to the same bounds with glibc's
+defaults.
 
 ### The work of one sample
 
