@@ -142,15 +142,15 @@ fn a_tick_that_changes_nothing_gives_the_same_source() {
 /// A herdr that was gone may come back with other panes, so the facts are read again at once.
 #[test]
 fn herdr_not_running_forgets_the_facts() {
-    let (desk, mut sampler, _) = sampled_desk(&["p1"]);
-    desk.herdr
-        .snapshot_failure
-        .replace(Some(HerdrErrorCode::NoSocket));
-    assert!(!sample_of(&mut sampler).is_herdr_running);
-    desk.herdr.snapshot_failure.replace(None);
-    desk.pass_seconds(1);
-    assert!(sample_of(&mut sampler).is_herdr_running);
-    assert!(!desk.files.take_work().read.is_empty());
+    for failure_code in [HerdrErrorCode::NoSocket, HerdrErrorCode::ConnectRefused] {
+        let (desk, mut sampler, _) = sampled_desk(&["p1"]);
+        desk.herdr.snapshot_failure.replace(Some(failure_code));
+        assert!(!sample_of(&mut sampler).is_herdr_running);
+        desk.herdr.snapshot_failure.replace(None);
+        desk.pass_seconds(1);
+        assert!(sample_of(&mut sampler).is_herdr_running);
+        assert!(!desk.files.take_work().read.is_empty());
+    }
 }
 
 /// A monotonic clock that went back, which none does, leaves no facts to lean on.

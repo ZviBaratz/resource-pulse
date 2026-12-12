@@ -1,8 +1,8 @@
 //! The work one sample does on a desk in use, counted at the ports, as
 //! `scripts/test-resource-pulse-cockpit-work.sh` counts the cockpit service's at the kernel: 42
-//! sessions, each with a session file but one, 14 of them at work, in a home of a thousand projects,
-//! where one session's transcript is in another project's directory. Two counts differ there: the
-//! service tests whether a transcript exists and then stats it, where one stat here does both.
+//! sessions, each with a session file but one, 14 of them at work, in a home of a thousand projects
+//! where one session's transcript is in another project's directory. The counts differ in one thing:
+//! the service tests whether a transcript exists and then stats it, where one stat here does both.
 
 use super::*;
 use crate::sessions::test_fakes::FileWork;

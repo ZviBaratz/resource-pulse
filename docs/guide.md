@@ -479,7 +479,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (632 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (637 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (42 checks): the constants against the extension's

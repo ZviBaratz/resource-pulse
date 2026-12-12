@@ -1,15 +1,20 @@
 //! The rows of the extension's `gnome-shell/tests/claudeSessionFiles.test.js` on the files as they
 //! are kept, on made-up files.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{json, Value};
 
 use super::*;
+use crate::constants::ERROR_LOG_REPEAT_INTERVAL_USEC;
+use crate::ports::Clock;
+use crate::rate_limited_log::RateLimitedLog;
 use crate::sessions::test_fakes::{
     session_file_path, session_file_text, stat_path, stat_text, FakeFiles, ProcessCondition,
     FAKE_HOME, FAKE_SESSIONS_FOLDER,
 };
+use crate::test_support::SettableClock;
 
 const PID: u32 = 1001;
 const SESSION_ID: &str = "sess-one";
@@ -18,22 +23,31 @@ const LATER_START_TICKS: u64 = 9000;
 const FIRST_MODIFIED_USEC: u64 = 1_796_200_000_000_000;
 const START_MONOTONIC_USEC: u64 = 5_000_000;
 
-/// The kept files of a home, over files a row changes, with the lines they log.
+/// The kept files of a home, over files a row changes, with the lines the journal gets of them.
 struct KeptFolder {
     files: Rc<FakeFiles>,
     kept: KeptSessionFiles,
-    now_usec: u64,
-    logged_lines: Vec<String>,
+    monotonic_usec: Rc<Cell<u64>>,
+    clock: SettableClock,
+    error_log: RateLimitedLog,
+    logged_lines: Rc<RefCell<Vec<String>>>,
 }
 
 impl KeptFolder {
     /// A folder of one idle session, whose process lives; a key file is beside it.
     fn of_one_idle_session() -> Self {
+        let monotonic_usec = Rc::new(Cell::new(START_MONOTONIC_USEC));
+        let logged_lines: Rc<RefCell<Vec<String>>> = Rc::default();
+        let journal = Rc::clone(&logged_lines);
         let folder = Self {
             files: Rc::default(),
             kept: KeptSessionFiles::new(FAKE_HOME),
-            now_usec: START_MONOTONIC_USEC,
-            logged_lines: Vec::new(),
+            clock: SettableClock::with_fixed_label(Rc::clone(&monotonic_usec)),
+            monotonic_usec,
+            error_log: RateLimitedLog::new(Box::new(move |line| {
+                journal.borrow_mut().push(line.to_string())
+            })),
+            logged_lines,
         };
         folder
             .files
@@ -65,10 +79,28 @@ impl KeptFolder {
 
     /// Brings the kept files up to date.
     fn refresh(&mut self) {
-        let logged_lines = &mut self.logged_lines;
-        self.kept.refresh(&self.files, &mut |line, _| {
-            logged_lines.push(line.to_string())
+        let (error_log, clock) = (&mut self.error_log, &self.clock);
+        self.kept.refresh(&self.files, &mut |line, template_key| {
+            error_log.log(clock, line, template_key)
         });
+    }
+
+    /// Brings them up to date so long after the last time that the journal's limit holds no line
+    /// back.
+    fn refresh_after_the_logs_interval(&mut self) {
+        self.pass_usec(ERROR_LOG_REPEAT_INTERVAL_USEC);
+        self.refresh();
+    }
+
+    /// Moves the clock on.
+    fn pass_usec(&self, usec: u64) {
+        self.monotonic_usec.set(self.monotonic_usec.get() + usec);
+    }
+
+    /// Notes a read of the session's process at this time.
+    fn note_process_read(&mut self, was_read: bool) {
+        self.kept
+            .note_process_read(PID, was_read, self.clock.monotonic_usec());
     }
 
     /// The file of a session whose process lives.
@@ -78,7 +110,7 @@ impl KeptFolder {
             fs_root: Path::new("/"),
         };
         self.kept
-            .live_files_of(&[session_id], &processes, self.now_usec)
+            .live_files_of(&[session_id], &processes, self.clock.monotonic_usec())
             .remove(session_id)
     }
 
@@ -150,7 +182,7 @@ fn a_file_caught_half_written_keeps_its_last_reading() {
     folder.write_session(1, json!({"status": "busy"}));
     folder.refresh();
     assert_eq!(folder.status().as_deref(), Some("busy"));
-    assert!(folder.logged_lines.is_empty());
+    assert!(folder.logged_lines.borrow().is_empty());
 }
 
 /// A file that still says nothing at the second read is dropped, logged once, and not read again
@@ -162,21 +194,21 @@ fn a_file_that_says_nothing_twice_is_dropped_and_logged_once() {
     folder.files.take_work();
     folder.write_text(1, r#"{"format":"another"}"#);
     for _ in 0..4 {
-        folder.refresh();
+        folder.refresh_after_the_logs_interval();
     }
     assert_eq!(folder.files.take_work().read.len(), 2);
     assert_eq!(folder.status(), None);
     assert_eq!(
-        folder.logged_lines,
+        *folder.logged_lines.borrow(),
         [
-            "sessions: a Claude Code session file says nothing this version reads: \
+            "resource-pulse: sessions: a Claude Code session file says nothing this version reads: \
           /home/tester/.claude/sessions/1001.json"
         ]
     );
 }
 
-/// A file written again before each refresh, saying nothing each time, is dropped at the second.
-/// Each read after that logs its line, which the log's template key holds to one.
+/// A file written again before each refresh, saying nothing each time, is dropped and logged at the
+/// second.
 #[test]
 fn a_file_rewritten_with_nothing_each_time_is_dropped_at_the_second() {
     let mut folder = KeptFolder::of_one_idle_session();
@@ -187,7 +219,7 @@ fn a_file_rewritten_with_nothing_each_time_is_dropped_at_the_second() {
         folder.status()
     });
     assert_eq!(status_by_refresh, [Some("idle".to_string()), None, None]);
-    assert_eq!(folder.logged_lines.len(), 2);
+    assert_eq!(folder.logged_lines.borrow().len(), 1);
 }
 
 /// A missing folder is no session at all, logged once each time it goes missing.
@@ -197,12 +229,13 @@ fn a_missing_folder_is_logged_once_each_time_it_goes_missing() {
     folder.refresh();
     folder.files.remove_directory(FAKE_SESSIONS_FOLDER);
     for _ in 0..3 {
-        folder.refresh();
+        folder.refresh_after_the_logs_interval();
     }
     assert_eq!(folder.status(), None);
-    assert_eq!(folder.logged_lines.len(), 1);
-    let line = &folder.logged_lines[0];
-    assert!(line.starts_with("sessions: Claude Code's session files cannot be listed"));
+    assert_eq!(folder.logged_lines.borrow().len(), 1);
+    let line = folder.logged_lines.borrow()[0].clone();
+    let line_start = "resource-pulse: sessions: Claude Code's session files cannot be listed";
+    assert!(line.starts_with(line_start), "{line}");
     assert!(line.contains(FAKE_SESSIONS_FOLDER), "{line}");
     folder
         .files
@@ -210,8 +243,28 @@ fn a_missing_folder_is_logged_once_each_time_it_goes_missing() {
     folder.refresh();
     assert_eq!(folder.status().as_deref(), Some("idle"));
     folder.files.remove_directory(FAKE_SESSIONS_FOLDER);
+    folder.refresh_after_the_logs_interval();
+    assert_eq!(folder.logged_lines.borrow().len(), 2);
+}
+
+/// A folder that goes missing and, once back, may not be listed is two lines, however soon after
+/// each other: they say two things.
+#[test]
+fn a_folder_that_fails_for_another_reason_logs_another_line() {
+    let mut folder = KeptFolder::of_one_idle_session();
+    folder.files.remove_directory(FAKE_SESSIONS_FOLDER);
     folder.refresh();
-    assert_eq!(folder.logged_lines.len(), 2);
+    folder
+        .files
+        .set_entries(FAKE_SESSIONS_FOLDER, &["1001.json"]);
+    folder.refresh();
+    folder
+        .files
+        .refuse_listing(FAKE_SESSIONS_FOLDER, "Permission denied");
+    folder.refresh();
+    let logged_lines = folder.logged_lines.borrow();
+    assert_eq!(logged_lines.len(), 2);
+    assert!(logged_lines[1].ends_with(": Permission denied"));
 }
 
 /// A process is checked once, and then only when no read of it was noted for
@@ -219,22 +272,23 @@ fn a_missing_folder_is_logged_once_each_time_it_goes_missing() {
 /// file is not checked again while it says the same.
 #[test]
 fn a_process_is_checked_once_and_again_only_when_its_reads_stop() {
+    assert_eq!(PROCESS_CONFIRMATION_MAX_AGE_SECONDS, 600);
     let mut folder = KeptFolder::of_one_idle_session();
     folder.refresh();
     folder.files.take_work();
     assert!(folder.status().is_some());
     assert!(folder.status().is_some());
     assert_eq!(folder.take_process_check_count(), 1);
-    folder.now_usec += PROCESS_CONFIRMATION_MAX_AGE_USEC - 1;
-    folder.kept.note_process_read(PID, true, folder.now_usec);
-    folder.now_usec += PROCESS_CONFIRMATION_MAX_AGE_USEC - 1;
+    folder.pass_usec(PROCESS_CONFIRMATION_MAX_AGE_USEC - 1);
+    folder.note_process_read(true);
+    folder.pass_usec(PROCESS_CONFIRMATION_MAX_AGE_USEC - 1);
     assert!(folder.status().is_some());
     assert_eq!(folder.take_process_check_count(), 0);
-    folder.now_usec += 1;
+    folder.pass_usec(1);
     assert!(folder.status().is_some());
     assert_eq!(folder.take_process_check_count(), 1);
     folder.start_process(PID, LATER_START_TICKS);
-    folder.kept.note_process_read(PID, false, folder.now_usec);
+    folder.note_process_read(false);
     assert_eq!(folder.status(), None);
     assert_eq!(folder.take_process_check_count(), 1);
     folder.refresh();

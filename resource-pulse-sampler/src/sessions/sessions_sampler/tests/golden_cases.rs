@@ -13,8 +13,8 @@ use crate::sessions::sessions_json::sessions_source_text;
 const GOLDEN_RELATIVE_PATH: &str = "../gnome-shell/tests/golden/sessions/sessions-source.json";
 /// How many of its cases a sample can give: all but those [`is_one_sample`] names.
 const SAMPLED_CASE_COUNT: usize = 176;
-/// The first pid of the processes that have a session file.
-const FIRST_FILE_PID: u32 = 5001;
+/// The pid of a case's first process; each next Claude pane's is one more.
+const FIRST_CASE_PID: u32 = 5001;
 /// The clock ticks in a second.
 const TICKS_PER_SECOND: u64 = 100;
 /// Microseconds in a clock tick.
@@ -105,7 +105,7 @@ fn desk_of_case(case: &Value, snapshot_text: String, snapshot: &HerdrSnapshot) -
         HashMap::<_, _>::from_iter(numbers_by_id(case, "processStartedAtUsecByPaneId"));
     let transcript_by_session_id =
         HashMap::<_, _>::from_iter(numbers_by_id(case, "transcriptMtimeUsecBySessionId"));
-    for (agent, pid) in snapshot.claude_agents.iter().zip(FIRST_FILE_PID..) {
+    for (agent, pid) in snapshot.claude_agents.iter().zip(FIRST_CASE_PID..) {
         let memory_bytes = (agent.pane_id.as_ref()).and_then(|id| memory_by_pane_id.get(id));
         let started_at_usec = (agent.pane_id.as_ref()).and_then(|id| start_by_pane_id.get(id));
         let start_ticks = started_at_usec.map(|usec| *usec as u64 / USEC_PER_TICK);

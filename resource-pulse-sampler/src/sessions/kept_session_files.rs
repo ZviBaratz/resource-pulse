@@ -23,17 +23,17 @@ use super::process_reader::ProcessReader;
 use super::session_files::{
     is_session_file_name, parse_session_file, ClaudeSessionFile, CLAUDE_SESSIONS_RELATIVE_PATH,
 };
+use super::session_times::USEC_PER_SECOND;
 
 /// How long a process stays confirmed as its file's after the last read that found it: longer than
 /// the slowest pace's interval (60 s, tripled on battery), so only a pause in the sampling has it
 /// checked again.
-pub const PROCESS_CONFIRMATION_MAX_AGE_SECONDS: u64 = 600;
-const PROCESS_CONFIRMATION_MAX_AGE_USEC: u64 = PROCESS_CONFIRMATION_MAX_AGE_SECONDS * 1_000_000;
+pub(super) const PROCESS_CONFIRMATION_MAX_AGE_SECONDS: u64 = 600;
+const PROCESS_CONFIRMATION_MAX_AGE_USEC: u64 =
+    PROCESS_CONFIRMATION_MAX_AGE_SECONDS * USEC_PER_SECOND;
 /// The template key of the line for a file that says nothing: a changed format logs one line, not
 /// one for each file.
 const UNREADABLE_FILE_LOG_KEY: &str = "sessions: unreadable session file";
-/// The template key of the line for a folder that cannot be listed.
-const UNLISTED_FOLDER_LOG_KEY: &str = "sessions: session files not listed";
 
 /// Where a failure's journal line goes: the line, and its template key.
 pub(super) type LogLine<'a> = dyn FnMut(&str, &str) + 'a;
@@ -243,7 +243,9 @@ impl KeptSessionFiles {
                         "sessions: Claude Code's session files cannot be listed, so the sessions \
                          are read without them: {reason}"
                     );
-                    log(&line, UNLISTED_FOLDER_LOG_KEY);
+                    // Its own key: a folder that is missing and one that may not be read are two
+                    // lines.
+                    log(&line, &line);
                 }
                 self.did_last_listing_fail = true;
                 Vec::new()

@@ -220,7 +220,8 @@ fn no_socket_is_herdr_not_running_and_no_error() {
     assert!(desk.logged_lines.borrow().is_empty());
 }
 
-/// A refused connection is herdr not running too, and is logged once, not at every sample.
+/// A refused connection is herdr not running too, and is logged once, not at every sample, whatever
+/// the failure says.
 #[test]
 fn a_refused_connection_is_herdr_not_running_and_is_logged_once() {
     let desk = Desk::of_panes(&["p1"]);
@@ -228,8 +229,10 @@ fn a_refused_connection_is_herdr_not_running_and_is_logged_once() {
         .snapshot_failure
         .replace(Some(HerdrErrorCode::ConnectRefused));
     let mut sampler = desk.sampler();
-    let sources = [sample_of(&mut sampler), sample_of(&mut sampler)];
-    assert!(sources.iter().all(|source| !source.is_herdr_running));
+    for failure_message in ["made to fail", "made to fail otherwise"] {
+        desk.herdr.failure_message.replace(failure_message.into());
+        assert!(!sample_of(&mut sampler).is_herdr_running);
+    }
     assert_eq!(
         *desk.logged_lines.borrow(),
         ["resource-pulse: sessions: herdr: connect-refused, read as not running: herdr: made to fail"]
@@ -250,6 +253,23 @@ fn any_other_failure_of_herdrs_fails_the_sample() {
         let failure = desk.sampler().sample(INTERVAL_SECONDS).unwrap_err();
         assert_eq!(failure.code, failure_code);
         assert!(desk.logged_lines.borrow().is_empty());
+    }
+}
+
+/// So it is when herdr fails to say what a pane holds, but for its own error about that pane.
+#[test]
+fn a_failure_to_ask_about_a_pane_fails_the_sample() {
+    for failure_code in [
+        HerdrErrorCode::NoSocket,
+        HerdrErrorCode::ConnectRefused,
+        HerdrErrorCode::Timeout,
+        HerdrErrorCode::Malformed,
+        HerdrErrorCode::Closed,
+    ] {
+        let desk = Desk::of_panes(&["p1"]);
+        desk.herdr.process_info_failure.replace(Some(failure_code));
+        let failure = desk.sampler().sample(INTERVAL_SECONDS).unwrap_err();
+        assert_eq!(failure.code, failure_code);
     }
 }
 

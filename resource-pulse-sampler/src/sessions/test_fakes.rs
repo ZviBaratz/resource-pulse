@@ -39,6 +39,8 @@ pub(super) struct FakeFiles {
     text_by_path: RefCell<HashMap<String, String>>,
     modified_usec_by_path: RefCell<HashMap<String, u64>>,
     entry_names_by_directory: RefCell<HashMap<String, Vec<String>>>,
+    /// The directories that are there and cannot be listed, with what says why.
+    listing_failure_by_directory: RefCell<HashMap<String, String>>,
     work: RefCell<FileWork>,
 }
 
@@ -93,6 +95,13 @@ impl FakeFiles {
         self.entry_names_by_directory.borrow_mut().remove(directory);
     }
 
+    /// Has a directory refuse to be listed, for this reason.
+    pub fn refuse_listing(&self, directory: &str, reason: &str) {
+        self.listing_failure_by_directory
+            .borrow_mut()
+            .insert(directory.to_string(), reason.to_string());
+    }
+
     /// What was asked since the last call.
     pub fn take_work(&self) -> FileWork {
         self.work.take()
@@ -110,6 +119,9 @@ impl SessionFileReader for Rc<FakeFiles> {
     fn entry_names(&self, directory_path: &Path) -> Result<Vec<String>, ReadFailure> {
         let directory = directory_path.to_str().unwrap();
         self.work.borrow_mut().listed.push(directory.to_string());
+        if let Some(reason) = self.listing_failure_by_directory.borrow().get(directory) {
+            return Err(ReadFailure::Other(reason.clone()));
+        }
         let entry_names = self
             .entry_names_by_directory
             .borrow()
@@ -126,7 +138,6 @@ impl SessionFileReader for Rc<FakeFiles> {
 }
 
 /// A herdr that answers from its tables, through the reader of its real replies.
-#[derive(Default)]
 pub(super) struct FakeHerdr {
     /// The text of `session.snapshot`'s `snapshot`.
     pub snapshot_text: RefCell<String>,
@@ -136,7 +147,23 @@ pub(super) struct FakeHerdr {
     pub process_info_by_pane_id: RefCell<HashMap<String, Value>>,
     /// How `pane.process_info` fails; `None` while it answers.
     pub process_info_failure: RefCell<Option<HerdrErrorCode>>,
+    /// What either failure says.
+    pub failure_message: RefCell<String>,
     requests: RefCell<Vec<(String, Option<String>)>>,
+}
+
+impl Default for FakeHerdr {
+    /// A herdr that knows no pane, and fails nothing.
+    fn default() -> Self {
+        Self {
+            snapshot_text: RefCell::default(),
+            snapshot_failure: RefCell::default(),
+            process_info_by_pane_id: RefCell::default(),
+            process_info_failure: RefCell::default(),
+            failure_message: RefCell::new("made to fail".to_string()),
+            requests: RefCell::default(),
+        }
+    }
 }
 
 impl FakeHerdr {
@@ -195,7 +222,10 @@ impl HerdrRequester for Rc<FakeHerdr> {
             Some(_) => *self.process_info_failure.borrow(),
         };
         if let Some(failure_code) = failure_code {
-            return Err(HerdrFailure::new(failure_code, "made to fail"));
+            return Err(HerdrFailure::new(
+                failure_code,
+                self.failure_message.borrow().clone(),
+            ));
         }
         let reply_text = self.reply_text(method, pane_id.as_deref());
         result_from_reply_line(reply_text.as_bytes(), FAKE_REQUEST_ID)

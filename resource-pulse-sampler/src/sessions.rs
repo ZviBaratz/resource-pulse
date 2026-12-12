@@ -9,8 +9,8 @@
 //!   names its own), and held to it by the golden files under `gnome-shell/tests/golden/sessions/`,
 //!   which `gnome-shell/tests/write-sessions-goldens.js` writes from the JavaScript.
 //! - The sampling: [`sessions_sampler`] takes one sample at a time through the ports, and keeps
-//!   what makes the next one cheaper: the session files ([`kept_session_files`]), each pane's
-//!   Claude process, where each transcript was found, and the last full sample's facts.
+//!   what makes the next one cheaper: the session files, each pane's Claude process, where each
+//!   transcript was found, and the last full sample's facts.
 //!
 //! JSON is read with `serde_json`, each field only as far as the JavaScript readers read it
 //! ([`json_fields`]): a field missing or of another type is no data for that field alone, a field
@@ -21,9 +21,9 @@ mod claude_process;
 pub mod herdr_protocol;
 pub mod herdr_snapshot;
 pub mod json_fields;
-pub mod kept_session_files;
+mod kept_session_files;
 pub mod name_guard;
-pub mod pane_processes;
+mod pane_processes;
 pub mod ports;
 pub mod process_files;
 pub mod process_memory;

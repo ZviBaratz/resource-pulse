@@ -14,17 +14,23 @@ use super::session_files::ClaudeSessionFile;
 use super::sessions_source::SessionFacts;
 use super::transcript_search::{SampleListings, TranscriptSearch};
 
-/// What one sample reads through, and when it started.
+/// When a sample is taken.
+#[derive(Clone, Copy)]
+pub(super) struct SampleTimes {
+    /// When it started, on the wall clock.
+    pub wall_usec: u64,
+    /// When herdr had answered its snapshot and nothing else was read yet, on the monotonic clock.
+    pub monotonic_usec: u64,
+}
+
+/// What one sample reads through, and when it is taken.
 pub(super) struct SampleReads<'a, Herdr> {
     pub herdr: &'a Herdr,
     pub files: &'a dyn SessionFileReader,
     pub processes: ProcessReader<'a>,
     /// The home the transcripts are under.
     pub home_directory: &'a str,
-    /// When the sample started, on the wall clock.
-    pub now_usec: u64,
-    /// When herdr had answered the sample's snapshot, on the monotonic clock.
-    pub now_monotonic_usec: u64,
+    pub times: SampleTimes,
 }
 
 /// What a full sample reads of one session, each `None` when not known.
@@ -88,45 +94,44 @@ impl SessionFactsReader {
         };
         let mut facts = SessionFacts::default();
         for agent in claude_agents {
-            let session_id = agent.session_id.as_deref();
-            let facts_from_file = session_id
-                .and_then(|session_id| session_file_by_session_id.get(session_id))
-                .and_then(|session_file| {
-                    self.facts_from_session_file(
-                        session_file,
-                        kept_session_files,
-                        reads,
-                        &mut shared_reads,
-                    )
-                });
-            let facts_of_session = match facts_from_file {
-                Some(facts_of_session) => facts_of_session,
-                None => {
-                    if let Some(session_id) = session_id {
-                        session_file_by_session_id.remove(session_id);
-                    }
-                    self.facts_from_pane(agent, reads, &mut shared_reads)?
-                }
-            };
-            set_fact(
-                &mut facts.transcript_mtime_usec_by_session_id,
-                session_id,
-                facts_of_session.transcript_modified_usec,
-            );
-            let pane_id = agent.pane_id.as_deref();
-            set_fact(
-                &mut facts.process_started_at_usec_by_pane_id,
-                pane_id,
-                facts_of_session.process_started_at_usec,
-            );
-            set_fact(
-                &mut facts.memory_bytes_by_pane_id,
-                pane_id,
-                facts_of_session.memory_bytes,
-            );
+            let facts_of_session = self.facts_of_session(
+                agent,
+                session_file_by_session_id,
+                kept_session_files,
+                reads,
+                &mut shared_reads,
+            )?;
+            add_facts(&mut facts, agent, &facts_of_session);
         }
         self.keep_only(claude_agents);
         Ok(facts)
+    }
+
+    /// One session's facts, from its file's process, or from its pane's where it has no file or that
+    /// process is gone, which takes the file out of `session_file_by_session_id`.
+    fn facts_of_session<Herdr: HerdrRequester>(
+        &mut self,
+        agent: &ClaudeAgent,
+        session_file_by_session_id: &mut HashMap<String, ClaudeSessionFile>,
+        kept_session_files: &mut KeptSessionFiles,
+        reads: &SampleReads<Herdr>,
+        shared_reads: &mut SharedReads,
+    ) -> Result<FactsOfSession, HerdrFailure> {
+        if let Some(session_id) = agent.session_id.as_deref() {
+            if let Some(session_file) = session_file_by_session_id.get(session_id) {
+                let facts_from_file = self.facts_from_session_file(
+                    session_file,
+                    kept_session_files,
+                    reads,
+                    shared_reads,
+                );
+                if let Some(facts_of_session) = facts_from_file {
+                    return Ok(facts_of_session);
+                }
+                session_file_by_session_id.remove(session_id);
+            }
+        }
+        self.facts_from_pane(agent, reads, shared_reads)
     }
 
     /// The facts of a session that has a file (`_factsFromSessionFile`): its process is the file's,
@@ -141,7 +146,11 @@ impl SessionFactsReader {
     ) -> Option<FactsOfSession> {
         let pid = session_file.pid;
         let memory_bytes = reads.processes.memory_bytes_of(pid);
-        kept_session_files.note_process_read(pid, memory_bytes.is_some(), reads.now_monotonic_usec);
+        kept_session_files.note_process_read(
+            pid,
+            memory_bytes.is_some(),
+            reads.times.monotonic_usec,
+        );
         memory_bytes?;
         let transcript_modified_usec = if session_file.resting_since_usec().is_none() {
             self.transcript_modified_usec(
@@ -179,7 +188,7 @@ impl SessionFactsReader {
                 pane_id,
                 reads.herdr,
                 &reads.processes,
-                reads.now_usec,
+                reads.times.wall_usec,
             )?,
             None => Default::default(),
         };
@@ -231,6 +240,27 @@ impl SessionFactsReader {
         self.pane_processes.keep_only(&pane_ids);
         self.transcript_search.keep_only(&session_ids);
     }
+}
+
+/// Adds one session's facts to the sample's: its transcript's by its session id, its process's by its
+/// pane id.
+fn add_facts(facts: &mut SessionFacts, agent: &ClaudeAgent, facts_of_session: &FactsOfSession) {
+    let pane_id = agent.pane_id.as_deref();
+    set_fact(
+        &mut facts.transcript_mtime_usec_by_session_id,
+        agent.session_id.as_deref(),
+        facts_of_session.transcript_modified_usec,
+    );
+    set_fact(
+        &mut facts.process_started_at_usec_by_pane_id,
+        pane_id,
+        facts_of_session.process_started_at_usec,
+    );
+    set_fact(
+        &mut facts.memory_bytes_by_pane_id,
+        pane_id,
+        facts_of_session.memory_bytes,
+    );
 }
 
 /// Sets the fact of one id, or takes out what an earlier agent of the same id set when this one's is

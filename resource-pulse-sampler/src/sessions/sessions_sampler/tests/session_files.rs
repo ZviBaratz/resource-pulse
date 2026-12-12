@@ -1,6 +1,7 @@
 //! Sessions read from their Claude Code session file, and those that cannot be.
 
 use super::*;
+use crate::sessions::kept_session_files::PROCESS_CONFIRMATION_MAX_AGE_SECONDS;
 use crate::sessions::test_fakes::FileWork;
 
 /// How long before the desk's start the files' statuses began.
@@ -69,6 +70,14 @@ fn desk_with_files(status_by_pane_id: &[(&str, Option<&str>)]) -> Desk {
         }
     }
     desk
+}
+
+/// How many of these paths are the one.
+fn count_of(paths: &[String], path: &str) -> usize {
+    paths
+        .iter()
+        .filter(|other_path| *other_path == path)
+        .count()
 }
 
 /// A pane's idle age.
@@ -350,17 +359,70 @@ fn a_session_nothing_else_dates_is_as_old_as_its_process() {
     );
 }
 
-/// The boot time is read once a full sample, however many ages need it.
+/// The boot time is read once a full sample, however many ages need it, and whether the kernel's
+/// file says it or not.
 #[test]
 fn the_boot_time_is_read_once_a_full_sample() {
-    let desk = Desk::of_panes(&["p1", "p2", "p3"]);
-    sample_of(&mut desk.sampler());
-    let boot_time_reads = desk.files.take_work().read;
-    let boot_time_read_count = boot_time_reads
-        .iter()
-        .filter(|path| *path == PROC_STAT_PATH)
-        .count();
-    assert_eq!(boot_time_read_count, 1);
+    for is_boot_time_known in [true, false] {
+        let desk = Desk::of_panes(&["p1", "p2", "p3"]);
+        if !is_boot_time_known {
+            desk.files.remove(PROC_STAT_PATH);
+        }
+        let source = sample_of(&mut desk.sampler());
+        let is_age_known = |row: &SessionRow| row.idle_seconds.is_some();
+        assert!(source
+            .rows
+            .iter()
+            .all(|row| is_age_known(row) == is_boot_time_known));
+        let read_paths = desk.files.take_work().read;
+        assert_eq!(count_of(&read_paths, PROC_STAT_PATH), 1);
+    }
+}
+
+/// Files this version cannot read log one line in the journal between them, not one each, and
+/// their sessions are read without them.
+#[test]
+fn files_this_version_cannot_read_log_one_line_between_them() {
+    let desk = desk_with_files(&[("p1", Some("waiting")), ("p2", Some("waiting"))]);
+    for pane_id in ["p1", "p2"] {
+        put_session_file(
+            &desk,
+            pid_of(pane_id),
+            r#"{"format":"another"}"#.to_string(),
+        );
+    }
+    let mut sampler = desk.sampler();
+    for _ in 0..3 {
+        let source = sample_of(&mut sampler);
+        assert!(source.rows.iter().all(|row| !row.is_waiting_on_you));
+    }
+    let logged_lines = desk.logged_lines.borrow();
+    let unreadable_file = session_file_path(FIRST_PID);
+    assert_eq!(
+        *logged_lines,
+        [format!(
+            "resource-pulse: sessions: a Claude Code session file says nothing this version reads: \
+             {unreadable_file}"
+        )]
+    );
+}
+
+/// Reading a process's memory at each full sample stands for a check of its identity, which is read
+/// once however long the session lives.
+#[test]
+fn a_process_whose_memory_goes_on_being_read_is_checked_once() {
+    let desk = desk_with_files(&[("p1", Some("idle"))]);
+    let mut sampler = desk.sampler();
+    let full_sample_count =
+        2 * PROCESS_CONFIRMATION_MAX_AGE_SECONDS / SESSION_FACTS_MAX_AGE_SECONDS;
+    for _ in 0..full_sample_count {
+        sample_of(&mut sampler);
+        desk.age_facts();
+    }
+    let read_paths = desk.files.take_work().read;
+    let memory_read_count = count_of(&read_paths, &status_path(FIRST_PID));
+    assert_eq!(memory_read_count as u64, full_sample_count);
+    assert_eq!(count_of(&read_paths, &stat_path(FIRST_PID)), 1);
 }
 
 /// A first full sample herdr fails midway leaves no facts behind: the next reads them all.
@@ -447,9 +509,30 @@ fn a_transcript_elsewhere_is_searched_for_once() {
     assert!(is_search_in_next_sample());
 }
 
-/// Where several project directories hold a session's transcript, the first in name order stands:
-/// Claude's projects before any clauth profile's, and a profile's entries only where they are its
-/// runtime directories.
+/// Once a transcript is nowhere any more, the place it was last found is forgotten: the first
+/// sample looks there and then searches, and the next ones only search.
+#[test]
+fn the_place_a_transcript_left_is_forgotten() {
+    let desk = desk_with_files(&[("p1", Some("busy"))]);
+    let found_path = format!("{CLAUDE_PROJECTS_ROOT}/-moved/sess-p1.jsonl");
+    desk.files.set_entries(CLAUDE_PROJECTS_ROOT, &["-moved"]);
+    desk.files
+        .move_modified(&transcript_path("p1"), &found_path);
+    let mut sampler = desk.sampler();
+    sample_of(&mut sampler);
+    desk.files.remove(&found_path);
+    let look_counts = [(); 2].map(|()| {
+        desk.forget_work();
+        desk.age_facts();
+        sample_of(&mut sampler);
+        count_of(&desk.files.take_work().stat, &found_path)
+    });
+    assert_eq!(look_counts, [2, 1]);
+}
+
+/// Where several project directories hold a session's transcript, the first in JavaScript's name
+/// order stands, which is not that of the code points: Claude's projects before any clauth
+/// profile's, and a profile's entries only where they are its runtime directories.
 #[test]
 fn the_first_transcript_in_name_order_stands() {
     let desk = desk_with_files(&[("p1", Some("busy"))]);
@@ -457,8 +540,10 @@ fn the_first_transcript_in_name_order_stands() {
     let profile_directory = format!("{CLAUTH_PROFILES_ROOT}/a");
     let runtime_projects = format!("{profile_directory}/runtime-1/projects");
     let other_projects = format!("{profile_directory}/other/projects");
-    desk.files
-        .set_entries(CLAUDE_PROJECTS_ROOT, &["-c", "-a", "-b"]);
+    desk.files.set_entries(
+        CLAUDE_PROJECTS_ROOT,
+        &["-\u{ff5e}", "-\u{1f600}", "-a", "-b"],
+    );
     desk.files.set_entries(CLAUTH_PROFILES_ROOT, &["a"]);
     desk.files
         .set_entries(&profile_directory, &["other", "runtime-1"]);
@@ -466,8 +551,9 @@ fn the_first_transcript_in_name_order_stands() {
     desk.files.set_entries(&other_projects, &["-d"]);
     let mut directories_in_order = vec![
         (format!("{CLAUDE_PROJECTS_ROOT}/-b"), Some(1.0)),
-        (format!("{CLAUDE_PROJECTS_ROOT}/-c"), Some(2.0)),
-        (format!("{runtime_projects}/-d"), Some(3.0)),
+        (format!("{CLAUDE_PROJECTS_ROOT}/-\u{1f600}"), Some(2.0)),
+        (format!("{CLAUDE_PROJECTS_ROOT}/-\u{ff5e}"), Some(3.0)),
+        (format!("{runtime_projects}/-d"), Some(4.0)),
         // Never looked in: the status's own age is what is left.
         (format!("{other_projects}/-d"), FILE_STATUS_AGE),
     ];

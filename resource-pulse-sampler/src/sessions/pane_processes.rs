@@ -12,6 +12,7 @@ use super::claude_process::{ClaudeProcess, ProcessInfoReply};
 use super::herdr_protocol::{HerdrErrorCode, HerdrFailure};
 use super::ports::HerdrRequester;
 use super::process_reader::ProcessReader;
+use super::session_times::USEC_PER_SECOND;
 use crate::constants::HERDR_REQUEST_TIMEOUT_MS;
 
 /// herdr's method that says what runs in a pane.
@@ -21,8 +22,8 @@ const PANE_ID_PARAMETER: &str = "pane_id";
 /// How old herdr's answer about a pane may be before herdr is asked again though its process still
 /// lives. It bounds how long this can disagree with herdr about which process is the pane's
 /// foreground Claude.
-pub const PROCESS_INFO_MAX_AGE_SECONDS: u64 = 600;
-const PROCESS_INFO_MAX_AGE_USEC: u64 = PROCESS_INFO_MAX_AGE_SECONDS * 1_000_000;
+pub(super) const PROCESS_INFO_MAX_AGE_SECONDS: u64 = 600;
+const PROCESS_INFO_MAX_AGE_USEC: u64 = PROCESS_INFO_MAX_AGE_SECONDS * USEC_PER_SECOND;
 
 /// A pane's Claude process.
 #[derive(Debug, Clone, Default, PartialEq)]
