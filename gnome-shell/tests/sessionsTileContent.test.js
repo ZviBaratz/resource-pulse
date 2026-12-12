@@ -90,9 +90,9 @@ test('sessionsTileContent: each listed row shows its own session\'s name, mark a
         .map(row => sessionsTileContent.sessionRowContent(row, {hasStripColumn: false}))
         .map(content => [content.id, content.name, content.iconName, content.tooltipLines]);
     const waitingDetails = ['w2:p3', '—', ICON_NAME_BY_STATE.blocked,
-        ['— · pane p3', 'waiting on you, 12s', 'account account-b', 'context 8%', MEMORY_NOTE]];
+        ['— · pane p3', 'waiting on you, 12s', 'account account-b', 'context 8%', MEMORY_NOTE, '↗ its pane']];
     const workingDetails = ['w1:p1', 'home-sync', ICON_NAME_BY_STATE.working,
-        ['home-sync · pane p1', 'working, idle 12s', 'account account-a', 'context 42%', MEMORY_NOTE]];
+        ['home-sync · pane p1', 'working, idle 12s', 'account account-a', 'context 42%', MEMORY_NOTE, '↗ its pane']];
     assertEqual({asPublished: ownDetailsOf([BASE_ROW, waiting]), reversed: ownDetailsOf([waiting, BASE_ROW])},
         {asPublished: [waitingDetails, workingDetails], reversed: [waitingDetails, workingDetails]});
 });

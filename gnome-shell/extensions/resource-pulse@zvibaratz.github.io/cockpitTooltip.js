@@ -1,6 +1,7 @@
 // The cockpit's shared tooltip: the top-bar hover label's mechanism (indicator.js), generalised from one fixed
 // anchor to any actor. One label in the layout manager's top chrome; showFor() brings it up under an anchor after
-// HOVER_LABEL_DELAY_MS, hide() fades it out. Shell glue only: the placement is lib/layout.js's tooltipPosition.
+// HOVER_LABEL_DELAY_MS, hide() fades it out. Shell glue only: the placement is lib/layout.js's tooltipPosition, and the
+// ink of a last line that says where a click goes lib/tooltipMarkup.js's.
 //
 // destroy() removes everything the tooltip added outside itself (the pending show, the pending re-placement, the
 // label, which also takes it out of the chrome, and the destroy handler on its anchor), so nothing it schedules or
@@ -16,10 +17,10 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {HOVER_LABEL_DELAY_MS, HOVER_LABEL_FADE_IN_MS, HOVER_LABEL_FADE_OUT_MS} from './lib/constants.js';
 import {COCKPIT_TOOLTIP_GAP_PX} from './lib/drawingConstants.js';
 import {tooltipPosition} from './lib/layout.js';
+import {TOOLTIP_LINE_SEPARATOR, tooltipMarkup} from './lib/tooltipMarkup.js';
 
 const TOOLTIP_STYLE_CLASS = 'rp-cockpit-tooltip';
 const SHOW_TIMEOUT_NAME = '[resource-pulse] show the cockpit tooltip';
-const LINE_SEPARATOR = '\n';
 const TRANSPARENT_OPACITY = 0;
 const OPAQUE_OPACITY = 255;
 /** Clutter's for_height / for_width of -1: the natural size with no constraint on the other axis. */
@@ -30,7 +31,7 @@ const STAGE_ORIGIN_PX = 0;
 export class CockpitTooltip {
     /**
      * Builds the hidden label and adds it to the top chrome. The label ellipsizes each line at its end, so with the
-     * stylesheet's max-width a long line (a mount point, an app's group key) is cut rather than drawn across the
+     * stylesheet's max-width a long line (a mount point, a service's name) is cut rather than drawn across the
      * monitor's edge.
      */
     constructor() {
@@ -40,7 +41,8 @@ export class CockpitTooltip {
         this._label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._anchor = null;
         this._anchorDestroyId = null;
-        this._text = '';
+        /** @type {string[]} */
+        this._lines = [];
         this._isShown = false;
         this._showTimeoutId = null;
         this._placeLaterId = null;
@@ -62,18 +64,17 @@ export class CockpitTooltip {
     showFor(anchorActor, lines) {
         if (this._label === null)
             return;
-        const text = lines.join(LINE_SEPARATOR);
         if (anchorActor === this._anchor && (this._isShown || this._showTimeoutId !== null)) {
-            this._text = text;
+            this._lines = lines;
             if (this._isShown) {
-                this._label.text = text;
+                this._showLines();
                 this._placeLabel();
             }
             return;
         }
         this._cancelPendingShow();
         this._setAnchor(anchorActor);
-        this._text = text;
+        this._lines = lines;
         this._showTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOVER_LABEL_DELAY_MS, () => {
             this._showTimeoutId = null;
             this._show();
@@ -174,7 +175,7 @@ export class CockpitTooltip {
         const label = this._label;
         this._isShown = true;
         label.get_parent()?.set_child_above_sibling(label, null);
-        label.text = this._text;
+        this._showLines();
         label.opacity = TRANSPARENT_OPACITY;
         label.show();
         this._placeLabel();
@@ -183,6 +184,23 @@ export class CockpitTooltip {
             duration: HOVER_LABEL_FADE_IN_MS,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
+    }
+
+    /**
+     * Gives the label its lines' text, and where the last says where a click goes, that line's ink. Text already drawn
+     * is left alone, so a refresh that changes nothing lays nothing out.
+     *
+     * @returns {void}
+     */
+    _showLines() {
+        const text = this._lines.join(TOOLTIP_LINE_SEPARATOR);
+        if (this._label.text === text)
+            return;
+        // A plain text drops the markup before it, so a line of the last anchor's never keeps its ink.
+        this._label.text = text;
+        const markup = tooltipMarkup(this._lines);
+        if (markup !== null)
+            this._label.clutter_text.set_markup(markup);
     }
 
     /**

@@ -21,17 +21,17 @@
 //   waited, or what did not change, and are not live.
 // - Interactive (setInteractive) only while nothing covers the desktop: its hover rows then take the pointer, light on
 //   hover (their :hover rule, where they have one) and show their tooltip; a row given an id takes a primary-button
-//   click, which calls the tile's onRowActivated with that id. A row whose lines would cost a tick to keep (a lane of
-//   the monitor) is given a builder instead (_setTooltipLinesWhenHovered): it is called at the enter, and by
-//   _refreshHoveredRow, which a render calls, only while the row is hovered, so nothing is built for a row nobody
-//   hovers. Frozen, an enter shows no tooltip, since a recorded render is not drawn and its lines could be old; a
-//   tile that freezes hides the tooltip of a row hovered then, and the reveal shows the hovered row's again, as an
-//   enter would. A row may join after construction (at a later placement or update): it takes the tile's
-//   interactive state as it joins, and leaves the tile's rows as it is destroyed. No leave-event is promised for a
-//   row unmapped (the overview hides the cockpit), hidden, or moved from under the pointer: a tile unmapped hides a
-//   hovered row's tooltip; a tile hides a row through _hideHoverRow; calls
-//   _hideTooltipIfHovered for a row it moves or hides with the box that holds it, after any _showHoverRow of that
-//   row in the same render; and calls _hideTooltipIfAnyRowHovered for a layout that moves its rows.
+//   click, which calls the tile's onRowActivated with that id, and shows a hand while it does (setHandCursor). A row
+//   whose lines would cost a tick to keep (a lane of the monitor) is given a builder instead
+//   (_setTooltipLinesWhenHovered): it is called at the enter, and by _refreshHoveredRow, which a render calls, only
+//   while the row is hovered, so nothing is built for a row nobody hovers. Frozen, an enter shows no tooltip, since a
+//   recorded render is not drawn and its lines could be old; a tile that freezes hides the tooltip of a row hovered
+//   then, and the reveal shows the hovered row's again, as an enter would. A row may join after construction (at a
+//   later placement or update): it takes the tile's interactive state as it joins, and leaves the tile's rows as it is
+//   destroyed. No leave-event is promised for a row unmapped (the overview hides the cockpit), hidden, or moved from
+//   under the pointer: a tile unmapped hides a hovered row's tooltip; a tile hides a row through _hideHoverRow; calls
+//   _hideTooltipIfHovered for a row it moves or hides with the box that holds it, after any _showHoverRow of that row
+//   in the same render; and calls _hideTooltipIfAnyRowHovered for a layout that moves its rows.
 // - A render shows or hides whole rows by visibility, and a leaf inside one (a bar, a drawing area, a label) by
 //   opacity (setActorOpaque), the leaf left visible: a leaf shown or hidden by visibility costs the tile a second
 //   frame.
@@ -176,6 +176,18 @@ export function swapStyleClass(actor, oldStyleClass, newStyleClass) {
 }
 
 /**
+ * Shows a hand over an actor that takes a click, or the pointer of what it stands in over one that takes none. The
+ * pointer is no part of the actor's style, so it restyles nothing and draws no frame.
+ *
+ * @param {Clutter.Actor} actor - The actor.
+ * @param {boolean} isClickable - Whether a click on it goes somewhere.
+ * @returns {void}
+ */
+export function setHandCursor(actor, isClickable) {
+    actor.cursor_type = isClickable ? Clutter.CursorType.POINTER : Clutter.CursorType.INHERIT;
+}
+
+/**
  * A pixel length as an inline style declaration.
  *
  * @param {string} property - The CSS property.
@@ -191,6 +203,7 @@ export function pixelLengthStyle(property, lengthPx) {
  * @property {St.Widget} actor - The row.
  * @property {string[]} tooltipLines - Its tooltip's lines; none shows no tooltip.
  * @property {string|null} rowId - What a click on it activates; null for a row that takes no click.
+ * @property {boolean} isClickable - It shows a hand: it has an id, and the tile takes its rows' clicks.
  * @property {(function(): string[])|null} tooltipLinesWhenHovered - Builds its lines, called only while it is hovered
  *     (_setTooltipLinesWhenHovered); null for a row whose lines are given at each render.
  */
@@ -456,7 +469,7 @@ class CockpitTileBase extends St.BoxLayout {
      * @returns {HoverRow} The row, with no tooltip lines and no id yet.
      */
     _addHoverRow(actor) {
-        const hoverRow = {actor, tooltipLines: [], rowId: null, tooltipLinesWhenHovered: null};
+        const hoverRow = {actor, tooltipLines: [], rowId: null, isClickable: false, tooltipLinesWhenHovered: null};
         actor.reactive = this._isInteractive;
         actor.connectObject(
             'enter-event', () => this._onHoverRowEntered(hoverRow),
@@ -487,6 +500,21 @@ class CockpitTileBase extends St.BoxLayout {
         }
         hoverRow.tooltipLines = tooltipLines;
         hoverRow.rowId = rowId;
+        this._followRowClickable(hoverRow);
+    }
+
+    /**
+     * Gives a row the hand while a click on it goes somewhere, only where that changed.
+     *
+     * @param {HoverRow} hoverRow - The row.
+     * @returns {void}
+     */
+    _followRowClickable(hoverRow) {
+        const isClickable = hoverRow.rowId !== null && this._onRowActivated !== null;
+        if (isClickable === hoverRow.isClickable)
+            return;
+        hoverRow.isClickable = isClickable;
+        setHandCursor(hoverRow.actor, isClickable);
     }
 
     /**

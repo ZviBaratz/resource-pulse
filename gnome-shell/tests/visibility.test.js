@@ -1951,7 +1951,8 @@ test('indicator.js: the menu holds a non-reactive item with the second card, and
     const resourcesAppSource = readExtensionFile('resourcesApp.js');
     const buildBody = declarationBody(indicatorSource, '_buildDropdown() {');
     const findBody = declarationBody(resourcesAppSource, 'export function findResourcesApp() {');
-    const openBody = declarationBody(resourcesAppSource, 'export function openResourcesApp() {');
+    const openBody = declarationBody(resourcesAppSource,
+        'export function openResourcesApp(page = null, clickTimeMs = CURRENT_EVENT_TIME_MS) {');
     const visibilityBody = declarationBody(indicatorSource, '_syncOpenResourcesVisibility() {');
     assertEqual({
         cardItemIsInert: buildBody.includes('new PopupMenu.PopupBaseMenuItem(CARD_ITEM_PROPERTIES)') &&
@@ -1965,7 +1966,7 @@ test('indicator.js: the menu holds a non-reactive item with the second card, and
         activationLaunches: buildBody.includes(
             'this._openResourcesItem.connect(\'activate\', () => openResourcesApp());'),
         lookupUsesTheSharedIds: findBody.includes('RESOURCES_APP_IDS') && findBody.includes('.find(app => app !== null)'),
-        launchActivates: statementCount(openBody, 'resourcesApp.activate();'),
+        launchActivates: statementCount(openBody, 'resourcesApp.activate_full(CURRENT_WORKSPACE_INDEX, clickTimeMs);'),
         launchLeavesTheOverview: statementCount(openBody, 'Main.overview.hide();'),
         hiddenWhenNoneInstalled: statementCount(visibilityBody,
             'this._openResourcesItem.visible = findResourcesApp() !== undefined;'),

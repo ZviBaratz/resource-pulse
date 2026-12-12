@@ -33,7 +33,9 @@
 //   while it stays hovered, never for a cell nobody hovers, and shown only when they changed. A frozen plate shows
 //   none, one that freezes hides it, and the reveal shows it again at once. Unmapped (the overview hides the
 //   cockpit), it forgets its hovered cell, since no leave-event is promised there.
-//   A primary release on "Waiting on you" drawn lit calls onWaitingActivated; any other release goes on.
+//   A cell drawn lit whose click goes somewhere (lib/clickDestinations.js isLitCaptionClickable) shows a hand, which
+//   is no part of its style. A primary release on it calls onWaitingActivated for "Waiting on you", or
+//   onResourcesPageActivated with its page for a wait or Swapping; any other release goes on.
 //
 // After destroy every call does nothing.
 import Clutter from 'gi://Clutter';
@@ -41,13 +43,14 @@ import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText} from './cockpitTileBase.js';
+import {pixelLengthStyle, setActorOpaque, setActorStyle, setHandCursor, setLabelText} from './cockpitTileBase.js';
+import {isLitCaptionClickable, resourcesPageOfCaption} from './lib/clickDestinations.js';
 import {FROZEN_CONTENT_OPACITY} from './lib/drawingConstants.js';
 import {FadeLighting, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf} from './lib/fadeIn.js';
 import {HoveredCaptionTooltip} from './lib/hoveredCaptionTooltip.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
 import {
-    CELL_SHAPE_STYLE_CLASSES, CellShape, PLATE_BOX_LENGTHS_PX, isWaitingOnYouLit, plateCellsOf, plateSourceIdsOf,
+    CELL_SHAPE_STYLE_CLASSES, CellShape, PLATE_BOX_LENGTHS_PX, plateCellsOf, plateSourceIdsOf,
 } from './lib/plateCells.js';
 import {PlateCaption} from './lib/plateCaptions.js';
 import {TileRenderGate} from './lib/tileRenderGate.js';
@@ -71,7 +74,9 @@ const GROUP_CAPTION_STYLE = pixelLengthStyle('margin-right', PLATE_BOX_LENGTHS_P
  * @typedef {object} PlateCellActors One cell's actors and what they show.
  * @property {St.Bin} cell - The cell: its border, padding and gap.
  * @property {St.Label} label - Its words.
+ * @property {string} plateCaption - Its PlateCaption value.
  * @property {string} shape - The shape it is drawn in (lib/plateCells.js CellShape).
+ * @property {boolean} isClickable - It shows a hand: a click on it goes somewhere as it is drawn.
  */
 
 /**
@@ -152,9 +157,11 @@ class CockpitCaptionPlate extends St.BoxLayout {
      * @param {function(string, string[]): string[]} options.captionTooltipLinesNow - A caption's tooltip lines now,
      *     given its PlateCaption value and the sources the plate's Stale stands for; called only for a cell hovered.
      * @param {function(): void} options.onWaitingActivated - Called at a click on "Waiting on you" drawn lit.
+     * @param {function(string): void} options.onResourcesPageActivated - Called at a click on a wait or Swapping drawn
+     *     lit, with the page that shows more of it (lib/clickDestinations.js ResourcesPage).
      * @returns {void}
      */
-    _init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated}) {
+    _init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated, onResourcesPageActivated}) {
         super._init({
             style_class: PLATE_ROOT_STYLE_CLASS,
             style: PLATE_ROOT_STYLE,
@@ -166,14 +173,13 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this._isDestroyed = false;
         this._plateCaptions = plateCaptions;
         this._onWaitingActivated = onWaitingActivated;
+        this._onResourcesPageActivated = onResourcesPageActivated;
         /** The sources its Stale stands for, by CaptionSource id, which a Stale tooltip names. */
         this._standsForSourceIds = plateSourceIdsOf(plateCaptions.drawnCardIds);
         this._isInteractive = false;
         /** The cell under the pointer, and the lines its tooltip shows. */
         this._captionHover = new HoveredCaptionTooltip({tooltip, captionTooltipLinesNow});
         this._lights = null;
-        // The lights the last draw drew, which a click reads: the cell as the user sees it.
-        this._drawnLights = null;
         /** @type {PlateLayout|null} */
         this._layout = null;
         this._renderGate = new TileRenderGate();
@@ -212,13 +218,14 @@ class CockpitCaptionPlate extends St.BoxLayout {
             style_class: cellStyleClassName(CELL_SHAPE_STYLE_CLASSES[shape], false),
             y_align: Clutter.ActorAlign.CENTER, child: label,
         });
+        const cellActors = {cell, label, plateCaption, shape, isClickable: false};
         cell.connectObject(
             'enter-event', () => this._onCellEntered(plateCaption, cell),
             'leave-event', () => this._onCellLeft(),
-            'button-release-event', (_actor, event) => this._onCellReleased(plateCaption, event),
+            'button-release-event', (_actor, event) => this._onCellReleased(cellActors, event),
             this);
         this._contentBox.add_child(cell);
-        return {cell, label, shape};
+        return cellActors;
     }
 
     /**
@@ -277,19 +284,22 @@ class CockpitCaptionPlate extends St.BoxLayout {
     }
 
     /**
-     * A release on a cell: the primary button on "Waiting on you" as the last draw drew it lit goes to the session
-     * that has waited longest (onWaitingActivated, which resolves it now). Any other release goes on.
+     * A release on a cell: the primary button on one the last draw drew lit and clickable. "Waiting on you" goes to the
+     * session that has waited longest (onWaitingActivated, which resolves it now), a wait or Swapping to its page of
+     * Resources. Any other release goes on.
      *
-     * @param {string} plateCaption - The cell's PlateCaption value.
+     * @param {PlateCellActors} cellActors - The cell.
      * @param {Clutter.Event} event - The release.
-     * @returns {boolean} Clutter.EVENT_STOP for the waiting click; Clutter.EVENT_PROPAGATE otherwise.
+     * @returns {boolean} Clutter.EVENT_STOP for a click that goes somewhere; Clutter.EVENT_PROPAGATE otherwise.
      */
-    _onCellReleased(plateCaption, event) {
-        const isWaitingClick = !this._isDestroyed && plateCaption === PlateCaption.WAITING_ON_YOU &&
-            event.get_button() === Clutter.BUTTON_PRIMARY && isWaitingOnYouLit(this._drawnLights);
-        if (!isWaitingClick)
+    _onCellReleased({plateCaption, isClickable}, event) {
+        const isActivation = !this._isDestroyed && isClickable && event.get_button() === Clutter.BUTTON_PRIMARY;
+        if (!isActivation)
             return Clutter.EVENT_PROPAGATE;
-        this._onWaitingActivated();
+        if (plateCaption === PlateCaption.WAITING_ON_YOU)
+            this._onWaitingActivated();
+        else
+            this._onResourcesPageActivated(resourcesPageOfCaption(plateCaption));
         return Clutter.EVENT_STOP;
     }
 
@@ -393,13 +403,12 @@ class CockpitCaptionPlate extends St.BoxLayout {
 
     /**
      * Draws what the plate shows now: the group caption's words, and each cell's words, room and shape
-     * (_placeAndShapeCell); and keeps the lights drawn, which a click reads.
+     * (_placeAndShapeCell), which a click reads: the cell as the user sees it.
      *
      * @param {PlateDraw} draw - How the draw came.
      * @returns {void}
      */
     _drawCells(draw) {
-        this._drawnLights = this._lights;
         const {groupCaptionText, cells} = plateCellsOf({
             plateCaptions: this._plateCaptions, lights: this._lights, layout: this._layout,
         });
@@ -454,5 +463,20 @@ class CockpitCaptionPlate extends St.BoxLayout {
         });
         cellActors.shape = shape;
         cellActors.cell.style_class = cellStyleClassName(shapeStyleClass, lighting === FadeLighting.FADE_IN);
+        this._followCellClickable(cellActors);
+    }
+
+    /**
+     * Gives a cell the hand while it is drawn lit and a click on it goes somewhere, only where that changed.
+     *
+     * @param {PlateCellActors} cellActors - The cell, its shape set.
+     * @returns {void}
+     */
+    _followCellClickable(cellActors) {
+        const isClickable = cellActors.shape !== CellShape.UNLIT && isLitCaptionClickable(cellActors.plateCaption);
+        if (isClickable === cellActors.isClickable)
+            return;
+        cellActors.isClickable = isClickable;
+        setHandCursor(cellActors.cell, isClickable);
     }
 });

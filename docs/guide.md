@@ -29,8 +29,9 @@ It has two parts, and an optional third ([The cockpit service](#the-cockpit-serv
   sampler: it replaced an earlier one written in gjs.
 - **The extension**, which only draws: the top-bar graphs, the desktop card, the dropdown and, where the
   cockpit is configured, the cockpit's plates and tiles. It
-  reads no file and starts no process, and each of its D-Bus calls is asynchronous with a 2 s timeout,
-  so the shell never waits on the service.
+  starts no process but Resources, at a click, and reads no file but, for a Heaviest row pointed at or clicked, which
+  control group each window's process is in (`/proc/<pid>/cgroup`). Those reads and its D-Bus calls are asynchronous,
+  each call with a 2 s timeout, so the shell never waits on the service.
 
 **Started on demand, never enabled.** The unit has no `[Install]` section, so nothing can enable it.
 The extension's `enable()` asks systemd to start it (`StartUnit`, which is idempotent). A start counts
@@ -183,8 +184,9 @@ service has answered, the sessions, those waiting on you first ([Drawing the coc
 an **Open Resources** button (Resources, else System Monitor; hidden when neither is installed). Resting the
 pointer on the graphs shows a one-line summary, and the lit captions after it separated by commas, never while
 the dropdown is open. In the dropdown, resting it on a caption shows what the caption means and its reading, as on
-a cockpit plate ([The caption plates](#drawing-the-cockpit)), and a click on **N waiting on you** closes the
-dropdown and takes you to the session that has waited longest ([Take me there](#drawing-the-cockpit)).
+a cockpit plate ([The caption plates](#drawing-the-cockpit)). A click on **N waiting on you** closes the dropdown
+and takes you to the session that has waited longest, and one on a wait or **Swapping** closes it and opens Resources
+([Take me there](#drawing-the-cockpit)).
 
 **The mark.** Left of the graphs, in a slot 20 pixels wide that keeps its width lit or not, an amber ring shows
 while any caption is lit, and an amber disc with the count in place of the ring while a session waits on you
@@ -870,22 +872,23 @@ take the CPU's teal. A row of Heaviest, Connections or Sessions shows a tooltip 
 for 300 ms, and so do each lane's present in the monitor's now column and a "+N more" line of Sessions.
 
 - **The monitor** stands for the desktop card: CPU and memory over five minutes, the pressure under them and the
-  agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor), as a click on the
-  grid's system card did; the desktop card itself takes no click. Pointing at its plots reads the moment under the
-  pointer, in every lane at once ("The moment under the pointer", below). Each lane's tooltip, on its present in the
-  now column (CPU's or memory's figure and the lines under it, a meter's row while the sampler publishes a pressure
-  history, the agents line), gives its peak over
-  the five minutes it draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`,
-  `Memory: peak 16.0 GiB, 3m ago`, `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the
-  agents strip's the most sessions working at once. While the sampler is silent, each says since when it has had no
-  data, as the tile does: `CPU: no data since 14:02`. A lane takes no click of its own: the monitor's opens
-  Resources.
+  agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor) on the page that
+  shows more of the lane it lands on ("Take me there", below); the desktop card itself takes no click. Pointing at
+  its plots reads the moment under the pointer, in every lane at once ("The moment under the pointer", below). Each
+  lane's tooltip, on its present in the now column (CPU's or memory's figure and the lines under it, a meter's row
+  while the sampler publishes a pressure history, the agents line), gives its peak over the five minutes it draws
+  and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`, `Memory: peak 16.0 GiB, 3m ago`,
+  `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the agents strip's the most
+  sessions working at once. While the sampler is silent, each says since when it has had no data, as the tile does:
+  `CPU: no data since 14:02`. Its last line says where a click goes: `↗ Resources`.
 - **Heaviest** (`heaviestTile.js`) puts the sampler's two rankings side by side, "by CPU" and "by memory"
   ([Every number, defined](#every-number-defined)): a name, a bar against the largest of its own ranking (teal for
   CPU, purple for memory; an idle machine's rows read 0 %, each bar its 1 px mark) and the value. By CPU the value
   is the share of the whole machine, with "kernel" and "short jobs" among the names when they rank; by memory it is
-  the app's memory. It lists six to ten rows of each, as its height allows. A row's tooltip names the group it was
-  ranked as, such as `unit:docker.service`. Under its stop width the rankings stand 24 px apart; at the stop and
+  the app's memory. It lists six to ten rows of each, as its height allows. A row's tooltip gives its name whole, what
+  it reads in each ranking that lists it, whether it has no window, and where a click goes: `nightly-backup-verify`,
+  `13% CPU · 1.2 GiB memory · no window`, `↗ Resources`. Its app's row in the other ranking lights with it, more
+  faintly. Under its stop width the rankings stand 24 px apart; at the stop and
   wider, 40 px, and each name gains 36 px. With no rankings it says "no data" under its title, or "no data since
   HH:MM" after a scan that had them.
 - **Connections** (`connectionsTile.js`) comes in two forms. As a list: its title, the uplink's, the VPN's and the
@@ -1078,17 +1081,16 @@ is lit (`litCaptionsOf`), as the extension hands it on at each change.
 - **Its width is its legend's.** Its border, paddings, gaps and each cell's border and padding are the lengths the
   measurer's legend adds, a cell's 1 px border inside its 8 px each side, so a plate given its legend's width is
   filled exactly. Covered, it records its update and dims its content, as a tile does. It has no transition.
-- **Its cells take the pointer,** as the tiles do ("Hover, clicks and ding", below); the plate's surface does not. A
-  cell's tooltip says what its caption means, its reading and where it lights: `CPU wait: stalled 24% of the last
+- **Its cells take the pointer,** as the tiles do ("Hover, clicks and ding", below); the plate's surface does not.
+  A cell's tooltip says what its caption means, its reading and where it lights: `CPU wait: stalled 24% of the last
   10 s; lights from 25%` (with `held lit for 10 s after it falls under 25%` while it is held; a reading under the
-  threshold never reads as at it, so 24.6 says 24%),
-  `Offline: NetworkManager reports limited; lights at none`, `Mount: every mount answered; lights while one does not`,
-  or the mounts that did not answer. "Waiting on you" lit lists the sessions waiting, longest first, each with its
-  wait and its `ask` where its pane publishes one (`api · pane p2, 12m: Pick A or B?`), else its `waitingFor`, then
-  `A click goes to the first.`; a Stale names the sources it stands for on that plate and when each stopped. The
-  group's own caption has none. A click on a lit "Waiting on you" takes you to the session that has waited longest
-  ("Take me there", below); no other cell takes a click. A covered plate shows no tooltip, and one covered under the
-  pointer hides it.
+  threshold never reads as at it, so 24.6 says 24%), `Offline: NetworkManager reports limited; lights at none`,
+  `Mount: every mount answered; lights while one does not`, or the mounts that did not answer. "Waiting on you" lit
+  lists the sessions waiting, longest first, each with its wait and its `ask` where its pane publishes one (`api ·
+  pane p2, 12m: Pick A or B?`), else its `waitingFor`, then `↗ the first, which has waited longest`; a Stale names
+  the sources it stands for on that plate and when each stopped. The group's own caption has none. A lit "Waiting
+  on you", wait or "Swapping" takes a click ("Take me there", below) and says so in its tooltip's last line; no
+  other cell does. A covered plate shows no tooltip, and one covered under the pointer hides it.
 
 **The tiles' widths that hold text.** Heaviest's, Connections', the monitor's and the Sessions tile's
 (`sessionsTile.js`, which the dropdown draws too) are fixed parts with the widths the measurer reads of each tile's
@@ -1117,6 +1119,30 @@ most once in 10 minutes for each reason ([Checking that it runs](#checking-that-
 A click on a lit "Waiting on you", on a plate or in the dropdown, takes you the same way to the session that has
 waited longest: the one the Sessions tile lists first, chosen from what the cockpit holds at the click. If nobody is
 waiting by then, nothing happens.
+
+Other clicks open what shows more of the thing clicked. None stops, changes or restarts anything:
+
+| A click on | Goes to |
+|---|---|
+| The monitor's CPU lane, its "cpu" wait, or a lit "CPU wait" | Resources, its processor page |
+| The monitor's memory lane, its "mem" wait, or a lit "Mem wait" or "Swapping" | Resources, its memory page |
+| The monitor's "io" wait, agents line or time axis, or a lit "IO wait" | Resources, its applications page |
+| A row of Heaviest with a window | that window, as a dock click does |
+| Any other app's row of Heaviest | Resources, its applications page |
+| Any other row of Heaviest: a service, the containers, the kernel, "short jobs" | Resources, its processes page |
+
+What takes a click shows a hand under the pointer, and its tooltip ends with a line that starts with `↗` and says
+where the click goes. An unlit caption, and "Offline", "Mount" and "Stale" lit or not, take none.
+
+- **The page** can be asked for only as Resources starts. Resources already open comes forward on the page it was on,
+  and System Monitor, which these clicks open where Resources is not installed, is given no page. With neither
+  installed they do nothing. From a sampler that publishes no pressure history the monitor draws no strips, and a
+  click on its three meters, side by side then, opens the applications page.
+- **A row's window** is the one you used last of the app it names, this workspace's first. An app the shell knows by
+  another name, or one that runs as a service, is found by its processes: a window whose process is in the row's
+  group, preferring one on the active workspace, then the topmost (`groupWindows.js`). Apps started over D-Bus can
+  share one group, `dbus`, whose row goes to the topmost window among them. The window is looked for as a row's app
+  comes under the pointer, and again at the click.
 
 **Freshness.** Each tile and each caption plate is judged covered on its own, as the desktop card is, on the
 cockpit monitor. So a plate left showing between windows stays live, its captions lit by what is heard now, while
@@ -1171,9 +1197,9 @@ Should the measurer fail, one line in the shell's journal says so and the tile d
 window (ding's) shows on the cockpit monitor, since that window would take the clicks. With ding on the cockpit
 is display-only: no tooltip and no click. Turning ding off is step 3 of turning the cockpit on (above); it costs
 the desktop's icons and its right-click menu. The dropdown's captions and rows take the pointer whenever it is
-open. The tooltips of the captions, the monitor's lanes and "+N more", and the moment on the monitor's plots, are
-built only while their part is hovered, so with nobody pointing at them a Sample builds none; a row of Sessions,
-Heaviest or Connections keeps the lines made with it at each draw. A part revealed under a still pointer shows its
+open. The tooltips of the captions, the monitor's lanes, Heaviest's rows and "+N more", and the moment on the monitor's
+plots, are built only while their part is hovered, so with nobody pointing at them a Sample builds none; a row of
+Sessions or Connections keeps the lines made with it at each draw. A part revealed under a still pointer shows its
 tooltip again (the moment waits for the pointer's next move), and one hidden by the overview hides it.
 
 **Without the file,** the extension draws exactly what it draws with no cockpit: the card top right of the

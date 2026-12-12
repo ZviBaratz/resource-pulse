@@ -15,8 +15,10 @@ names, paths and interfaces may change before 1.0.
 It has three parts. The extension only draws; the services do all the reading.
 
 - **The extension**, `resource-pulse@zvibaratz.github.io`, in
-  `gnome-shell/extensions/resource-pulse@zvibaratz.github.io/`. It reads no file and starts no process, and each of
-  its D-Bus calls is asynchronous with a 2 s timeout, so the shell never waits on a service.
+  `gnome-shell/extensions/resource-pulse@zvibaratz.github.io/`. It starts no process but Resources,
+  at a click, and reads no file but, for a Heaviest row pointed at or clicked, which control group each window's
+  process is in (`/proc/<pid>/cgroup`). Those reads and its D-Bus calls are asynchronous, each call with a 2 s
+  timeout, so the shell never waits on a service.
 - **The sampler**, `resource-pulse-sampler/`: a Rust program, run as the systemd user unit
   `resource-pulse.service`. Every 2 s it reads `/proc` and the pressure files, and every 20 to 60 s it scans the
   cgroups to rank the apps. It serves the result on the session bus as `io.github.zvibaratz.ResourcePulse1`.

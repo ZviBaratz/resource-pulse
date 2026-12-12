@@ -138,7 +138,7 @@ env -u DBUS_SESSION_BUS_ADDRESS GSETTINGS_BACKEND=memory "XDG_RUNTIME_DIR=$BARRI
 check "no bus to reach, at an address or in the runtime directory: no line on stderr holds either path" \
   "$(rg -c -F -e "$BARRIER_BUS_ADDRESS" -e "$WORK_DIR" "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | wc -l | tr -d ' '):$(cat "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | rg -c -F "$CANNOT_OWN_LINE")" "0:2"
 
-# 456 cargo tests (2 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
+# 457 cargo tests (2 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
 # insertion-ordered map, 67 of app naming and ranking, 37 of the scan cadence, 33 of app names from `.desktop` files, 11
 # of the real reader and lister, 6 of the real clocks, 2 of the rate-limited log, 7 of the panic hook and the catch (3
 # of them a panic nothing caught, in a child process: under the journal, its backtrace there, and outside it), 61 of the
@@ -149,16 +149,16 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # program's tick loop (3 of them its missed ticks), calls, flags, endings, bus outlet and the priority of its lines, 4
 # of the journal's line priority (log_line.rs), 2 of the program run whole with --print, 33 of the golden test, 2
 # of JavaScript's number text, 17 of the sessions model (6 of its JSON readers, 6 of the session files, 5 of the
-# state history) and 5 of its golden files)
+# state history), 5 of its golden files and 1 of the control-group names the extension shares)
 # + 9 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
 #   answers and of which files are hashed; 1 of the print-and-exit precedence)
 # + 1 row of the sessions goldens written again + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a
 #   line's journal priority under JOURNAL_STREAM
-# = 477: 465 cargo tests (456 + 9) + 12. Of the six rows a mutation sweep added, five are cargo tests here
+# = 478: 466 cargo tests (457 + 9) + 12. Of the six rows a mutation sweep added, five are cargo tests here
 # (the listing's UTF-16 order, the probe cap, the name cache's bound, a refused reply's log line, a call with arguments
 # and no interface); the sixth, the reply methods' "no reply expected", is a bus_link test of
 # scripts/test-resource-pulse-sampler-bus.sh.
-EXPECTED_ROWS=477
+EXPECTED_ROWS=478
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
