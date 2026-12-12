@@ -83,8 +83,9 @@ The files under `sessions/` hold the compiled sampler's sessions model (`resourc
 extension's JavaScript, which it ports. Unlike the files above, these are **written by the JavaScript, never by hand**:
 `gnome-shell/tests/write-sessions-goldens.js` builds each case, runs the module, and writes the inputs with the text the
 module gives for them. The cases copy the inputs of the module's gjs tests, so a row added to those tests needs its case
-added to the script too. Cases beyond them pin where `JSON.parse` and the sampler's JSON reader could differ, the
-pattern of a session file's name, and the order a history keeps its sessions in. To write them:
+added to the script too (or to `sessionsSourceGolden.js` and `nameGuardGolden.js`, which build the two largest files for
+it). Cases beyond them pin where `JSON.parse` and the sampler's JSON reader could differ, where each pattern the sampler
+matches by hand begins and ends, and the order of a history's and a source's sessions. To write them:
 
 ```sh
 gjs -m gnome-shell/tests/write-sessions-goldens.js gnome-shell/tests/golden/sessions
@@ -96,6 +97,17 @@ gjs -m gnome-shell/tests/write-sessions-goldens.js gnome-shell/tests/golden/sess
 - `session-state-history.json` (`lib/sessionStateHistory.js`): `histories`, each run of samples (a minute and each
   session key's state, `null` for a state that is not text) with the letters by session key after the last, in the
   history's order; `minutes`, each wall-clock time with its minute.
+- `name-guard.json` (`lib/nameGuard.js`): `names` and `freeTexts`, each text with what is published of it; `shapeNames`,
+  the credential shapes in their order; `shapeTexts`, each text with the names of the shapes found in it.
+- `sessions-source.json` (`lib/sessions.js` and the reader in `lib/cockpitProtocol.js`): `sources`, each sample's inputs
+  (an empty one left out), whether its snapshot's text is a JSON object (`isSnapshotAnObject`), the sessions source as
+  the bus carries it, and its sessions' keys and the states its minute records in `sessionKeysText` and
+  `historyStatesText`; `herdrNotRunning`, the source while herdr is not running; `transcriptPaths`, each session with
+  the places its transcript may be; `procStatusTexts`, each `/proc/<pid>/status` with the memory read in it.
+
+The files hold printable ASCII alone, every other character as its escape. A text that may have the shape of a
+credential is written in pieces (`textPieces`, `snapshotTextPieces`, `waitingForPieces`), which joined are the text, so
+no file holds such a shape; the script stops rather than write one.
 
 Each case's `outputText` is the module's result as `JSON.stringify` writes it, and **equal means equal as text**, byte
 for byte: the same keys in the same order, and every number spelt as JavaScript spells it.

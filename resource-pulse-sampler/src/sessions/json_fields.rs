@@ -2,13 +2,18 @@
 //! value when it is of its type and gives no data otherwise, so a field missing or mistyped is no
 //! data for that field alone. A value of another type is consumed and dropped, never kept.
 //!
-//! Where `serde_json` and `JSON.parse` differ, a document `JSON.parse` reads is refused whole: a
-//! string escape that is half of a surrogate pair, as a key of the document or of an object a read
-//! field holds, or as a read field's own value; and a number too large for a double (which
-//! `JSON.parse` reads as `Infinity`) as a read field's own value. Neither is valid output of the
-//! programs the model reads. Anything else, a field the model does not read, a list a read field
-//! holds, or the values of an object it holds, is skipped however it is nested and whatever it
-//! holds.
+//! Where `serde_json` and `JSON.parse` differ, a document `JSON.parse` reads is refused whole. Two
+//! things do it, neither of them valid output of the programs the model reads:
+//!
+//! - a string escape that is half of a surrogate pair, in a key of the document, in a key of an
+//!   object that is a read field's value or an element of a list the model reads, or in a string
+//!   that is itself such a value or element;
+//! - a number too large for a double (which `JSON.parse` reads as `Infinity`) that is itself such a
+//!   value or element.
+//!
+//! Anything else is skipped however it is nested and whatever it holds: a field the model does not
+//! read, a list where a read field takes none, and the values of an object where a read field takes
+//! none.
 
 use serde::de::{Deserialize, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -44,6 +49,21 @@ impl<Fields> Default for ObjectOrNull<Fields> {
         Self(None)
     }
 }
+
+/// An entry of a JSON list a model type keeps, made from the fields of the object it is written as.
+pub trait ListEntry: Sized {
+    /// The fields read from the object.
+    type Fields: ObjectFields;
+
+    /// The entry the fields give; `None` for one the model does not keep, which is dropped before
+    /// the next is read.
+    fn from_fields(fields: Self::Fields) -> Option<Self>;
+}
+
+/// A value read as a list of `Entry`: each object of the list the model keeps, in order. An element
+/// that is not an object is dropped, and a value that is not a list gives no entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntriesOfList<Entry>(pub Vec<Entry>);
 
 /// Parses JSON text whose top level must be an object (`parseJsonObject`).
 ///
@@ -166,6 +186,70 @@ impl<'de, Fields: ObjectFields> Deserialize<'de> for ObjectOrNull<Fields> {
             ValueOfKind::Object(fields) => Ok(Self(Some(fields))),
             _ => Ok(Self(None)),
         }
+    }
+}
+
+/// The visitor of [`EntriesOfList`].
+struct EntriesOfListVisitor<Entry>(PhantomData<Entry>);
+
+impl<Entry> EntriesOfListVisitor<Entry> {
+    /// What a value that is not a list gives.
+    fn no_entries<Failure>() -> Result<EntriesOfList<Entry>, Failure> {
+        Ok(EntriesOfList(Vec::new()))
+    }
+}
+
+impl<'de, Entry: ListEntry> Visitor<'de> for EntriesOfListVisitor<Entry> {
+    type Value = EntriesOfList<Entry>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<Failure: serde::de::Error>(self, _value: bool) -> Result<Self::Value, Failure> {
+        Self::no_entries()
+    }
+
+    fn visit_i64<Failure: serde::de::Error>(self, _number: i64) -> Result<Self::Value, Failure> {
+        Self::no_entries()
+    }
+
+    fn visit_u64<Failure: serde::de::Error>(self, _number: u64) -> Result<Self::Value, Failure> {
+        Self::no_entries()
+    }
+
+    fn visit_f64<Failure: serde::de::Error>(self, _number: f64) -> Result<Self::Value, Failure> {
+        Self::no_entries()
+    }
+
+    fn visit_str<Failure: serde::de::Error>(self, _text: &str) -> Result<Self::Value, Failure> {
+        Self::no_entries()
+    }
+
+    fn visit_unit<Failure: serde::de::Error>(self) -> Result<Self::Value, Failure> {
+        Self::no_entries()
+    }
+
+    fn visit_map<Map: MapAccess<'de>>(self, mut map: Map) -> Result<Self::Value, Map::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Self::no_entries()
+    }
+
+    fn visit_seq<Sequence: SeqAccess<'de>>(
+        self,
+        mut sequence: Sequence,
+    ) -> Result<Self::Value, Sequence::Error> {
+        let mut entries = Vec::new();
+        while let Some(element) = sequence.next_element::<ObjectOrNull<Entry::Fields>>()? {
+            entries.extend(element.0.and_then(Entry::from_fields));
+        }
+        Ok(EntriesOfList(entries))
+    }
+}
+
+impl<'de, Entry: ListEntry> Deserialize<'de> for EntriesOfList<Entry> {
+    fn deserialize<Source: Deserializer<'de>>(source: Source) -> Result<Self, Source::Error> {
+        source.deserialize_any(EntriesOfListVisitor(PhantomData))
     }
 }
 

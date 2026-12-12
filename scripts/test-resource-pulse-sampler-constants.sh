@@ -45,7 +45,7 @@ RUST_CONSTANTS_MODULE="$CRATE_DIR/src/constants.rs"
 DESKTOP_NAMES_REFERENCE="$REPO_ROOT/gnome-shell/tests/desktop-names-reference.js"
 DESKTOP_FIXTURES="$CRATE_DIR/tests/fixtures/desktop"
 # How many constant names the program prints and the gjs comparison tallies: the names both languages hold.
-EXPECTED_CONSTANT_NAME_COUNT=15
+EXPECTED_CONSTANT_NAME_COUNT=19
 # A constant's name where the JavaScript exports it and where the crate defines it, one to a line as the house style and
 # rustfmt write each: `export const NAME =` and `pub const NAME:`.
 JAVASCRIPT_CONSTANT_EXPORT_PATTERN='^export const ([A-Za-z_][A-Za-z0-9_]*) ='
@@ -175,10 +175,10 @@ run_desktop_names_reference "$WORK_DIR/no-such-ids.txt" en en_US.UTF-8 en_US.UTF
 check "a reference that cannot read its list of ids is exit 2 with nothing printed, never a pass" \
   "$REFERENCE_EXIT/${#REFERENCE_OUTPUT}" "2/0"
 
-# 15 constants + 1 comparison tally + 1 row of the names both languages hold + 5 comparison-fails rows
+# 19 constants + 1 comparison tally + 1 row of the names both languages hold + 5 comparison-fails rows
 # + 7 rows of the app names against the installed GLib (3 languages, 2 search paths, 1 that must differ, 1 that cannot run)
-# = 29.
-EXPECTED_ROWS=29
+# = 33.
+EXPECTED_ROWS=33
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

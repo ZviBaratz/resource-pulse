@@ -26,10 +26,20 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+// By path, since a module beside this file would be a test target of its own.
+#[path = "sessions_golden/name_guard.rs"]
+mod name_guard;
+#[path = "sessions_golden/sessions_source.rs"]
+mod sessions_source;
+
 /// The golden file of the session files' cases.
 const CLAUDE_SESSION_FILES_GOLDEN: &str = "claude-session-files.json";
 /// The golden file of the state history's cases.
 const SESSION_STATE_HISTORY_GOLDEN: &str = "session-state-history.json";
+/// The golden file of the name guard's cases.
+const NAME_GUARD_GOLDEN: &str = "name-guard.json";
+/// The golden file of the sessions source's cases.
+const SESSIONS_SOURCE_GOLDEN: &str = "sessions-source.json";
 
 /// `gnome-shell/tests/golden/sessions`, from the crate.
 fn golden_directory() -> PathBuf {
@@ -55,6 +65,13 @@ fn cases<'a>(golden: &'a Value, list: &str) -> &'a [Value] {
 /// A case's `outputText`.
 fn output_text(case: &Value) -> &str {
     case["outputText"].as_str().unwrap()
+}
+
+/// A text a golden file holds in pieces, so that the file holds no credential's shape: the pieces
+/// joined.
+fn joined_text(pieces: &Value) -> String {
+    let pieces = pieces.as_array().unwrap();
+    pieces.iter().map(|piece| piece.as_str().unwrap()).collect()
 }
 
 /// `JSON.stringify` of a string.
@@ -166,6 +183,11 @@ fn the_golden_directory_holds_the_files_read_here() {
     file_names.sort();
     assert_eq!(
         file_names,
-        [CLAUDE_SESSION_FILES_GOLDEN, SESSION_STATE_HISTORY_GOLDEN]
+        [
+            CLAUDE_SESSION_FILES_GOLDEN,
+            NAME_GUARD_GOLDEN,
+            SESSION_STATE_HISTORY_GOLDEN,
+            SESSIONS_SOURCE_GOLDEN
+        ]
     );
 }

@@ -27,6 +27,7 @@ pub mod history;
 pub mod insertion_ordered_map;
 pub mod js_number;
 pub mod js_string;
+mod json_text;
 pub mod log_line;
 pub mod memory;
 pub mod missed_ticks;

@@ -1,0 +1,1811 @@
+{
+  "description": "lib/nameGuard.js: each name and free text as it is published, and the credential shapes in each text; a text is its pieces joined",
+  "shapeNames": [
+    "github-token",
+    "github-pat",
+    "anthropic-key",
+    "slack-token",
+    "aws-access-key-id",
+    "aws-temp-key-id",
+    "aws-secret",
+    "gitlab-pat",
+    "notion-token",
+    "linear-key",
+    "saml-request",
+    "vpn-auth-challenge",
+    "bearer",
+    "private-key",
+    "url-password"
+  ],
+  "names": [
+    {
+      "textPieces": [
+        "home-sync"
+      ],
+      "outputText": "\"home-sync\""
+    },
+    {
+      "textPieces": [
+        "user/cockpit-stage-1"
+      ],
+      "outputText": "\"user/cockpit-stage-1\""
+    },
+    {
+      "textPieces": [
+        "ABC-123 home sync"
+      ],
+      "outputText": "\"ABC-123 home sync\""
+    },
+    {
+      "textPieces": [
+        "teammate 2.1.259"
+      ],
+      "outputText": "\"teammate 2.1.259\""
+    },
+    {
+      "textPieces": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "outputText": "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
+    },
+    {
+      "textPieces": [
+        "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+      ],
+      "outputText": "\"\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\""
+    },
+    {
+      "textPieces": [
+        "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        ""
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "a\u001bb"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "a\u007fb"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "ghp_A1A1A1A1A1A1A1A1",
+        "A1A1A1A1A1A1A1A1A1A1"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "github_pat_B2B2B2B2B",
+        "2B2B2B2B2B2B2B2B2B2B2"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "sk-ant-c3c3c3c3c3c",
+        "3c3c3c3c3c3c3c3c3c3"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "xoxb-123",
+        "412341234"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "AKIAQ7Q7Q7",
+        "Q7Q7Q7Q7Q7"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "ASIAZ9Z9Z9",
+        "Z9Z9Z9Z9Z9"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key = k/+k",
+        "/+k/+k/+k/+k/+k/+k/+k/+k/+k/+"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "glpat-d4d4d4d4d",
+        "4d4d4d4d4d4d4d4"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "ntn_E5E5E5E5E5E5E5E5E5E5",
+        "E5E5E5E5E5E5E5E5E5E5E5E5"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "lin_api_f6f6f6f6f6f6f",
+        "6f6f6f6f6f6f6f6f6f6f6"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "SAMLRequest=ab%2Bab%2",
+        "Bab%2Bab%2Bab%2Bab%2B"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "CRV",
+        "1:R",
+        ":insta",
+        "nce-xxxxxxxx"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Bearer tok.en-tok",
+        ".en-tok.en-tok.en-"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "-----BEGIN RSA ",
+        "PRIVATE KEY-----"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "https://us",
+        "er:hunter2@example.com"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "dev \ud83d\udc69\u200d\ud83d\udcbb"
+      ],
+      "outputText": "\"dev \ud83d\udc69\u200d\ud83d\udcbb\""
+    },
+    {
+      "textPieces": [
+        "a\u0085b"
+      ],
+      "outputText": "\"a\u0085b\""
+    },
+    {
+      "textPieces": [
+        "a\u2028b"
+      ],
+      "outputText": "\"a\u2028b\""
+    },
+    {
+      "textPieces": [
+        "a\u202eb"
+      ],
+      "outputText": "\"a\u202eb\""
+    },
+    {
+      "textPieces": [
+        " "
+      ],
+      "outputText": "\" \""
+    },
+    {
+      "textPieces": [
+        "\u0000"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "ghp_\u200bA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1"
+      ],
+      "outputText": "\"ghp_\u200bA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1\""
+    }
+  ],
+  "freeTexts": [
+    {
+      "textPieces": [
+        "Pick A or B?"
+      ],
+      "outputText": "\"Pick A or B?\""
+    },
+    {
+      "textPieces": [
+        "Pick A or B? xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "outputText": "\"Pick A or B? xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\""
+    },
+    {
+      "textPieces": [
+        "a \u25b8 b"
+      ],
+      "outputText": "\"a \u25b8 b\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_A1A1A1A1A1A1A1A1",
+        "A1A1A1A1A1A1A1A1A1A1 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use github_pat_B2B2B2B2B",
+        "2B2B2B2B2B2B2B2B2B2B2 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use sk-ant-c3c3c3c3c3c",
+        "3c3c3c3c3c3c3c3c3c3 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use xoxb-123",
+        "412341234 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use AKIAQ7Q7Q7",
+        "Q7Q7Q7Q7Q7 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ASIAZ9Z9Z9",
+        "Z9Z9Z9Z9Z9 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use aws_secret_access_key = k/+k",
+        "/+k/+k/+k/+k/+k/+k/+k/+k/+k/+ for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use glpat-d4d4d4d4d",
+        "4d4d4d4d4d4d4d4 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ntn_E5E5E5E5E5E5E5E5E5E5",
+        "E5E5E5E5E5E5E5E5E5E5E5E5 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use lin_api_f6f6f6f6f6f6f",
+        "6f6f6f6f6f6f6f6f6f6f6 for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use SAMLRequest=ab%2Bab%2",
+        "Bab%2Bab%2Bab%2Bab%2B for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use CRV",
+        "1:R",
+        ":insta",
+        "nce-xxxxxxxx for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use Bearer tok.en-tok",
+        ".en-tok.en-tok.en- for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use -----BEGIN RSA ",
+        "PRIVATE KEY----- for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use https://us",
+        "er:hunter2@example.com for xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "a\u001bb"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "a\u007fb"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Pick A\u0085or B?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Pick A\u0080"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "\u009fB?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Pick A\u2028or B?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Pick A\u2029or B?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u202adrocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u202bdrocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u202cdrocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u202ddrocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u202edrocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u2066drocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u2067drocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u2068drocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use \u2069drocsid?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u200bA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u200dA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u00adA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\ufeffA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\ufe0fA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u034fA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u3164A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u0301A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u20ddA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u115fA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u1160A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\uffa0A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u180eA1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\udb40\udc01A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\udb40\udd00A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"\u2014\""
+    },
+    {
+      "textPieces": [
+        "Re\u00adtry the suite?"
+      ],
+      "outputText": "\"Re\u00adtry the suite?\""
+    },
+    {
+      "textPieces": [
+        ""
+      ],
+      "outputText": "\"\""
+    },
+    {
+      "textPieces": [
+        "a\u00a0b"
+      ],
+      "outputText": "\"a\u00a0b\""
+    },
+    {
+      "textPieces": [
+        "a\u2027b"
+      ],
+      "outputText": "\"a\u2027b\""
+    },
+    {
+      "textPieces": [
+        "a\u202fb"
+      ],
+      "outputText": "\"a\u202fb\""
+    },
+    {
+      "textPieces": [
+        "a\u2065b"
+      ],
+      "outputText": "\"a\u2065b\""
+    },
+    {
+      "textPieces": [
+        "a\u206ab"
+      ],
+      "outputText": "\"a\u206ab\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u00e9A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"Use ghp_\u00e9A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_ A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"Use ghp_ A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\u0903A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"Use ghp_\u0903A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?\""
+    },
+    {
+      "textPieces": [
+        "Use ghp_\ud83d\ude00A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?"
+      ],
+      "outputText": "\"Use ghp_\ud83d\ude00A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1?\""
+    }
+  ],
+  "shapeTexts": [
+    {
+      "textPieces": [
+        "ghp_A1A1A1A1A1A1A1A1",
+        "A1A1A1A1A1A1A1A1A1A1"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "github_pat_B2B2B2B2B",
+        "2B2B2B2B2B2B2B2B2B2B2"
+      ],
+      "outputText": "[\"github-pat\"]"
+    },
+    {
+      "textPieces": [
+        "sk-ant-c3c3c3c3c3c",
+        "3c3c3c3c3c3c3c3c3c3"
+      ],
+      "outputText": "[\"anthropic-key\"]"
+    },
+    {
+      "textPieces": [
+        "xoxb-123",
+        "412341234"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "AKIAQ7Q7Q7",
+        "Q7Q7Q7Q7Q7"
+      ],
+      "outputText": "[\"aws-access-key-id\"]"
+    },
+    {
+      "textPieces": [
+        "ASIAZ9Z9Z9",
+        "Z9Z9Z9Z9Z9"
+      ],
+      "outputText": "[\"aws-temp-key-id\"]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key = k/+k",
+        "/+k/+k/+k/+k/+k/+k/+k/+k/+k/+"
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "glpat-d4d4d4d4d",
+        "4d4d4d4d4d4d4d4"
+      ],
+      "outputText": "[\"gitlab-pat\"]"
+    },
+    {
+      "textPieces": [
+        "ntn_E5E5E5E5E5E5E5E5E5E5",
+        "E5E5E5E5E5E5E5E5E5E5E5E5"
+      ],
+      "outputText": "[\"notion-token\"]"
+    },
+    {
+      "textPieces": [
+        "lin_api_f6f6f6f6f6f6f",
+        "6f6f6f6f6f6f6f6f6f6f6"
+      ],
+      "outputText": "[\"linear-key\"]"
+    },
+    {
+      "textPieces": [
+        "SAMLRequest=ab%2Bab%2",
+        "Bab%2Bab%2Bab%2Bab%2B"
+      ],
+      "outputText": "[\"saml-request\"]"
+    },
+    {
+      "textPieces": [
+        "CRV",
+        "1:R",
+        ":insta",
+        "nce-xxxxxxxx"
+      ],
+      "outputText": "[\"vpn-auth-challenge\"]"
+    },
+    {
+      "textPieces": [
+        "Bearer tok.en-tok",
+        ".en-tok.en-tok.en-"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN RSA ",
+        "PRIVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "https://us",
+        "er:hunter2@example.com"
+      ],
+      "outputText": "[\"url-password\"]"
+    },
+    {
+      "textPieces": [
+        "ghp_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghp_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ghp_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xghp_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "gho_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "gho_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "gho_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xgho_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghu_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghu_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ghu_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xghu_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghs_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghs_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ghs_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xghs_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghr_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghr_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ghr_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xghr_aZ0aZ0aZ0aZ0a",
+        "Z0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "ghx_aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ghx_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ghx_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xghx_aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "GHP_aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "GHP_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "GHP_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xGHP_aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "github_pat_aZ0_",
+        "aZ0_aZ0_aZ0_aZ0_"
+      ],
+      "outputText": "[\"github-pat\"]"
+    },
+    {
+      "textPieces": [
+        "github_pat_Z0_aZ0_aZ0_aZ0_aZ0_"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "github_pat_aZ0_aZ0_aZ 0_aZ0_aZ0_"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xgithub_pat_aZ0_",
+        "aZ0_aZ0_aZ0_aZ0_!"
+      ],
+      "outputText": "[\"github-pat\"]"
+    },
+    {
+      "textPieces": [
+        "sk-ant-aZ0_-a",
+        "Z0_-aZ0_-aZ0_-"
+      ],
+      "outputText": "[\"anthropic-key\"]"
+    },
+    {
+      "textPieces": [
+        "sk-ant-Z0_-aZ0_-aZ0_-aZ0_-"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "sk-ant-aZ0_-aZ0_- aZ0_-aZ0_-"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xsk-ant-aZ0_-a",
+        "Z0_-aZ0_-aZ0_-!"
+      ],
+      "outputText": "[\"anthropic-key\"]"
+    },
+    {
+      "textPieces": [
+        "xoxb-aZ",
+        "0-aZ0-aZ"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxb-Z0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxb-aZ0-a Z0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xxoxb-aZ",
+        "0-aZ0-aZ!"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxa-aZ",
+        "0-aZ0-aZ"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxa-Z0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxa-aZ0-a Z0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xxoxa-aZ",
+        "0-aZ0-aZ!"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxp-aZ",
+        "0-aZ0-aZ"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxp-Z0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxp-aZ0-a Z0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xxoxp-aZ",
+        "0-aZ0-aZ!"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxr-aZ",
+        "0-aZ0-aZ"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxr-Z0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxr-aZ0-a Z0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xxoxr-aZ",
+        "0-aZ0-aZ!"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxs-aZ",
+        "0-aZ0-aZ"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxs-Z0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxs-aZ0-a Z0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xxoxs-aZ",
+        "0-aZ0-aZ!"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxe-aZ",
+        "0-aZ0-aZ"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxe-Z0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxe-aZ0-a Z0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xxoxe-aZ",
+        "0-aZ0-aZ!"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "xoxz-aZ0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxz-Z0-aZ0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xoxz-aZ0-a Z0-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xxoxz-aZ0-aZ0-aZ!"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "AKIAZ0Z0Z0",
+        "Z0Z0Z0Z0Z0"
+      ],
+      "outputText": "[\"aws-access-key-id\"]"
+    },
+    {
+      "textPieces": [
+        "AKIA0Z0Z0Z0Z0Z0Z0Z0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "AKIAZ0Z0Z0Z0 Z0Z0Z0Z0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xAKIAZ0Z0Z0",
+        "Z0Z0Z0Z0Z0!"
+      ],
+      "outputText": "[\"aws-access-key-id\"]"
+    },
+    {
+      "textPieces": [
+        "AKIAqqqqqqqqqqqqqqqq"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ASIAZ0Z0Z0",
+        "Z0Z0Z0Z0Z0"
+      ],
+      "outputText": "[\"aws-temp-key-id\"]"
+    },
+    {
+      "textPieces": [
+        "ASIA0Z0Z0Z0Z0Z0Z0Z0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ASIAZ0Z0Z0Z0 Z0Z0Z0Z0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xASIAZ0Z0Z0",
+        "Z0Z0Z0Z0Z0!"
+      ],
+      "outputText": "[\"aws-temp-key-id\"]"
+    },
+    {
+      "textPieces": [
+        "ASIAqqqqqqqqqqqqqqqq"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "glpat-aZ0_-aZ",
+        "0_-aZ0_-aZ0_-"
+      ],
+      "outputText": "[\"gitlab-pat\"]"
+    },
+    {
+      "textPieces": [
+        "glpat-Z0_-aZ0_-aZ0_-aZ0_-"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "glpat-aZ0_-aZ0_- aZ0_-aZ0_-"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xglpat-aZ0_-aZ",
+        "0_-aZ0_-aZ0_-!"
+      ],
+      "outputText": "[\"gitlab-pat\"]"
+    },
+    {
+      "textPieces": [
+        "ntn_aZ0aZ0aZ0aZ0aZ0aZ0",
+        "aZ0aZ0aZ0aZ0aZ0aZ0aZ0a"
+      ],
+      "outputText": "[\"notion-token\"]"
+    },
+    {
+      "textPieces": [
+        "ntn_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0a"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ntn_aZ0aZ0aZ0aZ0aZ0aZ0aZ 0aZ0aZ0aZ0aZ0aZ0aZ0a"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xntn_aZ0aZ0aZ0aZ0aZ0aZ0",
+        "aZ0aZ0aZ0aZ0aZ0aZ0aZ0a!"
+      ],
+      "outputText": "[\"notion-token\"]"
+    },
+    {
+      "textPieces": [
+        "lin_api_aZ0aZ0aZ0aZ",
+        "0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[\"linear-key\"]"
+    },
+    {
+      "textPieces": [
+        "lin_api_Z0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "lin_api_aZ0aZ0aZ0aZ0aZ0 aZ0aZ0aZ0aZ0aZ0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xlin_api_aZ0aZ0aZ0aZ",
+        "0aZ0aZ0aZ0aZ0aZ0aZ0!"
+      ],
+      "outputText": "[\"linear-key\"]"
+    },
+    {
+      "textPieces": [
+        "SAMLRequest=aZ0%",
+        "+/=_-aZ0%+/=_-aZ"
+      ],
+      "outputText": "[\"saml-request\"]"
+    },
+    {
+      "textPieces": [
+        "SAMLRequest=Z0%+/=_-aZ0%+/=_-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "SAMLRequest=aZ0%+/=_-a Z0%+/=_-aZ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "xSAMLRequest=aZ0%",
+        "+/=_-aZ0%+/=_-aZ!"
+      ],
+      "outputText": "[\"saml-request\"]"
+    },
+    {
+      "textPieces": [
+        "xoxoxb-11",
+        "11111111"
+      ],
+      "outputText": "[\"slack-token\"]"
+    },
+    {
+      "textPieces": [
+        "AKIAKIAQQQ",
+        "QQQQQQQQQQ"
+      ],
+      "outputText": "[\"aws-access-key-id\"]"
+    },
+    {
+      "textPieces": [
+        "AKIAKIAQQQQQQQQQQQQ"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "ghp_short ghp_aaaaaaaaaaaaa",
+        "aaaaaaaaaaaaaaaaa"
+      ],
+      "outputText": "[\"github-token\"]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key = k/+=",
+        "k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "bearer tok.en_~",
+        "+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1: "
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u :p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key\t=\tk/+=",
+        "k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "bearer\ttok.en_~",
+        "+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:\t"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u\t:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key  =  k/+",
+        "=k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "bearer  tok.en_~",
+        "+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:  "
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https:/",
+        "/u  :p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key\u00a0=\u00a0k/+=",
+        "k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "bearer\u00a0tok.en_~",
+        "+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:\u00a0"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u\u00a0:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key\ufeff=\ufeffk/+=",
+        "k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "bearer\ufefftok.en_~",
+        "+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:\ufeff"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u\ufeff:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key\u2003=\u2003k/+=",
+        "k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "bearer\u2003tok.en_~",
+        "+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:\u2003"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u\u2003:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key\u0085=\u0085k/+=k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "bearer\u0085tok.en_~+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "CRV",
+        "1:\u0085"
+      ],
+      "outputText": "[\"vpn-auth-challenge\"]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u\u0085:p@h"
+      ],
+      "outputText": "[\"url-password\"]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key=k/+=k",
+        "/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key==k/+=",
+        "k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[\"aws-secret\"]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key k/+=k/+=k/+=k/+=k/+=k/+=k/+=k/+="
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "aws_secret_access_key= kkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "bearertok.en_~+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "BEARER tok.en_~+/-9tok.en_~+/-9"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "Bearer ttttttttttttttttttt"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "Bearer tttttt",
+        "tttttttttttttt"
+      ],
+      "outputText": "[\"bearer\"]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:\""
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "CR",
+        "V1:<"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "CRV",
+        "1:x"
+      ],
+      "outputText": "[\"vpn-auth-challenge\"]"
+    },
+    {
+      "textPieces": [
+        "CRV",
+        "1:\ud83d\ude00"
+      ],
+      "outputText": "[\"vpn-auth-challenge\"]"
+    },
+    {
+      "textPieces": [
+        "crv1:x"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN PR",
+        "IVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN EC P",
+        "RIVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN A B ",
+        "PRIVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN  PR",
+        "IVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN PRIVATE ",
+        "KEY PRIVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN ec P",
+        "RIVATE KEY-----"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN PR",
+        "IVATE KEY----"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN PR",
+        "IVATE KEY BLOCK-----"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN PUBLIC KEY-----"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "-------BEGIN PR",
+        "IVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN -----BEGIN PR",
+        "IVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN XPR",
+        "IVATE KEY-----"
+      ],
+      "outputText": "[\"private-key\"]"
+    },
+    {
+      "textPieces": [
+        "-----BEGIN PR",
+        "IVATE KEY -----"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "http:",
+        "//u:p@h"
+      ],
+      "outputText": "[\"url-password\"]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u:p@h"
+      ],
+      "outputText": "[\"url-password\"]"
+    },
+    {
+      "textPieces": [
+        "https://u:p"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https://u@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https",
+        "://:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https",
+        "://u:@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https://u:p/x@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https:/",
+        "/u:p:q@h"
+      ],
+      "outputText": "[\"url-password\"]"
+    },
+    {
+      "textPieces": [
+        "https:",
+        "//u:p@@h"
+      ],
+      "outputText": "[\"url-password\"]"
+    },
+    {
+      "textPieces": [
+        "ftp://u:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https://a/b:c@d"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https://u/:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https://http:",
+        "//u:p@h"
+      ],
+      "outputText": "[\"url-password\"]"
+    },
+    {
+      "textPieces": [
+        "https:/",
+        "/u:p q@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "HTTPS://u:p@h"
+      ],
+      "outputText": "[]"
+    },
+    {
+      "textPieces": [
+        "https://h/?next=https:",
+        "//u:p@h"
+      ],
+      "outputText": "[\"url-password\"]"
+    }
+  ]
+}

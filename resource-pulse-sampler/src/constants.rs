@@ -40,6 +40,15 @@ pub const SAMPLE_SIGNAL_NAME: &str = "Sample";
 /// How many minutes a session row's state history holds at most: an hour
 /// (`lib/cockpitProtocol.js`).
 pub const SESSION_STATE_HISTORY_CELLS: usize = 60;
+/// The longest name a session row publishes, in characters (code points) (`lib/constants.js`, as the
+/// three after it).
+pub const COCKPIT_NAME_MAX_CHARS: usize = 64;
+/// What a session row publishes in place of a name or a text it may not show.
+pub const COCKPIT_REDACTED_NAME: &str = "—";
+/// The longest herdr workspace or pane id a session row publishes, in characters.
+pub const COCKPIT_ID_MAX_CHARS: usize = 128;
+/// The longest row id published, in characters: a workspace id, a colon and a pane id.
+pub const COCKPIT_SESSION_ID_MAX_CHARS: usize = 2 * COCKPIT_ID_MAX_CHARS + 1;
 
 // The sampler's own.
 
@@ -117,6 +126,10 @@ pub fn constant_lines() -> Vec<String> {
         format!("UNWATCH_DETAIL_METHOD_NAME={UNWATCH_DETAIL_METHOD_NAME}"),
         format!("SAMPLE_SIGNAL_NAME={SAMPLE_SIGNAL_NAME}"),
         format!("SESSION_STATE_HISTORY_CELLS={SESSION_STATE_HISTORY_CELLS}"),
+        format!("COCKPIT_NAME_MAX_CHARS={COCKPIT_NAME_MAX_CHARS}"),
+        format!("COCKPIT_REDACTED_NAME={COCKPIT_REDACTED_NAME}"),
+        format!("COCKPIT_ID_MAX_CHARS={COCKPIT_ID_MAX_CHARS}"),
+        format!("COCKPIT_SESSION_ID_MAX_CHARS={COCKPIT_SESSION_ID_MAX_CHARS}"),
     ]
 }
 
