@@ -399,8 +399,11 @@ check "nested: a TERM to check cockpit during its perf pass is taken at once: pe
 # install_perf_exit_traps and end_perf_run), whose three put-back steps each
 # take a third of a second and record themselves; it waits in the wait builtin,
 # which a TERM interrupts at once (perf's own waits are foreground commands,
-# which take a TERM sent to perf alone only once they end: up to a minute). The
-# check runs in a session of its own, which the row ends whole at its end.
+# which take a TERM sent to perf alone only once they end: up to a minute). It
+# says it started only once its background sleep runs as sleep: until then that
+# child is a bash that can still hold the stand-in's EXIT trap, which a TERM to
+# the group would run there too. The check runs in a session of its own, which
+# the row ends whole at its end.
 CHECK_PUT_BACK_PERF_STAND_IN="$WIRING_TMP/check-put-back-perf"
 CHECK_PUT_BACK_PERF_STARTED="$WIRING_TMP/check-put-back-perf-started"
 CHECK_PUT_BACK_OUTPUT="$WIRING_TMP/check-put-back-output"
@@ -423,9 +426,12 @@ end_perf_window() { record_put_back_step window; }
 end_perf_cost_job() { record_put_back_step cost-job; }
 restore_perf_extension() { record_put_back_step extension; }
 install_perf_exit_traps
-: >"$CHECK_PUT_BACK_PERF_STARTED"
 sleep $CHECK_PERF_STAND_IN_WAIT_SECONDS &
-wait "\$!"
+wait_pid=\$!
+# Ends too when the child is gone; read is a builtin, so this starts no child of its own.
+while read -r wait_command_name <"/proc/\$wait_pid/comm" && [[ "\$wait_command_name" != sleep ]]; do :; done
+: >"$CHECK_PUT_BACK_PERF_STARTED"
+wait "\$wait_pid"
 STAND_IN
 chmod +x "$CHECK_PUT_BACK_PERF_STAND_IN" || fatal "cannot make $CHECK_PUT_BACK_PERF_STAND_IN executable"
 # The lines check cockpit and perf print to stderr as a signal stops them, saying what they wait for.
@@ -561,6 +567,59 @@ check "nested: a TERM landing after a first TERM began an exit, before the exit 
   "$put_back_term_summary" \
   "perf-gap=[window cost-job extension ] perf-own-exit=[window cost-job extension ] check-gap=143/restored/resourcePulseCockpitCheck:dropdown-close check-own-exit=0/restored/resourcePulseCockpitCheck:dropdown-close"
 
+# A child bash forks for a background job or a pipeline holds its parent's EXIT
+# trap for a moment, and a TERM to the process group just then ends the child
+# through it. Only the process that installed the trap may put the run back. No
+# row can time that moment, so a child here puts its parent's EXIT trap on again
+# and exits with a TERM's status; then its parent ends by itself.
+# forked_child_put_back <perf or check> prints child=<the child's status>
+# put-back-by=[<script or child, for each process whose put-back reached its recorded step>].
+forked_child_put_back() {
+  local put_back_record="$WIRING_TMP/forked-child-put-back-$1" forked_child_functions
+  : >"$put_back_record"
+  # shellcheck disable=SC2016  # Evaluated by the child bash.
+  forked_child_functions='
+    record_put_back_process() {
+      local process_name=child
+      (( BASHPID == $$ )) && process_name=script
+      printf "put-back=%s\n" "$process_name" >>"$FORKED_CHILD_RECORD"
+    }
+    exit_holding_parent_exit_trap() {
+      eval "$1"
+      exit 143
+    }
+    end_forked_child() {
+      local parent_exit_trap
+      parent_exit_trap="$(trap -p EXIT)"
+      exit_holding_parent_exit_trap "$parent_exit_trap" &
+      wait "$!"
+      printf "child=%s\n" "$?" >>"$FORKED_CHILD_RECORD"
+    }'
+  case "$1" in
+    perf)
+      # shellcheck disable=SC2016  # Expanded by the child bash.
+      FORKED_CHILD_RECORD="$put_back_record" bash -c '
+        source "$1" || exit 99
+        eval "$2"
+        end_perf_window() { record_put_back_process; }
+        install_perf_exit_traps
+        end_forked_child
+        exit 0
+      ' forked-child "$NESTED_SCRIPT" "$forked_child_functions" >/dev/null 2>&1 ;;
+    check)
+      forked_child_functions+='
+        restore_run_cockpit_fixture() { record_put_back_process; }
+        begin_check_pass() { end_forked_child; exit 0; }'
+      FORKED_CHILD_RECORD="$put_back_record" CHECK_STUB_OVERRIDES="$forked_child_functions" \
+        check_cockpit_stubbed "$CHECK_ANSWERS" ;;
+  esac
+  printf 'child=%s put-back-by=[%s]' "$(sed -n 's/^child=//p' "$put_back_record")" \
+    "$(sed -n 's/^put-back=//p' "$put_back_record" | tr '\n' ' ')"
+}
+check "nested: a child of perf or of check cockpit that ends while it still holds its parent's EXIT trap puts nothing back: the put-back runs once, in the script" \
+  "perf: $(forked_child_put_back perf) check: $(forked_child_put_back check)" \
+  "perf: child=143 put-back-by=[script ] check: child=143 put-back-by=[script ]"
+
 nested_call end_recorded_windows "$CHECK_RUN" >/dev/null 2>&1
 kill "$check_fake_shell_pid" 2>/dev/null
 wait "$check_fake_shell_pid" 2>/dev/null
@@ -604,7 +663,7 @@ check "a row's own stand-ins none of its endings reached end by their own lifeti
   "$abandoned_summary" "exit-case=ended session-window=ended session=ended"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=9
+EXPECTED_ROWS=10
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
