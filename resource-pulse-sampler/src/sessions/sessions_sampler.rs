@@ -160,7 +160,7 @@ impl ObjectFields for SnapshotReply {
 /// Samples the Claude sessions herdr runs. What it keeps from one sample to the next grows with the
 /// desk and not with time: each listing of the session files forgets the files that are gone, and
 /// each full sample that succeeds forgets the panes and sessions it did not see. While every full
-/// sample fails, the panes it asked about are kept.
+/// sample fails, the panes it asked about and the transcripts it found are kept.
 pub struct SessionsSampler<Herdr> {
     places: SessionsPlaces,
     herdr: Herdr,
