@@ -103,9 +103,9 @@ MEMORY_CALLS='^(brk|mmap|munmap|mremap|madvise|mprotect)$'
 PATH_CALLS='^(open|openat|openat2|creat|stat|lstat|newfstatat|statx|statfs|access|faccessat|faccessat2|readlink|readlinkat'
 PATH_CALLS+='|mkdir|mkdirat|rename|renameat|renameat2|unlink|unlinkat|chdir|inotify_add_watch|connect)$'
 
-# The run with the sessions: its length in sessions samples, past the first replaced session and short of the
-# second and of the first one's transcript; how fast it ticks, at five ticks a sample; and how many sessions it may open in place of others,
-# each with a process of its own.
+# The run with the sessions: its length in sessions samples, past the first replaced session and short of the second and
+# of the first one's transcript; how fast it ticks, at five ticks a sample; and how many sessions it may open in place
+# of others, each with a process of its own.
 END_SESSIONS_SAMPLES=30
 SESSIONS_TICK_INTERVAL_MS=100
 MOST_OPENED_SESSIONS=4

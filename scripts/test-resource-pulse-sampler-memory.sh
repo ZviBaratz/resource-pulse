@@ -21,8 +21,8 @@
 #     rows judge what ships;
 #   - with glibc's defaults (GLIBC_TUNABLES removed).
 # glibc's older variables (LEGACY_MALLOC_VARIABLES) are removed from both. The settings make little difference to this
-# program: with the defaults, which can give the sessions worker an arena of its own, it held 40 to 72 KiB more. So the
-# row on the second run says no more than that it stays within the same bounds.
+# program: with the defaults, which can give the sessions worker an arena of its own, the debug program held 40 to 72 KiB
+# more. So the row on the second run says no more than that it stays within the same bounds.
 #
 # What is read, about twice a second, against how many sessions samples the program has printed: the anonymous memory of
 # the program this table started, and of no other process, by its /proc/<pid>/smaps_rollup, which counts its pages as it
@@ -218,7 +218,7 @@ growth_kib() {
 desk_snapshots() {
   local snapshots=0
   read -r snapshots _ 2>/dev/null <"$WORK_DIR/$1/snapshot-count"
-  printf '%d\n' "$snapshots"
+  printf '%d\n' "${snapshots:-0}"
 }
 
 # work_verdict <run name>: complete when the run printed all its samples, the desk answered each, and enough of them
@@ -257,7 +257,7 @@ for run_name in "${RUN_NAMES[@]}"; do
   printf '    anonymous %s KiB over the last window, %s KiB more than at the start of the second half\n' \
     "$(last_window_kib "$run_name")" "$(growth_kib "$run_name")"
 done
-check "with resource-pulse.service's allocator settings ($UNIT_ALLOCATOR_SETTINGS), the program prints $END_SESSIONS_SAMPLES sessions samples within $RUN_LIMIT_SECONDS s, and at least one in three of them rereads the facts" \
+check "with resource-pulse.service's allocator settings ($UNIT_ALLOCATOR_SETTINGS), the program prints $END_SESSIONS_SAMPLES sessions samples within $RUN_LIMIT_SECONDS s, the desk answers each, and at least one in three of them rereads the facts" \
   "$(work_verdict unit)" complete
 check "with them, its anonymous memory is at most $ANON_MAX_KIB KiB over the last $MEASURE_WINDOW_SAMPLES samples" \
   "$(bound_verdict "$(last_window_kib unit)" "$ANON_MAX_KIB")" within
