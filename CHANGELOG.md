@@ -7,12 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
 ### Added
 
 - The extension can take the Claude Code sessions from the sampler as well as from the cockpit service: from the
   sampler whenever it serves them and has sampled them, from the cockpit service otherwise. The sampler serves none
   yet, so nothing drawn changes now; a later update can move the sessions source without a blank tile.
-
 - Point at the monitor's plots to read a moment: one line through CPU, memory, the pressure strips and the agents
   track at the moment under the pointer, a dot on each trace, and what each read then, beside its own label: "28%",
   "24.1 GiB", "cpu 15%  mem 1%  io 34%  ·  7 working", and "8s ago · 14:02:28  ↗ Resources" under the plot. A gap
@@ -26,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   as far as its 24 px margin above allows, where it was centred in that room. A dock at the bottom that reserves no
   room, as one that hides itself does, so covers less of it: on a 1920 × 1200 screen at 125 % it has 24 px above it
   and 70 below, where it had 47 and 47. How high it stands still depends on nothing but that room and its own height.
+- The sampler's program holds new code that it does not run yet, so an update restarts the sampler once, and its
+  histories fill again within five minutes. The cockpit service is not restarted.
 
 ## [0.4.0] - 2026-12-08
 
@@ -604,7 +607,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/ZviBaratz/resource-pulse/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.7...v0.4.0
 [0.3.7]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.5...v0.3.6
