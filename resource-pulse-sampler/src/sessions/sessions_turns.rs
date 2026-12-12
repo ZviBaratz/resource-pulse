@@ -18,7 +18,7 @@ const WORKER_START_FAILURE_LOG_KEY: &str = "sessions: cannot start the worker";
 
 const ENDLESS_SAMPLE_LOG_KEY: &str = "sessions: a sample does not end";
 
-/// How long a sample may run before its turns say so in the journal. herdr's requests have
+/// How long, at the shipped pace, a sample may run before its turns say so in the journal. herdr's requests have
 /// deadlines; a file's read has none, and one that never returns (a home on a network that went
 /// away) would otherwise end the sampling in silence.
 const LONGEST_QUIET_SAMPLE_SECONDS: u64 = 60;
@@ -29,7 +29,7 @@ pub type LogSessionsLine<'a> = dyn FnMut(&str, &str) + 'a;
 
 /// What the turns reach beyond the loop.
 pub struct SessionsTurnsPorts {
-    /// Whether the machine runs on battery now. Asked once a turn.
+    /// Whether the machine runs on battery now. Asked at each turn that is not skipped.
     pub is_on_battery: Box<dyn FnMut() -> bool>,
     /// Starts a worker, or says why the system would not.
     pub start_worker: Box<dyn FnMut() -> io::Result<Worker<SessionsJob>>>,
@@ -66,7 +66,7 @@ impl SessionsTurns {
 
     /// Gives the worker a sample when the tick of this grid slot is a turn. A turn that comes while
     /// a sample still runs is skipped, and logged once that sample has run for
-    /// [`LONGEST_QUIET_SAMPLE_SECONDS`]. A worker that is not there is started first, and one that
+    /// [`LONGEST_QUIET_SAMPLE_TICKS`]. A worker that is not there is started first, and one that
     /// ended by itself is replaced and logged: the new one knows nothing of the last hour's states.
     pub fn take_tick(&mut self, tick_slot: u64, log: &mut LogSessionsLine) {
         if !self.cadence.is_turn_due(tick_slot) {
@@ -141,10 +141,11 @@ impl SessionsTurns {
 /// Says so when the running sample was given this many ticks ago, and that is too long.
 fn log_endless_sample(ticks_run: u64, log: &mut LogSessionsLine) {
     if ticks_run >= LONGEST_QUIET_SAMPLE_TICKS {
-        log(
-            "sessions: a sample has not ended for a minute or more; none is taken until it does",
-            ENDLESS_SAMPLE_LOG_KEY,
+        let line = format!(
+            "sessions: a sample has not ended in {LONGEST_QUIET_SAMPLE_TICKS} ticks; none is \
+             taken until it does"
         );
+        log(&line, ENDLESS_SAMPLE_LOG_KEY);
     }
 }
 

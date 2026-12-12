@@ -172,7 +172,7 @@ fn a_sample_that_never_ends_is_logged_at_the_turns_after_a_minute() {
     turns.take_tick(LONGEST_QUIET_SAMPLE_TICKS);
     assert_eq!(
         *turns.logged.borrow(),
-        ["sessions: a sample has not ended for a minute or more; none is taken until it does"]
+        ["sessions: a sample has not ended in 30 ticks; none is taken until it does"]
     );
 }
 

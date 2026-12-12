@@ -15,7 +15,7 @@ use crate::constants::{
 #[derive(Debug)]
 pub struct SessionsCadence {
     is_watched: bool,
-    /// What the power supplies said at the latest turn: a change of power takes effect at the next.
+    /// What the power supplies said at the latest turn that was not skipped: a change of power takes effect at the next.
     is_on_battery: bool,
     /// The grid slot of the latest turn, a skipped one included; `None` while the next tick is a
     /// turn, whatever its slot.
@@ -33,7 +33,8 @@ impl SessionsCadence {
     }
 
     /// Takes whether any client watches the sessions. Becoming watched makes the next tick a turn,
-    /// so that a watcher sees fresh rows; no longer being watched only lengthens the wait.
+    /// so that a watcher sees fresh rows; no longer being watched lengthens the
+    /// wait, and leaves a turn already owed.
     pub fn set_watched(&mut self, is_watched: bool) {
         if is_watched && !self.is_watched {
             self.last_turn_slot = None;
