@@ -1,8 +1,10 @@
 //! The work one sample does on a desk in use, counted at the ports, as
 //! `scripts/test-resource-pulse-cockpit-work.sh` counts the cockpit service's at the kernel: 42
 //! sessions, each with a session file but one, 14 of them at work, in a home of a thousand projects
-//! where one session's transcript is in another project's directory. The counts differ in one thing:
-//! the service tests whether a transcript exists and then stats it, where one stat here does both.
+//! where one session's transcript is in another project's directory. The counts differ in two things:
+//! that table takes the session files written since the sample before off its counts, where here each
+//! is a read; and the service tests whether a transcript exists and then stats it, where one stat
+//! here does both.
 
 use super::*;
 use crate::sessions::test_fakes::FileWork;
@@ -102,8 +104,8 @@ fn work_of_sample(desk: &Desk, sampler: &mut SessionsSampler<Rc<FakeHerdr>>) -> 
     }
 }
 
-/// The counts of the cockpit service's work table. Where it states an existence test and a stat of
-/// one transcript, this states one stat.
+/// The counts of the cockpit service's work table, but for the two things the module's documentation
+/// names.
 #[test]
 fn each_kind_of_sample_does_the_cockpit_services_work() {
     let desk = desk_in_use();

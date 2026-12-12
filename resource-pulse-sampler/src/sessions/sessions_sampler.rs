@@ -9,11 +9,11 @@
 //! - A full sample then reads each session's facts (`session_facts`), one at a time: the memory of
 //!   its process, and for a busy session when its transcript was last written, which is its last
 //!   output.
-//! - A snapshot tick reads nothing more, but to check the process of a session file that no read has
-//!   confirmed: a new file's, or both of a session that has two. It builds the rows from the
-//!   snapshot, the session files and the last full sample's facts, and counts each idle age to that
-//!   full sample's time, not to now. So a tick that changes nothing drawn gives the same source but
-//!   for its own time, unless it starts a minute, which adds a cell to every state history.
+//! - A snapshot tick reads nothing more, but to check the process of a session file that is not
+//!   confirmed, such as a new one's. It builds the rows from the snapshot, the session files and the
+//!   last full sample's facts, and counts each idle age to that full sample's time, not to now. So a
+//!   tick that changes nothing drawn gives the same source but for its own time, unless it starts a
+//!   minute, which adds a cell to every state history.
 //!
 //! A sample is a tick while the last full sample is younger than [`SESSION_FACTS_MAX_AGE_SECONDS`]
 //! and holds facts for every Claude session in the snapshot, and every session it read from a file
@@ -157,9 +157,10 @@ impl ObjectFields for SnapshotReply {
     }
 }
 
-/// Samples the Claude sessions herdr runs. What it keeps from one sample to the next is forgotten
-/// with the file, the pane or the session it is of, at the latest by the next full sample that
-/// succeeds. So it grows with the desk and not with time, but while every full sample fails.
+/// Samples the Claude sessions herdr runs. What it keeps from one sample to the next grows with the
+/// desk and not with time: each listing of the session files forgets the files that are gone, and
+/// each full sample that succeeds forgets the panes and sessions it did not see. While every full
+/// sample fails, the panes it asked about are kept.
 pub struct SessionsSampler<Herdr> {
     places: SessionsPlaces,
     herdr: Herdr,
