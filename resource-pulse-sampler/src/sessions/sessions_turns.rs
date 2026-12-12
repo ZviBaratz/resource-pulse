@@ -66,7 +66,7 @@ impl SessionsTurns {
 
     /// Gives the worker a sample when the tick of this grid slot is a turn. A turn that comes while
     /// a sample still runs is skipped, and logged once that sample has run for
-    /// [`LONGEST_QUIET_SAMPLE_TICKS`]. A worker that is not there is started first, and one that
+    /// `LONGEST_QUIET_SAMPLE_TICKS`. A worker that is not there is started first, and one that
     /// ended by itself is replaced and logged: the new one knows nothing of the last hour's states.
     pub fn take_tick(&mut self, tick_slot: u64, log: &mut LogSessionsLine) {
         if !self.cadence.is_turn_due(tick_slot) {

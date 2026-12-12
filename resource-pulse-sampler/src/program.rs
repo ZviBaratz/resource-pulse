@@ -100,7 +100,7 @@ pub struct SamplerSettings {
     pub tick_interval_usec: u64,
 }
 
-/// Writes one line with its priority: [`write_log_line`](crate::log_line::write_log_line) in the program; the rows record each line.
+/// Writes one line with its priority: [`write_log_line`] in the program; the rows record each line.
 type WriteLogLine = fn(LinePriority, &str);
 
 /// A writer for a failure log (the sampler's, or the program's own, both rate-limited): each line it
