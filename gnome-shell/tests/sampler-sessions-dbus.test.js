@@ -8,6 +8,9 @@
 // (fakeHerdrSocket.js) under a config home of the row's own: never the user's, whose config home spawnProgram replaces
 // for every other copy too. It ticks fast, so a watched sample comes every fifth tick and another every thirtieth, as
 // at the shipped pace.
+//
+// The rows of --sessions-fixture start the program on a fixture file of the row's own, the cockpit service's fixture
+// mode's shape, beside the same listening herdr, which it must never ask.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -16,8 +19,12 @@ import {callResourcePulseMethod, closeConnection} from './busCalls.js';
 import {FakeHerdrSocket} from './fakeHerdrSocket.js';
 import {removeTree} from './fixtureTrees.js';
 import {deskAgent} from './herdrDesk.js';
+import {openPrivateBusConnection, waitUntil} from './privateBus.js';
 import {delay, test} from './programRowSupport.js';
-import {FIXTURE_ROOT_PATH, TICK_INTERVAL_FLAG, withServingProgram} from './samplerProgramLauncher.js';
+import {
+    FIXTURE_ROOT_PATH, PROGRAM_EXIT_TIMEOUT_MS, TICK_INTERVAL_FLAG, spawnProgram, stopProgram, waitForFreeName,
+    watchBusName, withServingProgram,
+} from './samplerProgramLauncher.js';
 import {startSessionsRecord} from './sessionsCalls.js';
 import {
     assertSessionsDoubleGaveWhatProgramGave, awaitProgram, recordSessionsExchange, replaySessionsExchange,
@@ -58,6 +65,14 @@ const HERDR_SERVER_PID = 2001;
 const HERDR_WINDOW_PIDS = Object.freeze([3003, 3002, 3001]);
 /** A desk agent at work with no `need_since`: nothing of its row counts time but its state history. */
 const WORKING_AGENT = {agentIndex: 4, paneNumber: 1, sessionNumber: 1, openedAtSeconds: 0};
+const SESSIONS_FIXTURE_FLAG = '--sessions-fixture';
+/** The nested harness's cockpit fixture, whose sessions and focus reply the fixture rows serve. */
+const NESTED_COCKPIT_FIXTURE_PATH = GLib.build_filenamev(
+    [GLib.path_get_dirname(FIXTURE_ROOT_PATH), 'cockpit', 'nested-state.json']);
+const SESSIONS_FIXTURE_FILE_NAME = 'cockpit-fixture.json';
+/** Ticks a rewrite is given to be seen, and then given to send nothing more. */
+const FIXTURE_LOOK_TICKS = 10;
+const FIXTURE_LOOK_WAIT_MS = FIXTURE_LOOK_TICKS * FAST_TICK_INTERVAL_MS;
 
 /**
  * Runs a row against the program and a herdr of the row's own with one session on its desk, and takes both down.
@@ -66,7 +81,7 @@ const WORKING_AGENT = {agentIndex: 4, paneNumber: 1, sessionNumber: 1, openedAtS
  * @param {string} [fsRootPath] - The root the program reads /proc and /sys under.
  * @returns {Promise<void>}
  */
-async function withServedSessions(body, fsRootPath = FIXTURE_ROOT_PATH) {
+async function withServedSessions(body, fsRootPath = FIXTURE_ROOT_PATH, extraArguments = []) {
     const configHomePath = GLib.dir_make_tmp('resource-pulse-sessions-XXXXXX');
     let herdr = null;
     try {
@@ -74,13 +89,55 @@ async function withServedSessions(body, fsRootPath = FIXTURE_ROOT_PATH) {
         GLib.mkdir_with_parents(GLib.path_get_dirname(socketPath), DIRECTORY_MODE);
         herdr = new FakeHerdrSocket(socketPath, [{...deskAgent(WORKING_AGENT), agent_status: 'working'}]);
         const servedHerdr = herdr;
-        await withServingProgram([TICK_INTERVAL_FLAG, String(FAST_TICK_INTERVAL_MS)],
+        await withServingProgram([TICK_INTERVAL_FLAG, String(FAST_TICK_INTERVAL_MS), ...extraArguments],
             fixture => body({...fixture, herdr: servedHerdr}), fsRootPath,
             {[CONFIG_HOME_VARIABLE]: configHomePath});
     } finally {
         herdr?.stop();
         removeTree(configHomePath);
     }
+}
+
+/**
+ * Writes a fixture file in place, as the nested harness rewrites its own: a temporary file renamed over it.
+ *
+ * @param {string} fixturePath - The fixture file.
+ * @param {object} fixture - What it is to hold.
+ * @returns {void}
+ */
+function writeFixtureFile(fixturePath, fixture) {
+    GLib.file_set_contents(fixturePath, JSON.stringify(fixture, null, 2));
+}
+
+/**
+ * Runs a row as withServedSessions does, with the program serving the sessions from a fixture file: the nested
+ * harness's own at first.
+ *
+ * @param {(fixture: object) => Promise<void>} body - The row; gets withServedSessions' fixture, `fixturePath` and
+ *     `cockpitFixture`, what the file holds at the start.
+ * @returns {Promise<void>}
+ */
+async function withFixtureServedSessions(body) {
+    const fixtureDirectoryPath = GLib.dir_make_tmp('resource-pulse-sessions-fixture-XXXXXX');
+    try {
+        const fixturePath = GLib.build_filenamev([fixtureDirectoryPath, SESSIONS_FIXTURE_FILE_NAME]);
+        const [, fixtureBytes] = GLib.file_get_contents(NESTED_COCKPIT_FIXTURE_PATH);
+        const cockpitFixture = JSON.parse(new TextDecoder().decode(fixtureBytes));
+        writeFixtureFile(fixturePath, cockpitFixture);
+        await withServedSessions(fixture => body({...fixture, fixturePath, cockpitFixture}), FIXTURE_ROOT_PATH,
+            [SESSIONS_FIXTURE_FLAG, fixturePath]);
+    } finally {
+        removeTree(fixtureDirectoryPath);
+    }
+}
+
+/**
+ * @param {object} sessionsSource - A sessions source, as a fixture holds it.
+ * @returns {object|null} What a client parses of it, as GetSessions would carry it.
+ */
+function parsedSessionsOf(sessionsSource) {
+    const statePayload = {protocol: 1, serviceStartedAtUsec: 0, latestPublishedAtUsec: null, sessions: sessionsSource};
+    return parseSessionsStatePayload(JSON.stringify(statePayload)).sessions;
 }
 
 /**
@@ -306,3 +363,76 @@ test('conformance: the sessions double, fed the program\'s own sessions, gives a
         const doubleResult = await replaySessionsExchange(programEntries);
         assertSessionsDoubleGaveWhatProgramGave(programEntries, doubleResult);
     }));
+
+test('program: with --sessions-fixture, GetSessions has the file\'s sessions at once, every FocusSession gets its ' +
+    'focusReply, a rewrite sends one SessionsChanged, one that no longer reads keeps the last, and the listening herdr ' +
+    'is asked nothing', () =>
+    withFixtureServedSessions(async ({ownerName, openClient, herdr, fixturePath, cockpitFixture}) => {
+        const record = await startSessionsRecord(openClient(), ownerName);
+        await record.call(WATCH_SESSIONS_METHOD_NAME);
+        const atStart = parseSessionsStatePayload(await record.call(GET_SESSIONS_METHOD_NAME));
+        const focus = async sessionId => parseFocusSessionReply(
+            await record.call(SESSIONS_FOCUS_SESSION_METHOD_NAME, new GLib.Variant('(s)', [sessionId])));
+        const focusReplies = [await focus(atStart.sessions?.rows[0]?.id ?? ''), await focus('no-such-session')];
+        await delay(FIXTURE_LOOK_WAIT_MS);
+        const changeCountUnwritten = record.changes.length;
+        const {sessions} = cockpitFixture.state.sources;
+        const rewrittenSessions = {...sessions, sampledAtUsec: sessions.sampledAtUsec + 1, herdrRunning: false};
+        const rewrittenFixture = {
+            ...cockpitFixture, state: {...cockpitFixture.state, sources: {sessions: rewrittenSessions}},
+        };
+        writeFixtureFile(fixturePath, rewrittenFixture);
+        await awaitProgram('send the rewritten sessions', () => record.changes.length > 0);
+        await delay(FIXTURE_LOOK_WAIT_MS);
+        GLib.file_set_contents(fixturePath, '{"state":');
+        await delay(FIXTURE_LOOK_WAIT_MS);
+        const afterUnreadable = parseSessionsStatePayload(await record.call(GET_SESSIONS_METHOD_NAME));
+        record.stop();
+        assertEqual({
+            atStart: atStart.sessions,
+            latestPublishedAtStart: atStart.latestPublishedAtUsec,
+            focusReplies,
+            changeCountUnwritten,
+            changes: record.changes.map(change => change.sessions),
+            afterUnreadable: afterUnreadable.sessions,
+            herdrConnectionCount: herdr.connectionCount,
+        }, {
+            atStart: parsedSessionsOf(sessions),
+            latestPublishedAtStart: null,
+            focusReplies: [cockpitFixture.focusReply, cockpitFixture.focusReply],
+            changeCountUnwritten: 0,
+            changes: [parsedSessionsOf(rewrittenSessions)],
+            afterUnreadable: parsedSessionsOf(rewrittenSessions),
+            herdrConnectionCount: 0,
+        });
+    }));
+
+test('program: a --sessions-fixture that cannot be served at the start exits 1 and never owns the name', async () => {
+    const fixtureDirectoryPath = GLib.dir_make_tmp('resource-pulse-sessions-fixture-XXXXXX');
+    const watcherConnection = openPrivateBusConnection();
+    let didOwnName = false;
+    const watch = watchBusName(watcherConnection, () => {
+        didOwnName = true;
+    });
+    try {
+        await waitForFreeName(watch);
+        const missingPath = GLib.build_filenamev([fixtureDirectoryPath, SESSIONS_FIXTURE_FILE_NAME]);
+        const malformedPath = GLib.build_filenamev([fixtureDirectoryPath, 'malformed.json']);
+        writeFixtureFile(malformedPath, {state: {sources: {}}, focusReply: {}});
+        const exitStatuses = [];
+        for (const fixturePath of [missingPath, malformedPath]) {
+            const program = spawnProgram([SESSIONS_FIXTURE_FLAG, fixturePath]);
+            try {
+                await waitUntil(() => program.hasExited, PROGRAM_EXIT_TIMEOUT_MS);
+                exitStatuses.push(program.exitStatus);
+            } finally {
+                await stopProgram(program);
+            }
+        }
+        assertEqual({exitStatuses, didOwnName}, {exitStatuses: [1, 1], didOwnName: false});
+    } finally {
+        watch.stop();
+        await closeConnection(watcherConnection);
+        removeTree(fixtureDirectoryPath);
+    }
+});

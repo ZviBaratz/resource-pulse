@@ -34,10 +34,12 @@
 #                it from the checkout's crate with `cargo build --release --locked` into this
 #                checkout's build directory, scripts/resource-pulse-cargo-target-dir.sh, before
 #                any bus or shell starts, and copies it to <run>/bin/resource-pulse-sampler, so
-#                a rebuild while the run lives swaps nothing), started from that copy with no
-#                argument on the private session bus before the shell, with the same allowlist
-#                and nothing more; the extension's StartUnit finds no systemd there (with
-#                --no-cockpit, systemd's stand-in answers it), and it draws from the
+#                a rebuild while the run lives swaps nothing), started from that copy on the
+#                private session bus before the shell, with the same allowlist and nothing
+#                more, given --sessions-fixture and the run's cockpit fixture (below), so it
+#                serves the run's sessions from that file and never asks herdr (with
+#                --no-cockpit, no argument at all); the extension's StartUnit finds no systemd
+#                there (with --no-cockpit, systemd's stand-in answers it), and it draws from the
 #                service's Samples whatever StartUnit answered. With --replay
 #                the run's copy of tests/nested/replay-service.js starts in its place, given
 #                the run's copy of the extension: the same bus name and protocol, synthetic
@@ -55,8 +57,10 @@
 #                and RESOURCE_PULSE_COCKPIT_FIXTURE names it to that service alone. It then runs
 #                no source, reads no config and never asks herdr (its client is never built), and
 #                answers every FocusSession with the file's focusReply; it reads the file again on
-#                change. Its config home is the run's too, so even outside fixture mode it would
-#                find no herdr socket
+#                change. The sampler serves the same file's sessions and focusReply (the
+#                extension draws the sampler's sessions over the cockpit's), and reads it again
+#                at its next 2 s tick after a change. Its config home is the run's too, so even
+#                outside fixture mode it would find no herdr socket
 #   identity     a run's launcher, supervisor, services and gnome-shell are recorded by pid AND start
 #                time (stat field 22), and count only while both match: a pid alone can be
 #                reused once its process ends
@@ -112,8 +116,9 @@
 #                   start no cockpit service: the extension draws only the desktop
 #                   card, top right, and a stand-in for systemd answers its
 #                   StartUnit as a default install with no cockpit does (the
-#                   cockpit's start skipped, never retried). perf then measures the
-#                   card alone; check cockpit refuses the run
+#                   cockpit's start skipped, never retried); the sampler is given
+#                   no sessions fixture. perf then measures the card alone; check
+#                   cockpit refuses the run
 #         --monitor-size <width>x<height>
 #                   the nested monitor's size in device pixels, from 640x480 to
 #                   7680x4320 (default 3072x1920); anything else is a usage error,
@@ -341,6 +346,8 @@ readonly RUN_EXTENSION_RELATIVE_PATH="data/gnome-shell/extensions/$EXTENSION_UUI
 # SAMPLER_BUILD_LOG_RELATIVE_PATH, and copies into the run at RUN_SAMPLER_PROGRAM_RELATIVE_PATH: the in-bus stage
 # starts that copy, so a rebuild while the run lives swaps nothing. cargo's job cap is the caller's CARGO_BUILD_JOBS,
 # else FALLBACK_CARGO_BUILD_JOBS (the sampler state tables' own fallback, in scripts/resource-pulse-sampler-table-lib.sh).
+# In a run with the cockpit, it is given SAMPLER_SESSIONS_FIXTURE_OPTION and the run's cockpit fixture, whose sessions
+# it then serves (the run's config home has no herdr to ask); with --no-cockpit, no argument.
 readonly SERVICE_BUS_NAME='io.github.zvibaratz.ResourcePulse1'
 readonly SAMPLER_CRATE_MANIFEST_PATH="$REPO_ROOT/resource-pulse-sampler/Cargo.toml"
 readonly CARGO_TARGET_DIR_HELPER_PATH="$REPO_ROOT/scripts/resource-pulse-cargo-target-dir.sh"
@@ -349,6 +356,7 @@ readonly CARGO_RELEASE_PROFILE_DIR_NAME='release'
 readonly RUN_SAMPLER_PROGRAM_RELATIVE_PATH="bin/$SAMPLER_PROGRAM_NAME"
 readonly SAMPLER_BUILD_LOG_RELATIVE_PATH='log/sampler-build.log'
 readonly FALLBACK_CARGO_BUILD_JOBS=4
+readonly SAMPLER_SESSIONS_FIXTURE_OPTION='--sessions-fixture'
 # The cockpit service: the run's own copy of it, and the name it owns on the private session bus.
 readonly COCKPIT_MAIN_RELATIVE_PATH="$RUN_EXTENSION_RELATIVE_PATH/service/cockpit.js"
 readonly COCKPIT_BUS_NAME='io.github.zvibaratz.ResourcePulse.Cockpit1'
@@ -701,7 +709,8 @@ readonly COCKPIT_CONFIG_RELATIVE_PATH='resource-pulse/cockpit.json'
 # The cockpit service's fixture mode (service/cockpit.js: it runs no source, reads no config, never asks herdr, and
 # answers every FocusSession with the file's focusReply): the checkout's nested fixture, written into the run with
 # fresh stamps (write_run_cockpit_fixture) beside a copy as written, recorded as cockpit-fixture= in state/run.values,
-# and named to the cockpit service alone by its variable.
+# and named to the cockpit service alone by its variable. The sampler is given its path too, by its option
+# (SAMPLER_SESSIONS_FIXTURE_OPTION), and serves its sessions and focusReply.
 readonly COCKPIT_FIXTURE_TEMPLATE="$REPO_ROOT/gnome-shell/tests/fixtures/cockpit/nested-state.json"
 readonly COCKPIT_FIXTURE_RELATIVE_PATH='state/cockpit-fixture.json'
 readonly COCKPIT_FIXTURE_START_RELATIVE_PATH='state/cockpit-fixture.start.json'
@@ -795,9 +804,11 @@ readonly PLATE_COVERED_TEXT_SCALING_FACTOR=0.9
 readonly LAID_OUT_MOMENT_NAME='laid-out'
 readonly PLATE_COVERED_DECISION_COUNT=1
 readonly PLATE_RETURN_DECISION_COUNT=2
-# Fixed waits: the cockpit service reads its fixture again 200 ms after the first change event; a click that must
-# activate nothing has had its chance once its answer is in; three Samples pass while the tiles are covered.
-readonly FIXTURE_RELOAD_WAIT_SECONDS=2
+# Fixed waits: a rewritten fixture is read again by the cockpit service 200 ms after the first change event, and by the
+# sampler, whose sessions the extension draws, only when it looks at the file's time at its next 2 s tick, so up to 2 s
+# later, and then a SessionsChanged to reach the extension; a click that must activate nothing has had its chance once
+# its answer is in; three Samples pass while the tiles are covered.
+readonly FIXTURE_RELOAD_WAIT_SECONDS=4
 readonly NO_ACTIVATION_WAIT_SECONDS=3
 readonly COVERED_SAMPLES_WAIT_SECONDS=6
 readonly LOCK_PATH_TIMEOUT_MS=10000
@@ -1931,8 +1942,9 @@ current_time_usec() {
 
 #######################################
 # Write the run's cockpit fixture, which the cockpit service serves in fixture
-# mode: the checkout's nested-state.json with every source's stamp set to now
-# and its interval to the run's lifetime (a source is stale only past three
+# mode, and whose sessions the sampler serves (--sessions-fixture): the
+# checkout's nested-state.json with every source's stamp set to now and its
+# interval to the run's lifetime (a source is stale only past three
 # intervals, so none goes stale within the run), and no window candidates
 # (`window` names its window there). A copy of it as written stays beside it,
 # for the check's steps to restore; the checkout's file is never written. The
@@ -1956,7 +1968,8 @@ write_run_cockpit_fixture() {
 # Succeed when the run's cockpit service serves the run's own fixture: the
 # fixture recorded is the run's, and it exists. In fixture mode the service
 # never asks herdr (service/cockpit.js _startFixture builds no herdr client),
-# so a click on a session row can move no pane.
+# and neither does the sampler given the same file (--sessions-fixture), whose
+# FocusSession a session row's click goes to, so the click can move no pane.
 # Arguments:
 #   $1 - run directory
 #######################################
@@ -1968,8 +1981,9 @@ is_cockpit_fixture_run() {
 
 #######################################
 # Replace the run's cockpit fixture with a jq program's output, in one rename,
-# so the cockpit service (which reads it again on change) never reads it half
-# written. A program that fails leaves it as it was.
+# so the cockpit service (which reads it again on change) and the sampler
+# (which reads it again at its next tick) never read it half written. A
+# program that fails leaves it as it was.
 # Arguments:
 #   $1 - run directory
 #   $2 - jq program
@@ -2451,21 +2465,32 @@ start_nested_gjs_service() {
 
 #######################################
 # Start what publishes the Samples, recorded as the run's `service`: the run's
-# copy of the sampler program, with no argument (start built and copied it),
-# or with --replay (replay=1 recorded) the run's copy of the replay service in
-# its place, given the run's copy of the extension, whose protocol it speaks.
+# copy of the sampler program (start built and copied it), given
+# SAMPLER_SESSIONS_FIXTURE_OPTION and the run's cockpit fixture, which start
+# wrote while laying out the run, before any service starts, so that it serves
+# the fixture's sessions and never asks herdr; with no-cockpit recorded, no
+# argument (no cockpit is drawn, so no sessions are). Refuses the run when the
+# fixture is not the run's own (is_cockpit_fixture_run), before the sampler
+# starts. With --replay (replay=1 recorded) the run's copy of the replay
+# service starts in its place, given the run's copy of the extension, whose
+# protocol it speaks, and no fixture (it serves no sessions).
 # Arguments:
 #   $1 - run directory
 #######################################
 start_nested_sampler() {
     local run_dir="$1"
+    local -a sampler_arguments=()
     if is_requested_in_run "$run_dir" "$REPLAY_RUN_VALUE_NAME"; then
         start_nested_gjs_service "$run_dir" service "$REPLAY_MAIN_RELATIVE_PATH" "$SERVICE_BUS_NAME" \
             "$run_dir/$RUN_EXTENSION_RELATIVE_PATH"
-    else
-        start_nested_service "$run_dir" service "$RUN_SAMPLER_PROGRAM_RELATIVE_PATH" "$SERVICE_BUS_NAME" \
-            "$run_dir/$RUN_SAMPLER_PROGRAM_RELATIVE_PATH"
+        return
     fi
+    if ! is_requested_in_run "$run_dir" "$NO_COCKPIT_RUN_VALUE_NAME"; then
+        is_cockpit_fixture_run "$run_dir" || refuse_run "$run_dir" "no cockpit fixture was written for the run"
+        sampler_arguments=("$SAMPLER_SESSIONS_FIXTURE_OPTION" "$run_dir/$COCKPIT_FIXTURE_RELATIVE_PATH")
+    fi
+    start_nested_service "$run_dir" service "$RUN_SAMPLER_PROGRAM_RELATIVE_PATH" "$SERVICE_BUS_NAME" \
+        "$run_dir/$RUN_SAMPLER_PROGRAM_RELATIVE_PATH" "${sampler_arguments[@]}"
 }
 
 #######################################
@@ -6049,9 +6074,9 @@ pid_options_json() {
 }
 
 #######################################
-# Rewrite the run's fixture, then give the cockpit service time to read it
-# again (FIXTURE_RELOAD_WAIT_SECONDS); a rewrite that fails is noted as could
-# not be judged.
+# Rewrite the run's fixture, then give the cockpit service and the sampler time
+# to read it again (FIXTURE_RELOAD_WAIT_SECONDS); a rewrite that fails is noted
+# as could not be judged.
 # Arguments:
 #   $1 - jq program
 #   $@ - jq's arguments
@@ -6066,7 +6091,7 @@ rewrite_check_fixture() {
 
 #######################################
 # Put the run's fixture back as start wrote it (window candidates empty) and
-# give the cockpit service time to read it.
+# give the cockpit service and the sampler time to read it.
 #######################################
 restore_check_fixture() {
     if ! restore_run_cockpit_fixture "$CHECK_RUN_DIR"; then

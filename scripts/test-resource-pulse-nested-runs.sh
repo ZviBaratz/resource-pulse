@@ -297,12 +297,17 @@ check "nested: start writes the run's cockpit fixture from nested-state.json: ev
 # stage starts: pinned here, not read from the script.
 SAMPLER_ENTRY_FILE_NAME='resource-pulse-sampler'
 NESTED_SAMPLER_PROGRAM_RELATIVE_PATH="bin/$SAMPLER_ENTRY_FILE_NAME"
+# What the in-bus stage gives the sampler program in a run with the cockpit: the option, and the run's cockpit fixture
+# relative to the run, whose sessions it then serves. Pinned here too.
+NESTED_SESSIONS_FIXTURE_OPTION='--sessions-fixture'
+NESTED_COCKPIT_FIXTURE_RELATIVE_PATH='state/cockpit-fixture.json'
 
 # The fixture reaches the cockpit service alone: started by the in-bus stage,
 # the cockpit service sees RESOURCE_PULSE_COCKPIT_FIXTURE naming the run's
 # fixture, the sampler service does not, and the stage itself (which becomes
 # gnome-shell) keeps none. A run with no fixture recorded is refused (exit 2,
-# the reason in state/refused) before the cockpit service starts. gjs is a
+# the reason in state/refused) before either service starts: the sampler is
+# given the fixture too, by its option. gjs is a
 # stand-in that records which module it was started with, and the variable; the
 # run's copy of the sampler program is one that records its own name and the
 # variable.
@@ -351,9 +356,9 @@ service_start_summary="fixture=$(service_start_verdict yes) no-fixture=$(service
 # The stage starts it in the branch for a run without no-cockpit recorded (the other starts systemd's stand-in).
 service_start_summary+=" stage-starts-it=$(grep -c -x -F \
   '        start_nested_cockpit "$run_dir"' "$NESTED_SCRIPT")"
-check "nested: the run's fixture reaches the cockpit service alone (RESOURCE_PULSE_COCKPIT_FIXTURE), not the sampler nor the stage that becomes gnome-shell; a run with no fixture recorded is refused before the cockpit starts" \
+check "nested: the run's fixture reaches the cockpit service alone by RESOURCE_PULSE_COCKPIT_FIXTURE, not the sampler (given it by its option) nor the stage that becomes gnome-shell; a run with no fixture recorded is refused before either service starts" \
   "$service_start_summary" \
-  "fixture=0/[cockpit.js:$SERVICE_START_RUN/state/cockpit-fixture.json $SAMPLER_ENTRY_FILE_NAME:unset ]/stage:unset/none no-fixture=2/[$SAMPLER_ENTRY_FILE_NAME:unset ]//1 stage-starts-it=1"
+  "fixture=0/[cockpit.js:$SERVICE_START_RUN/state/cockpit-fixture.json $SAMPLER_ENTRY_FILE_NAME:unset ]/stage:unset/none no-fixture=2/[]//1 stage-starts-it=1"
 
 nested_run screenshot ../escape.png
 check "nested: a screenshot name with a / in it is refused before anything runs" \
@@ -899,9 +904,9 @@ service_start_summary+=" recorded=$(grep -c -E '^service(-starttime)?=[0-9]+$' "
 service_start_summary+=" $(grep '^service-recorded-before-the-shell=' "$NESTED_SERVICE_CALLS")"
 service_start_summary+=" asked-the-private-bus=$(grep -c -x -F "busctl --address=$SERVICE_RUN_PRIVATE_BUS call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s $RESOURCE_PULSE_BUS_NAME" "$NESTED_SERVICE_CALLS" | sed 's/^[1-9][0-9]*$/yes/')"
 service_start_summary+=" logged=$(grep -c -x -F "$NESTED_SERVICE_STAND_IN_TEXT" "$SERVICE_RUN/log/service.log" 2>/dev/null)"
-check "nested: the in-bus stage starts the run's copy of the sampler program (bin/resource-pulse-sampler, no argument, never gjs) on the private bus, with only the allowlist, before the shell" \
+check "nested: the in-bus stage starts the run's copy of the sampler program (bin/resource-pulse-sampler, given --sessions-fixture and the run's cockpit fixture, never gjs) on the private bus, with only the allowlist, before the shell" \
   "$service_start_summary" \
-  "exit=0 program=[program $SERVICE_RUN/$NESTED_SAMPLER_PROGRAM_RELATIVE_PATH argc=0 args=[] build=$COPIED_PROGRAM_BUILD_LABEL] other-gjs=0 bus=private allowlist-seen=22 unexpected=[] recorded=2 service-recorded-before-the-shell=1 asked-the-private-bus=yes logged=1"
+  "exit=0 program=[program $SERVICE_RUN/$NESTED_SAMPLER_PROGRAM_RELATIVE_PATH argc=2 args=[$NESTED_SESSIONS_FIXTURE_OPTION $SERVICE_RUN/$NESTED_COCKPIT_FIXTURE_RELATIVE_PATH] build=$COPIED_PROGRAM_BUILD_LABEL] other-gjs=0 bus=private allowlist-seen=22 unexpected=[] recorded=2 service-recorded-before-the-shell=1 asked-the-private-bus=yes logged=1"
 
 # The same run, for the cockpit: started second, from the run's copy of
 # service/cockpit.js, with the same allowlist and bus, recorded as `cockpit`
@@ -926,16 +931,18 @@ check "nested: the harness names the run's copy of service/cockpit.js and the co
   "entry=$(nested_constant_text COCKPIT_MAIN_RELATIVE_PATH) bus=$(nested_constant_text COCKPIT_BUS_NAME)" \
   "entry=$NESTED_COCKPIT_MAIN_RELATIVE_PATH bus=$COCKPIT_BUS_NAME"
 
-# With no-cockpit=1 recorded, as `start --no-cockpit` does, the in-bus stage starts the sampler, then the run's copy
-# of systemd's stand-in in the cockpit service's place (recorded as `systemd`, so `stop` ends it, and owning systemd's
-# name on the private bus), then the shell: no cockpit service is started or recorded, so the extension draws only
-# the desktop card, and its StartUnit is answered as a default install's.
+# With no-cockpit=1 recorded, as `start --no-cockpit` does, the in-bus stage starts the sampler with no argument (no
+# sessions fixture: no cockpit draws sessions), then the run's copy of systemd's stand-in in the cockpit service's
+# place (recorded as `systemd`, so `stop` ends it, and owning systemd's name on the private bus), then the shell: no
+# cockpit service is started or recorded, so the extension draws only the desktop card, and its StartUnit is answered
+# as a default install's.
 NO_COCKPIT_RUN="$(make_service_run NoCock01)"
 printf 'no-cockpit=1\n' >>"$NO_COCKPIT_RUN/state/run.values" || fatal "cannot record no-cockpit in $NO_COCKPIT_RUN"
 run_in_bus_stage_with_service "$NO_COCKPIT_RUN" waits
 no_cockpit_summary="exit=$NESTED_SERVICE_EXIT"
 no_cockpit_summary+=" starts=[$(grep -E '^(program|gjs) ' "$NESTED_SERVICE_CALLS" |
   sed -e "s|^program $NO_COCKPIT_RUN/\([^ ]*\) .*|\1|" -e "s|^gjs -m $NO_COCKPIT_RUN/||" | tr '\n' ' ')]"
+no_cockpit_summary+=" program=[$(grep '^program ' "$NESTED_SERVICE_CALLS" | sed "s|$NO_COCKPIT_RUN/||")]"
 no_cockpit_summary+=" cockpit-recorded=$(grep -c -E '^cockpit(-starttime)?=' "$NO_COCKPIT_RUN/state/run.values")"
 no_cockpit_summary+=" systemd-recorded=$(grep -c -E '^systemd(-starttime)?=[0-9]+$' "$NO_COCKPIT_RUN/state/run.values")"
 no_cockpit_summary+=" $(grep '^systemd-recorded-before-the-shell=' "$NESTED_SERVICE_CALLS")"
@@ -945,9 +952,9 @@ no_cockpit_summary+=" copies=$(for stand_in_file in systemd-stand-in.js systemdS
   cmp -s "$NESTED_FILES/$stand_in_file" "$NO_COCKPIT_RUN/systemd-stand-in/$stand_in_file" || printf differ; done)"
 no_cockpit_summary+=" shell-started=$(grep -c '^gnome-shell ' "$NESTED_SERVICE_CALLS")"
 end_recorded_stand_ins "$NO_COCKPIT_RUN"
-check "nested: with no-cockpit=1 recorded the in-bus stage starts the sampler, then the run's copy of systemd's stand-in on the private bus in the cockpit service's place, recorded before the shell, then the shell, and no cockpit service" \
+check "nested: with no-cockpit=1 recorded the in-bus stage starts the sampler with no argument (no sessions fixture), then the run's copy of systemd's stand-in on the private bus in the cockpit service's place, recorded before the shell, then the shell, and no cockpit service" \
   "$no_cockpit_summary" \
-  "exit=0 starts=[$NESTED_SAMPLER_PROGRAM_RELATIVE_PATH $NESTED_SYSTEMD_STAND_IN_MAIN_RELATIVE_PATH ] cockpit-recorded=0 systemd-recorded=2 systemd-recorded-before-the-shell=1 stand-in-bus=private copies= shell-started=1"
+  "exit=0 starts=[$NESTED_SAMPLER_PROGRAM_RELATIVE_PATH $NESTED_SYSTEMD_STAND_IN_MAIN_RELATIVE_PATH ] program=[program $NESTED_SAMPLER_PROGRAM_RELATIVE_PATH argc=0 args=[] build=$COPIED_PROGRAM_BUILD_LABEL] cockpit-recorded=0 systemd-recorded=2 systemd-recorded-before-the-shell=1 stand-in-bus=private copies= shell-started=1"
 
 # The cockpit reads its layout from <XDG_CONFIG_HOME>/resource-pulse/cockpit.json:
 # the run's config home, as the run's environment names it, holds the template.
@@ -1278,7 +1285,7 @@ rebuild_summary+=" exit=$NESTED_SERVICE_EXIT started=[$(grep '^program ' "$NESTE
 end_recorded_stand_ins "$REBUILD_RUN"
 check "nested: the run starts its own copy of the program: a rebuild after start copied it changes nothing in the run" \
   "$rebuild_summary" \
-  "build=0 exit=0 started=[program $REBUILD_RUN/$NESTED_SAMPLER_PROGRAM_RELATIVE_PATH argc=0 args=[] build=$NESTED_BUILT_PROGRAM_LABEL]"
+  "build=0 exit=0 started=[program $REBUILD_RUN/$NESTED_SAMPLER_PROGRAM_RELATIVE_PATH argc=2 args=[$NESTED_SESSIONS_FIXTURE_OPTION $REBUILD_RUN/$NESTED_COCKPIT_FIXTURE_RELATIVE_PATH] build=$NESTED_BUILT_PROGRAM_LABEL]"
 
 # The helper's directory is the sampler tables': the formula the sampler table documents, worked out here on its own,
 # and the tables' default taken from the same helper, in the library every sampler table sources.

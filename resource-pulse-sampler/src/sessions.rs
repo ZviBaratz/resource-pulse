@@ -1,4 +1,5 @@
-//! The Claude sessions herdr runs, as the sessions source publishes them, in four parts. No file is
+//! The Claude sessions herdr runs, as the sessions source publishes them, in four parts, and a
+//! fixture that stands in for all four in the nested test harness. No file is
 //! opened nor request sent but through [`ports`]: the real ones are in [`crate::real_ports`].
 //!
 //! - The model, pure: it turns herdr's snapshot, what Claude Code's session files say, and what a
@@ -15,6 +16,8 @@
 //!   that takes them.
 //! - The focus: [`session_focus`] brings a session's pane to the front, which waits on herdr too.
 //!   Each focus has a thread of its own ([`focus_threads`]), so that it waits for no sample.
+//! - The fixture: [`sessions_fixture`] serves the sessions and every focus's answer from the cockpit
+//!   service's fixture file (`--sessions-fixture`), with no sample, no thread and no herdr.
 //!
 //! JSON is read with `serde_json`, each field only as far as the JavaScript readers read it
 //! ([`json_fields`]): a field missing or of another type is no data for that field alone, a field
