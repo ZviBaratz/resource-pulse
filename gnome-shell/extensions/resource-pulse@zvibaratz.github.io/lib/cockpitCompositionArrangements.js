@@ -4,14 +4,17 @@
 //
 // An arrangement's rectangles are measured from its own top left corner; the composition centres it in the work
 // area and gives each plate its legend's width.
-import {COCKPIT_TILE_CARD_ID, CONNECTIONS_FORM, MONITOR_FORMS_LARGEST_FIRST} from './cockpitCompositionGroups.js';
+import {
+    COCKPIT_TILE_CARD_ID, CONNECTIONS_FORM, MONITOR_FORMS_LARGEST_FIRST, cardIdsBesideTheChecksTile,
+} from './cockpitCompositionGroups.js';
 import {
     MOST_SESSIONS_COLUMN_COUNT, mostSessionsColumnCountIn, plateLegendWidthPx, sessionsLeastWidthPx, sessionsStopWidthPx,
 } from './cockpitCompositionSizes.js';
 import {
-    cockpitColumnRectangles, cockpitTileRectangle, fitCockpitColumn, fullMachineGroupHeightForPx,
-    machineColumnStopWidthPx, machineTilesLeastWidthPx,
+    cockpitColumnRectangles, cockpitTileRectangle, fullMachineGroupHeightForPx, machineColumnStopWidthPx,
+    machineTilesLeastWidthPx,
 } from './cockpitCompositionColumn.js';
+import {fitColumnWithItsChecksTile, oneRowTilesWithTheChecksTile} from './cockpitCompositionChecks.js';
 
 const LARGEST_MONITOR_FORM = MONITOR_FORMS_LARGEST_FIRST[0];
 /** The order in which one row's tiles give width, after the gaps between its groups. */
@@ -155,16 +158,19 @@ function fitSideBySide({availableWidthPx, availableHeightPx, layout, composition
     const widthsPx = sideBySideWidthsPx(widthRangesPx, availableWidthPx);
     if (widthsPx === null)
         return null;
-    const otherFit = fitCockpitColumn(otherGroups, widthsPx.otherWidthPx, availableHeightPx, false, compositionFacts);
+    const otherFit = fitColumnWithItsChecksTile(otherGroups, widthsPx.otherWidthPx, availableHeightPx, false,
+        compositionFacts);
     if (otherFit === null)
         return null;
     let sessionsFit;
     if (isSessionsAloneInItsColumn) {
         const fullMachineHeightPx = fullMachineGroupHeightForPx(availableHeightPx - plateStandPx, compositionFacts);
         const rowHeightPx = Math.max(otherFit.heightPx, plateStandPx + fullMachineHeightPx);
-        sessionsFit = fitCockpitColumn(sessionsGroups, widthsPx.sessionsWidthPx, rowHeightPx, false, compositionFacts);
+        sessionsFit = fitColumnWithItsChecksTile(sessionsGroups, widthsPx.sessionsWidthPx, rowHeightPx, false,
+            compositionFacts);
     } else {
-        sessionsFit = fitCockpitColumn(sessionsGroups, widthsPx.sessionsWidthPx, availableHeightPx, true, compositionFacts);
+        sessionsFit = fitColumnWithItsChecksTile(sessionsGroups, widthsPx.sessionsWidthPx, availableHeightPx, true,
+            compositionFacts);
     }
     return sessionsFit === null ? null : {...widthsPx, otherFit, sessionsFit};
 }
@@ -290,7 +296,7 @@ export function sideBySideArrangement(room) {
  */
 function stackedColumnWidthOf({availableWidthPx, layout, compositionFacts, heldColumnCount}) {
     const {sizes} = compositionFacts;
-    const {cardIds} = layout;
+    const cardIds = cardIdsBesideTheChecksTile(layout.cardIds);
     const holdsSessions = cardIds.includes(COCKPIT_TILE_CARD_ID.SESSIONS);
     if (holdsSessions && cardIds.length === 1) {
         const mostColumnCount = mostSessionsColumnCountIn(sizes, availableWidthPx);
@@ -320,7 +326,8 @@ export function stackedArrangement(room) {
     if (column === null)
         return null;
     const {availableHeightPx, layout, compositionFacts, heldColumnCount} = room;
-    const fit = fitCockpitColumn(layout.drawnGroups, column.columnWidthPx, availableHeightPx, true, compositionFacts);
+    const fit = fitColumnWithItsChecksTile(layout.drawnGroups, column.columnWidthPx, availableHeightPx, true,
+        compositionFacts);
     if (fit === null)
         return null;
     const rectangles = cockpitColumnRectangles(fit, {leftPx: 0, topPx: 0, widthPx: column.columnWidthPx}, compositionFacts);
@@ -370,7 +377,9 @@ function oneRowWidthRangesPx(sizes) {
  */
 function oneRowWidthsPx({availableWidthPx, layout, compositionFacts}) {
     const {gaps} = compositionFacts.sizes;
-    const {drawnGroups, cardIds} = layout;
+    const {drawnGroups} = layout;
+    // The checks tile takes the width of the tile it stands under, and none of its own.
+    const cardIds = cardIdsBesideTheChecksTile(layout.cardIds);
     const widthRangePxByCardId = oneRowWidthRangesPx(compositionFacts.sizes);
     const groupGapCount = drawnGroups.length - 1;
     const tileGapsPx = (cardIds.length - drawnGroups.length) * gaps.betweenTilesInARowPx;
@@ -397,7 +406,8 @@ function oneRowWidthsPx({availableWidthPx, layout, compositionFacts}) {
 
 /**
  * Every tile in one row, on a work area that holds it and, unless this is the last try, is wider than the sizes'
- * aspect. Every tile is as tall as the monitor's wide form, at the largest step, and Connections is a list.
+ * aspect. Every tile is as tall as the monitor's wide form, at the largest step, and Connections is a list; the checks
+ * tile stands under a tile of its group, which is shorter by it (lib/cockpitCompositionChecks.js).
  *
  * @param {CockpitRoom} room - The room.
  * @param {boolean} mustBeWiderThanTheAspect - False for the last try, where nothing else fits: then the row is drawn
@@ -410,7 +420,7 @@ export function oneRowArrangement(room, mustBeWiderThanTheAspect) {
     const {oneRow: oneRowSizes, gaps} = sizes;
     const isWiderThanTheAspect = oneRowSizes.aspectWidth * workArea.height < oneRowSizes.aspectHeight * workArea.width;
     const rowHeightPx = sizes.monitor.heightPxByForm[LARGEST_MONITOR_FORM];
-    const isRuledOut = layout.cardIds.length < oneRowSizes.leastTileCount ||
+    const isRuledOut = cardIdsBesideTheChecksTile(layout.cardIds).length < oneRowSizes.leastTileCount ||
         (mustBeWiderThanTheAspect && !isWiderThanTheAspect) || plateStandPx + rowHeightPx > availableHeightPx;
     const widthsPx = isRuledOut ? null : oneRowWidthsPx(room);
     if (widthsPx === null)
@@ -423,13 +433,15 @@ export function oneRowArrangement(room, mustBeWiderThanTheAspect) {
         if (groupPlace > 0)
             cursorLeftPx += groupGapPx;
         const groupLeftPx = cursorLeftPx;
-        group.cardIds.forEach((cardId, cardIndex) => {
+        const groupTiles = [];
+        cardIdsBesideTheChecksTile(group.cardIds).forEach((cardId, cardIndex) => {
             if (cardIndex > 0)
                 cursorLeftPx += gaps.betweenTilesInARowPx;
             const tileRectangle = [cursorLeftPx, plateStandPx, widthPxByCardId[cardId], rowHeightPx];
-            tiles.push(cockpitTileRectangle(cardId, group, tileRectangle, steps[0], CONNECTIONS_FORM.LIST));
+            groupTiles.push(cockpitTileRectangle(cardId, group, tileRectangle, steps[0], CONNECTIONS_FORM.LIST));
             cursorLeftPx += widthPxByCardId[cardId];
         });
+        tiles.push(...oneRowTilesWithTheChecksTile(groupTiles, group, steps[0], sizes));
         const groupWidthPx = cursorLeftPx - groupLeftPx;
         const {groupIndex, groupId} = group;
         plates.push({groupIndex, groupId, x: groupLeftPx, y: 0, groupWidthPx, height: sizes.plate.heightPx});

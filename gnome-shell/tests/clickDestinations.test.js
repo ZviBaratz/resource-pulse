@@ -40,7 +40,7 @@ test('clickDestinations: each lane of the monitor opens its page of Resources: C
     }));
 
 test('clickDestinations: of the captions, lit, the three waits and Swapping open a page of Resources and "Waiting on ' +
-    'you" goes to a session; Offline, Mount and every Stale take no click', () => {
+    'you" goes to a session; Offline, Mount, every Stale and "Checks held" take no click', () => {
     const captions = [...new Set([
         ...Object.values(MachineCaption), ...Object.values(CockpitCaption), ...Object.values(PlateCaption),
     ])];
@@ -52,6 +52,12 @@ test('clickDestinations: of the captions, lit, the three waits and Swapping open
         [CockpitCaption.WAITING]: null,
     });
 });
+
+test('clickDestinations: a check a session queued names that session on its last line, as a destination line ' +
+    '(a click shows its pane); with no name known it says "its pane" as a session\'s row does', () =>
+    assertEqual([clickDestinations.namedSessionDestinationLine('web-checkout-flow'),
+        clickDestinations.namedSessionDestinationLine(null)].map(line =>
+        [line, clickDestinations.isDestinationLine(line)]), [['↗ web-checkout-flow', true], ['↗ its pane', true]]));
 
 test('clickDestinations: a group with no window opens Resources where it lists it: an app or a snap under ' +
     'Applications, a service, the containers and the kernel under Processes', () =>

@@ -8,7 +8,9 @@ import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/l
 /** The groups of a large layout whose last group alone draws a card. */
 const LARGE_LAYOUT_GROUP_COUNT = 200000;
 
-const {CPU_WAIT, MEM_WAIT, IO_WAIT, SWAPPING, OFFLINE, MOUNT, WAITING_ON_YOU, STALE} = plateCaptions.PlateCaption;
+const {
+    CPU_WAIT, MEM_WAIT, IO_WAIT, SWAPPING, OFFLINE, MOUNT, WAITING_ON_YOU, STALE, CHECKS_HELD,
+} = plateCaptions.PlateCaption;
 
 /**
  * @param {string} caption - The group's caption.
@@ -49,15 +51,30 @@ test('plateCaptions: a group that draws Sessions and a machine tile carries "Wai
 
 test('plateCaptions: a plate\'s annunciators are the one list\'s captions (lib/cockpitCaptions.js CAPTION_ORDER), ' +
     'by the same ids and in its order, with the plate\'s one Stale standing for the list\'s two Stale captions, ' +
-    'last', () => {
+    'after them; Checks held, the plates\' own, is in no list', () => {
     const listedStaleCaptions = [MachineCaption.MACHINE_STALE, CockpitCaption.AGENTS_STALE];
     const listedAnnunciators = CAPTION_ORDER.filter(caption => !listedStaleCaptions.includes(caption));
+    const platesOwnCaptions = [STALE, CHECKS_HELD];
     assertEqual({
-        ids: Object.values(plateCaptions.PlateCaption).filter(caption => caption !== STALE)
+        ids: Object.values(plateCaptions.PlateCaption).filter(caption => !platesOwnCaptions.includes(caption))
             .sort((first, second) => CAPTION_ORDER.indexOf(first) - CAPTION_ORDER.indexOf(second)),
         everyCard: captionsByGroup([group('Desk', ['sessions', 'connections', 'apps', 'system'])])[0],
     }, {ids: listedAnnunciators, everyCard: [...listedAnnunciators, STALE]});
 });
+
+test('plateCaptions: the checks queue\'s tile brings Checks held, after Stale, in the machine group or the agents ' +
+    'group; named alone in a group it draws nothing there, and that group has no plate', () =>
+    assertEqual({
+        machine: captionsByGroup([group('Machine', ['system', 'apps', 'connections', 'checks']),
+            group('Agents', ['sessions'])]),
+        agents: captionsByGroup([group('Machine', ['system']), group('Agents', ['checks', 'sessions'])]),
+        alone: plateCaptions.plateCaptionsByGroup([
+            group('Queue', ['checks']), group('Agents', ['sessions', 'checks'])]),
+    }, {
+        machine: [[CPU_WAIT, MEM_WAIT, IO_WAIT, SWAPPING, OFFLINE, MOUNT, STALE, CHECKS_HELD], [WAITING_ON_YOU, STALE]],
+        agents: [[CPU_WAIT, MEM_WAIT, IO_WAIT, SWAPPING, STALE], [WAITING_ON_YOU, STALE, CHECKS_HELD]],
+        alone: [null, {groupCaption: 'Agents', captions: [WAITING_ON_YOU, STALE], drawnCardIds: ['sessions']}],
+    }));
 
 test('plateCaptions: the machine\'s tiles split across two groups: each group carries its own evidence and a Stale',
     () => assertEqual(captionsByGroup([group('Monitor', ['system']), group('Rest', ['apps', 'connections'])]),

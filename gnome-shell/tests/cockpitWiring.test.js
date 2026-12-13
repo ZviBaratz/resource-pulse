@@ -356,7 +356,10 @@ test('cockpitWiring: a plate\'s id is plate:<its group\'s place in the layout>, 
         drawnCardIdsThatBeginAsAPlates: constantsModule.COCKPIT_DRAWN_CARD_IDS
             .filter(cardId => cardId.startsWith(wiring.COCKPIT_PLATE_ID_PREFIX)),
         drawnCardIdCount: constantsModule.COCKPIT_DRAWN_CARD_IDS.length,
-    }, {prefix: 'plate:', ids: ['plate:0', 'plate:1', 'plate:7'], drawnCardIdsThatBeginAsAPlates: [], drawnCardIdCount: 4});
+    }, {
+        prefix: 'plate:', ids: ['plate:0', 'plate:1', 'plate:7'], drawnCardIdsThatBeginAsAPlates: [],
+        drawnCardIdCount: 5,
+    });
 });
 
 test('cockpitWiring: a layout is one to draw while it is wanted and is not the one that failed in this enable ' +

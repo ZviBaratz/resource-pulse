@@ -69,6 +69,14 @@ export const DEFAULT_COCKPIT_SIZES = Object.freeze({
         /** What a tile of one column has beyond its column and its padding. */
         oneColumnExtraWidthPx: 20,
     }),
+    /**
+     * The checks queue's tile: one height in every state, its two lines and its padding (lib/measuredLengths.js). It
+     * has no width of its own: it is as wide as its group, or in one row as the tile it stands under. Its plate's
+     * "Checks held" takes heldCaptionRoomPx of that plate's legend, its cell and the gap before it, as a read measures
+     * it (lib/measuredLengths.js sheetWithChecksHeldCaptionRoom): where the tile is left out the caption takes no room
+     * (lib/cockpitCompositionChecks.js). 0 is none known, and a legend is then taken whole.
+     */
+    checks: Object.freeze({heightPx: 72, heldCaptionRoomPx: 0}),
     /** Where a column that holds Sessions with other tiles stops gaining width: the monitor's widest. */
     columnWithSessionsStopWidthPx: 1032,
     oneRow: Object.freeze({

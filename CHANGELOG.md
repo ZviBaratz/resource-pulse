@@ -19,6 +19,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `shell_swap_kib`, so a fall in the shell's resident memory that is only memory swapped out no longer reads as memory
   freed. They are the log's last two columns: an existing log is kept, its first line widened to name them, and its
   earlier lines stay as they were.
+- A layout can name the checks queue's tile, `checks`, after `connections` in the machine group or in the agents
+  group, for a machine whose heavy checks run under checks-gate. It says what runs and for how long, what waits next
+  and how many, and for how long the queue has been held and why, over the gate's last hour; a check's click goes to
+  the session that queued it. The plate of its group gains "Checks held", lit once nothing has run for five minutes
+  with checks waiting. The tile needs a sampler that serves the queue, which none does yet: until the sampler first
+  answers, the tile says "no data", as for a sampler that has not answered, and once it says there is no queue the
+  cockpit is laid out once more without it. The template does not name it.
+- The update restarts the cockpit service once, since its layout reader in `lib/constants.js` now takes `checks`.
+  The checks queue's tile restarts nothing in the sampler.
 
 ### Changed
 
@@ -28,8 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   pane forward at a click as it does. The cockpit service still samples them, for an extension or a sampler older than
   this one. The sampler asks herdr nothing until the cockpit service runs, so nothing at all on a machine
   without the cockpit.
-- An update restarts the sampler once, and its histories fill again within five minutes. The cockpit service is not
-  restarted.
+- An update restarts the sampler once, and its histories fill again within five minutes. This change restarts
+  nothing in the cockpit service.
 - The status report judges whether the Claude Code sessions are stale from the sampler while it serves them, and its
   cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, whose sessions come
   from the cockpit service as before, and says to rebuild and restart it.

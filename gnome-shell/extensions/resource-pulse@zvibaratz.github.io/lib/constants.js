@@ -150,7 +150,7 @@ export const COCKPIT_PATH_MAX_CHARS = 1024;
 /** Prefix of every journal line the cockpit service writes. */
 export const COCKPIT_LOG_PREFIX = 'cockpit:';
 /** The card ids a cockpit layout config may name, in the order the cockpit draws them by default. */
-export const COCKPIT_CARD_IDS = ['system', 'apps', 'connections', 'sessions'];
+export const COCKPIT_CARD_IDS = ['system', 'apps', 'connections', 'sessions', 'checks'];
 /** Columns of the cockpit grid: the most the groups' `columns` may add up to. */
 export const COCKPIT_GRID_COLUMNS = 4;
 /** The cockpit layout config's path under the user's config home (XDG_CONFIG_HOME). */
@@ -267,8 +267,11 @@ export const STAT_ONLY_LOCAL_DOTFILE_PATTERN = /\/\.[^/]+\.local/;
  * share cannot stall the mounts source.
  */
 export const FILESYSTEM_QUERY_TIMEOUT_MS = 2000;
-/** The card ids the cockpit draws; any other id in the layout still gets a cell, which stays empty. */
-export const COCKPIT_DRAWN_CARD_IDS = ['system', 'apps', 'connections', 'sessions'];
+/**
+ * The card ids the cockpit draws; any other id in the layout still gets a cell, which stays empty. `checks`, the
+ * checks queue's tile, is drawn only where the sampler serves the queue (samplerChecksClient.js).
+ */
+export const COCKPIT_DRAWN_CARD_IDS = ['system', 'apps', 'connections', 'sessions', 'checks'];
 /** The system card's id: the v2 card's cell. With no cockpit layout the v2 card, top right, is checked under it. */
 export const COCKPIT_SYSTEM_CARD_ID = 'system';
 /** The apps card's id: the card the pulse client's snapshots feed, besides the system card. */

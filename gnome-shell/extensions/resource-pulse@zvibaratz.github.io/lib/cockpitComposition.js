@@ -13,6 +13,7 @@ import {
     DEFAULT_COCKPIT_SIZES, MOST_SESSIONS_COLUMN_COUNT, compositionSizesFacts, plateLegendWidthPx,
 } from './cockpitCompositionSizes.js';
 import {oneRowArrangement, sideBySideArrangement, stackedArrangement} from './cockpitCompositionArrangements.js';
+import {roomWithoutALeftOutChecksTile} from './cockpitCompositionChecks.js';
 
 /** The cockpit's three arrangements, as a composition names them. */
 export const COCKPIT_ARRANGEMENT = Object.freeze({ONE_ROW: 'one-row', SIDE_BY_SIDE: 'side-by-side', STACKED: 'stacked'});
@@ -141,7 +142,10 @@ function firstArrangementThatFits(room, onlyArrangement) {
  *     than its group, and otherwise as wide as its group. `isLegendShort` is true where the legend is wider: whoever
  *     draws the plate then shows the group's caption and its lit annunciators only, clipped at the plate's width. A
  *     tile is `{cardId, groupIndex, groupId, x, y, width, height}` with its form: `monitorForm`, `rankingRowCount`,
- *     `connectionsForm` or `columnCount`. `groupIndex` is the group's place in `groups`, and `groupId` its `id` as
+ *     `connectionsForm` or `columnCount`; the checks queue's tile, `checks`, has no form, one height in every state,
+ *     and its width to choose what it names by (lib/cockpitCompositionChecks.js says where it stands, and when it is
+ *     left out; left out, the composition is the layout's without it, its plate's legend less the room "Checks held"
+ *     takes, sizes.checks.heldCaptionRoomPx). `groupIndex` is the group's place in `groups`, and `groupId` its `id` as
  *     given: undefined for a group with none. Tiles come column by column from the left, each column from the top.
  *     `sessions` is `{columnCount, mostColumnCount, tileHeightPx}`, or null without Sessions.
  */
@@ -165,14 +169,21 @@ export function cockpitComposition(inputs) {
         availableWidthPx: wholeWorkArea.width - 2 * marginPx,
         availableHeightPx: wholeWorkArea.height - 2 * marginPx,
         layout,
-        compositionFacts: {...sizesFacts, columnPlansByColumn: new Map()},
+        compositionFacts: {...sizesFacts, columnPlansByColumn: new Map(), columnsWithoutTheChecksTile: new Map()},
         legendWidthsPx: legendWidthsOfDrawnGroups(plateLegendWidthsPx, layout.drawnGroups),
         heldColumnCount: heldColumnCountOf(sessionsColumnCount),
     };
     const firstThatFits = firstArrangementThatFits(room, onlyArrangement ?? null);
     if (firstThatFits === null)
         return {isDrawn: false, reason: COCKPIT_NOT_DRAWN_REASON.TOO_SMALL};
-    return placedInWorkArea(firstThatFits, wholeWorkArea, marginPx, room.legendWidthsPx);
+    const composition = placedInWorkArea(firstThatFits, wholeWorkArea, marginPx, room.legendWidthsPx);
+    // A checks tile left out takes no room on its plate either: the layout as read is composed again without it.
+    const roomWithoutTheTile = roomWithoutALeftOutChecksTile(room, composition);
+    const fitWithoutTheTile = roomWithoutTheTile === null
+        ? null : firstArrangementThatFits(roomWithoutTheTile, onlyArrangement ?? null);
+    if (fitWithoutTheTile === null)
+        return composition;
+    return placedInWorkArea(fitWithoutTheTile, wholeWorkArea, marginPx, roomWithoutTheTile.legendWidthsPx);
 }
 
 /**

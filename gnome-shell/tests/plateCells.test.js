@@ -214,10 +214,33 @@ test('plateCells: a plate\'s Stale is lit only where one of its tiles reads from
         [UNLIT, UNLIT],
     ]));
 
+test('plateCells: "Checks held" is lit only by the checks queue held, an outline after Stale on the plate of the ' +
+    'group that draws the queue; the answer is handed on as it is while the queue is not held; naming it in the ' +
+    'indicator\'s captions lights nothing', () => {
+    const checksGroups = [{...TEMPLATE_GROUPS[0], cards: [...MACHINE_CARD_IDS, 'checks']}, TEMPLATE_GROUPS[1]];
+    const ioWaitLit = litBy({machineCaptions: [IO_WAIT]});
+    const heldLights = plateCells.plateLightsWithChecksHeld(ioWaitLit, true);
+    const checksHeldShape = lights => cellsByGroup(checksGroups, lights)[0].cells.at(-1);
+    assertEqual({
+        notHeld: plateCells.plateLightsWithChecksHeld(ioWaitLit, false) === ioWaitLit,
+        heldFromNothing: plateCells.plateLightsWithChecksHeld(null, true),
+        held: shownShapesByGroup(checksGroups, heldLights, true),
+        unheld: lookOf(checksHeldShape(ioWaitLit)),
+        named: checksHeldShape(litBy({cockpitCaptions: [PlateCaption.CHECKS_HELD]})).shape,
+    }, {
+        notHeld: true,
+        heldFromNothing: {isChecksHeld: true},
+        held: [[`${IO_WAIT} ${OUTLINE}`, `${PlateCaption.CHECKS_HELD} ${OUTLINE}`], []],
+        unheld: {plateCaption: PlateCaption.CHECKS_HELD, text: 'CHECKS HELD', shape: UNLIT, isShown: true},
+        named: UNLIT,
+    });
+});
+
 test('plateCells: each card reads from its sources: the sampler for the system and apps cards, the service\'s for ' +
     'the others', () =>
-    assertEqual(['system', 'apps', 'connections', 'sessions', 'clock'].map(cardId =>
-        plateCells.sourceNamesOfCard(cardId)), [['sampler'], ['sampler'], ['network', 'mounts'], ['sessions'], []]));
+    assertEqual(['system', 'apps', 'connections', 'sessions', 'checks', 'clock'].map(cardId =>
+        plateCells.sourceNamesOfCard(cardId)),
+    [['sampler'], ['sampler'], ['network', 'mounts'], ['sessions'], [], []]));
 
 test('plateCells: the short form shows the group caption and the lit cells only, in their places; with nothing lit, ' +
     'none; the full form shows every cell', () => {

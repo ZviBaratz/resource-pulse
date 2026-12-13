@@ -21,9 +21,9 @@
 //   none, because ages are worked out from the clock: checks kept past their watch would grow old by themselves, and a
 //   pause of seconds read hours later would look like a queue that had stopped.
 // - So a drawing asks isAbsent first (with nothing to draw `checks` is null too), and draws again at onChecksChanged
-//   and at each Sample, but not while isReadPending: coming back into view it keeps what it last drew until the read
-//   that begins there ends, and it is told of that end whatever came of it. Covered, it is told only of isAbsent
-//   changing.
+//   and at each Sample, but not while isReadPending, nor while the watch is not wanted (isWatchWanted): coming back
+//   into view it keeps what it last drew until the read that begins there ends, and it is told of that end whatever
+//   came of it. Covered, it is told only of isAbsent changing.
 // - isAbsent says there is nothing to draw at all: the sampler refused Checks1 (it is from before it:
 //   lib/checksProtocol.js CHECKS_REFUSAL_ERROR_NAMES, read in silence), or said its machine has no checks gate. Then
 //   nothing more is asked, and no watch is held, until the sampler's name gets a new owner, or by the next client: each
@@ -143,6 +143,23 @@ export class SamplerChecksClient {
      */
     get isAbsent() {
         return this._isAbsent;
+    }
+
+    /**
+     * @returns {boolean} True once the current owner has answered whether there is anything to draw: checks read, or
+     *     nothing to draw. False before any owner, after it leaves and after a read that failed, when isAbsent is only
+     *     what the last owner said.
+     */
+    get hasOwnerAnswered() {
+        return this._hasChecksFromOwner || this._isOwnerAbsent;
+    }
+
+    /**
+     * @returns {boolean} True while something that draws the checks is seen, as setWatchWanted was last told: with no
+     *     owner too, when no watch can be held, so a drawing tells a sampler that is gone from checks that are covered.
+     */
+    get isWatchWanted() {
+        return this._isWatchWanted;
     }
 
     /** @returns {boolean} True while the current owner holds a WatchChecks of this client's. */

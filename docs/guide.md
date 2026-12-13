@@ -57,12 +57,18 @@ sampler refuses the interface. The sampler in `resource-pulse-sampler/` serves t
 ([The sessions the sampler serves](#the-sessions-the-sampler-serves)), so once it runs they come from it. The cockpit
 service goes on sampling them too, for an extension or a sampler older than this one.
 
-**The checks queue, not drawn yet.** The extension holds a client (`samplerChecksClient.js`) and the words
-(`lib/checksTileWords.js`) for a machine whose heavy checks run one after another under
-[checks-gate](https://github.com/ZviBaratz/checks-gate): what runs, what waits, and whether the queue has stopped.
-The sampler is to read the gate's files, only while something that draws the queue is seen, and to serve it as
-`io.github.zvibaratz.ResourcePulse.Checks1` (`lib/checksProtocol.js`). It does not yet, and nothing in the extension
-draws the queue or asks for it, so a desktop is as it was.
+**The checks queue.** On a machine whose heavy checks run one after another under
+[checks-gate](https://github.com/ZviBaratz/checks-gate), the cockpit can draw the queue as a tile of its own, `checks`:
+what runs, what waits, and whether the queue has stopped ([The tiles](#drawing-the-cockpit)). The extension takes it
+from the sampler, as `io.github.zvibaratz.ResourcePulse.Checks1` (`lib/checksProtocol.js`), through a client
+(`samplerChecksClient.js`) it makes only while the layout names `checks` (`cockpitChecksSource.js`), and watches it
+only while the tile or its plate's "Checks held" is seen. The sampler is to read the gate's files only while it is
+watched. The sampler in `resource-pulse-sampler/` does not serve the queue yet. Until the sampler first answers, a
+layout that names `checks` draws the tile with "no data", as for a sampler that has not answered; once it says it
+has no such interface, the cockpit is laid out once more without the tile, with nothing in the journal. The extension
+asks again at each enable, an unlock among them, and whenever the sampler's bus name gets a new owner. An enable
+after that answer, while GNOME Shell runs, lays the cockpit out without the tile from the start, and brings the tile
+back only once the sampler answers otherwise.
 
 **Updates.** After you pull a change, two steps bring the services up to date
 ([Updating](#updating)): `scripts/resource-pulse-sampler-build.sh` rebuilds and installs the sampler program when
@@ -844,6 +850,14 @@ stay where they are.
 
 The template has two groups: `machine` holds `system`, `apps` and `connections`, and `agents` holds `sessions`.
 
+**The checks queue's tile** is in no template, since it needs
+[checks-gate](https://github.com/ZviBaratz/checks-gate) and a sampler that serves the gate's queue
+([The checks queue](#how-it-runs)). To draw it, add `"checks"` to a group's `cards` in `cockpit.json`: after
+`"connections"` in the machine group, where it stands under the machine's three tiles, or in the agents group, where it
+stands at the foot of Sessions' column (`"cards": ["sessions", "checks"]`). The service reads the edit at once. Where
+no sampler serves the queue, the tile says "no data" until the sampler first answers, then the cockpit is laid out as
+without it, and comes with the tile once a sampler serves it.
+
 **Where.** The cockpit monitor is the one the config's `monitor` block names, its `vendor` and `product`
 both equal to what Mutter's DisplayConfig reports; else the only monitor; else the largest one that is not
 primary. It is chosen again whenever the monitors change, so an undock moves the cockpit to the monitor that is
@@ -898,9 +912,9 @@ not drawn.
 
 The composition is centred across the work area, and stands up to 24 px above its middle, as far as the margin above
 allows. A dock at the bottom that reserves no room, as one that hides itself does, so covers up to 24 px less of it:
-on a 1920 × 1200 screen at 125 %, a work area of 1536 × 928 under the top bar, the template has 24 px above it and 70
-below. How high it stands follows from the work area and its own height alone, in every arrangement, never from its
-width.
+on a 1920 × 1200 screen at 125 %, a work area of 1536 × 928 under the top bar, the template at GNOME's default text
+size has 24 px above it and 65 below. How high it stands follows from the work area and its own height alone, in
+every arrangement, never from its width.
 
 Nothing scales. A work area larger than the composition needs adds margin: with the template side by side the
 composition is at most 1551 × 839 with one column of sessions held, 2046 × 839 with two and 2561 × 839 with three.
@@ -909,6 +923,19 @@ height the monitor stands in its small form over Heaviest with six rows and Conn
 686 the monitor is in its medium form and from 719 in its wide one; from 815 the three stand as bands, one over the
 next, Connections in one line, and Heaviest gains a row every 24 px up to ten at 887. The Sessions tile is as tall
 as the group beside it.
+
+The checks queue's tile, `checks`, has one height in every state, 72 px, and no width of its own
+(`lib/cockpitCompositionChecks.js`). Named in the group with the monitor, it stands under Connections across the
+group, 16 px under it, so each form needs 88 px more: with the template side by side, from 807 px of height the
+monitor is wide over Heaviest with six rows and Connections as a list beside it, the tile under both; from 903 the
+three bands stand, Heaviest with seven rows, which it keeps up to 974 while the room left goes below the composition;
+from 975 it has ten. On the 1536 × 928 work area, at GNOME's default text size, that leaves 24 px above the
+composition and 49 below, 16 px less below than the template. The monitor's form never steps down for the tile:
+under 807 px, as on a 1366 × 768 screen, it is left out and the composition is the one without it, so it needs no
+more room, and its plate carries no "Checks held" and is as wide as the template's. Named in the
+group with Sessions, it stands at the foot of Sessions' column and Sessions is 88 px shorter; it is drawn wherever the
+cockpit is, and stacked that needs 88 px more height. In one row it stands under Heaviest, which then shows eight
+rows. A group that names it alone draws nothing.
 
 - **A group's `columns` arranges nothing.** The config's reader still takes it, so every `cockpit.json` that loaded
   before loads now. Every known card a layout names is drawn, once, at the first place the layout names it.
@@ -946,11 +973,12 @@ as the group beside it.
   neither the work area, the layout, the lengths nor the held count computes nothing.
 
 **The tiles.** Each card of the layout is drawn as a tile, on the base every tile shares (`cockpitTileBase.js`):
-`system` as the monitor, `apps` as Heaviest, `connections` as Connections and `sessions` as Sessions. Every tile,
-the desktop card too, has one surface: a dark vertical gradient, a faint highlight along its top edge and a faint
-border, with no shadow. CPU is teal and memory purple, as in the top bar; a working session and a VPN that is up
-take the CPU's teal. A row of Heaviest, Connections or Sessions shows a tooltip once the pointer has rested on it
-for 300 ms, and so do each lane's present in the monitor's now column and a "+N more" line of Sessions.
+`system` as the monitor, `apps` as Heaviest, `connections` as Connections, `sessions` as Sessions and `checks` as the
+checks queue. Every tile, the desktop card too, has one surface: a dark vertical gradient, a faint highlight along its
+top edge and a faint border, with no shadow. CPU is teal and memory purple, as in the top bar; a working session, a
+VPN that is up and a check running take the CPU's teal. A row of Heaviest, Connections or Sessions shows a tooltip
+once the pointer has rested on it for 300 ms, and so do each lane's present in the monitor's now column, a "+N more"
+line of Sessions, and a check, "+N more" or "held" on the checks queue.
 
 - **The monitor** stands for the desktop card: CPU and memory over five minutes, the pressure under them and the
   agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor) on the page that
@@ -1033,6 +1061,27 @@ for 300 ms, and so do each lane's present in the monitor's now column and a "+N 
     session, `no sessions`.
   - Where the header does not fit its width, the memory gives way first, then the title's word, each whole; no
     count gives way.
+- **The checks queue** (`checksTile.js`, its words from `lib/checksTileWords.js`) is two lines, at one height in every
+  state. The first says what runs, the second what waits; the hour strip stands top right, under "1 h" and "now", at a
+  Sessions strip's size: the gate's last hour, a minute a cell, a low teal band for a minute a check ran and a
+  full-height cell in the full teal for a minute one ended.
+  - Running: a teal play mark, then each check running (two at the most, then "+1"), its label and how long it has
+    run (`npm test 17m`), with `alone` for one that runs alone. The first is named however narrow the tile, and a
+    label too long for the room left beside the hour strip is cut there with an ellipsis.
+  - Between two checks, for up to a minute with nothing running: a grey play mark and `next: billing tables`.
+  - Held, nothing run for a minute with checks waiting: a pause mark, `held 3m` and why (`waiting for memory`, `a
+    window is open`). From 5 minutes held the mark and `held` turn amber, and so does "Checks held" on the plate.
+  - Idle: `no checks running`, `last just check, 7m ago`, and `none waiting` on the second line.
+  - No data: `Checks` and `no data`, or `no data since 13:41` once the sampler has gone silent, and no second line.
+  - The second line: `18 checks waiting`, then the next checks with their waits (`billing tables 24m`), then `+14
+    more`. How many are named comes from the measured text of the labels: on a 1536 × 960 laptop panel the tile is
+    892 px wide in the machine group and names four, and 564 px in the agents group and names two.
+  - A check's tooltip is its label with its run or its wait (`billing tables, waiting 24m, next`), what it is behind
+    or the memory it asked for (`behind npm test`, `asked for 512 MiB`), then `↗ web-checkout-flow`, the session that
+    queued it; a click goes there ("Take me there", below). A check no session queued has no such line and takes no
+    click. "+N more" names the checks it stands for, up to 20, then `and 3 more`; "held" says the gate's own sentence,
+    whole. Neither takes a click. `next: billing tables` has the tooltip and the click of the check it names, as that
+    check has them on the second line. The idle and "no data" words have no tooltip, and the strip has none.
 - **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only where
   it changed. The Sessions tile's rows are the one exception: as the tile is handed sessions or placed, it builds a row
   for each session the render lists past the rows it has, never past the bound on what its placement can list, and no
@@ -1146,7 +1195,8 @@ each group of the layout that draws a card: the group's caption, then each annun
 draws (`lib/plateCaptions.js`), on a dark surface of its own. Its annunciators are the captions the hover label and
 the dropdown name, by the same words and in their one order (`lib/cockpitCaptions.js` `CAPTION_ORDER`): "Waiting on
 you" first, then the machine's waits and Swapping, Offline and Mount. It lights what the indicator's one answer says
-is lit (`litCaptionsOf`), as the extension hands it on at each change.
+is lit (`litCaptionsOf`), as the extension hands it on at each change. Two are the plates' own, after the rest:
+"Stale", and "Checks held".
 
 - **Unlit** an annunciator is its words at 32 % white. **Lit** it is amber words in a 1 px amber outline, but
   "Waiting on you", which is a filled amber cell with dark words and its count ("2 WAITING ON YOU"; from 100 up it
@@ -1160,6 +1210,12 @@ is lit (`litCaptionsOf`), as the extension hands it on at each change.
   sampler lights only the plate whose group draws the monitor or Heaviest. The monitor tile's agents track, drawn
   from the sessions source, does not light its own plate's Stale: it is drawn only where the layout has a sessions
   card, whose plate does, and one stale source is said once.
+- **"Checks held"**, after Stale, only on the plate of the group that draws the checks queue: lit while that tile is
+  amber, nothing having run for 5 minutes with checks waiting. Where the composition leaves the tile out, the plate
+  carries no "Checks held" and takes no room for it. It is not in the hover label or the dropdown: the
+  queue is watched only while its tile or this cell is seen, so the top bar could not say it truly. Its tooltip says
+  what it means and its reading (`Checks held: nothing has run for 12m, with 18 waiting; lights once nothing has run
+  for 5m with checks waiting`, then the gate's sentence), and it takes no click.
 - **The short form,** for a plate wider than its group: the group caption and the lit captions only, clipped at the
   group's edge.
 - **Its width is its legend's.** Its border, paddings, gaps and each cell's border and padding are the lengths the
@@ -1214,9 +1270,10 @@ Other clicks open what shows more of the thing clicked. None stops, changes or r
 | A row of Heaviest with a window | that window, as a dock click does |
 | Any other app's row of Heaviest | Resources, its applications page |
 | Any other row of Heaviest: a service, the containers, the kernel, "short jobs" | Resources, its processes page |
+| A check running or waiting on the checks queue, that a session queued | that session's pane, as a session row does |
 
 What takes a click shows a hand under the pointer, and its tooltip ends with a line that starts with `↗` and says
-where the click goes. An unlit caption, and "Offline", "Mount" and "Stale" lit or not, take none.
+where the click goes. An unlit caption, and "Offline", "Mount", "Stale" and "Checks held" lit or not, take none.
 
 - **The page** can be asked for only as Resources starts. Resources already open comes forward on the page it was on,
   and System Monitor, which these clicks open where Resources is not installed, is given no page. With neither
@@ -2562,9 +2619,9 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1983 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (2047 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
-- `scripts/test-resource-pulse-source.sh` (69 checks): what the extension's files say: the Shell glue's parse and the
+- `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (30 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,

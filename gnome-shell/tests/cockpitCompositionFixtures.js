@@ -37,6 +37,28 @@ export const LAYOUTS = Object.freeze({
 });
 
 /**
+ * @param {number} groupIndex - A group of the template: 0 for the machine's, 1 for the agents'.
+ * @param {string[]} cards - Its cards.
+ * @returns {Array<object>} The template with that group's cards replaced.
+ */
+function templateWithCards(groupIndex, cards) {
+    return TEMPLATE_GROUPS.map((group, index) => index === groupIndex ? {...group, cards} : group);
+}
+
+/**
+ * Layouts that name the checks queue's tile, each by where it stands. The config's reader does not take the id yet, so
+ * these are built here rather than read from a file.
+ */
+export const CHECKS_LAYOUTS = Object.freeze({
+    inTheMachineGroup: templateWithCards(0, [...TEMPLATE_GROUPS[0].cards, 'checks']),
+    inTheAgentsGroup: templateWithCards(1, ['sessions', 'checks']),
+    firstInTheMachineGroup: templateWithCards(0, ['checks', ...TEMPLATE_GROUPS[0].cards]),
+    inOneGroupOfFive: layoutOf(['system', 'apps', 'connections', 'sessions', 'checks']),
+    withConnectionsBesideTheMachine: layoutOf(['system', 'apps'], ['connections', 'checks'], ['sessions']),
+    inAGroupOfItsOwn: [...TEMPLATE_GROUPS, {id: 'queue', caption: 'QUEUE', columns: 1, cards: ['checks']}],
+});
+
+/**
  * @returns {object} A copy of the default sizes that a row may change: plain objects and arrays, nothing frozen.
  */
 export function copyOfDefaultSizes() {

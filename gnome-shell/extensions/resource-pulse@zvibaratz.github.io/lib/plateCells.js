@@ -11,7 +11,9 @@
 // - A caption lights a cell only where the plate carries it: one whose evidence the group does not draw lights
 //   nothing there.
 // - What is lit is the indicator's one answer (lib/cockpitCaptions.js litCaptionsOf): the lit captions' ids, the
-//   waiting count and the stale sources, so a plate lights what the hover label and the dropdown name.
+//   waiting count and the stale sources, so a plate lights what the hover label and the dropdown name. "Checks held",
+//   the plates' own, is lit by a flag the layer adds to that answer from the checks queue
+//   (plateLightsWithChecksHeld).
 // - A plate's one "Stale" stands for its group's sources: it is lit where a source one of its group's cards draws its
 //   own data from is one the answer names stale (the sampler for Machine stale's own half, the cockpit service's three
 //   by name). So where the machine's tiles are split between two plates, a silent sampler lights only the plate that
@@ -191,6 +193,23 @@ function shownCellLengthsPx(plateCaption, countSlotWidthPx, cellHeightPx) {
 }
 
 /**
+ * What is lit with the checks queue's "Checks held" (lib/checksTileWords.js isChecksQueueHeld), for the plates: the
+ * indicator's answer as it is where the queue is not held, so a plate handed it again draws nothing; with the queue
+ * held, the answer and a flag beside it.
+ *
+ * @param {*} lights - What is lit: the indicator's answer (lib/cockpitCaptions.js CaptionsLit), or null.
+ * @param {boolean} isChecksHeld - Whether the queue has stood still, with checks waiting, long enough to be amber.
+ * @returns {*} lights itself where the queue is not held; else a frozen copy with `isChecksHeld` true (an empty
+ *     answer's for null lights).
+ */
+export function plateLightsWithChecksHeld(lights, isChecksHeld) {
+    if (!isChecksHeld)
+        return lights;
+    const knownLights = lights !== null && typeof lights === 'object' ? lights : {};
+    return Object.freeze({...knownLights, isChecksHeld: true});
+}
+
+/**
  * Whether a plate's Stale is lit.
  *
  * @param {*} drawnCardIds - The cards the plate's group draws; anything but a list names none.
@@ -209,7 +228,8 @@ function isPlateStale(drawnCardIds, staleSourceIds) {
  *
  * @param {string} plateCaption - Its PlateCaption value.
  * @param {object} lights - What is lit (CaptionsLit, or an empty object).
- * @param {Set<string>} litNamedCaptions - The captions lit by name: every caption but "Waiting on you" and Stale.
+ * @param {Set<string>} litNamedCaptions - The captions lit by name: every caption but "Waiting on you", Stale and
+ *     Checks held.
  * @param {boolean} isStale - The plate's Stale is lit.
  * @returns {{text: string, shape: string}} Its words and shape.
  */
@@ -218,7 +238,11 @@ function cellLook(plateCaption, lights, litNamedCaptions, isStale) {
         const isLit = isWaitingOnYouLit(lights);
         return {text: waitingCaptionText(lights.waitingCount), shape: isLit ? CellShape.FILLED : CellShape.UNLIT};
     }
-    const isLit = plateCaption === PlateCaption.STALE ? isStale : litNamedCaptions.has(plateCaption);
+    let isLit = litNamedCaptions.has(plateCaption);
+    if (plateCaption === PlateCaption.STALE)
+        isLit = isStale;
+    else if (plateCaption === PlateCaption.CHECKS_HELD)
+        isLit = lights.isChecksHeld === true;
     return {text: cockpitCaptionText(plateCaption), shape: isLit ? CellShape.OUTLINE : CellShape.UNLIT};
 }
 

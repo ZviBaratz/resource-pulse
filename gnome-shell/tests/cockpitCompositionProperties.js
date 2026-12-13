@@ -3,8 +3,13 @@
 // legends. It imports nothing from gi://, so a script outside the gjs table can run the same checks under node. It
 // holds no rows.
 //
-// Inside one arrangement nothing a tile shows falls as the work area grows, but at three trades the composition
-// makes on purpose. A walk allows those three by name, and gives every one it meets with its first example.
+// Inside one arrangement nothing a tile shows falls as the work area grows, but at four trades the composition makes
+// on purpose. A walk allows those four by name, and gives every one it meets with its first example.
+//
+// The checks queue's tile is drawn with another tile of its group, at the foot of its group's column, as wide as the
+// tiles over it, the gap between bands above it; in one row under the tile it stands under. It may be left out only
+// in one row, and where the layout draws the monitor, whose form never steps down for it, unless the tile's group
+// draws Sessions and not the monitor.
 import {
     COCKPIT_TILE_CARD_ID, CONNECTIONS_FORM, MONITOR_FORMS_LARGEST_FIRST,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionGroups.js';
@@ -18,6 +23,7 @@ export const COMPOSITION_TRADE = Object.freeze({
     SESSIONS_GAINS_A_COLUMN: 'Sessions gains a column, and the column beside it gives the width',
     A_COLUMN_REACHES_THE_PAIR_WIDTH: 'a column reaches the width at which Heaviest and Connections share a row',
     CONNECTIONS_GOES_TO_ONE_LINE: 'Connections goes from a list to one line where the rankings gain a row',
+    CHECKS_TILE_ARRIVES: 'the checks tile arrives, and the tiles of its column give it its room',
 });
 /** The lengths a walk may grow. */
 export const WALKED_LENGTH = Object.freeze({WIDTH: 'width', HEIGHT: 'height'});
@@ -53,6 +59,8 @@ function formsOf(composition) {
             return tile.monitorForm;
         if (tile.cardId === COCKPIT_TILE_CARD_ID.HEAVIEST)
             return `${tile.rankingRowCount} rows`;
+        if (tile.cardId === COCKPIT_TILE_CARD_ID.CHECKS)
+            return 'checks';
         return tile.connectionsForm ?? 'sessions';
     }).join(', ');
 }
@@ -98,7 +106,7 @@ function sessionsLeastWidthPx(sizes, columnCount) {
  * @returns {object} Each tile's least width and height, by its card id.
  */
 function leastTileSizesPx(sizes, arrangement, sessionsColumnCount) {
-    const {monitor, heaviest, connections, sessions} = sizes;
+    const {monitor, heaviest, connections, sessions, checks} = sizes;
     const smallestMonitorForm = MONITOR_FORMS_LARGEST_FIRST[MONITOR_FORMS_LARGEST_FIRST.length - 1];
     const isMonitorBesideAnotherColumn = arrangement !== COCKPIT_ARRANGEMENT.STACKED;
     const monitorLeastWidthPx = isMonitorBesideAnotherColumn ? monitor.leastWidthBesideAnotherColumnPx
@@ -112,6 +120,7 @@ function leastTileSizesPx(sizes, arrangement, sessionsColumnCount) {
         [COCKPIT_TILE_CARD_ID.SESSIONS]: {
             width: sessionsLeastWidthPx(sizes, sessionsColumnCount), height: sessions.leastHeightPx,
         },
+        [COCKPIT_TILE_CARD_ID.CHECKS]: {width: 1, height: checks.heightPx},
     };
 }
 
@@ -147,22 +156,73 @@ function legendWidthOfPx(legendWidthsPx, groupIndex) {
 
 /**
  * @param {*} groups - A layout's groups.
- * @returns {string[]} The tiles the layout draws, each as `card of group place (id)`, sorted: a card is drawn once,
- *     at the first place a group that is an object names it in a list of cards.
+ * @returns {Array<{cardId: string, groupIndex: number, groupId: *, groupCardIds: string[]}>} The tiles the layout
+ *     draws, with their group's tiles: a card is drawn once, at the first place a group that is an object names it in
+ *     a list of cards, and the checks tile only with another tile of its group.
  */
-function expectedTileNamesOf(groups) {
+function expectedTilesOf(groups) {
     const placedCardIds = new Set();
-    const tileNames = [];
+    const tiles = [];
     (Array.isArray(groups) ? groups : []).forEach((group, groupIndex) => {
         const isGroup = group !== null && typeof group === 'object' && Array.isArray(group.cards);
+        const groupCardIds = [];
         for (const cardId of isGroup ? group.cards : []) {
             if (!COMPOSED_CARD_IDS.includes(cardId) || placedCardIds.has(cardId))
                 continue;
             placedCardIds.add(cardId);
-            tileNames.push(`${cardId} of group ${groupIndex} (${String(group.id)})`);
+            groupCardIds.push(cardId);
         }
+        if (groupCardIds.some(cardId => cardId !== COCKPIT_TILE_CARD_ID.CHECKS))
+            tiles.push(...groupCardIds.map(cardId => ({cardId, groupIndex, groupId: group.id, groupCardIds})));
     });
-    return tileNames.sort();
+    return tiles;
+}
+
+/**
+ * @param {*} groups - A layout's groups.
+ * @param {object} composition - A drawn composition of it.
+ * @returns {string[]} The tiles the layout draws there, each as `card of group place (id)`, sorted. The checks tile
+ *     is not among them where the composition leaves it out and may (see the head of this module).
+ */
+function expectedTileNamesOf(groups, composition) {
+    const isChecksDrawn = composition.tiles.some(tile => tile.cardId === COCKPIT_TILE_CARD_ID.CHECKS);
+    const expectedTiles = expectedTilesOf(groups);
+    const drawsTheMonitor = expectedTiles.some(tile => tile.cardId === COCKPIT_TILE_CARD_ID.MONITOR);
+    const mayLeaveOut = ({groupCardIds}) => {
+        const isInTheSessionsGroupAlone = groupCardIds.includes(COCKPIT_TILE_CARD_ID.SESSIONS) &&
+            !groupCardIds.includes(COCKPIT_TILE_CARD_ID.MONITOR);
+        return composition.arrangement === COCKPIT_ARRANGEMENT.ONE_ROW || (drawsTheMonitor && !isInTheSessionsGroupAlone);
+    };
+    return expectedTiles
+        .filter(tile => tile.cardId !== COCKPIT_TILE_CARD_ID.CHECKS || isChecksDrawn || !mayLeaveOut(tile))
+        .map(({cardId, groupIndex, groupId}) => `${cardId} of group ${groupIndex} (${String(groupId)})`)
+        .sort();
+}
+
+/**
+ * The faults of the checks tile's place: the tiles of its group over it, those that share some of its width, are as
+ * wide as it together, and the lowest of them ends the gap between bands above it; nothing of its group stands under
+ * it.
+ *
+ * @param {object} checksTile - The checks tile.
+ * @param {Array<object>} tiles - Every tile of its composition.
+ * @param {object} sizes - The sizes the composition was made with.
+ * @returns {string[]} The faults found.
+ */
+function checksTilePlaceFaults(checksTile, tiles, sizes) {
+    const isAcrossIt = tile => tile !== checksTile && tile.x < checksTile.x + checksTile.width &&
+        tile.x + tile.width > checksTile.x;
+    const tilesOfItsColumn = tiles.filter(tile => tile.groupIndex === checksTile.groupIndex && isAcrossIt(tile));
+    const tilesOverIt = tilesOfItsColumn.filter(tile => tile.y < checksTile.y);
+    if (tilesOverIt.length === 0 || tilesOverIt.length < tilesOfItsColumn.length)
+        return ['the checks tile is not at the foot of its group, under another of its tiles'];
+    const leftPx = Math.min(...tilesOverIt.map(tile => tile.x));
+    const rightPx = Math.max(...tilesOverIt.map(tile => tile.x + tile.width));
+    const bottomPx = Math.max(...tilesOverIt.map(tile => tile.y + tile.height));
+    const isPlaced = leftPx === checksTile.x && rightPx === checksTile.x + checksTile.width &&
+        checksTile.y === bottomPx + sizes.gaps.betweenBandsPx;
+    return isPlaced ? [] : [`the checks tile at ${checksTile.x},${checksTile.y} ${checksTile.width} wide is not as wide ` +
+        `as the tiles over it, ${leftPx} to ${rightPx}, the gap between bands under them at ${bottomPx}`];
 }
 
 /**
@@ -188,6 +248,8 @@ function gapBetweenTilesPx(tile, otherTile) {
  */
 function tileFormFaults(tile, composition, sizes) {
     const {cardId, width, height} = tile;
+    if (cardId === COCKPIT_TILE_CARD_ID.CHECKS)
+        return height === sizes.checks.heightPx ? [] : [`the checks tile is ${height} high`];
     if (cardId === COCKPIT_TILE_CARD_ID.MONITOR) {
         const isFormHeld = MONITOR_FORMS_LARGEST_FIRST.includes(tile.monitorForm) &&
             height === sizes.monitor.heightPxByForm[tile.monitorForm];
@@ -257,11 +319,13 @@ function tilesFaults(composition, {workArea, groups, sizes}) {
     };
     const faults = [];
     const tileNames = tiles.map(tile => `${tile.cardId} of group ${tile.groupIndex} (${String(tile.groupId)})`).sort();
-    const expectedTileNames = expectedTileNamesOf(groups);
+    const expectedTileNames = expectedTileNamesOf(groups, composition);
     if (tileNames.join('; ') !== expectedTileNames.join('; '))
         faults.push(`the tiles are ${tileNames.join('; ')}, and the layout draws ${expectedTileNames.join('; ')}`);
     tiles.forEach((tile, tileIndex) => {
         faults.push(...tileFaults(tile, composition, edgesPx, sizes));
+        if (tile.cardId === COCKPIT_TILE_CARD_ID.CHECKS)
+            faults.push(...checksTilePlaceFaults(tile, tiles, sizes));
         const previous = tiles[tileIndex - 1];
         const isInOrder = previous === undefined || tile.x >= previous.x + previous.width ||
             tile.y >= previous.y + previous.height;
@@ -411,7 +475,8 @@ export function compositionFaults(composition, {workArea, groups, sizes, heldCol
 /**
  * The faults and trades between a composition and the one a pixel shorter, inside one arrangement: nothing the
  * machine's tiles show, no height of Sessions, and not the most columns Sessions may take may fall. Connections may
- * go from a list to one line where the rankings gain a row, or where Sessions gains a column.
+ * go from a list to one line where the rankings gain a row, or where Sessions gains a column. The checks tile, once
+ * drawn, stays; where it arrives, the tiles of its column may give it their room.
  *
  * @param {object} previous - The composition a pixel shorter.
  * @param {object} composition - The composition.
@@ -420,6 +485,12 @@ export function compositionFaults(composition, {workArea, groups, sizes, heldCol
 function stepAlongHeightFindings(previous, composition) {
     const faults = [];
     const trades = [];
+    const [previousChecks, checks] = [previous, composition].map(shown => tileOf(shown, COCKPIT_TILE_CARD_ID.CHECKS));
+    if (previousChecks !== null && checks === null)
+        return {faults: ['the checks tile is left out as the height grows'], trades};
+    // The tile's room is given by the tiles of its column: Heaviest's rows, Connections' list or Sessions' height.
+    if (previousChecks === null && checks !== null)
+        return {faults, trades: [COMPOSITION_TRADE.CHECKS_TILE_ARRIVES]};
     const [previousMonitor, monitor] = [previous, composition].map(shown => tileOf(shown, COCKPIT_TILE_CARD_ID.MONITOR));
     if (monitor !== null && MONITOR_FORM_RANK[monitor.monitorForm] < MONITOR_FORM_RANK[previousMonitor.monitorForm])
         faults.push('the monitor\'s form falls as the height grows');

@@ -90,3 +90,14 @@ export function isLitCaptionClickable(caption) {
 export function isDestinationLine(line) {
     return line.startsWith(DESTINATION_LINE_PREFIX);
 }
+
+/**
+ * A check of the checks queue's tile that a session queued: its click shows that session's pane, as a session's row
+ * does, and its line names the session.
+ *
+ * @param {string|null} sessionName - The session's name; null where it is not known.
+ * @returns {string} '↗ web-checkout-flow', or the session row's own words where the name is not known.
+ */
+export function namedSessionDestinationLine(sessionName) {
+    return sessionName === null ? SESSION_DESTINATION_LINE : `${DESTINATION_LINE_PREFIX}${sessionName}`;
+}

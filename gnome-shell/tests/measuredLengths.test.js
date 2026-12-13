@@ -19,6 +19,11 @@ const STAND_IN_DEFAULT_SHEET = Object.freeze({
     connections: Object.freeze({lineHeightPx: 56, lineLeastWidthPx: 600}),
 });
 
+/** The stand-in sheet with a checks tile's height, at a value no measurement gives, so a default kept shows. */
+const STAND_IN_DEFAULT_SHEET_WITH_CHECKS = Object.freeze({
+    ...STAND_IN_DEFAULT_SHEET, checks: Object.freeze({heightPx: 70}),
+});
+
 /** A stand-in for the Sessions tile's default lengths, the same way. */
 const STAND_IN_DEFAULT_SESSIONS_LENGTHS = Object.freeze({
     aboveColumnsHeightPx: 80,
@@ -129,6 +134,19 @@ test('measuredLengths: at text scaling 1.5 they give the plate 33, the monitor 4
         fallbackNames: [],
     }));
 
+test('measuredLengths: the checks queue\'s tile is its two row lines and 36 px of border, padding and the gap ' +
+    'between them: 72 at text scaling 1, 82 at 1.25 and 90 at 1.5; a row line that reads badly leaves it at the ' +
+    'default and names it', () => {
+    const checksHeightAt = boxes => {
+        const {sheet, fallbackNames} = measuredLengths.measuredSheet(STAND_IN_DEFAULT_SHEET_WITH_CHECKS, boxes);
+        return [sheet.checks.heightPx, fallbackNames.includes('checks.heightPx')];
+    };
+    assertEqual({
+        byScaling: [1, 1.25, 1.5].map(scaling => checksHeightAt(ST_LINE_BOXES_BY_SCALING[scaling])),
+        badRow: checksHeightAt(withReading(LineKind.ROW, NaN)),
+    }, {byScaling: [[72, false], [82, false], [90, false]], badRow: [70, true]});
+});
+
 test('measuredLengths: the Sessions tile at text scaling 1, 1.25 and 1.5: 80, 90 and 99 above the columns; a heading ' +
     '24, 28 and 31; "+N more" 22, 26 and 30; a waiting row 45, 50 and 55, a working one 24, 29 and 33, any other 21, ' +
     '26 and 30', () =>
@@ -193,7 +211,7 @@ test('measuredLengths: a row line that reads badly (missing, null, a string, NaN
         BAD_READINGS.map(() => ({
             plate: 26, monitor: {wide: 384, medium: 352, small: 328}, heaviest: [89, 24], connectionsLine: 56,
             fallbackNames: ['monitor.heightPxByForm.wide', 'monitor.heightPxByForm.medium',
-                'monitor.heightPxByForm.small', 'heaviest.rowHeightPx', 'connections.lineHeightPx'],
+                'monitor.heightPxByForm.small', 'heaviest.rowHeightPx', 'connections.lineHeightPx', 'checks.heightPx'],
         }))));
 
 /**
@@ -218,7 +236,8 @@ test('measuredLengths: a waiting name that reads badly leaves a waiting row at t
 
 test('measuredLengths: line boxes that are not an object leave the defaults themselves and name every length', () => {
     const everySheetLength = ['plate.heightPx', 'monitor.heightPxByForm.wide', 'monitor.heightPxByForm.medium',
-        'monitor.heightPxByForm.small', 'heaviest.fixedHeightPx', 'heaviest.rowHeightPx', 'connections.lineHeightPx'];
+        'monitor.heightPxByForm.small', 'heaviest.fixedHeightPx', 'heaviest.rowHeightPx', 'connections.lineHeightPx',
+        'checks.heightPx'];
     assertEqual({
         notObjects: [null, 'boxes', 42].map(boxes => {
             const {sheet, fallbackNames} = measuredLengths.measuredSheet(STAND_IN_DEFAULT_SHEET, boxes);
@@ -277,6 +296,27 @@ test('measuredLengths: a legend is the plate\'s border and room at both ends, it
     // Machine: 1 + 12 + 60 + 8 + 7 × (2 + 8 + 8) + 334 + 4 + 1. Agents: 1 + 12 + 50 + 8 + (2 + 136) + (2 + 16 + 38) +
     // 4 + 1.
     assertEqual(measuredLengths.plateLegendWidthsPx(TEMPLATE_GROUPS, captionWidths()), [546, 270]));
+
+test('measuredLengths: "Checks held" takes its cell and the gap before it in the legend of the plate that carries ' +
+    'it, and that room is put in the sheet beside the checks queue\'s tile, where the composition reads it; a ' +
+    'width that reads badly leaves the sheet as it was', () => {
+    const widths = captionWidths({annunciatorWidthsPx: {...ANNUNCIATOR_WIDTHS_PX, 'Checks held': 80}});
+    const machineWithChecks = {...TEMPLATE_GROUPS[0], cards: [...TEMPLATE_GROUPS[0].cards, 'checks']};
+    const legendWithChecksPx = measuredLengths.plateLegendWidthsPx([machineWithChecks], widths)[0];
+    const legendWithoutPx = measuredLengths.plateLegendWidthsPx([TEMPLATE_GROUPS[0]], widths)[0];
+    const sheet = {plate: {heightPx: 26}, checks: {heightPx: 72, heldCaptionRoomPx: 0}};
+    const sheetWithRoom = measuredLengths.sheetWithChecksHeldCaptionRoom?.(sheet, widths.annunciatorWidthsPx);
+    assertEqual({
+        legendDifferencePx: legendWithChecksPx - legendWithoutPx,
+        sheetWithRoom,
+        badReadings: [{}, {'Checks held': NaN}, null].map(annunciatorWidthsPx =>
+            measuredLengths.sheetWithChecksHeldCaptionRoom?.(sheet, annunciatorWidthsPx) === sheet),
+    }, {
+        legendDifferencePx: 2 + 16 + 80,
+        sheetWithRoom: {plate: {heightPx: 26}, checks: {heightPx: 72, heldCaptionRoomPx: 2 + 16 + 80}},
+        badReadings: [true, true, true],
+    });
+});
 
 test('measuredLengths: a plate over Connections alone carries Offline, Mount and Stale', () =>
     assertEqual(measuredLengths.plateLegendWidthsPx(

@@ -7,6 +7,7 @@ import {test, assertEqual} from './harness.js';
 import {compiledMethodOf, methodBody, moduleConstantOf, readExtensionFile} from './shellSourceReading.js';
 // Read through the namespace, so a missing export fails its row rather than the whole run.
 import * as sourceDrawingModule from '../extensions/resource-pulse@zvibaratz.github.io/cockpitSourceDrawing.js';
+import * as checksPresenceModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/checksPresence.js';
 import {CockpitClientState} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 import {RateLimitedLogger} from '../extensions/resource-pulse@zvibaratz.github.io/lib/errorLog.js';
 import {
@@ -365,6 +366,7 @@ function cockpitLayerStandIn(tile, cockpitClient) {
         _drawTile: compiledMethodOf(LAYER_SOURCE_FILE, '_drawTile(cardId, {wasHeld = false} = {}) {',
             ['cardId', '{wasHeld = false} = {}'], {
             SNAPSHOT_TILE_DRAWERS_BY_ID: {}, drawCockpitDataCard: sourceDrawingModule.drawCockpitDataCard,
+            CHECKS_CARD_ID: checksPresenceModule.CHECKS_CARD_ID,
         }),
     };
     const pacing = new sourceDrawingModule.CockpitSourcePacing({

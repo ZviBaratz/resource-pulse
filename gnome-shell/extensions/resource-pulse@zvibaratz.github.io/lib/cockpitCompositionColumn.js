@@ -4,8 +4,12 @@
 // A column's tiles stand one under the other, each as wide as the column, in bands. Heaviest and Connections share a
 // row, a pair, where they stand next to each other in their group, the ranking is at its fewest rows, and the column
 // is wide enough for both. The machine's tiles give height in steps (see compositionSizesFacts). One tile of a column
-// takes the height that is left: Sessions, or Connections alone in its column, which is then a list.
-import {COCKPIT_TILE_CARD_ID, CONNECTIONS_FORM, MONITOR_FORMS_LARGEST_FIRST} from './cockpitCompositionGroups.js';
+// takes the height that is left: Sessions, or Connections alone in its column, which is then a list. The checks
+// queue's tile is a band of its own at the foot of its group, as wide as the column, the gap between bands above it;
+// it counts as no tile of the column for its forms, and where the column holds Sessions, Sessions gives it the height.
+import {
+    COCKPIT_TILE_CARD_ID, CONNECTIONS_FORM, MONITOR_FORMS_LARGEST_FIRST, cardIdsBesideTheChecksTile,
+} from './cockpitCompositionGroups.js';
 
 const SMALLEST_MONITOR_FORM = MONITOR_FORMS_LARGEST_FIRST[MONITOR_FORMS_LARGEST_FIRST.length - 1];
 /**
@@ -29,6 +33,8 @@ const FULL_MACHINE_GROUPS = Object.freeze([Object.freeze({
  * @property {number} pairLeastWidthPx - The least width at which Heaviest and Connections share a row.
  * @property {Map<object, Map<string, object>>} columnPlansByColumn - Each column's plans, by its list of groups, then
  *     by step, gap and whether the column is wide enough for a pair.
+ * @property {Map<object, Array<object>>} columnsWithoutTheChecksTile - Each column that holds the checks tile, by its
+ *     list of groups, as the same column without it (lib/cockpitCompositionChecks.js).
  */
 
 /**
@@ -81,14 +87,25 @@ function fixedTileHeightPx(cardId, step, heaviestHeightPx, isOnlyTile, sizes) {
 }
 
 /**
- * @param {Array<{isPair: boolean, heightPx: number|null}>} rows - Rows, top to bottom.
+ * @param {{cardIds: string[]}} row - A row.
+ * @returns {boolean} Whether it is the checks tile's band.
+ */
+function isChecksBand(row) {
+    return row.cardIds[0] === COCKPIT_TILE_CARD_ID.CHECKS;
+}
+
+/**
+ * @param {Array<{cardIds: string[], isPair: boolean, heightPx: number|null}>} rows - Rows, top to bottom.
  * @param {number} pairGapPx - The gap above and below a row that holds a pair.
- * @param {number} betweenBandsPx - The gap between two rows otherwise.
+ * @param {number} betweenBandsPx - The gap between two rows otherwise, and always above the checks tile's band, so
+ *     that the band costs its column the same height whatever stands over it.
  * @returns {number[]} The gap above each row after the first.
  */
 function gapsBetweenRowsPx(rows, pairGapPx, betweenBandsPx) {
-    return rows.slice(1).map((row, rowIndexAfterFirst) =>
-        row.isPair || rows[rowIndexAfterFirst].isPair ? pairGapPx : betweenBandsPx);
+    return rows.slice(1).map((row, rowIndexAfterFirst) => {
+        const isNextToAPair = row.isPair || rows[rowIndexAfterFirst].isPair;
+        return isNextToAPair && !isChecksBand(row) ? pairGapPx : betweenBandsPx;
+    });
 }
 
 /**
@@ -102,7 +119,8 @@ function rowsHeightPx(rows, gapsPx) {
 }
 
 /**
- * The rows of one group at a step.
+ * The rows of one group at a step: its tiles as they would stand without the checks tile, then the checks tile's band
+ * at its foot where the group draws it, wherever the layout names it in the group.
  *
  * @param {string[]} cardIds - The group's cards in this column.
  * @param {object} rowFacts - What every row of the column shares.
@@ -115,18 +133,21 @@ function rowsHeightPx(rows, gapsPx) {
  */
 function groupRows(cardIds, {isPairStep, step, heaviestHeightPx, isOnlyTile, sizes}) {
     const pairCardIds = [COCKPIT_TILE_CARD_ID.HEAVIEST, COCKPIT_TILE_CARD_ID.CONNECTIONS];
+    const tileCardIds = cardIdsBesideTheChecksTile(cardIds);
     const rows = [];
-    for (let cardIndex = 0; cardIndex < cardIds.length; cardIndex++) {
-        const twoCardIds = [cardIds[cardIndex], cardIds[cardIndex + 1]];
+    for (let cardIndex = 0; cardIndex < tileCardIds.length; cardIndex++) {
+        const twoCardIds = [tileCardIds[cardIndex], tileCardIds[cardIndex + 1]];
         const isPair = isPairStep && pairCardIds.every(cardId => twoCardIds.includes(cardId));
         if (isPair) {
             rows.push({cardIds: twoCardIds, isPair: true, heightPx: heaviestHeightPx});
             cardIndex++;
             continue;
         }
-        const heightPx = fixedTileHeightPx(cardIds[cardIndex], step, heaviestHeightPx, isOnlyTile, sizes);
-        rows.push({cardIds: [cardIds[cardIndex]], isPair: false, heightPx});
+        const heightPx = fixedTileHeightPx(tileCardIds[cardIndex], step, heaviestHeightPx, isOnlyTile, sizes);
+        rows.push({cardIds: [tileCardIds[cardIndex]], isPair: false, heightPx});
     }
+    if (tileCardIds.length < cardIds.length)
+        rows.push({cardIds: [COCKPIT_TILE_CARD_ID.CHECKS], isPair: false, heightPx: sizes.checks.heightPx});
     return rows;
 }
 
@@ -138,10 +159,11 @@ function groupRows(cardIds, {isPairStep, step, heaviestHeightPx, isOnlyTile, siz
  * @param {{monitorForm: string, rankingRowCount: number}} step - The step.
  * @param {number} pairGapPx - The gap above and below a row that holds a pair.
  * @param {CompositionFacts} compositionFacts - The composition's facts.
- * @returns {object} `{groupPlans, fixedHeightPx, otherTilesHeightPx, flexibleCardId, hasPair}`: each group's rows,
- *     the gaps between them and the gap above the group; the height of everything but the flexible tile, plates and
- *     gaps included; the height of the tiles other than Sessions with the gaps between them, group by group, as if
- *     Sessions were not among them; the tile that takes what is left, or null; and whether a row holds a pair.
+ * @returns {object} `{groupPlans, fixedHeightPx, otherTilesHeightPx, checksBandHeightPx, flexibleCardId, hasPair}`:
+ *     each group's rows, the gaps between them and the gap above the group; the height of everything but the flexible
+ *     tile, plates and gaps included; the height of the tiles other than Sessions and the checks tile with the gaps
+ *     between them, group by group, as if neither were among them; the checks tile's band and the gap above it, 0
+ *     where the column does not draw it; the tile that takes what is left, or null; and whether a row holds a pair.
  */
 function planColumnRows(columnGroups, isWideEnoughForAPair, step, pairGapPx, {sizes, plateStandPx}) {
     const columnCardIds = columnGroups.flatMap(group => group.cardIds);
@@ -153,17 +175,21 @@ function planColumnRows(columnGroups, isWideEnoughForAPair, step, pairGapPx, {si
         isPairStep: step.rankingRowCount === sizes.heaviest.leastRowCount && isWideEnoughForAPair,
         step,
         heaviestHeightPx: sizes.heaviest.fixedHeightPx + step.rankingRowCount * sizes.heaviest.rowHeightPx,
-        isOnlyTile: columnCardIds.length === 1,
+        isOnlyTile: cardIdsBesideTheChecksTile(columnCardIds).length === 1,
         sizes,
     };
     let flexibleCardId = null;
     let tilesAndInnerGapsHeightPx = 0;
     let otherTilesHeightPx = 0;
+    let checksBandHeightPx = 0;
     const groupPlans = columnGroups.map(group => {
         const rows = groupRows(group.cardIds, rowFacts);
         const rowGapsPx = gapsBetweenRowsPx(rows, pairGapPx, sizes.gaps.betweenBandsPx);
         tilesAndInnerGapsHeightPx += rowsHeightPx(rows, rowGapsPx);
-        const otherRows = rows.filter(row => row.cardIds[0] !== COCKPIT_TILE_CARD_ID.SESSIONS);
+        // The checks tile's band is the last row of its group, never the first (lib/cockpitCompositionGroups.js).
+        if (isChecksBand(rows[rows.length - 1]))
+            checksBandHeightPx += rowGapsPx[rowGapsPx.length - 1] + sizes.checks.heightPx;
+        const otherRows = rows.filter(row => row.cardIds[0] !== COCKPIT_TILE_CARD_ID.SESSIONS && !isChecksBand(row));
         otherTilesHeightPx += rowsHeightPx(otherRows, gapsBetweenRowsPx(otherRows, pairGapPx, sizes.gaps.betweenBandsPx));
         flexibleCardId = rows.find(row => row.heightPx === null)?.cardIds[0] ?? flexibleCardId;
         return {group, rows, rowGapsPx, groupGapPx};
@@ -171,7 +197,7 @@ function planColumnRows(columnGroups, isWideEnoughForAPair, step, pairGapPx, {si
     const groupGapsHeightPx = Math.max(0, columnGroups.length - 1) * groupGapPx;
     const fixedHeightPx = tilesAndInnerGapsHeightPx + columnGroups.length * plateStandPx + groupGapsHeightPx;
     const hasPair = groupPlans.some(({rows}) => rows.some(row => row.isPair));
-    return {groupPlans, fixedHeightPx, otherTilesHeightPx, flexibleCardId, hasPair};
+    return {groupPlans, fixedHeightPx, otherTilesHeightPx, checksBandHeightPx, flexibleCardId, hasPair};
 }
 
 /**
@@ -198,14 +224,15 @@ function fullMachineGroupHeightAtStepPx(stepIndex, pairGapPx, compositionFacts) 
  * @param {boolean} isSessionsHeld - Whether Sessions' height is held at each step.
  * @param {CompositionFacts} compositionFacts - The composition's facts.
  * @returns {{leastPx: number, mostPx: number}} The range: nothing for a column with no flexible tile; Infinity as the
- *     most where nothing holds it.
+ *     most where nothing holds it. Where Sessions is held and the column draws the checks tile, Sessions gives the
+ *     tile's band out of its most, so the column is as tall as without the tile.
  */
 function flexibleHeightRangePx(plan, stepIndex, pairGapPx, isSessionsHeld, compositionFacts) {
     const {sizes} = compositionFacts;
     if (plan.flexibleCardId === COCKPIT_TILE_CARD_ID.SESSIONS) {
-        const heldPx = isSessionsHeld
-            ? Math.max(plan.otherTilesHeightPx, fullMachineGroupHeightAtStepPx(stepIndex, pairGapPx, compositionFacts))
-            : Infinity;
+        const heldWithoutTheChecksTilePx = Math.max(plan.otherTilesHeightPx,
+            fullMachineGroupHeightAtStepPx(stepIndex, pairGapPx, compositionFacts));
+        const heldPx = isSessionsHeld ? heldWithoutTheChecksTilePx - plan.checksBandHeightPx : Infinity;
         return {leastPx: sizes.sessions.leastHeightPx, mostPx: heldPx};
     }
     if (plan.flexibleCardId === COCKPIT_TILE_CARD_ID.CONNECTIONS)
@@ -227,14 +254,18 @@ function flexibleHeightRangePx(plan, stepIndex, pairGapPx, isSessionsHeld, compo
  * @param {number} heightBudgetPx - The height it may take, plates included.
  * @param {boolean} isSessionsHeld - Whether Sessions' height is held at each step.
  * @param {CompositionFacts} compositionFacts - The composition's facts.
+ * @param {function(object): boolean} [isStepTried] - Which steps are tried, by step: every one unless given.
  * @returns {object|null} `{plan, stepIndex, step, flexibleHeightPx, heightPx}`: the plan, its step, the flexible
  *     tile's height and the column's; null where no step fits.
  */
-export function fitCockpitColumn(columnGroups, widthPx, heightBudgetPx, isSessionsHeld, compositionFacts) {
+export function fitCockpitColumn(columnGroups, widthPx, heightBudgetPx, isSessionsHeld, compositionFacts,
+    isStepTried = () => true) {
     const {sizes, steps, pairLeastWidthPx} = compositionFacts;
     const isWideEnoughForAPair = widthPx >= pairLeastWidthPx;
     let tallestSessionsFit = null;
     for (let stepIndex = 0; stepIndex < steps.length; stepIndex++) {
+        if (!isStepTried(steps[stepIndex]))
+            continue;
         for (const pairGapPx of sizes.gaps.aroundAPairChoicesPx) {
             const plan = columnPlan(columnGroups, isWideEnoughForAPair, stepIndex, pairGapPx, compositionFacts);
             const holdsSessions = plan.flexibleCardId === COCKPIT_TILE_CARD_ID.SESSIONS;
@@ -326,7 +357,7 @@ function pairTiles(row, group, [leftPx, topPx, widthPx, heightPx], step, sizes) 
 
 /**
  * Turns a fitted column into rectangles, from its top left corner. A plate is as wide as its column here; its legend
- * is counted once the arrangement is placed.
+ * is counted once the arrangement is placed. The checks tile's band is as wide as the column.
  *
  * @param {object} fit - fitCockpitColumn's result.
  * @param {{leftPx: number, topPx: number, widthPx: number}} place - Where the column stands.
@@ -365,7 +396,8 @@ export function cockpitColumnRectangles(fit, {leftPx, topPx, widthPx}, {sizes, p
  * The least width of a column's tiles other than Sessions. Connections is one line, at a line's least width, where
  * its column holds another tile, Sessions counted; alone in its column it is a list.
  *
- * @param {string[]} cardIds - Every card of the column, Sessions among them where it is there.
+ * @param {string[]} cardIds - Every card of the column, Sessions among them where it is there. The checks tile
+ *     counts as none: it has no least width of its own.
  * @param {boolean} standsBesideAnotherColumn - Whether another column stands beside it.
  * @param {object} sizes - The sizes in whole pixels.
  * @returns {number} The least width; 0 with no such tile.
@@ -373,7 +405,8 @@ export function cockpitColumnRectangles(fit, {leftPx, topPx, widthPx}, {sizes, p
 export function machineTilesLeastWidthPx(cardIds, standsBesideAnotherColumn, sizes) {
     const monitorLeastWidthPx = standsBesideAnotherColumn ? sizes.monitor.leastWidthBesideAnotherColumnPx
         : sizes.monitor.leastWidthPx;
-    const connectionsLeastWidthPx = cardIds.length > 1 ? sizes.connections.lineLeastWidthPx
+    const isConnectionsWithAnotherTile = cardIdsBesideTheChecksTile(cardIds).length > 1;
+    const connectionsLeastWidthPx = isConnectionsWithAnotherTile ? sizes.connections.lineLeastWidthPx
         : sizes.connections.listLeastWidthPx;
     return Math.max(
         cardIds.includes(COCKPIT_TILE_CARD_ID.MONITOR) ? monitorLeastWidthPx : 0,
@@ -385,14 +418,15 @@ export function machineTilesLeastWidthPx(cardIds, standsBesideAnotherColumn, siz
  * Where a column of the machine's tiles stops gaining width: Connections alone at its list's stop, Heaviest alone at
  * its own stop, anything else where the monitor stops.
  *
- * @param {string[]} cardIds - Every card of the column; Sessions is not among them.
+ * @param {string[]} cardIds - Every card of the column; Sessions is not among them. The checks tile counts as none.
  * @param {object} sizes - The sizes in whole pixels.
  * @returns {number} The width.
  */
 export function machineColumnStopWidthPx(cardIds, sizes) {
-    if (cardIds.length === 1 && cardIds[0] === COCKPIT_TILE_CARD_ID.CONNECTIONS)
+    const tileCardIds = cardIdsBesideTheChecksTile(cardIds);
+    if (tileCardIds.length === 1 && tileCardIds[0] === COCKPIT_TILE_CARD_ID.CONNECTIONS)
         return sizes.connections.listStopWidthPx;
-    if (cardIds.length === 1 && cardIds[0] === COCKPIT_TILE_CARD_ID.HEAVIEST)
+    if (tileCardIds.length === 1 && tileCardIds[0] === COCKPIT_TILE_CARD_ID.HEAVIEST)
         return sizes.heaviest.stopWidthPx;
     return sizes.monitor.stopWidthPx;
 }

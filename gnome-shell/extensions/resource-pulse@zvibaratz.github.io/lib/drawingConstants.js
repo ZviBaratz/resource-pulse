@@ -261,6 +261,27 @@ export const CONNECTIONS_RULE_HEIGHT_PX = 1;
 export const CONNECTIONS_RULE_GAP_PX = 8;
 
 /**
+ * The checks queue's tile: two lines in the rows' size, its label line (what runs, beside the hour strip) over its
+ * waiting line, with the same height in every state. Its padding inside its border above the label line and below
+ * the waiting line, and the gap between the two lines.
+ */
+export const CHECKS_TILE_PADDING_TOP_PX = 13;
+export const CHECKS_TILE_PADDING_BOTTOM_PX = 13;
+export const CHECKS_TILE_LINE_GAP_PX = 8;
+/** The checks queue's tile less its two lines: 36, so 72 with two 18 px row lines at the default text size. */
+export const CHECKS_TILE_FIXED_HEIGHT_PX = 2 * TILE_BORDER_WIDTH_PX + CHECKS_TILE_PADDING_TOP_PX +
+    CHECKS_TILE_LINE_GAP_PX + CHECKS_TILE_PADDING_BOTTOM_PX;
+/** The room between two parts of a line of the checks queue's tile: two checks, the count and the first, "+N more". */
+export const CHECKS_TILE_ITEM_GAP_PX = 22;
+/** The room between a check's label and its age, and before "alone". */
+export const CHECKS_TILE_WORD_GAP_PX = 6;
+/** The play or pause mark before the label line, and the room after it. */
+export const CHECKS_TILE_MARK_SIZE_PX = 14;
+export const CHECKS_TILE_MARK_GAP_PX = 8;
+/** The room between the hour strip and its "1 h" and "now", and before the strip's block on the label line. */
+export const CHECKS_TILE_STRIP_GAP_PX = 10;
+
+/**
  * The Sessions tile above its columns of groups, less its title line and its strips' scale line: the room above and
  * below its content and the gap under its title. The tile draws each with these constants.
  */
@@ -394,6 +415,12 @@ export const SESSION_STRIP_WAITING_RGBA = [0xf0 / 0xff, 0xb4 / 0xff, 0x29 / 0xff
 export const SESSION_STRIP_WAITED_RGBA = [1, 1, 1, 0.3];
 /** The strip's track as [red, green, blue, alpha], each 0–1: faint, so a quiet hour reads as a line. */
 export const SESSION_STRIP_TRACK_RGBA = [1, 1, 1, 0.12];
+/**
+ * The checks' hour strip inks, as [red, green, blue, alpha]: a minute in which a check ran is the working band of a
+ * session's strip; one in which a check ended, the CPU teal at full strength, over the strip's height.
+ */
+export const CHECKS_HOUR_RAN_RGBA = SESSION_STRIP_WORKING_RGBA;
+export const CHECKS_HOUR_ENDED_RGBA = CPU_GRAPH_RGBA;
 /** A session's context, in percent as drawn (whole), from which every row shows its context tag, outlined. */
 export const SESSION_CONTEXT_CAUTION_PERCENT = 80;
 /** The room at each side of an outlined context tag's words, inside its border. */

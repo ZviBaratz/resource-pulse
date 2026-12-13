@@ -43,7 +43,8 @@ function errorOf(text) {
 
 const SINGLE_GROUP_ROW = ['g', 1, ['system']];
 
-test('cockpitConfig: the shipped template parses to the shipped layout, naming each card the cockpit draws once', () => {
+test('cockpitConfig: the shipped template parses to the shipped layout, naming each card the cockpit draws once but ' +
+    'the checks queue\'s, which needs checks-gate', () => {
     const {layout, error} = cockpitConfig.parseCockpitConfig(readSource(TEMPLATE_PATH));
     assertEqual(error, null);
     assertEqual(layout.monitor, {vendor: null, product: null});
@@ -52,7 +53,20 @@ test('cockpitConfig: the shipped template parses to the shipped layout, naming e
         ['agents', 1, ['sessions']],
     ]);
     assertEqual(layout.groups.map(g => g.caption), ['MACHINE', 'AGENTS']);
-    assertEqual(layout.groups.flatMap(g => g.cards).sort(), [...constants.COCKPIT_DRAWN_CARD_IDS].sort());
+    const drawnCardIdsButTheChecksQueue = constants.COCKPIT_DRAWN_CARD_IDS.filter(cardId => cardId !== 'checks');
+    assertEqual(layout.groups.flatMap(g => g.cards).sort(), drawnCardIdsButTheChecksQueue.sort());
+});
+test('cockpitConfig: a layout may name the checks queue\'s card, after Connections in the machine group or in the ' +
+    'agents group, and a group of it alone', () => {
+    const inTheMachineGroup = configTextOf([['machine', 2, ['system', 'apps', 'connections', 'checks']],
+        ['agents', 1, ['sessions']]]);
+    const inTheAgentsGroup = configTextOf([['machine', 2, ['system', 'apps', 'connections']],
+        ['agents', 1, ['sessions', 'checks']]]);
+    const alone = configTextOf([['machine', 2, ['system']], ['queue', 1, ['checks']]]);
+    assertEqual([inTheMachineGroup, inTheAgentsGroup, alone].map(text => {
+        const {layout, error} = cockpitConfig.parseCockpitConfig(text);
+        return [error, layout.groups.flatMap(g => g.cards).includes('checks')];
+    }), [[null, true], [null, true], [null, true]]);
 });
 test('cockpitConfig: the layout for the template survives cockpitProtocol.parseLayout unchanged', () => {
     const {layout} = cockpitConfig.parseCockpitConfig(readSource(TEMPLATE_PATH));

@@ -497,8 +497,8 @@ test('cockpitComposition inputs: a call changes nothing it is given, and takes f
 // The tiles a layout draws
 // ---------------------------------------------------------------------------------------------------------------
 
-test('cockpitCompositionGroups: the four tiles the composition places are the cards the cockpit draws', () => {
-    assertEqual([...Object.values(COCKPIT_TILE_CARD_ID)].sort(), [...COCKPIT_DRAWN_CARD_IDS].sort());
+test('cockpitCompositionGroups: the tiles the composition places are the cards the cockpit draws', () => {
+    assertEqual(Object.values(COCKPIT_TILE_CARD_ID), COCKPIT_DRAWN_CARD_IDS);
 });
 
 test('cockpitCompositionGroups: drawnCockpitGroups gives each group that draws a tile, by its place, with the ' +

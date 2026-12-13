@@ -207,3 +207,119 @@ test('checks tile words: the same checks read later say the later ages, with no 
         '18m', ['25m', '25m', '23m', '19m'], `${MOVING_HOUR.slice(1)}r`, ['held 4m', false], ['held 5m', true],
     ]);
 });
+
+test('checks tile pointer: the running check\'s tooltip is its label and run, the memory it asked for and the ' +
+    'session that queued it, which a click goes to; each waiting one\'s its wait, the next one marked, what it is ' +
+    'behind and its memory, with no click where no session queued it; "+N more" names the rest it stands for', () => {
+    const checks = makeChecks({waiting: [waitingCheck('billing tables', 24.5, {sessionId: 'wB:p2',
+        sessionName: 'billing-api'}), ...WAITING_CHECKS.slice(1)]});
+    const words = wordsOf(checks);
+    assertEqual(checksTileWordsModule.checksTilePointerWords(checks, words, NOW_USEC), {
+        running: [{tooltipLines: ['npm test, running 17m', 'asked for 1.0 GiB', '↗ web-checkout-flow'],
+            sessionId: 'wT:p1'}],
+        moreRunningTooltipLines: [],
+        leadTooltipLines: [],
+        leadSessionId: null,
+        waiting: [
+            {tooltipLines: ['billing tables, waiting 24m, next', 'behind npm test', 'asked for 512 MiB',
+                '↗ billing-api'], sessionId: 'wB:p2'},
+            {tooltipLines: ['pre-commit, waiting 24m', 'behind billing tables', 'asked for 512 MiB'], sessionId: null},
+            {tooltipLines: ['just check, waiting 22m', 'behind pre-commit', 'asked for 512 MiB'], sessionId: null},
+            {tooltipLines: ['e2e smoke, waiting 18m', 'behind just check', 'asked for 512 MiB'], sessionId: null},
+        ],
+        moreWaitingTooltipLines: ['cargo test', 'and 13 more'],
+    });
+});
+
+test('checks tile pointer: a check that runs alone says so; one whose session has no name goes to its pane; a ' +
+    'running check past the line\'s room is in "+1"\'s tooltip; one that asked for no memory says none', () => {
+    const running = [runningCheck('nested perf pair', 31, {isExclusive: true, sessionName: null}),
+        runningCheck('just check', 2, {neededMemoryBytes: null, sessionId: null})];
+    const checks = makeChecks({running});
+    const words = wordsOf(checks, {mostRunningNamed: 1});
+    const pointer = checksTileWordsModule.checksTilePointerWords(checks, words, NOW_USEC);
+    assertEqual([pointer.running, pointer.moreRunningTooltipLines], [
+        [{tooltipLines: ['nested perf pair, running 31m, alone', 'asked for 1.0 GiB', '↗ its pane'],
+            sessionId: 'wT:p1'}],
+        ['just check, running 2m'],
+    ]);
+});
+
+test('checks tile pointer: "held" carries the gate\'s own sentence, whole, and no session; with nothing running the ' +
+    'next check is behind nothing; idle carries none; no data, or no words, point at nothing', () => {
+    const held = heldChecks(12 * SECONDS_PER_MINUTE, 'memory');
+    const heldPointer = checksTileWordsModule.checksTilePointerWords(held, wordsOf(held), NOW_USEC);
+    const idle = makeChecks({running: [], waiting: [], waitingCount: 0});
+    const idlePointer = checksTileWordsModule.checksTilePointerWords(idle, wordsOf(idle), NOW_USEC);
+    const empty = {running: [], moreRunningTooltipLines: [], leadTooltipLines: [], leadSessionId: null, waiting: [],
+        moreWaitingTooltipLines: []};
+    assertEqual([[heldPointer.leadTooltipLines, heldPointer.leadSessionId], heldPointer.waiting[0].tooltipLines,
+        [idlePointer.leadTooltipLines, idlePointer.leadSessionId],
+        checksTileWordsModule.checksTilePointerWords(null, wordsOf(null), NOW_USEC),
+        checksTileWordsModule.checksTilePointerWords(makeChecks(), wordsOf(makeChecks(), {isSamplerSilent: true}),
+            NOW_USEC),
+        checksTileWordsModule.checksTilePointerWords(makeChecks(), null, NOW_USEC)], [
+        [['memory: needs 10240 MiB available'], null], ['billing tables, waiting 24m, next', 'asked for 512 MiB'],
+        [[], null], empty, empty, empty,
+    ]);
+});
+
+test('checks tile pointer: between two checks the lead, "next:" and the first waiting check, hands on that check\'s ' +
+    'tooltip and session, so it hovers and clicks as the same check on the second line, and does so where the second ' +
+    'line names none; a first check no session queued gives the lead its lines and no click', () => {
+    const queuedBySession = waitingCheck('billing tables', 24.5, {sessionId: 'wB:p2', sessionName: 'billing-api'});
+    const between = makeChecks({running: [], waiting: [queuedBySession, ...WAITING_CHECKS.slice(1)],
+        hold: {sinceUsec: minutesAgoUsec(0.5), waitsOn: 'memory', reason: 'memory: needs 10240 MiB available'}});
+    const leadOf = (checks, options) => {
+        const words = wordsOf(checks, options);
+        const pointer = checksTileWordsModule.checksTilePointerWords(checks, words, NOW_USEC);
+        return {leadText: words.leadText, tooltipLines: pointer.leadTooltipLines, sessionId: pointer.leadSessionId,
+            isTheFirstWaitingOnes: pointer.waiting.length === 0 ||
+                JSON.stringify(pointer.waiting[0]) === JSON.stringify({tooltipLines: pointer.leadTooltipLines,
+                    sessionId: pointer.leadSessionId})};
+    };
+    const firstLines = ['billing tables, waiting 24m, next', 'asked for 512 MiB'];
+    assertEqual({
+        named: leadOf(between), noneNamed: leadOf(between, {mostWaitingNamed: 0}),
+        noSession: leadOf(heldChecks(30, 'memory')),
+    }, {
+        named: {leadText: 'next: billing tables', tooltipLines: [...firstLines, '↗ billing-api'], sessionId: 'wB:p2',
+            isTheFirstWaitingOnes: true},
+        noneNamed: {leadText: 'next: billing tables', tooltipLines: [...firstLines, '↗ billing-api'],
+            sessionId: 'wB:p2', isTheFirstWaitingOnes: true},
+        noSession: {leadText: 'next: billing tables', tooltipLines: firstLines, sessionId: null,
+            isTheFirstWaitingOnes: true},
+    });
+});
+
+test('checks tile pointer: "+N more" names at most twenty labels, then counts the rest', () => {
+    const waiting = Array.from({length: 30}, (_, index) => waitingCheck(`check ${index}`, 60 - index));
+    const checks = makeChecks({waiting, waitingCount: 35});
+    const pointer = checksTileWordsModule.checksTilePointerWords(checks, wordsOf(checks), NOW_USEC);
+    const expectedLabels = Array.from({length: 20}, (_, index) => `check ${index + 4}`);
+    assertEqual(pointer.moreWaitingTooltipLines, [...expectedLabels, 'and 11 more']);
+});
+
+test('checks tile: the queue is held, for the plate\'s "Checks held", exactly when the tile is amber: from five ' +
+    'minutes with nothing running and checks waiting; never for a queue that moves, an idle one or checks not known',
+() => {
+    const isHeld = checks => checksTileWordsModule.isChecksQueueHeld(checks, NOW_USEC);
+    const idle = makeChecks({running: [], waiting: [], waitingCount: 0});
+    const withoutGate = makeChecks({isGateInstalled: false, running: [], hold: {sinceUsec: minutesAgoUsec(20),
+        waitsOn: 'memory', reason: null}});
+    assertEqual([heldChecks(5 * SECONDS_PER_MINUTE, 'memory'), heldChecks(5 * SECONDS_PER_MINUTE - 1, 'memory'),
+        makeChecks(), idle, null, withoutGate].map(isHeld), [true, false, false, false, false, false]);
+});
+
+test('checks tile: the plate\'s "Checks held" tooltip says what lights it and its reading: held with the gate\'s ' +
+    'sentence, a queue that moves, an idle one, and checks not known', () => {
+    const rule = 'lights once nothing has run for 5m with checks waiting';
+    const lines = checks => checksTileWordsModule.checksHeldCaptionTooltipLines(checks, NOW_USEC);
+    assertEqual([lines(heldChecks(12 * SECONDS_PER_MINUTE, 'memory')), lines(makeChecks()),
+        lines(makeChecks({running: [], waiting: [], waitingCount: 0})), lines(null)], [
+        [`Checks held: nothing has run for 12m, with 18 waiting; ${rule}`, 'memory: needs 10240 MiB available'],
+        [`Checks held: 1 running, 18 waiting; ${rule}`],
+        [`Checks held: none running, 0 waiting; ${rule}`],
+        [`Checks held: no reading; ${rule}`],
+    ]);
+});

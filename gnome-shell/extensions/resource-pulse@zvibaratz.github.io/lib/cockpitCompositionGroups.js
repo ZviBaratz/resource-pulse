@@ -5,19 +5,25 @@
 // and an id the cockpit does not know, draw nothing and take no room. A group that draws no card is left out
 // altogether: no plate, no gap, no width. A group is told by its place in the layout, since the lenient reader
 // passes a repeated id.
+//
+// The checks queue's tile is drawn only with another tile of its group: it has no width of its own and takes its
+// group's, so a group that would draw it alone draws nothing (lib/cockpitCompositionChecks.js says where it stands).
 import {
     COCKPIT_APPS_CARD_ID, COCKPIT_SESSIONS_CARD_ID, COCKPIT_SYSTEM_CARD_ID,
 } from './constants.js';
 
 /** The layout's id for the Connections card, as COCKPIT_DRAWN_CARD_IDS names it. */
 const CONNECTIONS_CARD_ID = 'connections';
+/** The layout's id for the checks queue's tile. */
+const CHECKS_CARD_ID = 'checks';
 
-/** The four tiles the cockpit composes, by what each is: the card id a layout names it by. */
+/** The five tiles the cockpit composes, by what each is: the card id a layout names it by. */
 export const COCKPIT_TILE_CARD_ID = Object.freeze({
     MONITOR: COCKPIT_SYSTEM_CARD_ID,
     HEAVIEST: COCKPIT_APPS_CARD_ID,
     CONNECTIONS: CONNECTIONS_CARD_ID,
     SESSIONS: COCKPIT_SESSIONS_CARD_ID,
+    CHECKS: CHECKS_CARD_ID,
 });
 /** Every card id the composition places; any other id in a layout draws nothing. */
 const COMPOSED_CARD_IDS = Object.freeze(Object.values(COCKPIT_TILE_CARD_ID));
@@ -30,6 +36,17 @@ export const MONITOR_FORMS_LARGEST_FIRST = Object.freeze([MONITOR_FORM.WIDE, MON
 export const CONNECTIONS_FORM = Object.freeze({LINE: 'line', LIST: 'list'});
 
 /**
+ * The cards of a list but the checks queue's tile: the tiles that set a column's forms, widths and least sizes, which
+ * the checks tile, a band at its group's foot as wide as the group, never does.
+ *
+ * @param {string[]} cardIds - Card ids.
+ * @returns {string[]} The same ids without the checks tile's, in their order.
+ */
+export function cardIdsBesideTheChecksTile(cardIds) {
+    return cardIds.filter(cardId => cardId !== COCKPIT_TILE_CARD_ID.CHECKS);
+}
+
+/**
  * The groups of a layout that draw a tile, each with the cards it draws, in the layout's order. One pass over the
  * layout, which stops once every composed card is placed, so a layout of any length costs one pass at the most. The
  * list's length, each group, its `cards` and its `id` are read once.
@@ -38,7 +55,8 @@ export const CONNECTIONS_FORM = Object.freeze({LINE: 'line', LIST: 'list'});
  *     value that is not a list draws nothing; so does a group that is not an object (a function among them), or whose
  *     `cards` is not a list. A group's `columns` is not read: it arranges nothing.
  * @returns {Array<{groupIndex: number, groupId: *, cardIds: string[]}>} The groups that draw a tile. `groupIndex` is
- *     the group's place in `groups`; `groupId` is its `id` as given, `undefined` for a group with none.
+ *     the group's place in `groups`; `groupId` is its `id` as given, `undefined` for a group with none. A group whose
+ *     only new card is the checks tile is not among them, and the checks tile is then drawn nowhere.
  */
 export function drawnCockpitGroups(groups) {
     const drawnGroups = [];
@@ -60,7 +78,7 @@ export function drawnCockpitGroups(groups) {
             placedCardIds.add(cardId);
             cardIds.push(cardId);
         }
-        if (cardIds.length > 0)
+        if (cardIdsBesideTheChecksTile(cardIds).length > 0)
             drawnGroups.push({groupIndex, groupId: group.id, cardIds});
     }
     return drawnGroups;
@@ -75,7 +93,28 @@ export function drawnCockpitGroups(groups) {
  *     `sideBySideCut` is null where side by side does not apply.
  */
 export function compositionGroupsOf(groups) {
-    const drawnGroups = drawnCockpitGroups(groups);
+    return compositionGroupsOfDrawnGroups(drawnCockpitGroups(groups));
+}
+
+/**
+ * What the composition knows of a layout it has read, without the checks queue's tile: each drawn group with every
+ * card but that one. A drawn group draws another tile beside it, so every group stays drawn, at its place.
+ *
+ * @param {{drawnGroups: Array<object>}} layout - The layout as compositionGroupsOf read it.
+ * @returns {{drawnGroups: Array<object>, cardIds: string[], sideBySideCut: object|null}} The same layout without the
+ *     tile, as compositionGroupsOf would read the layout's groups had they never named it.
+ */
+export function compositionGroupsWithoutTheChecksTile({drawnGroups}) {
+    return compositionGroupsOfDrawnGroups(drawnGroups.map(group =>
+        ({...group, cardIds: cardIdsBesideTheChecksTile(group.cardIds)})));
+}
+
+/**
+ * @param {Array<{groupIndex: number, groupId: *, cardIds: string[]}>} drawnGroups - A layout's drawn groups.
+ * @returns {{drawnGroups: Array<object>, cardIds: string[], sideBySideCut: object|null}} What the composition needs
+ *     to know of them (compositionGroupsOf).
+ */
+function compositionGroupsOfDrawnGroups(drawnGroups) {
     return {
         drawnGroups,
         cardIds: drawnGroups.flatMap(group => group.cardIds),
@@ -98,7 +137,7 @@ function sideBySideCutOf(drawnGroups) {
         return null;
     const sessionsGroup = drawnGroups[sessionsGroupPlace];
     const isInsideOneGroup = drawnGroups.length === 1;
-    if (isInsideOneGroup && sessionsGroup.cardIds.length === 1)
+    if (isInsideOneGroup && cardIdsBesideTheChecksTile(sessionsGroup.cardIds).length === 1)
         return null;
     const otherCardIdsOfTheGroup = sessionsGroup.cardIds.filter(cardId => cardId !== COCKPIT_TILE_CARD_ID.SESSIONS);
     const otherGroups = isInsideOneGroup
@@ -108,14 +147,16 @@ function sideBySideCutOf(drawnGroups) {
     // Sessions' column stands on the right, or on the left where Sessions is the layout's first group (inside one
     // group: where it is the group's first card).
     const isSessionsGroupFirst = sessionsGroupPlace === 0;
-    const isSessionsFirstInItsGroup = sessionsGroup.cardIds[0] === COCKPIT_TILE_CARD_ID.SESSIONS;
+    const firstTileOfTheGroup = cardIdsBesideTheChecksTile(sessionsGroup.cardIds)[0];
+    const isSessionsFirstInItsGroup = firstTileOfTheGroup === COCKPIT_TILE_CARD_ID.SESSIONS;
     return {
         otherGroups,
         sessionsGroups,
         isInsideOneGroup,
         otherCardIds: otherGroups.flatMap(group => group.cardIds),
         sessionsColumnCardIds: sessionsGroups[0].cardIds,
-        isSessionsAloneInItsColumn: sessionsGroups[0].cardIds.length === 1,
+        // The checks tile takes its column's width and sets none, so Sessions with it alone still sets its column's.
+        isSessionsAloneInItsColumn: cardIdsBesideTheChecksTile(sessionsGroups[0].cardIds).length === 1,
         isSessionsFirst: isSessionsGroupFirst && (!isInsideOneGroup || isSessionsFirstInItsGroup),
     };
 }
