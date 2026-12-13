@@ -14,7 +14,8 @@
 //! - [`checks_hour`]: the hour's letters.
 //! - [`checks_state`]: the model, as the tile reads it.
 //! - [`gate_reader`]: the reader, which looks at the gate on each tick it is given and reads it
-//!   again only when the gate's folders changed.
+//!   again only when the gate's folders changed, a running check ended or a ticket went stale or
+//!   fresh again.
 //!
 //! Lines the journal writes for a run on another machine are left out: this reads the queue of the
 //! machine it runs on.

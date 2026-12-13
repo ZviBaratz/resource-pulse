@@ -6,7 +6,7 @@
 //!   waiting call says it is still there, about every 10 s. So that touch costs no read.
 //! - **A folder changed again within the same clock step** keeps the time it had, as file times
 //!   step with the kernel's coarse clock. A folder whose time is within [`FOLDER_TIME_STEP_USEC`]
-//!   of the tick is read again at the next tick, so such a change is read late, never missed.
+//!   before the tick is read again at the next tick, so such a change is read late, never missed.
 //! - **Two changes leave both folders as they were,** so with no folder changed there are more
 //!   looks. A running check ends with no change when its `checks` was killed: each running check's
 //!   scope folder is looked at, which goes when its last process does, or, for a run without one
@@ -159,8 +159,10 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
     }
 
     /// Whether a ticket has gone stale, or fresh again, since the last read. A ticket fresh at the
-    /// read whose time then was within [`STALE_TICKET_AGE_USEC`] of `now_usec` is fresh still, as a
-    /// touch only moves its time on, so its time is not looked at again; any other's is, and kept.
+    /// read whose time as last looked at is within [`STALE_TICKET_AGE_USEC`] before `now_usec` is
+    /// fresh still, as a touch only moves its time on, so its time is not looked at again. Any
+    /// other's is, and kept: so is one whose time is ahead of the tick, as after the wall clock was
+    /// set back, when the gate's touches write earlier times.
     fn has_ticket_freshness_changed(&mut self, now_usec: u64) -> bool {
         let files = &self.files;
         let queue_folder = &self.paths.queue_folder;
@@ -168,8 +170,9 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             if kept.ticket.is_none() {
                 continue;
             }
-            let is_surely_fresh =
-                kept.was_fresh_at_read && is_fresh_at(kept.modified_usec, now_usec);
+            let is_surely_fresh = kept.was_fresh_at_read
+                && kept.modified_usec <= Some(now_usec)
+                && is_fresh_at(kept.modified_usec, now_usec);
             if is_surely_fresh {
                 continue;
             }

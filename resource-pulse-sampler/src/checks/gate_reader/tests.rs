@@ -137,7 +137,8 @@ fn a_heartbeat_touch_costs_no_read() {
     );
     let (outcome, looks) = gate.tick(NOW_USEC + TICK_USEC);
     assert_eq!(outcome, TickOutcome::Unchanged);
-    // The two folders' times, and not the ticket's: touched 32 s before, it is fresh still.
+    // The two folders' times, and not the ticket's: its time as last seen is 32 s old, so it is
+    // fresh still.
     assert_eq!(looks, ["time queue", "time runs"]);
 }
 
@@ -378,4 +379,48 @@ fn nothing_holds_the_queue_while_a_check_runs() {
     assert_eq!(checks.running.len(), 1);
     assert_eq!(checks.waiting_count, 1);
     assert_eq!(checks.hold, None);
+}
+
+#[test]
+fn a_fresh_tickets_time_is_looked_at_again_only_once_it_may_have_gone_stale() {
+    let mut gate = Gate::new();
+    let name = gate.write_ticket(EARLIER_USEC, 11, "", NOW_USEC - 50_000_000);
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    set_modified_usec(
+        &gate.root.path.join(format!("run/checks/queue/{name}")),
+        NOW_USEC + 5_000_000,
+    );
+    // Its time as last seen is 62 s old: looked at, and found touched since.
+    let (outcome, looks) = gate.tick(NOW_USEC + 12_000_000);
+    assert_eq!(outcome, TickOutcome::Unchanged);
+    assert!(looks.contains(&format!("time {name}")), "{looks:?}");
+    // The time looked at is kept: 9 s old, it is not looked at again.
+    let (outcome, looks) = gate.tick(NOW_USEC + 14_000_000);
+    assert_eq!(outcome, TickOutcome::Unchanged);
+    assert_eq!(looks, ["time queue", "time runs"]);
+}
+
+#[test]
+fn after_the_clock_was_set_back_a_tickets_time_ahead_of_the_tick_is_looked_at() {
+    let mut gate = Gate::new();
+    gate.write_running_check();
+    let name = gate.write_ticket(EARLIER_USEC, 11, "", NOW_USEC + 3_600_000_000);
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    assert_eq!(gate.reader.checks().waiting_count, 1);
+    let (outcome, looks) = gate.tick(NOW_USEC + TICK_USEC);
+    assert_eq!(outcome, TickOutcome::Unchanged);
+    assert!(looks.contains(&format!("time {name}")), "{looks:?}");
+    // Its call was killed: its time stays where it was, and it goes stale a minute after the tick.
+    set_modified_usec(
+        &gate.root.path.join(format!("run/checks/queue/{name}")),
+        NOW_USEC,
+    );
+    gate.tick(NOW_USEC + 2 * TICK_USEC);
+    assert_eq!(
+        gate.tick(NOW_USEC + STALE_TICKET_AGE_USEC + TICK_USEC).0,
+        TickOutcome::Read
+    );
+    assert_eq!(gate.reader.checks().waiting_count, 0);
 }
