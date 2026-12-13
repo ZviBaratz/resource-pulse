@@ -5,12 +5,13 @@
 #
 # State table for the compiled Resource Pulse sampler (resource-pulse-sampler/) on a message bus. The real debug
 # program, over a fixture root, served on a PRIVATE bus of this run (gnome-shell/tests/run-sampler-program.js under
-# `dbus-run-session`), holding the reply order, the start-up order, the name flags, the answer to every call (what
-# GDBus answers on every object included) and a disconnecting caller's watches, a tree of garbage files, the compact
-# text of the state, and the conformance of the gjs client rows' test double (gnome-shell/tests/serviceDouble.js),
-# which, fed the program's own Samples, must give a client what the program gave, and the rule of the comparison that
-# row rests on (a value that differs where every key matches is named); and rows proving that runner refuses any other
-# bus or a missing program. Then:
+# `dbus-run-session`), holding the reply order, the start-up order, the name flags, the answer to every call (what GDBus
+# answers on every object included) and a disconnecting caller's watches, a tree of garbage files, the compact text of
+# the state, and the conformance of the gjs client rows' test double (gnome-shell/tests/serviceDouble.js), which, fed
+# the program's own Samples, must give a client what the program gave, and the rule of the comparison that row rests on
+# (a value that differs where every key matches is named); the Claude Code sessions it serves, asked of a fake herdr of
+# the row's own, and the conformance of their double (gnome-shell/tests/sessionsDouble.js); and rows proving that runner
+# refuses any other bus or a missing program. Then:
 #   - the bus link's rules, deterministically: the #[ignore]d tests of resource-pulse-sampler/tests/bus_link.rs, each
 #     run with --ignored in a process and on a private bus of its own (one row per test, as cargo's others), and a row
 #     proving they refuse off it;
@@ -56,7 +57,8 @@ BUS_DESKTOP_FIXTURES="$CRATE_DIR/tests/fixtures/bus-desktop"
 BUS_ROWS_FIXED_LANGUAGE=C.UTF-8
 BUS_ROWS_DATA_ENVIRONMENT=(
   "XDG_DATA_HOME=$BUS_DESKTOP_FIXTURES/home" "XDG_DATA_DIRS=$BUS_DESKTOP_FIXTURES/system"
-  "HOME=$BUS_DESKTOP_FIXTURES/home-dir" LANGUAGE=en "LC_ALL=$BUS_ROWS_FIXED_LANGUAGE"
+  "HOME=$BUS_DESKTOP_FIXTURES/home-dir" "XDG_CONFIG_HOME=$BUS_DESKTOP_FIXTURES/home-dir/.config"
+  LANGUAGE=en "LC_ALL=$BUS_ROWS_FIXED_LANGUAGE"
   "LC_MESSAGES=$BUS_ROWS_FIXED_LANGUAGE" "LANG=$BUS_ROWS_FIXED_LANGUAGE"
 )
 # The exit code libtest gives when a test failed (a cargo test run with a failing test exits 101).
@@ -347,14 +349,16 @@ check "the status script, with a stub systemctl saying the unit is active, reads
   "exit=0 session=0 line=ok warnings=0 unexpected=0"
 
 # 2 runner guards + 1 bus_link guard + 13 bus_link tests
+# + 7 rows of the sessions the program serves, on a private bus beside a fake herdr (one the sessions double's
+#   conformance row; one waits for the next minute to start, up to a minute)
 # + 19 rows of the program on a private bus (one the test double's conformance row; two need no program: the rule of
 #   the comparison that row rests on, and that the Set the last row reads is the one the launcher exports)
 # + 4 rows of the program on a private bus under JOURNAL_STREAM: a warning carries <4> (it took stderr for the journal),
 #   the serving line bare, the clean ending bare with exit 0, and the session's child refusing any bus but its private one
 # + 1 row of the status script asked about the program: the real script and gdbus, a stub systemctl saying the unit is
 #   active, on the private bus beside the real program: its service line and no ⚠
-# = 40.
-EXPECTED_ROWS=40
+# = 47.
+EXPECTED_ROWS=47
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

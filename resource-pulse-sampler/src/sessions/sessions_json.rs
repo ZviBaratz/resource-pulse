@@ -19,6 +19,17 @@ use crate::json_text::{
 /// reader takes no larger count.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
+/// The separator after the source's first field, its sample time, a whole number, which holds none.
+const FIELD_SEPARATOR: char = ',';
+
+/// The text of a source after its first field, the time of its sample: what tells a sample that
+/// changed something from one that did not.
+pub fn text_without_sample_time(source_text: &str) -> &str {
+    source_text
+        .split_once(FIELD_SEPARATOR)
+        .map_or(source_text, |(_sample_time, remaining_text)| remaining_text)
+}
+
 /// The JSON text of the source.
 pub fn sessions_source_text(source: &SessionsSource) -> String {
     let mut text = String::new();

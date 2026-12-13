@@ -1,11 +1,12 @@
 //! The sampler's constants, in two groups.
 //!
 //! The first group is what both languages hold: each is named as `lib/constants.js`,
-//! `lib/protocol.js` or `lib/cockpitProtocol.js` names it, `--print-constants` prints it, and the
-//! state table's `sampler-constants.js` rows compare each one with the JavaScript, so neither side
-//! can change one alone. One of them, `HERDR_REPLY_MAX_BYTES`, has a value of its own in each
-//! language, and its row holds both. The second group is the sampler's own: no JavaScript reads
-//! them, so they are neither printed nor compared, and this module is their only definition.
+//! `lib/protocol.js`, `lib/cockpitProtocol.js` or `lib/sessionsProtocol.js` names it,
+//! `--print-constants` prints it, and the state table's `sampler-constants.js` rows compare each
+//! one with the JavaScript, so neither side can change one alone. One of them,
+//! `HERDR_REPLY_MAX_BYTES`, has a value of its own in each language, and its row holds both. The
+//! second group is the sampler's own: no JavaScript reads them, so they are neither printed nor
+//! compared, and this module is their only definition.
 
 // What both languages hold.
 
@@ -38,6 +39,21 @@ pub const WATCH_DETAIL_METHOD_NAME: &str = "WatchDetail";
 pub const UNWATCH_DETAIL_METHOD_NAME: &str = "UnwatchDetail";
 /// Signal that carries each sample.
 pub const SAMPLE_SIGNAL_NAME: &str = "Sample";
+/// Version of the JSON the sessions interface's payloads follow (`lib/sessionsProtocol.js`, as the
+/// six after it).
+pub const SESSIONS_PROTOCOL_VERSION: u64 = 1;
+/// The interface the sessions are served on, beside the program's own, on the same object.
+pub const SESSIONS_INTERFACE_NAME: &str = "io.github.zvibaratz.ResourcePulse.Sessions1";
+/// Method that returns the sessions as they are now.
+pub const GET_SESSIONS_METHOD_NAME: &str = "GetSessions";
+/// Method that starts a sessions watch.
+pub const WATCH_SESSIONS_METHOD_NAME: &str = "WatchSessions";
+/// Method that ends a sessions watch.
+pub const UNWATCH_SESSIONS_METHOD_NAME: &str = "UnwatchSessions";
+/// Method that brings a session's herdr pane to the front.
+pub const SESSIONS_FOCUS_SESSION_METHOD_NAME: &str = "FocusSession";
+/// Signal that carries the sessions when they changed.
+pub const SESSIONS_CHANGED_SIGNAL_NAME: &str = "SessionsChanged";
 /// How many minutes a session row's state history holds at most: an hour
 /// (`lib/cockpitProtocol.js`).
 pub const SESSION_STATE_HISTORY_CELLS: usize = 60;
@@ -66,6 +82,10 @@ pub const HERDR_FOCUS_REQUEST_TIMEOUT_MS: u64 = 750;
 /// Milliseconds left, after the two focus requests and under [`DBUS_CALL_TIMEOUT_MS`], for the scan
 /// for the window to raise and the bus's round trips.
 pub const FOCUS_SESSION_REPLY_MARGIN_MS: u64 = 400;
+/// Most processes of one chain of parents followed from a herdr client to its terminal's window.
+pub const PROCESS_ANCESTOR_MAX_DEPTH: usize = 16;
+/// Most pids of windows that may show herdr a `FocusSession` reply carries.
+pub const FOCUS_WINDOW_PID_CANDIDATES_MAX: usize = 64;
 /// Milliseconds the extension waits for any D-Bus reply.
 pub const DBUS_CALL_TIMEOUT_MS: u64 = 2000;
 /// Most UTF-16 code units of herdr's own error text a failure's message carries; the rest is cut.
@@ -160,6 +180,13 @@ pub fn constant_lines() -> Vec<String> {
         format!("WATCH_DETAIL_METHOD_NAME={WATCH_DETAIL_METHOD_NAME}"),
         format!("UNWATCH_DETAIL_METHOD_NAME={UNWATCH_DETAIL_METHOD_NAME}"),
         format!("SAMPLE_SIGNAL_NAME={SAMPLE_SIGNAL_NAME}"),
+        format!("SESSIONS_PROTOCOL_VERSION={SESSIONS_PROTOCOL_VERSION}"),
+        format!("SESSIONS_INTERFACE_NAME={SESSIONS_INTERFACE_NAME}"),
+        format!("GET_SESSIONS_METHOD_NAME={GET_SESSIONS_METHOD_NAME}"),
+        format!("WATCH_SESSIONS_METHOD_NAME={WATCH_SESSIONS_METHOD_NAME}"),
+        format!("UNWATCH_SESSIONS_METHOD_NAME={UNWATCH_SESSIONS_METHOD_NAME}"),
+        format!("SESSIONS_FOCUS_SESSION_METHOD_NAME={SESSIONS_FOCUS_SESSION_METHOD_NAME}"),
+        format!("SESSIONS_CHANGED_SIGNAL_NAME={SESSIONS_CHANGED_SIGNAL_NAME}"),
         format!("SESSION_STATE_HISTORY_CELLS={SESSION_STATE_HISTORY_CELLS}"),
         format!("COCKPIT_NAME_MAX_CHARS={COCKPIT_NAME_MAX_CHARS}"),
         format!("COCKPIT_REDACTED_NAME={COCKPIT_REDACTED_NAME}"),
@@ -172,6 +199,8 @@ pub fn constant_lines() -> Vec<String> {
         format!("HERDR_REQUEST_TIMEOUT_MS={HERDR_REQUEST_TIMEOUT_MS}"),
         format!("HERDR_FOCUS_REQUEST_TIMEOUT_MS={HERDR_FOCUS_REQUEST_TIMEOUT_MS}"),
         format!("FOCUS_SESSION_REPLY_MARGIN_MS={FOCUS_SESSION_REPLY_MARGIN_MS}"),
+        format!("PROCESS_ANCESTOR_MAX_DEPTH={PROCESS_ANCESTOR_MAX_DEPTH}"),
+        format!("FOCUS_WINDOW_PID_CANDIDATES_MAX={FOCUS_WINDOW_PID_CANDIDATES_MAX}"),
         format!("DBUS_CALL_TIMEOUT_MS={DBUS_CALL_TIMEOUT_MS}"),
         format!("HERDR_ERROR_MESSAGE_MAX_CHARS={HERDR_ERROR_MESSAGE_MAX_CHARS}"),
         format!("HERDR_REPLY_MAX_BYTES={HERDR_REPLY_MAX_BYTES}"),

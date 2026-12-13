@@ -58,6 +58,10 @@ const SESSIONS = {
 };
 /** The same sessions sampled again a minute later, nothing else changed. */
 const RESAMPLED_SESSIONS = {...SESSIONS, sampledAtUsec: 1_794_000_061_000_000};
+/** The sessions of a minute later still, their state history a cell longer. */
+const SESSIONS_A_MINUTE_ON = {
+    ...SESSIONS, sampledAtUsec: 1_794_000_121_000_000, rows: [{...SESSIONS.rows[0], stateHistory: 'wwwbbbb'}],
+};
 
 /**
  * Closes the connections a row opened that are still open.
@@ -222,28 +226,33 @@ test('sessions double on a private bus: GetSessions answers protocol 1, the star
             sampler.publish(SESSIONS);
             sampler.publish({...SESSIONS});
             sampler.publish(RESAMPLED_SESSIONS);
+            const afterQuietSample = parseSessionsStatePayload(
+                replyText(await callSessionsMethod(client, serviceName, GET_SESSIONS_METHOD)));
+            sampler.publish(SESSIONS_A_MINUTE_ON);
             const isSecondChangeSeen = await waitUntil(() => collected.changes.length >= 2, BUS_ROUND_TRIP_TIMEOUT_MS);
             // Anything sent before this answer has arrived once it has.
             const afterPublish = parseSessionsStatePayload(
                 replyText(await callSessionsMethod(client, serviceName, GET_SESSIONS_METHOD)));
             assertEqual({
-                beforePublish, isSecondChangeSeen, changes: collected.changes, afterPublish,
+                beforePublish, afterQuietSample: afterQuietSample.sessions, isSecondChangeSeen,
+                changes: collected.changes, afterPublish,
                 calledMethodNames: service.calledMethodNames,
             }, {
                 beforePublish: {
                     protocol: 1, serviceStartedAtUsec: SERVICE_STARTED_AT_USEC, latestPublishedAtUsec: null,
                     sessions: null,
                 },
+                afterQuietSample: RESAMPLED_SESSIONS,
                 isSecondChangeSeen: true,
                 changes: [
                     {publishedAtUsec: PUBLISHED_AT_USEC, sessions: SESSIONS},
-                    {publishedAtUsec: PUBLISHED_AT_USEC, sessions: RESAMPLED_SESSIONS},
+                    {publishedAtUsec: PUBLISHED_AT_USEC, sessions: SESSIONS_A_MINUTE_ON},
                 ],
                 afterPublish: {
                     protocol: 1, serviceStartedAtUsec: SERVICE_STARTED_AT_USEC,
-                    latestPublishedAtUsec: PUBLISHED_AT_USEC, sessions: RESAMPLED_SESSIONS,
+                    latestPublishedAtUsec: PUBLISHED_AT_USEC, sessions: SESSIONS_A_MINUTE_ON,
                 },
-                calledMethodNames: [GET_SESSIONS_METHOD, GET_SESSIONS_METHOD, GET_SESSIONS_METHOD],
+                calledMethodNames: Array(4).fill(GET_SESSIONS_METHOD),
             });
         } finally {
             collected.stop();

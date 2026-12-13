@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::bus::IncomingCall;
 use crate::caught_panic::catching_panic;
 use crate::desktop_names::DesktopNameLookup;
 use crate::log_line::write_log_line;
@@ -13,16 +14,37 @@ use crate::real_ports::{
 };
 use crate::sampler::{Publish, Sampler, SamplerPorts};
 use crate::service::ServiceFace;
+use crate::sessions::focus_threads::FocusThreads;
+use crate::sessions::session_focus::{FocusError, FocusTarget};
 use crate::sessions::sessions_json::sessions_source_text;
 use crate::sessions::sessions_source::SessionsSource;
 use crate::sessions::sessions_turns::SessionsTurns;
 use crate::sessions::sessions_worker::SessionsOutcome;
+use crate::sessions_face::{SessionsChange, SessionsFace};
 use crate::tick_schedule::slot_number_at;
+use crate::watch_counts::WatchCounts;
 
 use super::{
     failure_log_writer, WriteLogLine, HOME_VARIABLE, INITIALIZE_FAILURE_LOG_KEY,
     SESSIONS_OUTCOME_FAILURE_LOG_KEY, SESSIONS_TURN_FAILURE_LOG_KEY, TICK_FAILURE_LOG_KEY,
 };
+
+/// What a watch is held on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WatchKind {
+    /// The detail only an open popup draws (`WatchDetail`).
+    Detail,
+    /// The Claude Code sessions (`WatchSessions`).
+    Sessions,
+}
+
+impl WatchKind {
+    /// Every kind.
+    pub(super) const ALL: [WatchKind; 2] = [WatchKind::Detail, WatchKind::Sessions];
+}
+
+/// Makes the sessions' turns, at the first ask for the sessions.
+pub(super) type StartSessions = Box<dyn FnOnce() -> SessionsTurns>;
 
 /// Everything the tick loop works on, in either mode: the sampler, its face on the bus, the clocks,
 /// and the program's own log (what were the gjs service's sampler, and its D-Bus face's bookkeeping
@@ -30,6 +52,8 @@ use super::{
 pub(super) struct SamplerService {
     pub(super) sampler: Sampler,
     pub(super) face: ServiceFace,
+    /// The sessions, as the bus serves them.
+    pub(super) sessions_face: SessionsFace,
     /// Monotonic time, for the tick schedule and the log's rate limit.
     clock: Box<dyn Clock>,
     /// The boot clock, for the time suspended between two ticks.
@@ -47,6 +71,11 @@ pub(super) struct SamplerService {
     is_detail_watched_for_sampler: bool,
     /// The sessions' turns; `None` while nobody has asked for the sessions, which then cost nothing.
     sessions_turns: Option<SessionsTurns>,
+    /// What the first ask on the bus makes the turns with; `None` once it has, and where nobody can
+    /// ask.
+    start_sessions: Option<StartSessions>,
+    /// What brings a session to the front; `None` where nobody can ask for it.
+    focus_threads: Option<FocusThreads>,
     tick_grid: TickGrid,
 }
 
@@ -72,6 +101,7 @@ impl SamplerService {
         SamplerService {
             sampler,
             face: ServiceFace::new(service_started_at_usec),
+            sessions_face: SessionsFace::new(service_started_at_usec),
             clock,
             suspend_clock,
             missed_tick_counter: MissedTickCounter::without_grid(),
@@ -80,6 +110,8 @@ impl SamplerService {
             ticks_run: 0,
             is_detail_watched_for_sampler: false,
             sessions_turns: None,
+            start_sessions: None,
+            focus_threads: None,
             tick_grid: TickGrid::default(),
         }
     }
@@ -173,6 +205,51 @@ impl SamplerService {
         self.sessions_turns = Some(sessions_turns);
     }
 
+    /// Samples the sessions from the first ask for them on, by the turns `start_sessions` makes
+    /// then: a program nobody asks reads nothing of them and starts no thread.
+    pub(super) fn sample_sessions_once_asked(&mut self, start_sessions: StartSessions) {
+        self.start_sessions = Some(start_sessions);
+    }
+
+    /// Brings sessions to the front with these threads.
+    pub(super) fn focus_sessions_with(&mut self, focus_threads: FocusThreads) {
+        self.focus_threads = Some(focus_threads);
+    }
+
+    /// Starts the sampling of the sessions when this is the first ask for them. It then goes on for
+    /// the life of the process, so that the hour of states each session shows has no hole in it.
+    pub(super) fn start_sessions_if_first_ask(&mut self) {
+        if let Some(start_sessions) = self.start_sessions.take() {
+            self.sample_sessions(start_sessions());
+        }
+    }
+
+    /// Tells the sessions' turns whether any client watches them, a watch being an ask for them.
+    /// The turns act on a change alone.
+    pub(super) fn tell_sessions_whether_watched(&mut self) {
+        let is_watched = self.sessions_face.watches.total() > 0;
+        if is_watched {
+            self.start_sessions_if_first_ask();
+        }
+        if let Some(sessions_turns) = &mut self.sessions_turns {
+            sessions_turns.set_watched(is_watched);
+        }
+    }
+
+    /// The watches held of one kind.
+    pub(super) fn watches_mut(&mut self, kind: WatchKind) -> &mut WatchCounts {
+        match kind {
+            WatchKind::Detail => &mut self.face.detail_watches,
+            WatchKind::Sessions => &mut self.sessions_face.watches,
+        }
+    }
+
+    /// Whether a sender holds a watch of either kind, which is while the bus is to say when it
+    /// leaves.
+    pub(super) fn is_any_watch_held_by(&self, sender: &str) -> bool {
+        self.face.detail_watches.is_held_by(sender) || self.sessions_face.watches.is_held_by(sender)
+    }
+
     /// Gives the sessions their turn when this tick is one, inside a catch: a panic is logged, and
     /// costs the turn alone. Nothing to do while nobody has asked for the sessions.
     pub(super) fn run_sessions_turn(&mut self) {
@@ -200,6 +277,43 @@ impl SamplerService {
     /// source it made.
     pub(super) fn take_sessions_outcome(&mut self, outcome: SessionsOutcome) -> Option<String> {
         self.take_sessions_outcome_writing_it_with(outcome, sessions_source_text)
+    }
+
+    /// Has the session of this id brought to the front; `Err` is the answer when that cannot be
+    /// asked of herdr. A program nobody asked for the sessions knows none.
+    pub(super) fn start_focus(
+        &mut self,
+        session_id: &str,
+        call: IncomingCall,
+    ) -> Result<(), FocusError> {
+        let latest_source = self
+            .sessions_turns
+            .as_ref()
+            .and_then(SessionsTurns::latest_source);
+        let target = FocusTarget::of_session(latest_source, session_id)?;
+        let focus_threads = self.focus_threads.as_mut().ok_or(FocusError::Internal)?;
+        let (clock, error_log) = (self.clock.as_ref(), &mut self.error_log);
+        focus_threads.start(target, call, &mut |line, template_key| {
+            error_log.log(clock, line, template_key)
+        })
+    }
+
+    /// Counts one focus fewer under way, its outcome having come back.
+    pub(super) fn count_one_focus_ended(&mut self) {
+        if let Some(focus_threads) = &mut self.focus_threads {
+            focus_threads.count_one_ended();
+        }
+    }
+
+    /// Takes what came of a sessions sample, and gives the `SessionsChanged` to send when it changed
+    /// the sessions.
+    pub(super) fn take_changed_sessions(
+        &mut self,
+        outcome: SessionsOutcome,
+    ) -> Option<SessionsChange> {
+        let source_text = self.take_sessions_outcome(outcome)?;
+        self.sessions_face
+            .take_source_text(source_text, self.wall_clock.real_usec())
     }
 
     /// [`SamplerService::take_sessions_outcome`], the source written by `text_of_source`, inside a
@@ -262,7 +376,7 @@ impl SamplerService {
         &mut self,
         set_detail_watched: impl FnOnce(&mut Sampler, bool) -> Option<Publish>,
     ) -> Option<String> {
-        let is_detail_watched = self.face.detail_watch_count() > 0;
+        let is_detail_watched = self.face.detail_watches.total() > 0;
         if is_detail_watched == self.is_detail_watched_for_sampler {
             return None;
         }

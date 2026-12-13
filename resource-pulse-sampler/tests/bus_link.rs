@@ -317,6 +317,7 @@ fn describe(event: Option<BusEvent>) -> String {
         Some(BusEvent::Call(call)) => format!("Call({})", call.member),
         Some(BusEvent::NameVanished(name)) => format!("NameVanished({name})"),
         Some(BusEvent::SessionsOutcome(outcome)) => format!("SessionsOutcome({outcome:?})"),
+        Some(BusEvent::FocusOutcome(outcome)) => format!("FocusOutcome({outcome:?})"),
         Some(BusEvent::MessageFailed(failure)) => format!("MessageFailed({})", failure.panic_text),
         Some(BusEvent::Disconnected(_)) => "Disconnected".to_owned(),
         Some(BusEvent::ReceivingThreadEnded) => "ReceivingThreadEnded".to_owned(),

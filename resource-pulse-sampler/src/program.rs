@@ -15,7 +15,9 @@
 //!   hangs holds up no tick. The loop gives the worker a sample on some of its ticks, after that
 //!   tick's Sample has gone, and takes what comes of it from the channel it waits on: the
 //!   bus's own, or one that `--print --with-sessions` waits on instead of sleeping. The thread starts
-//!   at the first ask, which only that flag makes: nothing on the bus asks for the sessions yet.
+//!   at the first ask, a `GetSessions` or a `WatchSessions` on the bus, or that flag; a program
+//!   nobody asks never starts it, and reads nothing of the sessions. Each `FocusSession` has a
+//!   thread of its own, which ends with it, and what comes of it is on the same channel.
 //! - **A fault costs one tick, one call or one sessions sample, never the process:** a panic is caught, logged
 //!   rate-limited under a stable key, and the next tick runs.
 //! - **Ticks do not drift, and a missed one is skipped** (`tick_schedule.rs`); a tick's number
@@ -55,9 +57,11 @@ use crate::constants::{constant_lines, RESOURCE_PULSE_BUS_NAME};
 use crate::log_line::{write_log_line, LinePriority};
 use crate::watchdog::notify_alive;
 use ending::{ending_of_loop, ending_of_name_not_owned, ending_of_output_failure, exit_with};
-use sampler_service::SamplerService;
-use sessions_sampling::sessions_turns_with_real_ports;
+use sampler_service::{SamplerService, StartSessions};
 pub use sessions_sampling::SessionsSettings;
+use sessions_sampling::{
+    focus_threads_with_real_ports, sessions_turns_with_real_ports, SessionsLocations,
+};
 use tick_loop::{run_tick_loop, BusOutlet, PrintOutlet};
 
 /// Exit status when the name was never owned: another copy holds it, or there is no bus.
@@ -86,15 +90,17 @@ const WATCH_CALL_FAILURE_LOG_KEY: &str = "watch call failed";
 const VANISHED_CALLER_FAILURE_LOG_KEY: &str = "dropping a vanished caller failed";
 const CALL_FAILURE_LOG_KEY: &str = "call failed";
 const SAMPLE_SEND_FAILURE_LOG_KEY: &str = "cannot send a Sample";
+const SESSIONS_SEND_FAILURE_LOG_KEY: &str = "cannot send the sessions";
 const REPLY_FAILURE_LOG_KEY: &str = "cannot answer a call";
 const WATCHDOG_FAILURE_LOG_KEY: &str = "cannot notify the watchdog";
 const BUS_LINK_FAILURE_LOG_KEY: &str = "bus link failed";
+const FOCUS_FAILURE_LOG_KEY: &str = "FocusSession failed";
 const SESSIONS_TURN_FAILURE_LOG_KEY: &str = "sessions turn failed";
 const SESSIONS_OUTCOME_FAILURE_LOG_KEY: &str = "taking a sessions sample failed";
 const MESSAGE_FAILURE_LOG_KEY: &str = "receiving a message failed";
 
 /// Where the sampler reads and how fast it ticks.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamplerSettings {
     pub fs_root: PathBuf,
     pub tick_interval_usec: u64,
@@ -169,8 +175,8 @@ pub fn print_samples(settings: &SamplerSettings, sessions: Option<&SessionsSetti
 /// Serves on the session bus, in the gjs service's order: the service, so its start time is taken
 /// before anything else; the sampler's `initialize` (the gjs service initialized before
 /// `bus_own_name`); a connection that listens; the name; then the tick loop until the bus goes
-/// away. A copy that does not get the name has done its start-up reads, and logged them, first, as
-/// the gjs service had.
+/// away. The sessions are sampled once a client asks for them. A copy that does not get the name
+/// has done its start-up reads, and logged them, first, as the gjs service had.
 pub fn serve(settings: &SamplerSettings) -> ExitCode {
     let mut service = SamplerService::with_real_ports(&settings.fs_root);
     service.initialize();
@@ -178,12 +184,35 @@ pub fn serve(settings: &SamplerSettings) -> ExitCode {
         Ok(bus_link) => bus_link,
         Err(failure) => return exit_with(&ending_of_name_not_owned(failure.as_ref())),
     };
+    let environment = |name: &str| std::env::var(name).ok();
+    let locations = SessionsSettings::default().locations(&environment);
+    service.focus_sessions_with(focus_threads_with_real_ports(
+        settings,
+        &locations,
+        bus_link.focus_outcome_sender(),
+    ));
+    service
+        .sample_sessions_once_asked(sessions_started_for_the_bus(settings, locations, &bus_link));
     let mut outlet = BusOutlet {
         bus: bus_link,
         notify_watchdog: Box::new(notify_alive),
     };
     let loop_end = run_tick_loop(&mut service, settings.tick_interval_usec, &mut outlet);
     exit_with(&ending_of_loop(loop_end))
+}
+
+/// What the first ask on the bus starts: the sampling of the sessions at `locations`, each outcome
+/// put on the channel the loop waits on.
+fn sessions_started_for_the_bus(
+    settings: &SamplerSettings,
+    locations: SessionsLocations,
+    bus_link: &BusLink,
+) -> StartSessions {
+    let settings = settings.clone();
+    let send_outcome = bus_link.sessions_outcome_sender();
+    Box::new(move || {
+        sessions_turns_with_real_ports(&settings, locations, false, send_outcome, write_log_line)
+    })
 }
 
 /// A bus link that owns the name, or why there is none: `None` when another copy holds the name,

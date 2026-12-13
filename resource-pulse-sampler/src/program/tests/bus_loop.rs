@@ -70,6 +70,12 @@ impl WatchBus for ScriptedBus {
         self.log.borrow_mut().push(format!("Sample {sequence}"));
         Ok(())
     }
+
+    /// Logs that the sessions were sent.
+    fn send_sessions_changed_text(&self, _changed_text: &str) -> Result<(), String> {
+        self.log.borrow_mut().push("SessionsChanged".to_string());
+        Ok(())
+    }
 }
 
 impl ProgramBus for ScriptedBus {

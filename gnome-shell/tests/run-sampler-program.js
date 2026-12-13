@@ -4,12 +4,13 @@
 // scripts/test-resource-pulse-sampler-bus.sh does exactly that. Before any row runs it checks that the session bus is that
 // private one (requirePrivateBusAddress) and that it was given an executable program, and exits 2 otherwise, so it can
 // never start the program on the live session bus. The data directories every copy reads are set by the launcher's
-// spawnProgram (samplerProgramLauncher.js), not taken from this process's environment. It imports its one test file
+// spawnProgram (samplerProgramLauncher.js), not taken from this process's environment. It imports its test files
 // statically, as run.js does, which registers the rows in their order, and prints the same one anchored JS-TALLY line.
 import GLib from 'gi://GLib';
 import {runAll} from './harness.js';
 import {requirePrivateBusAddress} from './privateBus.js';
 import {setSamplerProgramPath} from './samplerProgramLauncher.js';
+import './sampler-sessions-dbus.test.js';
 import './sampler-program-dbus.test.js';
 
 const EXIT_CODE_TEST_FAILURE = 1;

@@ -11,7 +11,7 @@ use crate::caught_panic::install_panic_hook;
 use crate::constants::{GET_STATE_METHOD_NAME, LOG_PREFIX};
 use crate::ports::ReadFailure;
 use crate::program::calls::{
-    answer_call, drop_watches_inside_catch, failed_message_reply, send_sample, watch_detail,
+    answer_call, drop_watches_inside_catch, failed_message_reply, send_sample, start_watch,
     CallReply, ProgramBus,
 };
 
@@ -86,7 +86,12 @@ fn a_sample_that_cannot_be_sent_is_logged_under_one_key_and_the_loop_goes_on() {
     let mut test_service = service_ready_to_reveal();
     let bus = FakeWatchBus::default();
     bus.is_send_failing.set(true);
-    let watch_reply = watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
+    let watch_reply = start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
     test_service.advance_clock(INTERVAL_USEC);
     let unsent_tick_text = test_service.service.run_tick().unwrap();
     send_sample(&bus, &mut test_service.service, &unsent_tick_text);
@@ -155,7 +160,12 @@ fn a_panic_while_dropping_a_vanished_caller_is_caught_and_logged_under_its_key()
             panic!("drop exploded")
         });
     }
-    let watch_reply = watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
+    let watch_reply = start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
     let logged = test_service.logged();
     let (logged_message, panic_location) = logged[0].rsplit_once(" at ").unwrap();
     assert_eq!(
@@ -200,6 +210,11 @@ impl WatchBus for RefusingReplyBus {
 
     /// Sends nothing.
     fn send_sample_text(&self, _sample_text: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Sends nothing.
+    fn send_sessions_changed_text(&self, _changed_text: &str) -> Result<(), String> {
         Ok(())
     }
 }

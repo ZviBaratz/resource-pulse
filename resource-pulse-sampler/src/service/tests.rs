@@ -13,6 +13,7 @@ use crate::memory::{MemoryUsage, SwapSummary};
 use crate::real_ports::{FileSystemLister, FileSystemReader};
 use crate::sampler::{AppendedHistory, ClusterPercents, PressureAvg10, SamplerPorts};
 use crate::test_support::{fixture_root, history_of, pressure_histories_of, SettableClock};
+use crate::watch_counts::WatchChange;
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -341,8 +342,8 @@ fn state_text_is_the_state_of_the_samplers_snapshot_and_histories() {
 #[test]
 fn a_caller_that_closes_its_connection_holding_a_watch_loses_it_set_detail_watched_false() {
     let mut face = new_face();
-    let watch_taken = face.add_watch(FIRST_SENDER);
-    let after_vanishing = face.drop_sender(FIRST_SENDER);
+    let watch_taken = face.detail_watches.add(FIRST_SENDER);
+    let after_vanishing = face.detail_watches.drop_sender(FIRST_SENDER);
     assert_eq!(
         (watch_taken, after_vanishing),
         (
@@ -363,10 +364,10 @@ fn a_caller_that_closes_its_connection_holding_a_watch_loses_it_set_detail_watch
 #[test]
 fn a_caller_holding_two_watches_that_vanishes_drops_both_set_detail_watched_false_count_0() {
     let mut face = new_face();
-    let first_watch = face.add_watch(FIRST_SENDER);
-    let second_watch = face.add_watch(FIRST_SENDER);
-    let count_while_watched = face.detail_watch_count();
-    let after_vanishing = face.drop_sender(FIRST_SENDER);
+    let first_watch = face.detail_watches.add(FIRST_SENDER);
+    let second_watch = face.detail_watches.add(FIRST_SENDER);
+    let count_while_watched = face.detail_watches.total();
+    let after_vanishing = face.detail_watches.drop_sender(FIRST_SENDER);
     assert_eq!(
         (
             first_watch.any_watch_changed,
@@ -374,7 +375,7 @@ fn a_caller_holding_two_watches_that_vanishes_drops_both_set_detail_watched_fals
             count_while_watched,
             after_vanishing.any_watch_changed,
             after_vanishing.sender_has_watches,
-            face.detail_watch_count()
+            face.detail_watches.total()
         ),
         (true, false, 2, true, false, 0)
     );
@@ -384,10 +385,10 @@ fn a_caller_holding_two_watches_that_vanishes_drops_both_set_detail_watched_fals
 fn two_watches_from_one_caller_need_two_unwatches() {
     let mut face = new_face();
     let changes = [
-        face.add_watch(FIRST_SENDER),
-        face.add_watch(FIRST_SENDER),
-        face.remove_watch(FIRST_SENDER),
-        face.remove_watch(FIRST_SENDER),
+        face.detail_watches.add(FIRST_SENDER),
+        face.detail_watches.add(FIRST_SENDER),
+        face.detail_watches.remove(FIRST_SENDER),
+        face.detail_watches.remove(FIRST_SENDER),
     ];
     let sampler_is_told: Vec<bool> = changes
         .iter()
@@ -405,9 +406,9 @@ fn two_watches_from_one_caller_need_two_unwatches() {
 #[test]
 fn unwatch_detail_from_a_caller_holding_no_watch_is_a_no_op_not_an_error() {
     let mut face = new_face();
-    let lone_unwatch = face.remove_watch(SECOND_SENDER);
-    let watch_taken = face.add_watch(FIRST_SENDER);
-    let unwatch_beside_a_watch = face.remove_watch(SECOND_SENDER);
+    let lone_unwatch = face.detail_watches.remove(SECOND_SENDER);
+    let watch_taken = face.detail_watches.add(FIRST_SENDER);
+    let unwatch_beside_a_watch = face.detail_watches.remove(SECOND_SENDER);
     let no_change = WatchChange {
         any_watch_changed: false,
         sender_has_watches: false,
@@ -419,7 +420,7 @@ fn unwatch_detail_from_a_caller_holding_no_watch_is_a_no_op_not_an_error() {
             lone_unwatch,
             watch_taken.any_watch_changed,
             unwatch_beside_a_watch,
-            face.detail_watch_count()
+            face.detail_watches.total()
         ),
         (no_change, true, no_change, 1)
     );
@@ -428,12 +429,12 @@ fn unwatch_detail_from_a_caller_holding_no_watch_is_a_no_op_not_an_error() {
 #[test]
 fn one_caller_vanishing_leaves_anothers_watch_and_the_sampler_hears_only_changes() {
     let mut face = new_face();
-    let first_watch = face.add_watch(FIRST_SENDER);
-    let second_watch = face.add_watch(SECOND_SENDER);
-    let count_with_both = face.detail_watch_count();
-    let vanishing = face.drop_sender(FIRST_SENDER);
-    let count_after_vanishing = face.detail_watch_count();
-    let last_unwatch = face.remove_watch(SECOND_SENDER);
+    let first_watch = face.detail_watches.add(FIRST_SENDER);
+    let second_watch = face.detail_watches.add(SECOND_SENDER);
+    let count_with_both = face.detail_watches.total();
+    let vanishing = face.detail_watches.drop_sender(FIRST_SENDER);
+    let count_after_vanishing = face.detail_watches.total();
+    let last_unwatch = face.detail_watches.remove(SECOND_SENDER);
     assert_eq!(
         (
             first_watch.any_watch_changed,
@@ -451,13 +452,13 @@ fn one_caller_vanishing_leaves_anothers_watch_and_the_sampler_hears_only_changes
 #[test]
 fn dropping_a_sender_that_holds_no_watch_changes_nothing() {
     let mut face = new_face();
-    face.add_watch(FIRST_SENDER);
-    let dropped = face.drop_sender(SECOND_SENDER);
+    face.detail_watches.add(FIRST_SENDER);
+    let dropped = face.detail_watches.drop_sender(SECOND_SENDER);
     assert_eq!(
         (
             dropped.any_watch_changed,
             dropped.sender_had_watches,
-            face.detail_watch_count()
+            face.detail_watches.total()
         ),
         (false, false, 1)
     );

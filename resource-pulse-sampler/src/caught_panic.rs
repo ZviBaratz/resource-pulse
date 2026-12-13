@@ -10,12 +10,14 @@
 //!   the message alone says less.
 //! - **Outside a catch it writes the panic, never silently.** A panic nothing caught (on the
 //!   receiving thread, or in `main` before the loop) ends the program with a failure: 101 from
-//!   `main`, and the receiving thread's death exits 1. One on a worker thread ends that thread, which
-//!   the loop starts again ([`crate::sessions::sessions_turns`]), at most once a turn. So when stderr is the journal its text is an
-//!   error, `<3>` on every physical line (`log_line.rs`): the thread, the place and the message, and
-//!   the backtrace `RUST_BACKTRACE` asks for, in the shape of std's own line but without its thread
-//!   id and its `RUST_BACKTRACE` note; a backtrace starts with the hook's own frames. Anywhere else
-//!   the hook it replaced writes it (std's default line, in the program), exactly as before.
+//!   `main`, and the receiving thread's death exits 1. One on the sessions worker's thread ends
+//!   that thread, which the loop starts again ([`crate::sessions::sessions_turns`]), at most once a
+//!   turn; one on a focus's thread ends that focus. So when stderr is the journal its text is an
+//!   error, `<3>` on every physical line (`log_line.rs`): the thread, the place and the message,
+//!   and the backtrace `RUST_BACKTRACE` asks for, in the shape of std's own line but without its
+//!   thread id and its `RUST_BACKTRACE` note; a backtrace starts with the hook's own frames.
+//!   Anywhere else the hook it replaced writes it (std's default line, in the program), exactly as
+//!   before.
 //! - **The program installs it first thing** ([`install_panic_hook`]); without it every caught
 //!   panic would also be printed, each time, outside the ten-minute limit, and the text would have
 //!   no location. A test that panics on purpose, or reads a caught panic's location, installs it
