@@ -379,10 +379,14 @@ for footprint_session_file in 101.json 202.json 303.json 101.abc123.key 202.def4
   : >"$FOOTPRINT_HOME/.claude/sessions/$footprint_session_file" || fatal "cannot write a footprint session file"
 done
 chmod 000 "$FOOTPRINT_HOME/.claude/sessions/303.json"
-# footprint_process <pid> <name> <VmRSS KiB> <VmHWM KiB>: one process's status.
+# footprint_process <pid> <name> <VmRSS KiB> <VmHWM KiB> [<RssAnon KiB> <VmSwap KiB>]: one process's
+# status, its lines in the kernel's order, RssAnon and VmSwap only when given.
 footprint_process() {
+  local anon_and_swap_lines=""
+  [[ $# -ge 6 ]] && printf -v anon_and_swap_lines 'RssAnon:\t%8d kB\nVmSwap:\t%8d kB\n' "$5" "$6"
   if ! mkdir -p "$FOOTPRINT_PROC_ROOT/$1" \
-    || ! printf 'Name:\t%s\nVmHWM:\t%8d kB\nVmRSS:\t%8d kB\n' "$2" "$4" "$3" >"$FOOTPRINT_PROC_ROOT/$1/status"; then
+    || ! printf 'Name:\t%s\nVmHWM:\t%8d kB\nVmRSS:\t%8d kB\n%s' "$2" "$4" "$3" "$anon_and_swap_lines" \
+      >"$FOOTPRINT_PROC_ROOT/$1/status"; then
     fatal "cannot write the footprint process $1"
   fi
 }
@@ -423,7 +427,8 @@ footprint_show() {
 }
 footprint_process "$FOOTPRINT_SAMPLER_PID" resource-pulse- 4004 4100
 footprint_process "$FOOTPRINT_COCKPIT_PID" gjs 31000 33000
-footprint_process "$FOOTPRINT_SHELL_PID" gnome-shell 400000 512000
+# GNOME Shell with most of its memory swapped out: little resident, much in swap.
+footprint_process "$FOOTPRINT_SHELL_PID" gnome-shell 400000 512000 97689 168243
 footprint_cgroup "$FOOTPRINT_SAMPLER_CGROUP" 2097152 1048576 524288 3145728
 footprint_cgroup "$FOOTPRINT_COCKPIT_CGROUP" 25165824 19922944 3145728 26214400
 # footprint_run [<args>...]: runs the recorder; leaves FOOTPRINT_OUTPUT (stderr) and FOOTPRINT_EXIT.
@@ -451,7 +456,7 @@ footprint_last_columns() {
 footprint_fresh_log() { rm -f "$FOOTPRINT_LOG" "$FOOTPRINT_SET_ASIDE_LOG" "$FOOTPRINT_CALLS"; }
 FOOTPRINT_MEMORY_COLUMNS=(claude_sessions checkout sampler_rss_kib sampler_mem_kib sampler_anon_kib sampler_file_kib
   sampler_peak_kib cockpit_rss_kib cockpit_mem_kib cockpit_anon_kib cockpit_file_kib cockpit_peak_kib shell_since
-  shell_rss_kib shell_hwm_kib)
+  shell_rss_kib shell_hwm_kib shell_anon_kib shell_swap_kib)
 FOOTPRINT_CPU_COLUMNS=(interval_s sampler_cpu_pct cockpit_cpu_pct breaches)
 
 footprint_fresh_log
@@ -459,9 +464,9 @@ footprint_clock "$FOOTPRINT_UPTIME_FIRST" "$FOOTPRINT_BOOT_ID" 3
 footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_FIRST" "$FOOTPRINT_COCKPIT_CPU_NS_FIRST"
 footprint_run
 footprint_first_header="$(head -n 1 "$FOOTPRINT_LOG" 2>/dev/null | cut -f 1-3 | tr '\t' ',')"
-check "footprint: a first run writes the column names and one line: each service's resident memory and its cgroup's memory in KiB, GNOME Shell's, the sessions' files counted by name, the checkout's version" \
+check "footprint: a first run writes the column names and one line: each service's resident memory and its cgroup's memory in KiB, GNOME Shell's resident, anonymous and swapped-out memory, the sessions' files counted by name, the checkout's version" \
   "exit=$FOOTPRINT_EXIT lines=$(wc -l <"$FOOTPRINT_LOG") header=$footprint_first_header $(footprint_last_columns "${FOOTPRINT_MEMORY_COLUMNS[@]}")" \
-  "exit=0 lines=2 header=time,epoch_s,boot claude_sessions=3 checkout=$FOOTPRINT_CHECKOUT_VERSION sampler_rss_kib=4004 sampler_mem_kib=2048 sampler_anon_kib=1024 sampler_file_kib=512 sampler_peak_kib=3072 cockpit_rss_kib=31000 cockpit_mem_kib=24576 cockpit_anon_kib=19456 cockpit_file_kib=3072 cockpit_peak_kib=25600 shell_since=$FOOTPRINT_SHELL_SINCE shell_rss_kib=400000 shell_hwm_kib=512000"
+  "exit=0 lines=2 header=time,epoch_s,boot claude_sessions=3 checkout=$FOOTPRINT_CHECKOUT_VERSION sampler_rss_kib=4004 sampler_mem_kib=2048 sampler_anon_kib=1024 sampler_file_kib=512 sampler_peak_kib=3072 cockpit_rss_kib=31000 cockpit_mem_kib=24576 cockpit_anon_kib=19456 cockpit_file_kib=3072 cockpit_peak_kib=25600 shell_since=$FOOTPRINT_SHELL_SINCE shell_rss_kib=400000 shell_hwm_kib=512000 shell_anon_kib=97689 shell_swap_kib=168243"
 check "footprint: a first run has no interval and no CPU figure yet, asks systemd once for the three units and git once about its own checkout, and says nothing" \
   "$(footprint_last_columns "${FOOTPRINT_CPU_COLUMNS[@]}" sampler_cpu_ns) calls=[$(tr '\n' ';' <"$FOOTPRINT_CALLS")] said=[$FOOTPRINT_OUTPUT]" \
   "interval_s=- sampler_cpu_pct=- cockpit_cpu_pct=- breaches=- sampler_cpu_ns=$FOOTPRINT_SAMPLER_CPU_NS_FIRST calls=[$FOOTPRINT_SHOW_CALL;$FOOTPRINT_GIT_CALL;] said=[]"
@@ -538,8 +543,8 @@ footprint_clock "$FOOTPRINT_UPTIME_FIRST" "$FOOTPRINT_BOOT_ID" 3
 } >"$FOOTPRINT_SHOW_ANSWER"
 footprint_run
 check "footprint: a service that is not running, and no active GNOME Shell unit, leave their columns '-' and break no budget" \
-  "exit=$FOOTPRINT_EXIT $(footprint_last_columns sampler_rss_kib cockpit_since cockpit_cpu_ns cockpit_rss_kib cockpit_mem_kib shell_since shell_rss_kib breaches)" \
-  "exit=0 sampler_rss_kib=4004 cockpit_since=- cockpit_cpu_ns=- cockpit_rss_kib=- cockpit_mem_kib=- shell_since=- shell_rss_kib=- breaches=-"
+  "exit=$FOOTPRINT_EXIT $(footprint_last_columns sampler_rss_kib cockpit_since cockpit_cpu_ns cockpit_rss_kib cockpit_mem_kib shell_since shell_rss_kib shell_anon_kib shell_swap_kib breaches)" \
+  "exit=0 sampler_rss_kib=4004 cockpit_since=- cockpit_cpu_ns=- cockpit_rss_kib=- cockpit_mem_kib=- shell_since=- shell_rss_kib=- shell_anon_kib=- shell_swap_kib=- breaches=-"
 footprint_not_recorded_summary=""
 footprint_fresh_log
 FOOTPRINT_SYSTEMCTL_EXIT=1 footprint_run
@@ -556,6 +561,30 @@ footprint_run
 check "footprint: a log under other columns is set aside as footprint.old.tsv, said on stderr, and a new one starts with the column names" \
   "exit=$FOOTPRINT_EXIT old=$(tail -n 1 "$FOOTPRINT_SET_ASIDE_LOG" | cut -f 2) lines=$(wc -l <"$FOOTPRINT_LOG") interval=$(footprint_last_columns interval_s) said=$(grep -c -F 'footprint.old.tsv' <<<"$FOOTPRINT_OUTPUT")" \
   "exit=0 old=7 lines=2 interval=interval_s=- said=1"
+# A log the version before shell_anon_kib and shell_swap_kib wrote: the same
+# columns but those two, with a line of that width an hour before this run's.
+FOOTPRINT_EARLIER_COLUMN_COUNT=28
+footprint_fresh_log
+footprint_clock "$FOOTPRINT_UPTIME_FIRST" "$FOOTPRINT_BOOT_ID" 3
+footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_FIRST" "$FOOTPRINT_COCKPIT_CPU_NS_FIRST"
+footprint_run
+footprint_full_header_line="$(head -n 1 "$FOOTPRINT_LOG")"
+footprint_earlier_header_line="$(cut -f "1-$FOOTPRINT_EARLIER_COLUMN_COUNT" <<<"$footprint_full_header_line")"
+footprint_earlier_reading_line="$(tail -n 1 "$FOOTPRINT_LOG" | cut -f "1-$FOOTPRINT_EARLIER_COLUMN_COUNT")"
+printf '%s\n%s\n' "$footprint_earlier_header_line" "$footprint_earlier_reading_line" >"$FOOTPRINT_LOG"
+footprint_clock "$FOOTPRINT_UPTIME_HOUR_LATER" "$FOOTPRINT_BOOT_ID" 3
+footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_HOUR_LATER" "$FOOTPRINT_COCKPIT_CPU_NS_HOUR_LATER"
+footprint_run
+footprint_widths="$(awk -F'\t' '{ printf "%s%d", (NR > 1 ? "," : ""), NF }' "$FOOTPRINT_LOG")"
+footprint_widened_summary="exit=$FOOTPRINT_EXIT widths=$footprint_widths"
+footprint_widened_summary+=" header=$([[ "$(head -n 1 "$FOOTPRINT_LOG")" == "$footprint_full_header_line" ]] && echo full)"
+footprint_widened_summary+=" earlier-line=$([[ "$(sed -n 2p "$FOOTPRINT_LOG")" == "$footprint_earlier_reading_line" ]] && echo kept)"
+footprint_widened_summary+=" set-aside=$([[ -e "$FOOTPRINT_SET_ASIDE_LOG" ]] && echo yes || echo no)"
+footprint_widened_summary+=" $(footprint_last_columns "${FOOTPRINT_CPU_COLUMNS[@]}" shell_swap_kib)"
+footprint_widened_summary+=" said=$(grep -c -F 'shell_anon_kib shell_swap_kib too' <<<"$FOOTPRINT_OUTPUT")"
+check "footprint: a log written before shell_anon_kib and shell_swap_kib is kept, its column names widened in place and its earlier line as it was; the line before, of the earlier width, still gives the interval and both CPU figures" \
+  "$footprint_widened_summary" \
+  "exit=0 widths=30,$FOOTPRINT_EARLIER_COLUMN_COUNT,30 header=full earlier-line=kept set-aside=no interval_s=3600.00 sampler_cpu_pct=0.051 cockpit_cpu_pct=0.100 breaches=- shell_swap_kib=168243 said=1"
 footprint_header_line="$(head -n 1 "$FOOTPRINT_LOG")"
 { printf '%s\n' "$footprint_header_line"; seq -f 'oldest-%g' 1 9000; } >"$FOOTPRINT_LOG"
 footprint_run
@@ -566,7 +595,7 @@ check "footprint: past 9000 lines the oldest are dropped, down to the column nam
 check "footprint: the script never reads an argument list or environment, runs ps, or opens a session's file" \
   "$(grep -c -E "$FORBIDDEN_READS_PATTERN|\\.ke""y|<[^<]*SESSIONS_DIR" "$FOOTPRINT_SCRIPT" 2>/dev/null)" 0
 
-EXPECTED_ROWS=28
+EXPECTED_ROWS=29
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

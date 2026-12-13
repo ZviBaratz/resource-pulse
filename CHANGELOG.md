@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   memory, the applications' or the processes' for the rest. Resources already open comes forward on the page it was on.
 - What takes a click now shows a hand, and its tooltip's last line says where the click goes: "↗ Resources", "↗ its
   window", "↗ its pane", "↗ the first, which has waited longest".
+- The hourly footprint record logs GNOME Shell's anonymous memory and its memory swapped out, `shell_anon_kib` and
+  `shell_swap_kib`, so a fall in the shell's resident memory that is only memory swapped out no longer reads as memory
+  freed. They are the log's last two columns: an existing log is kept, its first line widened to name them, and its
+  earlier lines stay as they were.
 
 ### Changed
 
