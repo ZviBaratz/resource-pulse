@@ -553,7 +553,7 @@ footprint_run --now
 footprint_not_recorded_summary+=" argument=$FOOTPRINT_EXIT/$(grep -c -F 'usage:' <<<"$FOOTPRINT_OUTPUT")/$([[ -e "$FOOTPRINT_LOG" ]] && echo log || echo no-log)"
 check "footprint: no answer from systemctl, or any argument, records nothing and exits 2" \
   "$footprint_not_recorded_summary" "no-manager=2/1/no-log argument=2/1/no-log"
-# A log written under other columns, and an oversized one.
+# A log written under other columns.
 footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_FIRST" "$FOOTPRINT_COCKPIT_CPU_NS_FIRST"
 footprint_fresh_log
 mkdir -p "${FOOTPRINT_LOG%/*}" && printf 'time\tolder_column\n2026-01-01T00:00:00+0000\t7\n' >"$FOOTPRINT_LOG"
@@ -606,6 +606,7 @@ done
 check "footprint: a first line naming the columns through breaches and more, but not all, is widened, naming only those added since; one that stops before breaches, or ends in a name cut short, is set aside" \
   "$footprint_header_width_summary" \
   "width-29:exit=0 set-aside=no header=full said=[names shell_swap_kib too]|width-27:exit=0 set-aside=yes header=full said=[]|name-cut-short:exit=0 set-aside=yes header=full said=[]|"
+# An oversized log.
 footprint_header_line="$(head -n 1 "$FOOTPRINT_LOG")"
 { printf '%s\n' "$footprint_header_line"; seq -f 'oldest-%g' 1 9000; } >"$FOOTPRINT_LOG"
 footprint_run
