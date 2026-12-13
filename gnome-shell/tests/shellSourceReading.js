@@ -62,6 +62,9 @@ function evaluatedWithScope(functionBodyText, scope) {
     return evaluate(...scopeNames.map(name => scope[name]));
 }
 
+/** What opens an asynchronous method's declaration. */
+const ASYNC_PREFIX = 'async ';
+
 /**
  * One function or method of a shell module, compiled from its own text with the names its body reads, to run on a
  * stand-in. A declaration the file does not have is refused by name.
@@ -78,7 +81,8 @@ export function compiledMethodOf(sourceFile, declarationLine, parameterNames, sc
         throw new Error(`${sourceFile} declares nothing that starts with: ${declarationLine}`);
     const bodyText = methodText.split('\n').slice(1, -1).join('\n');
     const parameterList = parameterNames.join(', ');
-    return evaluatedWithScope(`return function (${parameterList}) {\n${bodyText}\n};`, scope);
+    const functionKeyword = declarationLine.startsWith(ASYNC_PREFIX) ? `${ASYNC_PREFIX}function` : 'function';
+    return evaluatedWithScope(`return ${functionKeyword} (${parameterList}) {\n${bodyText}\n};`, scope);
 }
 
 /**
@@ -116,4 +120,28 @@ export function stylesheetRulesOf(stylesheetText) {
         selectors: selectorText.split(',').map(selector => selector.trim()),
         declarations: declarationText.split('\n').map(line => line.trim()).filter(line => line !== ''),
     }));
+}
+
+/** An import statement of a shell module, over as many lines as it takes. */
+const MODULE_IMPORT_PATTERN = /^import\s[\s\S]*?;$/gm;
+/** What opens an exported function's declaration. */
+const EXPORTED_FUNCTION_PATTERN = /^export (?:async )?function (\w+)\(/gm;
+
+/**
+ * A shell module's exported functions, its own text run whole with its import statements taken out and the names they
+ * bound handed in instead. A name it reads and is not handed fails the call that reads it.
+ *
+ * @param {string} sourceFile - Path relative to the extension directory.
+ * @param {Object<string, *>} scope - What stands for each name the module imports.
+ * @returns {Object<string, Function>} Its exported functions, by name.
+ */
+export function exportedFunctionsOf(sourceFile, scope) {
+    const sourceText = readExtensionFile(sourceFile);
+    const functionNames = [...sourceText.matchAll(EXPORTED_FUNCTION_PATTERN)].map(([, functionName]) => functionName);
+    const moduleText = sourceText.replace(MODULE_IMPORT_PATTERN, '').replace(/^export /gm, '');
+    const scopeNames = Object.keys(scope);
+    // The extension's own module, read from this repository's file and bound to the given names.
+    // eslint-disable-next-line no-new-func
+    const makeFunctions = new Function(...scopeNames, `${moduleText}\nreturn {${functionNames.join(', ')}};`);
+    return makeFunctions(...scopeNames.map(name => scope[name]));
 }

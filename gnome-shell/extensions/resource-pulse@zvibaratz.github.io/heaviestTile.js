@@ -6,7 +6,11 @@
 // - Built once: the title, both headings and HEAVIEST_ROW_SLOT_COUNT row slots a ranking; an update shows as many rows
 //   as the layout asks and hides the rest. Every length is an inline style built from lib/drawingConstants.js and
 //   the line boxes it is handed, so the heights it draws are the layout's.
-// - A row lights on hover and shows its tooltip (its app's group key); no row takes a click.
+// - A row lights on hover, lights its app's row in the other ranking more faintly, shows its tooltip
+//   (lib/heaviestTooltip.js), and takes a click, which goes to its app's window or, with none, to Resources; where it
+//   goes is its maker's (onGroupActivated). Whether the app has a window is asked (hasWindowOfGroup) once for each app
+//   that comes under the pointer, with the pointer's move or as the rows change under it, and never for a row nobody
+//   points at. The tooltip keeps the answer while the pointer stays; the click looks again.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -22,6 +26,7 @@ import {
     barFillWidthPx, canDrawHeaviest, DEFAULT_HEAVIEST_TEXT_WIDTHS_PX, heaviestColumnLayout, heaviestHeightsPx,
     heaviestNoDataText, heaviestRankingRows, heaviestWidthsPx,
 } from './lib/heaviestRankings.js';
+import {heaviestRowTooltipLines} from './lib/heaviestTooltip.js';
 import {LineKind} from './lib/measuredLengths.js';
 
 /** The row slots each ranking builds: the most rows the sampler publishes a ranking. */
@@ -34,6 +39,8 @@ const NO_DATA_STYLE_CLASS = 'rp-heaviest-no-data';
 const TITLE_STYLE_CLASS = `${LineKind.TITLE} rp-heaviest-title`;
 const HEADING_STYLE_CLASS = `${LineKind.DETAIL} rp-heaviest-heading`;
 const ROW_STYLE_CLASS = 'rp-heaviest-row';
+/** The row of the app pointed at, in the other ranking. */
+const COUNTERPART_ROW_STYLE_CLASS = 'rp-heaviest-row-counterpart';
 const NAME_STYLE_CLASS = `${LineKind.ROW} rp-heaviest-name`;
 const VALUE_STYLE_CLASS = `${LineKind.ROW} rp-heaviest-value`;
 const BAR_TRACK_STYLE_CLASS = 'rp-heaviest-bar-track';
@@ -48,6 +55,7 @@ const MEMORY_BAR_STYLE_CLASS = 'rp-heaviest-bar rp-heaviest-bar-memory';
  * @property {St.Widget} barFill - The bar.
  * @property {St.Label} valueLabel - The value.
  * @property {number} barFraction - The fraction the bar was last drawn with.
+ * @property {import('./lib/heaviestRankings.js').RankingRow|null} row - The row last drawn in it; null for none.
  */
 
 /**
@@ -68,10 +76,25 @@ class HeaviestTile extends CockpitTileBase {
      *
      * @param {object} options - The tile's options.
      * @param {import('./cockpitTooltip.js').CockpitTooltip} options.tooltip - The tooltip every tile shares.
+     * @param {function(string): Promise<boolean>} options.hasWindowOfGroup - Whether a group, by its key, has a window
+     *     now; never rejects.
+     * @param {function(string): void} options.onGroupActivated - Called with a row's group key when it is clicked.
      * @returns {void}
      */
-    _init({tooltip}) {
-        super._init({tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS});
+    _init({tooltip, hasWindowOfGroup, onGroupActivated}) {
+        super._init({
+            tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS,
+            onRowActivated: onGroupActivated,
+        });
+        this._hasWindowOfGroup = hasWindowOfGroup;
+        /** The scan the rows were last drawn from, which a hovered row's tooltip reads. */
+        this._drawnApps = null;
+        /** @type {RankingRowSlot|null} The slot under the pointer. */
+        this._hoveredSlot = null;
+        /** @type {RankingRowSlot|null} The slot lit as the hovered one's counterpart. */
+        this._counterpartSlot = null;
+        /** @type {{groupKey: string, hasWindow: boolean|null}|null} The hovered app; hasWindow null until known. */
+        this._hoveredGroup = null;
         this._rankingRowCount = 0;
         this._layout = null;
         this._titleLabel = this._addTitleLabel(TITLE_TEXT, TITLE_STYLE_CLASS);
@@ -180,7 +203,92 @@ class HeaviestTile extends CockpitTileBase {
         for (const rowPart of [nameLabel, barTrack, valueLabel])
             rowActor.add_child(rowPart);
         columnBox.add_child(rowActor);
-        return {hoverRow: this._addHoverRow(rowActor), nameLabel, barTrack, barFill, valueLabel, barFraction: 0};
+        const hoverRow = this._addHoverRow(rowActor);
+        const rowSlot = {hoverRow, nameLabel, barTrack, barFill, valueLabel, barFraction: 0, row: null};
+        this._setTooltipLinesWhenHovered(hoverRow, () => this._rowTooltipLinesNow(rowSlot));
+        rowActor.connect('notify::hover', () => this._onSlotHoverChanged(rowSlot));
+        return rowSlot;
+    }
+
+    /**
+     * A row's tooltip now, called only while it is hovered (the base's builder).
+     *
+     * @param {RankingRowSlot} rowSlot - The slot under the pointer.
+     * @returns {string[]} Its lines; none for a slot with no row drawn.
+     */
+    _rowTooltipLinesNow({row}) {
+        if (row === null || this._drawnApps === null)
+            return [];
+        const {groupKey, name} = row;
+        if (this._hoveredGroup?.groupKey !== groupKey) {
+            this._hoveredGroup = {groupKey, hasWindow: null};
+            this._lookForWindowOf(this._hoveredGroup);
+        }
+        return heaviestRowTooltipLines({
+            apps: this._drawnApps, groupKey, name, hasWindow: this._hoveredGroup.hasWindow,
+        });
+    }
+
+    /**
+     * Asks whether a hovered app has a window, and has the row's tooltip say so once that is known, where the pointer
+     * is still on the app.
+     *
+     * @param {{groupKey: string, hasWindow: boolean|null}} hoveredGroup - The app, as it came under the pointer.
+     * @returns {Promise<void>} Settles once the tooltip says it, or need not.
+     */
+    async _lookForWindowOf(hoveredGroup) {
+        const hasWindow = await this._hasWindowOfGroup(hoveredGroup.groupKey);
+        if (this._isDestroyed || this._hoveredGroup !== hoveredGroup)
+            return;
+        hoveredGroup.hasWindow = hasWindow;
+        if (this._hoveredSlot !== null)
+            this._refreshHoveredRow(this._hoveredSlot.hoverRow);
+    }
+
+    /**
+     * The pointer came to a row or left it: its app's row in the other ranking lights with it, or goes dark. At a leave
+     * what was known of the app's windows is forgotten, so the next hover asks again.
+     *
+     * @param {RankingRowSlot} rowSlot - The slot.
+     * @returns {void}
+     */
+    _onSlotHoverChanged(rowSlot) {
+        if (this._isDestroyed)
+            return;
+        if (rowSlot.hoverRow.actor.hover) {
+            this._hoveredSlot = rowSlot;
+        } else if (this._hoveredSlot === rowSlot) {
+            this._hoveredSlot = null;
+            this._hoveredGroup = null;
+        }
+        this._lightCounterpart();
+    }
+
+    /**
+     * Lights the hovered app's row in the other ranking, and darkens the one lit before, each only where it changed.
+     *
+     * @returns {void}
+     */
+    _lightCounterpart() {
+        const counterpartSlot = this._counterpartOfHoveredSlot();
+        if (counterpartSlot === this._counterpartSlot)
+            return;
+        this._counterpartSlot?.hoverRow.actor.remove_style_class_name(COUNTERPART_ROW_STYLE_CLASS);
+        counterpartSlot?.hoverRow.actor.add_style_class_name(COUNTERPART_ROW_STYLE_CLASS);
+        this._counterpartSlot = counterpartSlot;
+    }
+
+    /**
+     * @returns {RankingRowSlot|null} The slot that shows the hovered app in the other ranking; null with no row
+     *     hovered, or where the other ranking does not show the app.
+     */
+    _counterpartOfHoveredSlot() {
+        const hoveredGroupKey = this._hoveredSlot?.row?.groupKey;
+        if (hoveredGroupKey === undefined)
+            return null;
+        const rowSlots = [...this._cpuColumn.rowSlots, ...this._memoryColumn.rowSlots];
+        return rowSlots.find(rowSlot =>
+            rowSlot !== this._hoveredSlot && rowSlot.row?.groupKey === hoveredGroupKey) ?? null;
     }
 
     /**
@@ -219,9 +327,13 @@ class HeaviestTile extends CockpitTileBase {
      */
     _renderRankings(apps) {
         const {byCpu, byMemory} = heaviestRankingRows(apps, this._rankingRowCount);
+        this._drawnApps = apps;
         this._setDataShown(true);
         this._showRanking(this._cpuColumn, byCpu);
         this._showRanking(this._memoryColumn, byMemory);
+        // The rows may have moved under a still pointer.
+        if (this._hoveredSlot !== null)
+            this._lightCounterpart();
     }
 
     /**
@@ -234,6 +346,7 @@ class HeaviestTile extends CockpitTileBase {
     _showRanking(column, rows) {
         column.rowSlots.forEach((rowSlot, rowIndex) => {
             const row = rows[rowIndex];
+            rowSlot.row = row ?? null;
             if (row === undefined) {
                 this._hideHoverRow(rowSlot.hoverRow);
                 return;
@@ -242,7 +355,8 @@ class HeaviestTile extends CockpitTileBase {
             setLabelText(rowSlot.valueLabel, row.valueText);
             rowSlot.barFraction = row.barFraction;
             this._showBar(rowSlot);
-            this._showHoverRow(rowSlot.hoverRow, row.tooltipLines);
+            this._showHoverRow(rowSlot.hoverRow, rowSlot.hoverRow.tooltipLines, row.groupKey);
+            this._refreshHoveredRow(rowSlot.hoverRow);
         });
     }
 

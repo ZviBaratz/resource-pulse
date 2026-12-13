@@ -1,6 +1,7 @@
 import {test, assertEqual} from './harness.js';
 import {
-    formatGibibytes, formatMemorySize, formatWholeGibibytes, formatWholePercent, memoryLine, clusterSuffix, hoverLabel,
+    formatGibibytes, formatMemorySize, formatMemorySizeInFull, formatWholeGibibytes, formatWholePercent, memoryLine,
+    clusterSuffix, hoverLabel,
     cardText,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/format.js';
 import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
@@ -343,3 +344,8 @@ test('tooltipPosition: a label that exactly touches the monitor\'s bottom edge s
 test('tooltipPosition: a label that fits neither below nor above stays below, never above the monitor\'s top', () =>
     assertEqual(tooltipPlacement({x: 500, y: 20, width: 100, height: 20},
         {x: 0, y: 0, width: MONITOR_WIDTH_PX, height: 60}), {x: 450, y: 46}));
+
+test('formatMemorySizeInFull: the card\'s rounding with its unit in full, whole MiB under what rounds to 1024 of them',
+    () => assertEqual([415, 1023.4, 1023.5, 3.3 * 1024]
+        .map(mebibytes => formatMemorySizeInFull(mebibytes * 1024 * 1024)),
+    ['415 MiB', '1023 MiB', '1.0 GiB', '3.3 GiB']));

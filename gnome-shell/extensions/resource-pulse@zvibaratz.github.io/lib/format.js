@@ -148,6 +148,20 @@ export function formatMemorySize(bytes) {
 }
 
 /**
+ * A memory size with its unit written out, for a tooltip, which has the room a row has not: the figures of
+ * formatMemorySize.
+ *
+ * @param {number} bytes - The size.
+ * @returns {string} For example '3.3 GiB', or '415 MiB' under 1 GiB.
+ */
+export function formatMemorySizeInFull(bytes) {
+    const roundedMebibytes = Math.round(bytes / BYTES_PER_MEBIBYTE);
+    if (roundedMebibytes < MEBIBYTES_PER_GIBIBYTE)
+        return `${roundedMebibytes} MiB`;
+    return `${formatGibibytes(bytes)} GiB`;
+}
+
+/**
  * A free space in GiB: whole from WHOLE_GIBIBYTES_FROM, one decimal under it, as it would be rounded ("9.96" is
  * "10G", never "10.0G").
  *

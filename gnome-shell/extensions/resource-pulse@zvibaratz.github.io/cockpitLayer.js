@@ -29,11 +29,13 @@
 //   sources (pullIfSuspicious).
 //   The plates show what is lit, as the layer is told it (setLights), and whether its change may fade "Waiting on
 //   you" in; a plate built at a layout change is given what is lit with no fade.
-// - A click on the monitor opens the system monitor (resourcesApp.js), while the tiles and the plates take the pointer
-//   (setInteractive, which follows ding's DESKTOP window, as the extension reads it). Each plate shares the tiles'
-//   tooltip, asks the extension for a caption's lines (captionTooltipLinesNow) only while a cell is hovered, and
-//   passes a click on "Waiting on you" lit to the extension (onWaitingActivated); each Sample refreshes the tooltip of
-//   a plate whose caption is hovered, and reads one flag of each other plate.
+// - A click on the monitor, or on a plate's wait or Swapping lit, opens the system monitor on the page that shows more
+//   of it (resourcesApp.js); one on a Heaviest row goes to its app's window, or with none to the system monitor
+//   (groupWindows.js). All only while the tiles and the plates take the pointer (setInteractive, which follows ding's
+//   DESKTOP window, as the extension reads it). Each plate shares the tiles' tooltip, asks the extension for a
+//   caption's lines (captionTooltipLinesNow) only while a cell is hovered, and passes a click on "Waiting on you" lit
+//   to the extension (onWaitingActivated); each Sample refreshes the tooltip of a plate whose caption is hovered, and
+//   reads one flag of each other plate.
 // - It draws through no texture of its own (each tile and plate draws through its own) and paints nothing itself.
 // - Each part's draw runs under its own guard (_guardPartDraw), its layout at a placement among them, since a
 //   part's setLayout draws its latest render at once: a part that throws is logged, rate-limited, and holds up
@@ -54,6 +56,7 @@ import {CockpitCaptionPlate} from './cockpitCaptionPlate.js';
 import {CockpitSourcePacing, drawCockpitDataCard} from './cockpitSourceDrawing.js';
 import {CockpitTooltip} from './cockpitTooltip.js';
 import {ConnectionsTile} from './connectionsTile.js';
+import {goToGroup, hasWindowOfGroup} from './groupWindows.js';
 import {HeaviestTile} from './heaviestTile.js';
 import {COCKPIT_SYSTEM_CARD_ID} from './lib/constants.js';
 import {appsNoDataSinceClockLabel} from './lib/cockpitFormat.js';
@@ -81,8 +84,11 @@ const PART_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a part';
 /** Makes the tile of each card this release draws (lib/constants.js COCKPIT_DRAWN_CARD_IDS), by the card's id. */
 const TILE_MAKERS_BY_ID = Object.freeze({
     system: ({tooltip, pulseClient, agentsRecorder}) =>
-        new MonitorTile({tooltip, client: pulseClient, agentsRecorder, onActivated: () => openResourcesApp()}),
-    apps: ({tooltip}) => new HeaviestTile({tooltip}),
+        new MonitorTile({tooltip, client: pulseClient, agentsRecorder, onActivated: page => openResourcesApp(page)}),
+    apps: ({tooltip, errorLog}) => new HeaviestTile({
+        tooltip, hasWindowOfGroup: groupKey => hasWindowOfGroup(groupKey, errorLog),
+        onGroupActivated: groupKey => goToGroup(groupKey, errorLog),
+    }),
     connections: ({tooltip}) => new ConnectionsTile({tooltip}),
     sessions: ({tooltip, onSessionActivated, sessionsSidePaddingPx}) =>
         new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),
@@ -463,7 +469,7 @@ class CockpitLayer extends St.Widget {
         const tile = TILE_MAKERS_BY_ID[cardId]({
             tooltip: this._tooltip, pulseClient: this._pulseClient, agentsRecorder: this._agentsRecorder,
             onSessionActivated: sessionId => this._onSessionActivated(sessionId),
-            sessionsSidePaddingPx: this._sessionsSidePaddingPx,
+            sessionsSidePaddingPx: this._sessionsSidePaddingPx, errorLog: this._errorLog,
         });
         this._partsById.set(cardId, tile);
         this._tileCardIds.push(cardId);
@@ -491,6 +497,7 @@ class CockpitLayer extends St.Widget {
                 captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
                     this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
                 onWaitingActivated: () => this._onWaitingActivated(),
+                onResourcesPageActivated: page => openResourcesApp(page),
             });
             this._partsById.set(layerPlate.plateId, plate);
             this._plates.push(layerPlate);

@@ -12,8 +12,9 @@ import {CockpitCaption} from '../extensions/resource-pulse@zvibaratz.github.io/l
 import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
 import {DEFAULT_COCKPIT_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
 import {
-    MonitorLane, captionTooltipLines, laneTooltipLines, moreLineTooltipLines, sessionTooltipLines,
+    captionTooltipLines, laneTooltipLines, moreLineTooltipLines, sessionTooltipLines,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
 import {sessionsByUrgency} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
 import {
@@ -2753,6 +2754,7 @@ async () => {
     const cpuWaitText = textOf(captionTooltipLines(MachineCaption.CPU_WAIT, readings));
     const cpuLaneText = textOf(laneTooltipLines(MonitorLane.CPU, {
         values: [...CPU_HISTORY_FRACTIONS], isLive: true, lastGoodClockLabel: LAST_GOOD_CLOCK_LABEL,
+        isActivatable: true,
     }));
     const moreLineText = textOf(moreLineTooltipLines(sessionsByUrgency(UNLISTED_SESSION_ROWS)));
     const sessionRowText = textOf(sessionTooltipLines(LISTED_SESSION_ROWS[0]));

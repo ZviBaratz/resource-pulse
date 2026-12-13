@@ -5,6 +5,7 @@ import * as tooltipLines from '../extensions/resource-pulse@zvibaratz.github.io/
 import {CockpitCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCaptions.js';
 import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
 import {isPressureWait} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineConditions.js';
+import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {PlateCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/plateCaptions.js';
 
 const MIB = 1024 * 1024;
@@ -12,7 +13,11 @@ const GIB = 1024 * MIB;
 /** The words every session tooltip ends with: what its memory counts. */
 const MEMORY_NOTE = 'memory: process only; MCP servers and tool shells not counted';
 /** The last line of a lit "N waiting on you" tooltip. */
-const CLICK_LINE = 'A click goes to the first.';
+const CLICK_LINE = '↗ the first, which has waited longest';
+/** The last line of a session row's tooltip. */
+const SESSION_CLICK_LINE = '↗ its pane';
+/** The last line of a lit wait's or Swapping's. */
+const RESOURCES_CLICK_LINE = '↗ Resources';
 /** The one line of an unlit "Waiting on you". */
 const NO_ONE_WAITING_LINE = 'No session is waiting on you.';
 /** A history as long as the monitor's: five minutes of 2 s samples. */
@@ -68,8 +73,8 @@ test('cockpitTooltipLines: a session\'s tooltip opens with its name and pane, th
             contextPercent: 42})),
         tooltipLines.sessionTooltipLines(sessionRow('api', 'working', {idleSeconds: 5, paneId: 'p3'})),
     ], [
-        ['api · pane p1', 'waiting on you, 12m', 'account account-a', 'context 42%', MEMORY_NOTE],
-        ['api · pane p3', 'working, idle 5s', MEMORY_NOTE],
+        ['api · pane p1', 'waiting on you, 12m', 'account account-a', 'context 42%', MEMORY_NOTE, SESSION_CLICK_LINE],
+        ['api · pane p3', 'working, idle 5s', MEMORY_NOTE, SESSION_CLICK_LINE],
     ]));
 
 test('cockpitTooltipLines: an age read from the process is marked, an age not known leaves the state word alone, ' +
@@ -145,7 +150,7 @@ test('cockpitTooltipLines: a wait just under the threshold never reads as at it,
 });
 
 test('cockpitTooltipLines: each wait reads its own resource; one held lit after it clears says so; one with no ' +
-    'reading says since when', () =>
+    'reading says since when; only a lit one says last where a click goes', () =>
     assertEqual([
         tooltipLines.captionTooltipLines(MachineCaption.MEM_WAIT,
             captionReadings({pressureAvg10: {cpu: 90, memory: 31, io: 0}, litCaptions: [MachineCaption.MEM_WAIT]})),
@@ -155,8 +160,9 @@ test('cockpitTooltipLines: each wait reads its own resource; one held lit after 
         tooltipLines.captionTooltipLines(MachineCaption.CPU_WAIT,
             captionReadings({pressureAvg10: {cpu: null, memory: 0, io: 0}, lastSampleClockLabel: null})),
     ], [
-        ['Mem wait: stalled 31% of the last 10 s; lights from 25%'],
-        ['IO wait: stalled 12% of the last 10 s; lights from 25%', 'held lit for 10 s after it falls under 25%'],
+        ['Mem wait: stalled 31% of the last 10 s; lights from 25%', RESOURCES_CLICK_LINE],
+        ['IO wait: stalled 12% of the last 10 s; lights from 25%', 'held lit for 10 s after it falls under 25%',
+            RESOURCES_CLICK_LINE],
         ['CPU wait: no reading since 14:02'],
         ['CPU wait: no reading'],
     ]));
@@ -173,10 +179,11 @@ test('cockpitTooltipLines: Swapping says how much swap on disk grew in the last 
         swappingWords({diskBytes: 300 * MIB, growthBytes: 0}, [MachineCaption.SWAPPING]),
         swappingWords({diskBytes: null, growthBytes: null}),
     ], [
-        [`Swapping: swap on disk grew 12M in the last 10 s, now 1.2G; ${rule}`],
+        [`Swapping: swap on disk grew 12M in the last 10 s, now 1.2G; ${rule}`, RESOURCES_CLICK_LINE],
         [`Swapping: swap on disk 1.2G, not growing; ${rule}`],
         [`Swapping: swap on disk 1.2G, not growing; ${rule}`],
-        [`Swapping: swap on disk 300M, not growing; ${rule}`, 'held lit for 10 s after it stops growing'],
+        [`Swapping: swap on disk 300M, not growing; ${rule}`, 'held lit for 10 s after it stops growing',
+            RESOURCES_CLICK_LINE],
         ['Swapping: no reading since 14:02'],
     ]);
 });
@@ -269,7 +276,7 @@ test('cockpitTooltipLines: a plate\'s other captions say what the list\'s say, a
 
 test('cockpitTooltipLines: a trace lane says its five-minute peak and how long ago, the newest of equal peaks, over ' +
     'a gap; at the newest sample it says now; with no reading, so', () => {
-    const cpuWords = values => tooltipLines.laneTooltipLines(tooltipLines.MonitorLane.CPU, {values});
+    const cpuWords = values => tooltipLines.laneTooltipLines(MonitorLane.CPU, {values});
     assertEqual([
         cpuWords(historyOf(FULL_HISTORY_SAMPLES, {10: 0.43, 100: 0.43, 120: null})),
         cpuWords(historyOf(FULL_HISTORY_SAMPLES, {149: 0.9})),
@@ -287,15 +294,14 @@ test('cockpitTooltipLines: a trace lane says its five-minute peak and how long a
 
 test('cockpitTooltipLines: memory\'s peak is in GiB of the memory installed, or a share where that is not known', () =>
     assertEqual([
-        tooltipLines.laneTooltipLines(tooltipLines.MonitorLane.MEMORY,
+        tooltipLines.laneTooltipLines(MonitorLane.MEMORY,
             {values: historyOf(FULL_HISTORY_SAMPLES, {30: 0.5}), memoryTotalBytes: 32 * GIB}),
-        tooltipLines.laneTooltipLines(tooltipLines.MonitorLane.MEMORY,
+        tooltipLines.laneTooltipLines(MonitorLane.MEMORY,
             {values: historyOf(FULL_HISTORY_SAMPLES, {30: 0.5}), memoryTotalBytes: null}),
     ], [['Memory: peak 16.0 GiB, 3m ago'], ['Memory: peak 50%, 3m ago']]));
 
 test('cockpitTooltipLines: each pressure strip says its peak by its caption\'s name, or that nothing stalled; the ' +
     'agents strip the most sessions working, over cells of 10 s, or none', () => {
-    const MonitorLane = tooltipLines.MonitorLane;
     const agentsCells = workingCounts => workingCounts.map(workingCount => ({workingCount, capState: 'none'}));
     assertEqual([
         tooltipLines.laneTooltipLines(MonitorLane.CPU_WAIT, {values: historyOf(FULL_HISTORY_SAMPLES, {129: 31})}),
@@ -319,15 +325,15 @@ test('cockpitTooltipLines: a lane id it does not know has no tooltip', () =>
 
 test('cockpitTooltipLines: while the sampler is silent a lane says since when it has had no data, as its tile does, ' +
     'never a peak and an age: no data pushes one gap and then nothing, so its slots no longer count time', () => {
-    const lanes = Object.values(tooltipLines.MonitorLane);
+    const lanes = Object.values(MonitorLane);
     const silentLines = lastGoodClockLabel => lanes.map(lane => tooltipLines.laneTooltipLines(lane, {
-        values: lane === tooltipLines.MonitorLane.AGENTS ? [{workingCount: 3}, null] : [0.43, null],
+        values: lane === MonitorLane.AGENTS ? [{workingCount: 3}, null] : [0.43, null],
         memoryTotalBytes: 8 * 1024 ** 3, isLive: false, lastGoodClockLabel,
     }));
     assertEqual({
         sinceTheLastGoodSample: silentLines('14:02'),
         neverHadOne: silentLines(null),
-        live: tooltipLines.laneTooltipLines(tooltipLines.MonitorLane.CPU, {
+        live: tooltipLines.laneTooltipLines(MonitorLane.CPU, {
             values: [0.43, null], isLive: true, lastGoodClockLabel: '14:02',
         }),
     }, {

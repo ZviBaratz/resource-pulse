@@ -7,6 +7,7 @@ import {test, assertEqual} from './harness.js';
 import {
     compiledMethodOf, moduleConstantOf, readExtensionFile, stylesheetRulesOf,
 } from './shellSourceReading.js';
+import {isLitCaptionClickable} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
 import {CockpitCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCaptions.js';
 import {
     FadeLighting, WAITING_BEFORE_FADE_STYLE_CLASS, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf,
@@ -76,6 +77,7 @@ function captionLineStandIn({isOpen, isLight = false}) {
     const drawnNote = actor => (actor.mapped ? ' (drawn)' : '');
     const scope = {
         ...lineModuleScope(),
+        setHandCursor: () => {}, isLitCaptionClickable,
         newCaptionCell: (words, cellStyleClass) => {
             let styleClass = cellStyleClass;
             const cell = {
