@@ -9,16 +9,18 @@
 // no row reads the host's /proc or scans its cgroup tree, least of all at 20 ms ticks. The state's and each
 // Sample's sequence are top-level numbers, which the order row compares.
 //
-// No row reads the host's .desktop files either: spawnProgram gives every copy the program's real inputs for app
-// names, XDG_DATA_HOME, XDG_DATA_DIRS and HOME, pointing into resource-pulse-sampler/tests/fixtures/bus-desktop, with
-// the language variables fixed (PROGRAM_DATA_ENVIRONMENT), overwriting whatever the runner's own environment holds.
-// Without that, the reveal row and the conformance row fail, each naming the fixture's names it misses. Nothing in the
-// runner's own process looks an app's name up, so the runner checks nothing of its own environment.
+// No row reads the host's .desktop files either: spawnProgram gives every copy the program's real inputs for app names,
+// XDG_DATA_HOME, XDG_DATA_DIRS, XDG_CONFIG_HOME and HOME, pointing into
+// resource-pulse-sampler/tests/fixtures/bus-desktop, with the language variables fixed (PROGRAM_DATA_ENVIRONMENT),
+// overwriting whatever the runner's own environment holds. Without that, the reveal row and the conformance row fail,
+// each naming the fixture's names it misses. Nothing in the runner's own process looks an app's name up, so the runner
+// checks nothing of its own environment.
 //
-// This file holds the rows, in the order they run, and what only they use. The program's launcher (spawnProgram,
-// withServingProgram, runningPrograms, PROGRAM_DATA_ENVIRONMENT) is samplerProgramLauncher.js; what the rows share
-// (the timed row wrapper, test, and the calls and recordings) is programRowSupport.js. Every row registers through
-// that test, never harness.js's own, so that each has its deadline.
+// This file holds the rows, in the order they run, and what only they use; the rows about the sessions the program
+// serves are sampler-sessions-dbus.test.js's, which run first, so that the last row here counts their copies too. The
+// program's launcher (spawnProgram, withServingProgram, runningPrograms, PROGRAM_DATA_ENVIRONMENT) is
+// samplerProgramLauncher.js; what the rows share (the timed row wrapper, test, and the calls and recordings) is
+// programRowSupport.js. Every row registers through that test, never harness.js's own, so that each has its deadline.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {assertEqual} from './harness.js';
@@ -39,6 +41,9 @@ import {
     GET_STATE_METHOD_NAME, PROTOCOL_VERSION, RESOURCE_PULSE_BUS_NAME, RESOURCE_PULSE_INTERFACE_NAME,
     RESOURCE_PULSE_INTERFACE_XML, RESOURCE_PULSE_OBJECT_PATH, WATCH_DETAIL_METHOD_NAME, parseSamplePayload,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js';
+import {
+    SESSIONS_INTERFACE_NAME, SESSIONS_INTERFACE_XML,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsProtocol.js';
 import {
     FIXTURE_ROOT_PATH, NAME_OWNED_TIMEOUT_MS, PROGRAM_EXIT_TIMEOUT_MS, TICK_INTERVAL_FLAG, runningPrograms, spawnProgram,
     stopProgram, waitForFreeName, watchBusName, withServingProgram,
@@ -326,14 +331,17 @@ test('program: GetState with no interface returns the state', () =>
     }));
 
 // GDBus lists the three standard interfaces before the object's own, which is what the gjs service's bus answered.
-test('program: Introspect returns the interface with its three methods and its signal', () =>
+test('program: Introspect returns each interface with its methods and its signal', () =>
     withServingProgram([], async ({openClient}) => {
         const programNode = await introspectPath(openClient(), RESOURCE_PULSE_OBJECT_PATH);
         const protocolInterface = describeInterface(
             Gio.DBusNodeInfo.new_for_xml(RESOURCE_PULSE_INTERFACE_XML).lookup_interface(RESOURCE_PULSE_INTERFACE_NAME));
+        const sessionsInterface = describeInterface(
+            Gio.DBusNodeInfo.new_for_xml(SESSIONS_INTERFACE_XML).lookup_interface(SESSIONS_INTERFACE_NAME));
         assertEqual({
             node: describeNode(programNode),
             programInterface: describeInterface(programNode.lookup_interface(RESOURCE_PULSE_INTERFACE_NAME)),
+            sessionsInterface: describeInterface(programNode.lookup_interface(SESSIONS_INTERFACE_NAME)),
             protocolMethodCount: protocolInterface.methods.length,
             protocolSignalCount: protocolInterface.signals.length,
             introspectable: describeInterface(programNode.lookup_interface(INTROSPECTABLE_INTERFACE_NAME)),
@@ -342,10 +350,11 @@ test('program: Introspect returns the interface with its three methods and its s
         }, {
             node: {
                 interfaceNames: [PROPERTIES_INTERFACE_NAME, INTROSPECTABLE_INTERFACE_NAME, PEER_INTERFACE_NAME,
-                    RESOURCE_PULSE_INTERFACE_NAME],
+                    RESOURCE_PULSE_INTERFACE_NAME, SESSIONS_INTERFACE_NAME],
                 childNames: [],
             },
             programInterface: protocolInterface,
+            sessionsInterface,
             protocolMethodCount: 3,
             protocolSignalCount: 1,
             introspectable: {

@@ -53,10 +53,9 @@ gets a new owner: no timeout and no poll. While the sampler's sessions are drawn
 sessions, their staleness and a click on a session row all use them, and the cockpit service's sessions are ignored.
 A sampler that leaves the bus leaves its latest sessions drawn, and they read stale once a pull finds the sampler
 gone, as the cockpit service's sources do when it leaves; the cockpit service's latest are drawn again as soon as a
-sampler refuses the interface. The sampler in `resource-pulse-sampler/` serves no sessions yet, so for now they come
-from the cockpit service, as before. The program can sample them already, on a worker thread, so that a herdr that does
-not answer holds up no Sample, but nothing on the bus asks for them yet, so as a service it starts no such thread. Only
-`--print --with-sessions` does ([The compiled sampler](#the-compiled-sampler)).
+sampler refuses the interface. The sampler in `resource-pulse-sampler/` serves them
+([The sessions the sampler serves](#the-sessions-the-sampler-serves)), so once it runs they come from it. The cockpit
+service goes on sampling them too, for an extension or a sampler older than this one.
 
 **The checks queue, not drawn yet.** The extension holds a client (`samplerChecksClient.js`) and the words
 (`lib/checksTileWords.js`) for a machine whose heavy checks run one after another under
@@ -400,6 +399,33 @@ own, `{"sessions":{…}}`, beside the Samples'. It asks the live herdr and reads
 `--herdr-socket <path>` and `--sessions-home <path>` name others, as the state tables' do. With `--tick-interval-ms`
 the whole program runs faster or slower, the ages of what the sessions' worker remembers in step with it.
 
+### The sessions the sampler serves
+
+Beside the samples, the sampler serves the Claude Code sessions in herdr, on the same bus name and object
+(`/io/github/zvibaratz/ResourcePulse1`), as `io.github.zvibaratz.ResourcePulse.Sessions1` (protocol 1):
+
+- `GetSessions`: when the sampler started, when it last sent the sessions, and the `sessions` object, the very one
+  `Cockpit1` carries ([The cockpit service](#the-cockpit-service)); null until the first sample.
+- `SessionsChanged`: the sessions, when a sample changed more of them than its own time. Each session's last hour is
+  part of them, a letter a minute, so the first sample of a minute is usually sent even when nothing else changed; a
+  session that was in one state for the whole hour changes nothing by itself.
+- `WatchSessions` / `UnwatchSessions`: held while the sessions can be seen, counted per caller apart from the detail
+  watches, and dropped with them when the caller leaves the bus.
+- `FocusSession(id)`: as `Cockpit1`'s, its answers and its error codes the same.
+
+**Nothing is sampled until a client asks**, with `GetSessions` or `WatchSessions`. From then on the sampler samples
+them for as long as it runs: every 10 s while a watch is held, every 60 s otherwise, and at the next tick when the first
+watch is taken. A machine without the cockpit never asks, so there the sampler asks herdr nothing and opens none of
+Claude Code's files. The sampling has a thread of its own, so a herdr that does not answer holds up no Sample. Each
+`FocusSession` has one too (`rp-focus`), which ends with it: a click waits for no sample, and is answered within the 2 s
+the extension waits, even by a herdr that does not answer. Four may be under way at once; another is answered
+`herdr-unreachable` at once.
+
+On battery the intervals triple, as the cockpit service's do, but the two ask differently. The cockpit service asks
+UPower; the sampler, which has no connection to the system bus, reads the mains supplies in `/sys/class/power_supply`.
+A laptop that charges by USB-C and whose firmware shows no mains supply there, only the `USB` ones, reads as on mains
+to the sampler, so its sessions keep the mains pace on battery.
+
 ### The watchdog, and a machine without the program
 
 - **The watchdog.** The program tells systemd it is alive on every tick. After 120 s without that
@@ -499,16 +525,17 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (672 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (708 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
-- `scripts/test-resource-pulse-sampler-constants.sh` (45 checks): the constants against the extension's
-  (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`), and the app names against GLib. One constant has a
-  value of its own on each side, on purpose, and its row holds both: the longest reply taken from herdr, 8 MiB in the
-  cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (40 checks): the program on a private message bus (the name's flags,
-  listening before naming, the reply order, the conformance row holding the test double to it), its lines under the
-  journal, and the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
+- `scripts/test-resource-pulse-sampler-constants.sh` (54 checks): the constants against the extension's
+  (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`), and the app names
+  against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
+  taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
+- `scripts/test-resource-pulse-sampler-bus.sh` (47 checks): the program on a private message bus (the name's flags,
+  listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
+  sessions it serves, asked of a fake herdr, and the row holding their double to it, its lines under the journal, and
+  the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
   built with cargo between edits.
 - `scripts/test-resource-pulse-sampler-build.sh` (57 checks): the build step, against a stub cargo, and its
@@ -2278,8 +2305,8 @@ than the requests they replace.
 
 ### The sampler's memory
 
-As a service the sampler serves no sessions yet, so what it holds is what its Samples need. What it will hold once it
-samples the sessions is measured by `scripts/test-resource-pulse-sampler-memory.sh`: the debug program, with
+Until a client asks for the sessions, what the sampler holds is what its Samples need. What it holds once it samples
+the sessions is measured by `scripts/test-resource-pulse-sampler-memory.sh`: the debug program, with
 `--print --with-sessions`, over the desk of the cockpit service's memory table, 42 sessions that change, for 1900
 sessions samples. It ticks every 16 ms instead of every 2 s and every age keeps its ratio to the tick, so a run is over
 five hours at the watched pace. A host too slow for that tick skips some turns and takes longer; the work of each
@@ -2364,13 +2391,16 @@ It is the cockpit service's work with one difference: one stat finds a transcrip
 that it exists and then stats it. So there are no existence tests, each busy session adds one stat to a sample that
 reads the facts, and a search stats the transcript in each project directory in turn.
 
-- **One thread, and no process.** The sessions worker (`rp-sessions`) starts at the first turn, right after the first
-  Sample, lives as long as the program, and does all of the above.
+- **One thread, and no process.** The sessions worker (`rp-sessions`) starts at the first turn, lives as long as the
+  program, and does all of the above. With `--with-sessions` that turn comes right after the first Sample; as a service,
+  at the first tick after a client asks for the sessions.
 - **The loop's thread** reads one file more at each turn, the mains supply's `online`, which says whether the machine
   runs on battery. It lists `/sys/class/power_supply` and reads each supply's `type` once, at the first turn. A Sample's
   own work is the same with the sessions as without.
 - **Nothing else** is opened, listed, stat'ed or connected to once the program samples: the session files and the
-  transcripts' directories under the home, two files of each session's process, and herdr's socket.
+  transcripts' directories under the home, two files of each session's process, and herdr's socket. A `FocusSession`
+  (the table makes none) sends herdr two requests, then lists `/proc` and reads each process's `stat`, to name the
+  windows that may show herdr.
 
 ### Following it over days
 

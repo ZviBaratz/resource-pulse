@@ -9,9 +9,10 @@
 // that row would pass whatever was left running. The row before it holds the Set it reads to this module's own.
 //
 // No copy reads the host's .desktop files: spawnProgram gives every copy the program's real inputs for app names,
-// XDG_DATA_HOME, XDG_DATA_DIRS and HOME, pointing into resource-pulse-sampler/tests/fixtures/bus-desktop, with the
-// language variables fixed (PROGRAM_DATA_ENVIRONMENT), overwriting whatever the runner's own environment holds. The
-// fixture paths are resolved from this module's own place (import.meta.url), so it lives in gnome-shell/tests/.
+// XDG_DATA_HOME, XDG_DATA_DIRS, XDG_CONFIG_HOME and HOME, pointing into
+// resource-pulse-sampler/tests/fixtures/bus-desktop, with the language variables fixed (PROGRAM_DATA_ENVIRONMENT),
+// overwriting whatever the runner's own environment holds. The fixture paths are resolved from this module's own place
+// (import.meta.url), so it lives in gnome-shell/tests/.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {openPrivateBusConnection, requirePrivateBusAddress, waitUntil} from './privateBus.js';
@@ -26,8 +27,9 @@ const [MODULE_FILE_PATH] = GLib.filename_from_uri(import.meta.url);
 export const FIXTURE_ROOT_PATH = GLib.build_filenamev([GLib.path_get_dirname(MODULE_FILE_PATH), 'fixtures', 'root-a']);
 /**
  * The directories the program looks `.desktop` files up in, and the language it names them in: a home that does not
- * exist (nothing is read from it), a data home with Example Editor, a system directory with Example Browser and a
- * Chrome whose name is the fixture's own (root-a's Chrome scopes resolve to it).
+ * exist (nothing is read from it, and no herdr socket is under its config home), a data home with Example Editor, a
+ * system directory with Example Browser and a Chrome whose name is the fixture's own (root-a's Chrome scopes resolve to
+ * it).
  */
 const DESKTOP_FIXTURES_PATH = GLib.canonicalize_filename(GLib.build_filenamev([
     GLib.path_get_dirname(MODULE_FILE_PATH), '..', '..', 'resource-pulse-sampler', 'tests', 'fixtures', 'bus-desktop',
@@ -43,6 +45,7 @@ const PROGRAM_DATA_ENVIRONMENT = {
     XDG_DATA_HOME: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'home']),
     XDG_DATA_DIRS: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'system']),
     HOME: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'home-dir']),
+    XDG_CONFIG_HOME: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'home-dir', '.config']),
     LANGUAGE: 'en',
     LC_ALL: FIXED_LANGUAGE,
     LC_MESSAGES: FIXED_LANGUAGE,
@@ -80,15 +83,16 @@ export function setSamplerProgramPath(programPath) {
  *
  * @param {string[]} programArguments - The program's arguments after the fixture root's.
  * @param {string} [fsRootPath] - The root the copy reads; root-a unless given.
+ * @param {object} [environment] - Variables by name, in place of PROGRAM_DATA_ENVIRONMENT's.
  * @returns {{subprocess: Gio.Subprocess, processId: string, hasExited: boolean, exitStatus: number|null}} The copy;
  *     hasExited and exitStatus (null when it was killed by a signal) are filled in when it exits.
  */
-export function spawnProgram(programArguments, fsRootPath = FIXTURE_ROOT_PATH) {
+export function spawnProgram(programArguments, fsRootPath = FIXTURE_ROOT_PATH, environment = {}) {
     if (samplerProgramPath === null)
         throw new Error('no sampler program was given to the runner');
     const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
     launcher.setenv(SESSION_BUS_ADDRESS_VARIABLE, requirePrivateBusAddress(), true);
-    for (const [variableName, value] of Object.entries(PROGRAM_DATA_ENVIRONMENT))
+    for (const [variableName, value] of Object.entries({...PROGRAM_DATA_ENVIRONMENT, ...environment}))
         launcher.setenv(variableName, value, true);
     const subprocess = launcher.spawnv([samplerProgramPath, FS_ROOT_FLAG, fsRootPath, ...programArguments]);
     const program = {subprocess, processId: subprocess.get_identifier(), hasExited: false, exitStatus: null};
@@ -169,16 +173,17 @@ export async function waitForFreeName(watch) {
  * @param {string[]} programArguments - The program's arguments.
  * @param {(fixture: object) => Promise<void>} body - The row; gets {program, ownerName, openClient}.
  * @param {string} [fsRootPath] - The root the program reads; root-a unless given.
+ * @param {object} [environment] - Variables by name, as spawnProgram takes them.
  * @returns {Promise<void>}
  */
-export async function withServingProgram(programArguments, body, fsRootPath = FIXTURE_ROOT_PATH) {
+export async function withServingProgram(programArguments, body, fsRootPath = FIXTURE_ROOT_PATH, environment = {}) {
     const watcherConnection = openPrivateBusConnection();
     const clientConnections = [];
     const watch = watchBusName(watcherConnection);
     let program = null;
     try {
         await waitForFreeName(watch);
-        program = spawnProgram(programArguments, fsRootPath);
+        program = spawnProgram(programArguments, fsRootPath, environment);
         const servingProgram = program;
         await waitUntil(() => watch.ownerName !== null || servingProgram.hasExited, NAME_OWNED_TIMEOUT_MS);
         if (watch.ownerName === null) {

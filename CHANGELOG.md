@@ -20,8 +20,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A row of Heaviest says its name whole, what it reads in both rankings and whether it has no window, where it said the
   control group it was ranked as; and the same app's row in the other ranking lights with it.
-- The sampler's program holds new code that it does not run yet, so an update restarts the sampler once, and its
-  histories fill again within five minutes. The cockpit service is not restarted.
+- The Claude Code sessions come from the sampler, which reads them as the cockpit service does and brings a session's
+  pane forward at a click as it does. The cockpit service still samples them, for an extension or a sampler older than
+  this one. The sampler asks herdr nothing until the cockpit service runs, so nothing at all on a machine
+  without the cockpit.
+- An update restarts the sampler once, and its histories fill again within five minutes. The cockpit service is not
+  restarted.
 
 ## [0.5.0] - 2026-12-12
 

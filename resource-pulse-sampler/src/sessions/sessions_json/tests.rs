@@ -55,3 +55,16 @@ fn an_id_out_of_bounds_is_not_written() {
         assert!(text.contains(r#""blocked":1"#) && text.ends_with(r#""rows":[]}"#));
     }
 }
+
+#[test]
+fn the_text_without_its_sample_time_starts_at_the_next_field() {
+    let text = sessions_source_text(&source_of_row("w:p", "w"));
+    let (sample_time_field, _) = text.split_once(',').unwrap();
+    assert!(
+        sample_time_field.starts_with("{\"sampledAtUsec\":"),
+        "{text}"
+    );
+    let compared_text = text_without_sample_time(&text);
+    assert!(compared_text.starts_with("\"intervalSeconds\":"), "{text}");
+    assert!(text.ends_with(compared_text), "{text}");
+}

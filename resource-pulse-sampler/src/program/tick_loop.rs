@@ -13,7 +13,8 @@ use crate::tick_schedule::next_tick_at_usec;
 use crate::watchdog::Notification;
 
 use super::calls::{
-    answer_call, answer_failed_message, drop_vanished_caller, send_sample, ProgramBus,
+    answer_call, answer_failed_message, answer_focus, drop_vanished_caller,
+    publish_sessions_outcome, send_sample, ProgramBus,
 };
 use super::ending::{serving_line, LoopEnd};
 use super::sampler_service::SamplerService;
@@ -206,9 +207,11 @@ impl<Bus: ProgramBus> TickLoopOutlet for BusOutlet<Bus> {
             Ok(Some(BusEvent::NameVanished(unique_name))) => {
                 drop_vanished_caller(&self.bus, service, &unique_name);
             }
-            // Kept as the latest source. No client can ask for it yet, so nothing is sent.
             Ok(Some(BusEvent::SessionsOutcome(outcome))) => {
-                service.take_sessions_outcome(outcome);
+                publish_sessions_outcome(&self.bus, service, outcome);
+            }
+            Ok(Some(BusEvent::FocusOutcome(outcome))) => {
+                answer_focus(&self.bus, service, outcome);
             }
             Ok(Some(BusEvent::MessageFailed(failure))) => {
                 answer_failed_message(&self.bus, service, failure);

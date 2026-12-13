@@ -64,9 +64,14 @@ pub fn kernel_statistics_path(fs_root: &Path) -> PathBuf {
         .join(KERNEL_STATISTICS_FILE_NAME)
 }
 
+/// Where the kernel lists its processes, a directory each, named by pid, under the root `fs_root`.
+pub fn process_list_path(fs_root: &Path) -> PathBuf {
+    fs_root.join(PROC_DIRECTORY)
+}
+
 /// The directory of a process's files, under the root `fs_root`.
 fn process_directory(fs_root: &Path, pid: u32) -> PathBuf {
-    fs_root.join(PROC_DIRECTORY).join(pid.to_string())
+    process_list_path(fs_root).join(pid.to_string())
 }
 
 /// The path of a process's stat line, which says who it is ([`process_identity_from`]).

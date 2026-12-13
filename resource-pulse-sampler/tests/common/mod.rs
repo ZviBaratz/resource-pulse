@@ -32,6 +32,10 @@ pub fn pin_data_directories(command: &mut Command) -> &mut Command {
         .env("XDG_DATA_HOME", format!("{DESKTOP_FIXTURES_PATH}/home"))
         .env("XDG_DATA_DIRS", format!("{DESKTOP_FIXTURES_PATH}/system"))
         .env("HOME", format!("{DESKTOP_FIXTURES_PATH}/home-dir"))
+        .env(
+            "XDG_CONFIG_HOME",
+            format!("{DESKTOP_FIXTURES_PATH}/home-dir/.config"),
+        )
         .env("LANGUAGE", "en")
         .env("LC_ALL", FIXED_LANGUAGE)
         .env("LC_MESSAGES", FIXED_LANGUAGE)

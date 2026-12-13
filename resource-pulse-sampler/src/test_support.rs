@@ -7,10 +7,17 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::bus::IncomingCall;
+use crate::constants::{
+    RESOURCE_PULSE_OBJECT_PATH, SESSIONS_FOCUS_SESSION_METHOD_NAME, SESSIONS_INTERFACE_NAME,
+};
 use crate::history::RingBuffer;
 use crate::ports::Clock;
 use crate::pressure_history::PressureHistories;
 use crate::sampler::PressureAvg10;
+use crate::sessions::session_row::SessionRow;
+use crate::sessions::sessions_source::SessionsSource;
+use crate::sessions::state_history::SessionState;
 
 /// How many values a history built by [`history_of`] holds: the protocol's history length.
 const TEST_HISTORY_CAPACITY: usize = 150;
@@ -89,5 +96,45 @@ impl Clock for SettableClock {
     /// The label the test's source gives.
     fn clock_label(&self) -> Result<String, String> {
         (self.clock_label_source)()
+    }
+}
+
+/// A `FocusSession` of this session, as the bus would deliver it from this caller.
+pub(crate) fn focus_call(caller: &str, session_id: &str) -> IncomingCall {
+    let message = zbus::Message::method_call(
+        RESOURCE_PULSE_OBJECT_PATH,
+        SESSIONS_FOCUS_SESSION_METHOD_NAME,
+    )
+    .sender(caller)
+    .interface(SESSIONS_INTERFACE_NAME)
+    .build(&(session_id,))
+    .unwrap();
+    IncomingCall::from_message(message)
+}
+
+/// A sample of one working session of this id, in this herdr pane of the workspace `w1`, or in
+/// none.
+pub(crate) fn sessions_source_of(session_id: &str, pane_id: Option<&str>) -> SessionsSource {
+    let row = SessionRow {
+        id: session_id.to_string(),
+        name: "n".to_string(),
+        state: SessionState::Working,
+        idle_seconds: None,
+        is_idle_from_process_age: false,
+        memory_bytes: None,
+        workspace_id: Some("w1".to_string()),
+        pane_id: pane_id.map(str::to_string),
+        account: None,
+        context_percent: None,
+        state_history: None,
+        is_waiting_on_you: false,
+        waited_seconds: None,
+        ask: None,
+        waiting_for: None,
+    };
+    SessionsSource {
+        is_herdr_running: true,
+        rows: vec![row],
+        ..SessionsSource::without_herdr(7, 10)
     }
 }

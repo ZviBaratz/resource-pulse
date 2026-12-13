@@ -24,7 +24,8 @@ pub struct WorkerDuties<MakeState, Job, State, Outcome, Deliver> {
     /// Makes, on the worker's thread, what its jobs work on and keep between them, which so need
     /// not be `Send`.
     pub make_state: MakeState,
-    /// Does one job, in the order they were given. A panic in it is caught, and costs that job alone.
+    /// Does one job, in the order they were given. A panic in it is caught, and costs that job
+    /// alone.
     pub run_job: fn(&mut State, Job) -> Outcome,
     /// Takes each job's outcome, or the text of the panic that ended the job, on the worker's
     /// thread.

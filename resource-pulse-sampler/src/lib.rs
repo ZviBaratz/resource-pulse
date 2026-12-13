@@ -43,8 +43,10 @@ pub mod real_ports;
 pub mod sampler;
 pub mod service;
 pub mod sessions;
+pub mod sessions_face;
 #[cfg(test)]
 mod test_support;
 pub mod tick_schedule;
+pub mod watch_counts;
 pub mod watchdog;
 pub mod worker;

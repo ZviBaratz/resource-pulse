@@ -37,7 +37,8 @@ use zbus::message::{Flags, Type as MessageType};
 use zbus::{Connection, DBusError, MatchRule, Message, MessageStream, OwnedVariant};
 
 use crate::caught_panic::catching_panic;
-use crate::constants::{RESOURCE_PULSE_INTERFACE_NAME, RESOURCE_PULSE_OBJECT_PATH};
+use crate::constants::RESOURCE_PULSE_OBJECT_PATH;
+use crate::sessions::focus_threads::{FocusOutcome, SendFocusOutcome};
 use crate::sessions::sessions_worker::{SendSessionsOutcome, SessionsOutcome};
 
 /// How long a call to the bus daemon (asking for the name, following and unfollowing a caller) may
@@ -87,6 +88,8 @@ pub enum BusEvent {
     NameVanished(String),
     /// What came of a sessions sample, from the sessions worker's thread.
     SessionsOutcome(SessionsOutcome),
+    /// What came of a `FocusSession`, from its own thread.
+    FocusOutcome(FocusOutcome),
     /// A message whose handling on the receiving thread panicked. That message is lost; the
     /// program logs the failure and, when the message was a call, answers it with an error.
     MessageFailed(MessageFailure),
@@ -118,8 +121,8 @@ pub struct MessageFailure {
     pub call: Option<IncomingCall>,
 }
 
-/// A method call received from the bus.
-#[derive(Debug)]
+/// A method call received from the bus. A copy is the same call: it is answered once.
+#[derive(Debug, Clone)]
 pub struct IncomingCall {
     /// The caller's unique name.
     pub sender: String,
@@ -264,7 +267,8 @@ impl From<zbus::Error> for BusError {
 }
 
 /// What the threads beside the loop pass on: the receiving thread, only what
-/// [`BusLink::next_event`] can act on, and the sessions worker, what came of its samples.
+/// [`BusLink::next_event`] can act on, the sessions worker, what came of its samples, and a focus's
+/// thread, what came of it.
 #[derive(Debug)]
 enum IncomingMessage {
     Call(IncomingCall),
@@ -276,10 +280,12 @@ enum IncomingMessage {
     StreamEnded(StreamEnd),
     /// The receiving thread has ended, whether it sent the stream's end first or died. It says so
     /// itself, as the channel cannot: the channel is open for as long as the loop can give a sender
-    /// to the sessions worker.
+    /// to the sessions worker and to the focuses' threads.
     ReceivingThreadEnded,
     /// What came of a sessions sample.
     SessionsOutcome(SessionsOutcome),
+    /// What came of a `FocusSession`.
+    FocusOutcome(FocusOutcome),
 }
 
 /// Says that the receiving thread has ended, when it is dropped: at the thread's end, a panic's
@@ -293,7 +299,7 @@ impl Drop for ReceivingThreadEndNotice {
     }
 }
 
-/// The connection, the channel the receiving thread and the sessions worker fill, and the names being followed.
+/// The connection, the channel the threads beside the loop fill, and the names being followed.
 ///
 /// Dropping a `BusLink` does not close its connection at once: the receiving thread holds the stream
 /// of incoming messages, and with it the connection, until the next message arrives, when it finds
@@ -309,7 +315,7 @@ impl Drop for ReceivingThreadEndNotice {
 pub struct BusLink {
     connection: Connection,
     incoming_messages: IncomingChannel,
-    /// The channel's sending end, for the sessions worker.
+    /// The channel's sending end, for the sessions worker and the focuses' threads.
     message_sender: Sender<IncomingMessage>,
     /// Unique names whose departure is reported as [`BusEvent::NameVanished`].
     followed_names: RefCell<HashSet<String>>,
@@ -366,6 +372,15 @@ impl BusLink {
         })
     }
 
+    /// [`BusLink::sessions_outcome_sender`], for what came of a `FocusSession`.
+    pub fn focus_outcome_sender(&self) -> SendFocusOutcome {
+        let message_sender = self.message_sender.clone();
+        // A send fails only once the BusLink is gone, and then nobody is left to answer.
+        Arc::new(move |outcome| {
+            let _ = message_sender.send(IncomingMessage::FocusOutcome(outcome));
+        })
+    }
+
     /// Asks for the name with DO_NOT_QUEUE only.
     pub fn request_name(&self, name: &str) -> Result<NameOutcome, BusError> {
         let request = self
@@ -403,6 +418,9 @@ impl BusLink {
                 IncomingMessage::Call(call) => return Ok(Some(BusEvent::Call(call))),
                 IncomingMessage::SessionsOutcome(outcome) => {
                     return Ok(Some(BusEvent::SessionsOutcome(outcome)))
+                }
+                IncomingMessage::FocusOutcome(outcome) => {
+                    return Ok(Some(BusEvent::FocusOutcome(outcome)))
                 }
                 // The channel gives this as `Received::ReceivingThreadEnded`, or as the stream's end.
                 IncomingMessage::ReceivingThreadEnded => {
@@ -467,12 +485,17 @@ impl BusLink {
         Ok(())
     }
 
-    /// Emits a signal of the program's interface, from its object, with one string.
-    pub fn emit_string_signal(&self, signal_name: &str, text: &str) -> Result<(), BusError> {
+    /// Emits a signal of one of the program's interfaces, from its object, with one string.
+    pub fn emit_string_signal(
+        &self,
+        interface_name: &str,
+        signal_name: &str,
+        text: &str,
+    ) -> Result<(), BusError> {
         zbus::block_on(self.connection.emit_signal(
             None::<&str>,
             RESOURCE_PULSE_OBJECT_PATH,
-            RESOURCE_PULSE_INTERFACE_NAME,
+            interface_name,
             signal_name,
             &text,
         ))?;
@@ -483,8 +506,8 @@ impl BusLink {
     ///
     /// The link keeps a set of the names it follows, not a count: following a name it already
     /// follows does nothing, and one [`BusLink::unfollow_name`] ends it however often it was
-    /// followed. The program counts watches per caller (`ServiceFace`) and follows a caller from its
-    /// first watch to its last.
+    /// followed. The program counts each kind of watch by its caller (`WatchCounts`), and follows a
+    /// caller from its first watch of any kind to its last.
     ///
     /// If the second round trip fails, the name stays in the followed set, and its match rule on the
     /// daemon, until the caller leaves: harmless, as its departure then drops no watch.

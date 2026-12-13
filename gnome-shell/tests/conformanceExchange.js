@@ -18,13 +18,17 @@
 // What is compared, entry by entry, with every number compared by Object.is (the program writes a negative zero as 0
 // and a number that is not finite as null, payload.rs, so Object.is and === agree on every value a payload holds):
 // each Sample and each GetState as lib/protocol.js parses them (what a client reads), the watch calls' replies, the
-// unknown method's error name, Ping's answer and Introspect's parsed node. Nothing is left out, clocks included: the
-// double is given the program's start time, and each Sample it sends carries the real time the program's did.
+// unknown method's error name, Ping's answer and Introspect's parsed node. Nothing is left out but the order of the
+// node's interfaces (below), clocks included: the double is given the program's start time, and each Sample it sends
+// carries the real time the program's did.
 //
 // What a client can tell apart, each asserted (assertKnownDifferences) so that the row fails if it stops being true:
 //   - a call that names no interface is answered by the program and refused by GDBus (UnknownMethod);
 //   - the program's introspection text is GDBus's less its `<!-- GDBus x.y.z -->` line and with each empty element
 //     closed in its own tag; parsed, the two are the same node, and that is in the transcripts.
+// Left out: the order the node lists its interfaces in. GDBus lists the object's own two, after the standard three, in
+// an order that does not follow how they were exported, so both sides are compared with all five in the order of their
+// names.
 // Known, and not seen here: a caught panic's error message ends with its location (`... at src/x.rs:12:5`), which
 // nothing on the bus can plant without a test switch; src/caught_panic.rs's rows hold it. And in the journal, never on
 // the bus: the program has no "received SIGTERM" line, since a stop needs no handler.
@@ -77,6 +81,8 @@ const REPORTED_SAMPLE_TEXT_LENGTH = 80;
 const GDBUS_VERSION_LINE_PATTERN = /^<!-- GDBus [^\n]*-->\n/m;
 /** An element with nothing in it, opened and closed on two lines: `<method name="X">`, a newline, `</method>`. */
 const EMPTY_ELEMENT_WITH_CLOSING_TAG_PATTERN = /<(\w+)([^<>]*[^/<>])>\s*<\/\1>/g;
+/** One interface of an introspection text, its tags included. */
+const INTERFACE_ELEMENT_PATTERN = /<interface [\s\S]*?<\/interface>/g;
 /** startTranscript's sender for a service whose unique name is not known yet: a Sample from any connection. */
 export const ANY_SENDER = null;
 
@@ -154,6 +160,17 @@ function describeWholeNode(nodeInfo) {
 }
 
 /**
+ * An introspection text with the object's interfaces in the order of their names, and nothing else moved.
+ *
+ * @param {string} introspectionXml - The text.
+ * @returns {string} The text, its interfaces sorted.
+ */
+function withInterfacesInNameOrder(introspectionXml) {
+    const sortedInterfaceElements = (introspectionXml.match(INTERFACE_ELEMENT_PATTERN) ?? []).sort();
+    return introspectionXml.replace(INTERFACE_ELEMENT_PATTERN, () => sortedInterfaceElements.shift());
+}
+
+/**
  * GDBus's introspection text as the program writes it: without the `<!-- GDBus x.y.z -->` version line, and with each
  * empty element closed in its own tag (`<method name="WatchDetail"/>` where GDBus writes a closing tag of its own on
  * the next line). Parsed, the two are the same node (the transcripts hold it).
@@ -186,7 +203,8 @@ async function askKnownDifferences(connection, destination) {
         replyType: STRING_REPLY_TYPE,
     });
     const [introspectionXml] = reply.deepUnpack();
-    const introspected = describeWholeNode(Gio.DBusNodeInfo.new_for_xml(introspectionXml));
+    const introspected = describeWholeNode(
+        Gio.DBusNodeInfo.new_for_xml(withInterfacesInNameOrder(introspectionXml)));
     return {noInterfaceOutcome, introspectionXml, introspected};
 }
 
@@ -464,21 +482,22 @@ export function describeParting(programEntries, doubleEntries) {
 /**
  * Asserts each difference a client can see between the program and the double, so that the row fails when one stops
  * being true: a call that names no interface is answered by the program and refused by GDBus, and the program's
- * introspection text is GDBus's less its version line and with every empty element closed in its own tag (the parsed
- * nodes are in the transcripts, and equal).
+ * introspection text is GDBus's less its version line and with every empty element closed in its own tag, the order of
+ * the interfaces apart (the parsed nodes are in the transcripts, and equal).
  *
  * @param {{noInterfaceOutcome: string, introspectionXml: string}} programResult - The program's.
  * @param {{noInterfaceOutcome: string, introspectionXml: string}} doubleResult - The double's.
  * @returns {void}
  */
 function assertKnownDifferences(programResult, doubleResult) {
+    const programXml = withInterfacesInNameOrder(programResult.introspectionXml);
+    const doubleXml = withInterfacesInNameOrder(doubleResult.introspectionXml);
     assertEqual({
         programNoInterfaceOutcome: programResult.noInterfaceOutcome,
         doubleNoInterfaceOutcome: doubleResult.noInterfaceOutcome,
         doubleTextHasVersionLine: GDBUS_VERSION_LINE_PATTERN.test(doubleResult.introspectionXml),
-        programTextIsGdbusTextAsItWritesIt:
-            programResult.introspectionXml === gdbusIntrospectionAsProgramWritesIt(doubleResult.introspectionXml),
-        areTextsDifferent: programResult.introspectionXml !== doubleResult.introspectionXml,
+        programTextIsGdbusTextAsItWritesIt: programXml === gdbusIntrospectionAsProgramWritesIt(doubleXml),
+        areTextsDifferent: programXml !== doubleXml,
     }, {
         programNoInterfaceOutcome: 'answered',
         doubleNoInterfaceOutcome: `error reply: ${UNKNOWN_METHOD_ERROR_NAME}`,

@@ -1,21 +1,23 @@
-//! Which answer a call gets: the interface's three methods, which the program answers, and
-//! everything else as GDBus answers it on every object. The gjs service got the rest from GDBus for
-//! free; with no object server, the program writes it out, so `gdbus introspect`, a `Peer.Ping` or a
-//! mistyped call is answered, never left to time out.
+//! Which answer a call gets: the methods of the program's two interfaces, which the program
+//! answers, and everything else as GDBus answers it on every object. The gjs service got the rest
+//! from GDBus for free; with no object server, the program writes it out, so `gdbus introspect`, a
+//! `Peer.Ping` or a mistyped call is answered, never left to time out.
 //!
 //! Every answer here is the one the gjs service's bus gave (GDBus 2.88, probed on a private bus
 //! with the gjs service's `ResourcePulseDBusService`, now the tests' `ResourcePulseServiceDouble`
 //! in `gnome-shell/tests/serviceDouble.js`, exported for a fake sampler; the rows in
 //! `call_routing/tests.rs` hold each answer the probe printed), with one difference kept on
 //! purpose: GDBus answers a call that names no interface with "Object does not exist", and the
-//! program answers the interface's own three methods without one, as the D-Bus specification allows.
+//! program answers its interfaces' own methods without one, as the D-Bus specification allows.
 
 use std::fs;
 use std::path::Path;
 
 use crate::constants::{
-    GET_STATE_METHOD_NAME, RESOURCE_PULSE_INTERFACE_NAME, RESOURCE_PULSE_OBJECT_PATH,
-    SAMPLE_SIGNAL_NAME, UNWATCH_DETAIL_METHOD_NAME, WATCH_DETAIL_METHOD_NAME,
+    GET_SESSIONS_METHOD_NAME, GET_STATE_METHOD_NAME, RESOURCE_PULSE_INTERFACE_NAME,
+    RESOURCE_PULSE_OBJECT_PATH, SAMPLE_SIGNAL_NAME, SESSIONS_CHANGED_SIGNAL_NAME,
+    SESSIONS_FOCUS_SESSION_METHOD_NAME, SESSIONS_INTERFACE_NAME, UNWATCH_DETAIL_METHOD_NAME,
+    UNWATCH_SESSIONS_METHOD_NAME, WATCH_DETAIL_METHOD_NAME, WATCH_SESSIONS_METHOD_NAME,
 };
 
 /// The standard error for a call to a method, interface or object that does not exist.
@@ -43,8 +45,11 @@ const SET_PROPERTY_METHOD_NAME: &str = "Set";
 const GET_PROPERTY_SIGNATURE: &str = "ss";
 const GET_ALL_PROPERTIES_SIGNATURE: &str = "s";
 const SET_PROPERTY_SIGNATURE: &str = "ssv";
-/// The signature of a call with no arguments, which every method here but `Properties`' takes.
+/// The signature of a call with no arguments, which every method here but `Properties`' and
+/// `FocusSession` takes.
 const NO_ARGUMENTS_SIGNATURE: &str = "";
+/// The signature of `FocusSession`'s one argument, the session's id.
+const ONE_STRING_SIGNATURE: &str = "s";
 /// The separator of an object path's components, and the root path.
 const OBJECT_PATH_SEPARATOR: char = '/';
 const ROOT_OBJECT_PATH: &str = "/";
@@ -93,24 +98,85 @@ const STANDARD_INTERFACES_XML: &str = r#"  <interface name="org.freedesktop.DBus
   </interface>
 "#;
 
-/// One of the interface's own methods, which the program answers itself.
+/// One of the program's own methods, which it answers itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramMethod {
     GetState,
     WatchDetail,
     UnwatchDetail,
+    GetSessions,
+    WatchSessions,
+    UnwatchSessions,
+    FocusSession,
 }
+
+impl ProgramMethod {
+    /// Every method the program serves.
+    const ALL: [ProgramMethod; 7] = [
+        ProgramMethod::GetState,
+        ProgramMethod::WatchDetail,
+        ProgramMethod::UnwatchDetail,
+        ProgramMethod::GetSessions,
+        ProgramMethod::WatchSessions,
+        ProgramMethod::UnwatchSessions,
+        ProgramMethod::FocusSession,
+    ];
+
+    /// The method's name on the bus.
+    fn name(self) -> &'static str {
+        match self {
+            ProgramMethod::GetState => GET_STATE_METHOD_NAME,
+            ProgramMethod::WatchDetail => WATCH_DETAIL_METHOD_NAME,
+            ProgramMethod::UnwatchDetail => UNWATCH_DETAIL_METHOD_NAME,
+            ProgramMethod::GetSessions => GET_SESSIONS_METHOD_NAME,
+            ProgramMethod::WatchSessions => WATCH_SESSIONS_METHOD_NAME,
+            ProgramMethod::UnwatchSessions => UNWATCH_SESSIONS_METHOD_NAME,
+            ProgramMethod::FocusSession => SESSIONS_FOCUS_SESSION_METHOD_NAME,
+        }
+    }
+
+    /// The interface the method is on.
+    fn interface_name(self) -> &'static str {
+        match self {
+            ProgramMethod::GetState | ProgramMethod::WatchDetail | ProgramMethod::UnwatchDetail => {
+                RESOURCE_PULSE_INTERFACE_NAME
+            }
+            ProgramMethod::GetSessions
+            | ProgramMethod::WatchSessions
+            | ProgramMethod::UnwatchSessions
+            | ProgramMethod::FocusSession => SESSIONS_INTERFACE_NAME,
+        }
+    }
+
+    /// The signature of its arguments, without parentheses.
+    fn arguments_signature(self) -> &'static str {
+        match self {
+            ProgramMethod::FocusSession => ONE_STRING_SIGNATURE,
+            _ => NO_ARGUMENTS_SIGNATURE,
+        }
+    }
+
+    /// The method of this name, if the program has one; no two share a name.
+    fn named(name: &str) -> Option<ProgramMethod> {
+        ProgramMethod::ALL
+            .into_iter()
+            .find(|method| method.name() == name)
+    }
+}
+
+/// The program's own interfaces, none of which has a property.
+const PROGRAM_INTERFACE_NAMES: [&str; 2] = [RESOURCE_PULSE_INTERFACE_NAME, SESSIONS_INTERFACE_NAME];
 
 /// What a call is answered with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallRoute {
-    /// One of the interface's methods, for the program to carry out and answer.
+    /// One of the program's methods, for it to carry out and answer.
     Program(ProgramMethod),
     /// `Introspect`: this text.
     Introspection(String),
     /// A reply with no arguments (`Ping`).
     Empty,
-    /// `GetAll` of the interface, which has no properties: an empty `a{sv}`.
+    /// `GetAll` of one of the program's interfaces, which have no properties: an empty `a{sv}`.
     EmptyPropertyMap,
     /// `GetMachineId`: the machine's id, which the program reads.
     MachineId,
@@ -131,9 +197,9 @@ pub struct CallDescription<'a> {
     pub string_arguments: &'a [String],
 }
 
-/// The answer to a call, in GDBus's order: `Peer` and `Introspectable` on any path, then the object,
-/// whose `Properties`, standard interfaces and own interface answer as GDBus has them; anything on a
-/// path that is not the object is "Object does not exist".
+/// The answer to a call, in GDBus's order: `Peer` and `Introspectable` on any path, then the
+/// object, whose `Properties`, standard interfaces and own interfaces answer as GDBus has them;
+/// anything on a path that is not the object is "Object does not exist".
 pub fn route_call(call: &CallDescription<'_>) -> CallRoute {
     if let Some(route) = route_answered_on_every_path(call) {
         return route;
@@ -144,7 +210,9 @@ pub fn route_call(call: &CallDescription<'_>) -> CallRoute {
     match call.interface {
         None => route_without_interface(call),
         Some(PROPERTIES_INTERFACE_NAME) => route_properties_call(call),
-        Some(RESOURCE_PULSE_INTERFACE_NAME) => route_interface_call(call),
+        Some(own_interface) if PROGRAM_INTERFACE_NAMES.contains(&own_interface) => {
+            route_interface_call(call, own_interface)
+        }
         Some(other_interface) => no_such_interface(other_interface, call.object_path),
     }
 }
@@ -165,30 +233,36 @@ fn route_answered_on_every_path(call: &CallDescription<'_>) -> Option<CallRoute>
     }
 }
 
-/// A call on the object that names no interface: the interface's own methods (the program's
+/// A call on the object that names no interface: the program's own methods (its
 /// difference from GDBus, which answers "Object does not exist"), and GDBus's answer for anything
 /// else.
 fn route_without_interface(call: &CallDescription<'_>) -> CallRoute {
-    match program_method_named(call.member) {
-        Some(method) if call.signature == NO_ARGUMENTS_SIGNATURE => CallRoute::Program(method),
+    match ProgramMethod::named(call.member) {
+        Some(method) if call.signature == method.arguments_signature() => {
+            CallRoute::Program(method)
+        }
         _ => no_such_object(call.object_path),
     }
 }
 
-/// A call of the interface on the object: one of its methods with no arguments; a method of it with
-/// arguments is refused as GDBus refuses it, and a member it lacks is "No such method".
-fn route_interface_call(call: &CallDescription<'_>) -> CallRoute {
-    let Some(method) = program_method_named(call.member) else {
+/// A call of one of the program's interfaces on the object: one of its methods with the arguments
+/// it takes; with others it is refused as GDBus refuses it, and a member it lacks is "No such
+/// method".
+fn route_interface_call(call: &CallDescription<'_>, interface: &str) -> CallRoute {
+    let method_of_interface =
+        ProgramMethod::named(call.member).filter(|method| method.interface_name() == interface);
+    let Some(method) = method_of_interface else {
         return CallRoute::Error {
             name: UNKNOWN_METHOD_ERROR_NAME,
             message: format!("No such method “{}”", call.member),
         };
     };
-    if call.signature != NO_ARGUMENTS_SIGNATURE {
+    let expected_signature = method.arguments_signature();
+    if call.signature != expected_signature {
         return CallRoute::Error {
             name: INVALID_ARGS_ERROR_NAME,
             message: format!(
-                "Type of message, “({})”, does not match expected type “()”",
+                "Type of message, “({})”, does not match expected type “({expected_signature})”",
                 call.signature
             ),
         };
@@ -196,9 +270,10 @@ fn route_interface_call(call: &CallDescription<'_>) -> CallRoute {
     CallRoute::Program(method)
 }
 
-/// A `Properties` call on the object: the interface has no properties, so `GetAll` of it is empty,
-/// and `Get` or `Set` of any property, or any call about another interface, is refused as GDBus
-/// refuses it. A member it lacks, or the wrong arguments, is "No such interface", as in GDBus.
+/// A `Properties` call on the object: the program's interfaces have no properties, so `GetAll` of
+/// one is empty, and `Get` or `Set` of any property, or any call about another interface, is
+/// refused as GDBus refuses it. A member it lacks, or the wrong arguments, is "No such interface",
+/// as in GDBus.
 fn route_properties_call(call: &CallDescription<'_>) -> CallRoute {
     let expected_signature = match call.member {
         GET_PROPERTY_METHOD_NAME => GET_PROPERTY_SIGNATURE,
@@ -210,22 +285,12 @@ fn route_properties_call(call: &CallDescription<'_>) -> CallRoute {
         Some(interface_asked) if call.signature == expected_signature => interface_asked,
         _ => return no_such_interface(PROPERTIES_INTERFACE_NAME, call.object_path),
     };
-    if interface_asked != RESOURCE_PULSE_INTERFACE_NAME {
+    if !PROGRAM_INTERFACE_NAMES.contains(&interface_asked.as_str()) {
         return invalid_args(format!("No such interface “{interface_asked}”"));
     }
     match call.string_arguments.get(1) {
         Some(property_asked) => invalid_args(format!("No such property “{property_asked}”")),
         None => CallRoute::EmptyPropertyMap,
-    }
-}
-
-/// The interface method a member names, if it names one.
-fn program_method_named(member: &str) -> Option<ProgramMethod> {
-    match member {
-        GET_STATE_METHOD_NAME => Some(ProgramMethod::GetState),
-        WATCH_DETAIL_METHOD_NAME => Some(ProgramMethod::WatchDetail),
-        UNWATCH_DETAIL_METHOD_NAME => Some(ProgramMethod::UnwatchDetail),
-        _ => None,
     }
 }
 
@@ -309,8 +374,9 @@ fn machine_id_from(paths: &[&Path]) -> Result<String, String> {
     Err(format!("Unable to load {path_list}: {reason}"))
 }
 
-/// The object's four interfaces: the three standard ones, then its own (`RESOURCE_PULSE_INTERFACE_XML`
-/// in `lib/protocol.js`).
+/// The object's five interfaces: the three standard ones, then its own
+/// (`RESOURCE_PULSE_INTERFACE_XML` in `lib/protocol.js`, and the sessions' of
+/// `SESSIONS_INTERFACE_XML` in `lib/sessionsProtocol.js`).
 fn object_interfaces_xml() -> String {
     format!(
         r#"{STANDARD_INTERFACES_XML}  <interface name="{RESOURCE_PULSE_INTERFACE_NAME}">
@@ -321,6 +387,20 @@ fn object_interfaces_xml() -> String {
     <method name="{UNWATCH_DETAIL_METHOD_NAME}"/>
     <signal name="{SAMPLE_SIGNAL_NAME}">
       <arg type="s" name="sample"/>
+    </signal>
+  </interface>
+  <interface name="{SESSIONS_INTERFACE_NAME}">
+    <method name="{GET_SESSIONS_METHOD_NAME}">
+      <arg type="s" name="sessions" direction="out"/>
+    </method>
+    <method name="{WATCH_SESSIONS_METHOD_NAME}"/>
+    <method name="{UNWATCH_SESSIONS_METHOD_NAME}"/>
+    <method name="{SESSIONS_FOCUS_SESSION_METHOD_NAME}">
+      <arg type="s" name="sessionId" direction="in"/>
+      <arg type="s" name="reply" direction="out"/>
+    </method>
+    <signal name="{SESSIONS_CHANGED_SIGNAL_NAME}">
+      <arg type="s" name="changed"/>
     </signal>
   </interface>
 "#

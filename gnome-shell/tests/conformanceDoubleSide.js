@@ -1,7 +1,9 @@
 // The test double's side of the conformance exchange (conformanceExchange.js, whose header says what the exchange is
 // and what is compared): the double (serviceDouble.js), exported on a connection of its own, serves a fake sampler that
 // publishes the program's own Samples in the order the program sent them, and the exchange is put to it as it was to
-// the program. It registers no rows.
+// the program. The sessions' double (sessionsDouble.js) is exported beside it, with no sessions, since the program's
+// object has both interfaces and the exchange introspects it; sessionsConformance.js holds that double to the program.
+// This module registers no rows.
 import {openPrivateBusConnection} from './privateBus.js';
 import {closeConnection} from './busCalls.js';
 import {
@@ -10,6 +12,7 @@ import {
 } from './conformanceExchange.js';
 import {FakeSampler} from './fakeSampler.js';
 import {ResourcePulseServiceDouble} from './serviceDouble.js';
+import {FakeSessionsSampler, SessionsServiceDouble} from './sessionsDouble.js';
 import {GET_STATE_METHOD_NAME, parseSamplePayload} from '../extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js';
 
 /** What a failing step of the exchange names the double's side as. */
@@ -118,10 +121,11 @@ function firstStateOf(entries) {
 
 /**
  * Runs the exchange against the test double, exported on a connection of its own for a ProgramReplaySampler of the
- * program's Samples, with the program's start time and each Sample's real time, and takes it all down.
+ * program's Samples, with the program's start time and each Sample's real time, the sessions' double beside it, and
+ * takes it all down.
  *
  * @param {{entries: object[], sampleTexts: string[]}} programResult - runConformanceExchange's result for the program.
- * @returns {Promise<object>} runConformanceExchange's result, with every line the double logged.
+ * @returns {Promise<object>} runConformanceExchange's result, with every line the two doubles logged.
  */
 export async function runExchangeAgainstDouble(programResult) {
     const sampler = new ProgramReplaySampler(programResult.sampleTexts);
@@ -129,11 +133,15 @@ export async function runExchangeAgainstDouble(programResult) {
     const serviceConnection = openPrivateBusConnection();
     const clientConnection = openPrivateBusConnection();
     let double = null;
+    let sessionsDouble = null;
     let recording = null;
     try {
         double = new ResourcePulseServiceDouble(sampler, serviceConnection, {
             serviceStartedAtUsec: firstStateOf(programResult.entries).serviceStartedAtUsec,
             nowRealUsec: () => sampler.sampledAtUsecInFlight(),
+            logWriter: line => logLines.push(line),
+        });
+        sessionsDouble = new SessionsServiceDouble(new FakeSessionsSampler(), serviceConnection, {
             logWriter: line => logLines.push(line),
         });
         const doubleName = serviceConnection.get_unique_name();
@@ -153,6 +161,7 @@ export async function runExchangeAgainstDouble(programResult) {
         return {...result, logLines};
     } finally {
         recording?.stop();
+        sessionsDouble?.destroy();
         double?.destroy();
         for (const connection of [clientConnection, serviceConnection])
             await closeConnection(connection);

@@ -1,13 +1,17 @@
-//! The sessions in the program: where they are read, and their turns on the real ports.
+//! The sessions in the program: where they are read, their turns on the real ports, and the threads
+//! that bring one to the front.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::mains_power::MainsSupplies;
 use crate::real_ports::{
     FileSystemLister, FileSystemReader, HerdrSocketClient, SessionFileSystem, SystemClock,
     SystemWallClock,
 };
+use crate::sessions::focus_threads::{FocusThreads, LogFocusLine, SendFocusOutcome};
 use crate::sessions::herdr_protocol::herdr_socket_path;
+use crate::sessions::session_focus::{focus_session, FocusTarget};
 use crate::sessions::sessions_ages::SessionsAges;
 use crate::sessions::sessions_sampler::{SessionsPlaces, SessionsPorts, SessionsSampler};
 use crate::sessions::sessions_turns::{SessionsTurns, SessionsTurnsPorts};
@@ -113,6 +117,21 @@ pub(super) fn sessions_turns_with_real_ports(
             start_worker: Box::new(start_worker),
         },
     )
+}
+
+/// The threads that bring a session to the front, over the herdr of `locations` and the settings'
+/// `/proc`, each outcome handed to `send_outcome` on its thread.
+pub(super) fn focus_threads_with_real_ports(
+    settings: &SamplerSettings,
+    locations: &SessionsLocations,
+    send_outcome: SendFocusOutcome,
+) -> FocusThreads {
+    let herdr = HerdrSocketClient::new(locations.herdr_socket_path.clone());
+    let fs_root = settings.fs_root.clone();
+    let focus_one_session = move |target: &FocusTarget, log: &mut LogFocusLine| {
+        focus_session(&herdr, &SessionFileSystem::new(), &fs_root, target, log)
+    };
+    FocusThreads::new(Arc::new(focus_one_session), send_outcome)
 }
 
 #[cfg(test)]

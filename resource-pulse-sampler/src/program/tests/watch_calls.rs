@@ -7,26 +7,36 @@ use crate::call_routing::FAILED_ERROR_NAME;
 use crate::caught_panic::{catching_panic, install_panic_hook};
 use crate::constants::{LOG_PREFIX, WATCH_DETAIL_METHOD_NAME};
 use crate::program::calls::{
-    drop_vanished_caller, reply_or_failure, unwatch_detail, watch_detail, CallReply,
+    drop_vanished_caller, end_watch, reply_or_failure, start_watch, CallReply,
 };
 
 /// A watch that starts follows its caller, then sends the reveal's Sample, all before the call is
-/// answered (the reply is what `watch_detail` returns); a second watch from the same caller neither
+/// answered (the reply is what `start_watch` returns); a second watch from the same caller neither
 /// follows again nor reveals.
 #[test]
 fn a_watch_that_starts_follows_the_caller_and_sends_the_reveal_before_the_reply() {
     let mut test_service = service_ready_to_reveal();
     let bus = FakeWatchBus::default();
-    let first_reply = watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
+    let first_reply = start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
     let events_before_first_reply = bus.events();
-    let second_reply = watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
+    let second_reply = start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
     assert_eq!(
         (
             events_before_first_reply,
             first_reply,
             bus.events().len(),
             second_reply,
-            test_service.service.face.detail_watch_count(),
+            test_service.service.face.detail_watches.total(),
         ),
         (
             vec![
@@ -50,11 +60,21 @@ fn a_follow_that_fails_counts_no_watch_and_the_callers_next_watch_is_a_first_aga
     let mut test_service = service_ready_to_reveal();
     let bus = FakeWatchBus::default();
     bus.is_follow_failing.set(true);
-    let failed_reply = watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
-    let watches_after_failure = test_service.service.face.detail_watch_count();
+    let failed_reply = start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
+    let watches_after_failure = test_service.service.face.detail_watches.total();
     let events_after_failure = bus.events();
     bus.is_follow_failing.set(false);
-    let next_reply = watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
+    let next_reply = start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
     let expected_message = format!("WatchDetail from {FIRST_CALLER} failed: {FOLLOW_FAILURE_TEXT}");
     assert_eq!(
         (
@@ -95,13 +115,13 @@ fn a_set_detail_watched_that_panicked_is_told_again_at_the_next_change_of_a_coun
     let mut test_service = service_ready_to_reveal();
     let bus = FakeWatchBus::default();
     let service = &mut test_service.service;
-    service.face.add_watch(FIRST_CALLER);
+    service.face.detail_watches.add(FIRST_CALLER);
     let first_telling = catching_panic(|| {
         service.tell_sampler_through_if_watched_changed(|_, _| {
             panic!("{SET_DETAIL_WATCHED_PANIC_MESSAGE}")
         })
     });
-    let second_reply = watch_detail(&bus, service, SECOND_CALLER);
+    let second_reply = start_watch(WatchKind::Detail, &bus, service, SECOND_CALLER);
     assert_eq!(
         (first_telling.is_err(), second_reply, bus.events()),
         (
@@ -122,20 +142,50 @@ fn a_set_detail_watched_that_panicked_is_told_again_at_the_next_change_of_a_coun
 fn the_last_unwatch_unfollows_and_a_vanished_caller_loses_its_watches() {
     let mut test_service = service_ready_to_reveal();
     let bus = FakeWatchBus::default();
-    watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
-    watch_detail(&bus, &mut test_service.service, FIRST_CALLER);
-    unwatch_detail(&bus, &mut test_service.service, FIRST_CALLER);
+    start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
+    start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
+    end_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
     let events_after_one_unwatch = bus.events();
-    unwatch_detail(&bus, &mut test_service.service, FIRST_CALLER);
-    watch_detail(&bus, &mut test_service.service, SECOND_CALLER);
+    end_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        FIRST_CALLER,
+    );
+    start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        SECOND_CALLER,
+    );
     drop_vanished_caller(&bus, &mut test_service.service, SECOND_CALLER);
-    let watches_after_vanish = test_service.service.face.detail_watch_count();
+    let watches_after_vanish = test_service.service.face.detail_watches.total();
     for _ in 0..3 {
         test_service.advance_clock(INTERVAL_USEC);
         test_service.tick();
     }
     test_service.advance_clock(WATCH_AFTER_LAST_TICK_USEC);
-    watch_detail(&bus, &mut test_service.service, THIRD_CALLER);
+    start_watch(
+        WatchKind::Detail,
+        &bus,
+        &mut test_service.service,
+        THIRD_CALLER,
+    );
     let events = bus.events();
     assert_eq!(
         (

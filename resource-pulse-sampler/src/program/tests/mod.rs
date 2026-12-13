@@ -1,6 +1,7 @@
 //! The program's rows that need no bus: the tick loop on a clock the test sets, through an outlet
 //! that records what it is handed; the watch calls through a bus the test fakes; the bus's own
-//! outlet on a bus the test scripts (its events, its replies, the watchdog); and a real 1 s timer
+//! outlet on a bus the test scripts (its events, its replies, the watchdog); the sessions as the
+//! bus serves them; and a real 1 s timer
 //! through `--print`'s own outlet. Every sampler reads a fixture root under
 //! `gnome-shell/tests/fixtures/`, never the host's `/proc`. Four rows were the gjs sampler's
 //! timer rows, moved onto the tick loop, which is where the timer went:
@@ -17,6 +18,7 @@ mod endings;
 mod faults;
 mod log_priority;
 mod real_timer;
+mod sessions_on_the_bus;
 mod sessions_turns;
 mod tick_loop;
 mod watch_calls;
@@ -24,12 +26,14 @@ mod watch_calls;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
-use crate::bus::IncomingCall;
+use crate::bus::{BusEvent, IncomingCall};
 use crate::constants::RESOURCE_PULSE_OBJECT_PATH;
 use crate::log_line::LinePriority;
 use crate::ports::{FileReader, SuspendClock, WallClock};
-use crate::program::calls::WatchBus;
+use crate::program::calls::{CallReply, ProgramBus, WatchBus};
+use crate::program::sampler_service::WatchKind;
 use crate::real_ports::{FileSystemLister, FileSystemReader};
 use crate::sampler::{ResolveAppName, Sampler, SamplerPorts};
 use crate::test_support::{fixture_root, SettableClock};
@@ -201,6 +205,8 @@ fn parse_json(text: &str) -> Value {
 #[derive(Default)]
 struct FakeWatchBus {
     events: RefCell<Vec<String>>,
+    /// Each reply it was handed, and the caller it is for.
+    replies: RefCell<Vec<(String, CallReply)>>,
     is_follow_failing: Cell<bool>,
     is_send_failing: Cell<bool>,
 }
@@ -247,6 +253,33 @@ impl WatchBus for FakeWatchBus {
         self.events
             .borrow_mut()
             .push(format!("Sample {} {kind}", sample["sequence"]));
+        Ok(())
+    }
+
+    /// Records the sessions sent, or fails when made to.
+    fn send_sessions_changed_text(&self, changed_text: &str) -> Result<(), String> {
+        if self.is_send_failing.get() {
+            return Err(SEND_FAILURE_TEXT.to_string());
+        }
+        let published_at_usec = parse_json(changed_text)["publishedAtUsec"].clone();
+        self.events
+            .borrow_mut()
+            .push(format!("SessionsChanged at {published_at_usec}"));
+        Ok(())
+    }
+}
+
+impl ProgramBus for FakeWatchBus {
+    /// No event ever comes.
+    fn next_event(&mut self, _wait: Duration) -> Result<Option<BusEvent>, String> {
+        Ok(None)
+    }
+
+    /// Records the reply, but for the one that sends nothing.
+    fn send_reply(&self, call: &IncomingCall, reply: CallReply) -> Result<(), String> {
+        if reply != CallReply::Later {
+            self.replies.borrow_mut().push((call.sender.clone(), reply));
+        }
         Ok(())
     }
 }

@@ -104,10 +104,10 @@ fn introspect_anywhere_else_is_an_empty_node_as_gdbus_answers() {
     );
 }
 
-/// `Introspect` on the object: GDBus's head, its four interfaces in GDBus's order with their methods
-/// and signals, and no child node.
+/// `Introspect` on the object: GDBus's head, the three standard interfaces in GDBus's order, the
+/// program's two, with their methods and signals, and no child node.
 #[test]
-fn introspect_on_the_object_lists_its_four_interfaces_in_gdbus_order_and_no_child() {
+fn introspect_on_the_object_lists_the_standard_interfaces_then_its_own_two_and_no_child() {
     let CallRoute::Introspection(xml) = route(
         OBJECT,
         Some(INTROSPECTABLE_INTERFACE_NAME),
@@ -131,6 +131,7 @@ fn introspect_on_the_object_lists_its_four_interfaces_in_gdbus_order_and_no_chil
                 "org.freedesktop.DBus.Introspectable".to_string(),
                 "org.freedesktop.DBus.Peer".to_string(),
                 RESOURCE_PULSE_INTERFACE_NAME.to_string(),
+                SESSIONS_INTERFACE_NAME.to_string(),
             ],
             [
                 "Get",
@@ -141,11 +142,17 @@ fn introspect_on_the_object_lists_its_four_interfaces_in_gdbus_order_and_no_chil
                 "GetMachineId",
                 "GetState",
                 "WatchDetail",
-                "UnwatchDetail"
+                "UnwatchDetail",
+                "GetSessions",
+                "WatchSessions",
+                "UnwatchSessions",
+                "FocusSession"
             ]
             .map(String::from)
             .to_vec(),
-            vec!["PropertiesChanged".to_string(), "Sample".to_string()],
+            ["PropertiesChanged", "Sample", "SessionsChanged"]
+                .map(String::from)
+                .to_vec(),
             Vec::<String>::new(),
         )
     );
@@ -200,6 +207,26 @@ fn properties_on_the_object_answer_an_empty_map_or_refuse_as_gdbus_does() {
                 "No such interface “org.example.Unknown”"
             ),
             error(INVALID_ARGS_ERROR_NAME, "No such property “Missing”"),
+        ]
+    );
+}
+
+/// The sessions' interface answers its property calls as the program's other one does: it has none.
+#[test]
+fn properties_of_the_sessions_interface_are_an_empty_map_or_refused() {
+    let properties = Some(PROPERTIES_INTERFACE_NAME);
+    let interface = SESSIONS_INTERFACE_NAME;
+    let no_such_property = error(INVALID_ARGS_ERROR_NAME, "No such property “Missing”");
+    assert_eq!(
+        [
+            route(OBJECT, properties, "GetAll", "s", &[interface]),
+            route(OBJECT, properties, "Get", "ss", &[interface, "Missing"]),
+            route(OBJECT, properties, "Set", "ssv", &[interface, "Missing"]),
+        ],
+        [
+            CallRoute::EmptyPropertyMap,
+            no_such_property.clone(),
+            no_such_property
         ]
     );
 }
@@ -322,6 +349,42 @@ fn the_interface_answers_its_three_methods_and_refuses_the_rest_as_gdbus_does() 
                 INVALID_ARGS_ERROR_NAME,
                 "Type of message, “(s)”, does not match expected type “()”"
             ),
+        ]
+    );
+}
+
+/// The sessions' interface answers its own three methods, refuses arguments, and has none of the
+/// other interface's methods; nor has that one any of its.
+#[test]
+fn the_sessions_interface_answers_its_own_methods_and_neither_has_the_others() {
+    let sessions = Some(SESSIONS_INTERFACE_NAME);
+    assert_eq!(
+        [
+            route(OBJECT, sessions, "GetSessions", "", &[]),
+            route(OBJECT, sessions, "WatchSessions", "", &[]),
+            route(OBJECT, sessions, "UnwatchSessions", "", &[]),
+            route(OBJECT, sessions, "GetSessions", "s", &["x"]),
+            route(OBJECT, sessions, "GetState", "", &[]),
+            route(
+                OBJECT,
+                Some(RESOURCE_PULSE_INTERFACE_NAME),
+                "GetSessions",
+                "",
+                &[]
+            ),
+            route(OBJECT, None, "GetSessions", "", &[]),
+        ],
+        [
+            CallRoute::Program(ProgramMethod::GetSessions),
+            CallRoute::Program(ProgramMethod::WatchSessions),
+            CallRoute::Program(ProgramMethod::UnwatchSessions),
+            error(
+                INVALID_ARGS_ERROR_NAME,
+                "Type of message, “(s)”, does not match expected type “()”"
+            ),
+            error(UNKNOWN_METHOD_ERROR_NAME, "No such method “GetState”"),
+            error(UNKNOWN_METHOD_ERROR_NAME, "No such method “GetSessions”"),
+            CallRoute::Program(ProgramMethod::GetSessions),
         ]
     );
 }

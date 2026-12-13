@@ -11,6 +11,7 @@ use std::task::{Context, Poll};
 
 use super::*;
 use crate::caught_panic::install_panic_hook;
+use crate::constants::RESOURCE_PULSE_INTERFACE_NAME;
 
 /// The caller every built call comes from, and the member whose handling a row makes panic.
 const CALLER: &str = ":1.7";
@@ -87,6 +88,9 @@ fn describe(received: Received) -> String {
         }
         Received::Message(IncomingMessage::SessionsOutcome(outcome)) => {
             format!("SessionsOutcome({outcome:?})")
+        }
+        Received::Message(IncomingMessage::FocusOutcome(outcome)) => {
+            format!("FocusOutcome({outcome:?})")
         }
         Received::Message(IncomingMessage::ReceivingThreadEnded) => {
             "the thread's own word".to_string()
