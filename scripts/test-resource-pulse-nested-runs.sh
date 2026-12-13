@@ -4,12 +4,12 @@
 # ==========================================
 #
 # State table for the Resource Pulse nested-shell harness (scripts/resource-pulse-nested.sh), second of four: stop,
-# start and the run start prepares. stop's and the supervisor's sweep of a session; start's base directory,
-# options and records; the run's cockpit fixture; its two buses, its environment allowlist, fake-gdm.js and the
-# replay service; the unsafe-mode helper and the nested settings; the in-bus stage and the services it starts; the
-# sampler program's build and the cargo-target-dir helper; stop of the services; the fixture's rewrite; the
-# check's log reader; and probe-window.js's refusals. Nothing is started for real: every service, tool and
-# session a row runs is a stand-in or a sacrificial session of its own.
+# start and the run start prepares. stop's and the supervisor's sweep of a session, a second TERM to the supervisor
+# during its sweep included; start's base directory, options and records; the run's cockpit fixture; its two buses, its
+# environment allowlist, fake-gdm.js and the replay service; the unsafe-mode helper and the nested settings; the in-bus
+# stage and the services it starts; the sampler program's build and the cargo-target-dir helper; stop of the services;
+# the fixture's rewrite; the check's log reader; and probe-window.js's refusals. Nothing is started for real: every
+# service, tool and session a row runs is a stand-in or a sacrificial session of its own.
 #
 # "Could not run" is exit 2, never a pass: a missing gjs, find, timeout, setsid or jq, or a fixture that could not
 # be laid out, is fatal. The table asserts its own row total.
@@ -143,6 +143,106 @@ sweep_summary+=" outlived-note=$(grep -c -F 'outlived SIGKILL' <<<"$sweep_output
 check "nested: the supervisor's exit sweep sees its own session empty, returns 0 and marks the run ended" \
   "$sweep_summary" "signal-exit=0 child-running=no ended=yes outlived-note=0"
 rm -rf "$SWEEP_RUN"
+
+# When a run's time is up, `timeout` sends TERM to the supervisor and then to
+# its whole process group, so the supervisor can get a second TERM while its
+# exit (end_supervised_session, the EXIT trap) is still sweeping the session. A
+# second TERM must cut that exit short nowhere: the windows ended,
+# the session swept (KILL after the grace for a member deaf to TERM), and the
+# run marked ended. No row can time that second signal, so here it is sent at
+# fixed points: by a member of the swept session as the sweep's TERM reaches it
+# (it ignores that TERM, so the sweep must KILL it), during the grace, after the
+# supervisor ended on a first TERM (term) or by a plain exit, as on a refusal
+# (own-exit); and by the supervisor to itself before its exit's first
+# statement, after a first TERM (gap) or at its own end (own-end-gap), which
+# supervise_run takes through exit_with_signals_ignored: the case takes that
+# exit itself, and the summary's own-end-exit says supervise_run's last
+# statement is that exit, since no row can run supervise_run. Each case runs
+# the script's own trap installation in a session of its own, led by `timeout`
+# as a run's is. The member ends by itself after SUPERVISOR_SWEEP_MEMBER_LIFETIME_SECONDS,
+# and the row KILLs it if a sweep left it running.
+SUPERVISOR_SWEEP_MEMBER_LIFETIME_SECONDS=30
+SUPERVISOR_SWEEP_SESSION_TIMEOUT_SECONDS=60
+cat >"$SACRIFICE_DIR/supervisor-second-term.sh" <<'SANDBOX'
+#!/bin/bash
+# Installs the supervisor's exit traps in its own session, with one member that answers the sweep's TERM with a
+# TERM to the supervisor, then ends the supervisor as the case says.
+script="$1" run_dir="$2" case_name="$3" member_lifetime_seconds="$4"
+source "$script" || exit 99
+end_recorded_windows() { printf 'windows-ended\n' >>"$run_dir/state/sweep-record"; }
+deaf_session_member() {
+  local lifetime_end=$((SECONDS + member_lifetime_seconds))
+  trap 'kill -TERM "$$" 2>/dev/null' TERM
+  # Read outside the command substitution, whose own subshell has a BASHPID of its own.
+  local member_pid="$BASHPID"
+  printf '%s %s\n' "$member_pid" "$(starttime_of_process /proc "$member_pid")" >"$run_dir/state/member.pid"
+  while (( SECONDS < lifetime_end )); do sleep 0.1; done
+}
+deaf_session_member &
+for _ in $(seq 50); do [[ -s "$run_dir/state/member.pid" ]] && break; sleep 0.1; done
+session_id="$(session_id_of_process /proc "$$")"
+install_supervisor_exit_traps "$run_dir" "$session_id"
+case "$case_name" in
+  term) kill -TERM "$$" ;;
+  own-exit) exit 0 ;;
+  gap | own-end-gap)
+    eval "script_$(declare -f end_supervised_session)"
+    end_supervised_session() { kill -TERM "$$"; script_end_supervised_session "$@"; }
+    [[ "$case_name" == gap ]] && kill -TERM "$$"
+    exit_with_signals_ignored 0 ;;
+  forked-child)
+    exit_holding_parent_exit_trap() { eval "$1"; exit 143; }
+    exit_holding_parent_exit_trap "$(trap -p EXIT)" &
+    wait "$!"
+    printf 'child=%s\n' "$?" >>"$run_dir/state/sweep-record"
+    exit 0 ;;
+esac
+exit 99
+SANDBOX
+# supervisor_exit_with_second_term <term, own-exit, gap, own-end-gap or forked-child> <run directory suffix> prints
+# <exit status>:windows=<times ended>:member=<gone or running>:ended=<yes or no>:exited=<times recorded>, then
+# :child=<its status> for a case whose child recorded one.
+supervisor_exit_with_second_term() {
+  local case_run="$NESTED_BASE/rpn.$2" case_exit member_pid="" member_starttime="" member_state=gone child_status
+  make_run_dir "$case_run"
+  : >"$case_run/state/sweep-record" && : >"$case_run/state/run.values"
+  setsid timeout "$SUPERVISOR_SWEEP_SESSION_TIMEOUT_SECONDS" bash "$SACRIFICE_DIR/supervisor-second-term.sh" \
+    "$NESTED_SCRIPT" "$case_run" "$1" "$SUPERVISOR_SWEEP_MEMBER_LIFETIME_SECONDS" </dev/null >/dev/null 2>&1
+  case_exit=$?
+  read -r member_pid member_starttime 2>/dev/null <"$case_run/state/member.pid"
+  if [[ -n "$member_pid" ]] && is_running "$member_pid"; then
+    member_state=running
+    # Only while it is still the row's own member: a bash with the start time the member recorded for itself.
+    [[ "$(cat "/proc/$member_pid/comm" 2>/dev/null)" == bash && -n "$member_starttime" ]] \
+      && [[ "$(starttime_of "$member_pid")" == "$member_starttime" ]] && kill -KILL "$member_pid"
+  fi
+  printf '%s:windows=%s:member=%s:ended=%s:exited=%s' "$case_exit" \
+    "$(grep -c -x -F windows-ended "$case_run/state/sweep-record" 2>/dev/null)" "$member_state" \
+    "$([[ -e "$case_run/state/ended" ]] && printf yes || printf no)" \
+    "$(grep -c '^supervisor-exited=' "$case_run/state/run.values" 2>/dev/null)"
+  child_status="$(sed -n 's/^child=//p' "$case_run/state/sweep-record" 2>/dev/null)"
+  [[ -z "$child_status" ]] || printf ':child=%s' "$child_status"
+  rm -rf "$case_run"
+}
+supervisor_term_summary="term=$(supervisor_exit_with_second_term term SupTerm1)"
+supervisor_term_summary+=" own-exit=$(supervisor_exit_with_second_term own-exit SupTerm2)"
+supervisor_term_summary+=" gap=$(supervisor_exit_with_second_term gap SupTerm3)"
+supervisor_term_summary+=" own-end-gap=$(supervisor_exit_with_second_term own-end-gap SupTerm5)"
+# declare -f prints a function's body indented by four spaces, its closing brace last.
+supervise_run_last_statement="$(nested_call declare -f supervise_run | tail -n 2 | head -n 1)"
+supervisor_term_summary+=" own-end-exit=$([[ "$supervise_run_last_statement" == '    exit_with_signals_ignored "$?"' ]] \
+  && printf yes || printf no)"
+check "nested: a second TERM while the supervisor's exit sweeps its session (after a first TERM, after a plain exit, or before the exit's first statement after a first TERM or at the supervisor's own end, which ends with signals ignored) cuts no step short: the windows ended once, a member deaf to TERM KILLed after the grace, the run marked ended" \
+  "$supervisor_term_summary" \
+  "term=143:windows=1:member=gone:ended=yes:exited=1 own-exit=0:windows=1:member=gone:ended=yes:exited=1 gap=143:windows=1:member=gone:ended=yes:exited=1 own-end-gap=0:windows=1:member=gone:ended=yes:exited=1 own-end-exit=yes"
+# A child bash forks for a background job or a command substitution holds the
+# supervisor's EXIT trap for a moment, and a TERM to the process group just
+# then ends the child through it. Only the supervisor may sweep: a child here
+# puts the EXIT trap on again and exits with a TERM's status, then the
+# supervisor ends by itself and sweeps once.
+check "nested: a child of the supervisor that ends while it still holds the EXIT trap sweeps nothing: the windows ended and the run marked ended once, by the supervisor" \
+  "forked-child=$(supervisor_exit_with_second_term forked-child SupTerm4)" \
+  "forked-child=0:windows=1:member=gone:ended=yes:exited=1:child=143"
 
 # A base directory others can read would make run directories discoverable.
 PUBLIC_BASE="$WIRING_TMP/public-base-named-longer-than-any-run-directory-may-be"
@@ -1673,7 +1773,7 @@ check "nested: probe-window.js refuses (exit 2) before loading Gtk outside a nes
   "no-title=2/1 bad-title=2/1 outside-a-run=2/1 runtime-not-the-run's=2/1 live-display=2/1"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=68
+EXPECTED_ROWS=70
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

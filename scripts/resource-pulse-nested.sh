@@ -2261,12 +2261,20 @@ signal_session() {
 #######################################
 # The supervisor's exit: end the windows `window` opened, then every process
 # left in its session (SIGTERM, then SIGKILL after a grace), whatever ended the
-# run, and mark the run ended, so looking for a live run never finds it.
+# run, and mark the run ended, so looking for a live run never finds it. No
+# TERM or INT can cut it short: when a run's time is up, `timeout` sends TERM
+# to the supervisor and then to its whole process group, so a second one can
+# land during the sweep. On a signal's path and at the supervisor's own end
+# they are ignored before the exit (exit_with_signals_ignored), and on any other
+# (a refusal) here first. Only the supervisor itself sweeps, never a child just
+# forked that still holds the EXIT trap (see end_perf_run).
 # Arguments:
 #   $1 - run directory
 #   $2 - session id
 #######################################
 end_supervised_session() {
+    trap '' TERM INT
+    (( BASHPID == $$ )) || return 0
     local run_dir="$1" session_id="$2" ended_at
     end_recorded_windows "$run_dir"
     signal_session "$session_id" TERM "$SWEEP_GRACE_SECONDS" "$$" "$PPID" \
@@ -2275,6 +2283,23 @@ end_supervised_session() {
     ended_at="$(date -Is)"
     record_run_value "$run_dir" supervisor-exited "$ended_at"
     : >"$run_dir/$RUN_ENDED_MARKER"
+}
+
+#######################################
+# From here the supervisor has a session to sweep: install its exit
+# (end_supervised_session, the EXIT trap), which every exit runs; a signal's
+# exit ignores further ones first, so a second TERM from `timeout` as a run's
+# time is up cannot cut the sweep short.
+# Arguments:
+#   $1 - run directory (checked by the caller to hold no quote or space)
+#   $2 - session id
+#######################################
+install_supervisor_exit_traps() {
+    # Both arguments are checked by the caller to hold no quote or space, so expanding them now is safe.
+    # shellcheck disable=SC2064
+    trap "end_supervised_session '$1' '$2'" EXIT
+    trap 'exit_with_signals_ignored 143' TERM
+    trap 'exit_with_signals_ignored 130' INT
 }
 
 #######################################
@@ -2328,11 +2353,7 @@ supervise_run() {
     [[ "$own_session_id" == "$PPID" ]] || refuse_run "$run_dir" "the supervisor is not in the session setsid made"
     record_running_process "$run_dir" supervisor "$$"
     record_run_value "$run_dir" session "$own_session_id"
-    # run_dir and own_session_id are checked above to hold no quote or space, so expanding them now is safe.
-    # shellcheck disable=SC2064
-    trap "end_supervised_session '$run_dir' '$own_session_id'" EXIT
-    trap 'exit 143' TERM
-    trap 'exit 130' INT
+    install_supervisor_exit_traps "$run_dir" "$own_session_id"
 
     dbus-daemon --config-file="$run_dir/bus/system-bus.conf" --nofork --print-address=1 \
         >"$run_dir/state/system.addr" 2>"$run_dir/log/system-bus.log" &
@@ -2352,6 +2373,9 @@ supervise_run() {
     wait "$shell_session_pid"
     shell_session_status=$?
     record_run_value "$run_dir" dbus-run-session-exit "$shell_session_status"
+    # The supervisor's own end ignores TERM and INT before its exit too: `timeout`'s TERM at the end of a run's
+    # lifetime can land just as the run ends by itself, before the exit's first statement.
+    exit_with_signals_ignored "$?"
 }
 
 #######################################

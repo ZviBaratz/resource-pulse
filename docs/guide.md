@@ -1536,8 +1536,10 @@ skipped on its condition, so the client stops asking, where with no systemd it w
 Unsafe mode (which `eval` and `screenshot` need) comes from a throwaway helper extension that exists only in
 that directory and refuses to act anywhere else, and every request (`eval`, `screenshot` and the rest) refuses
 a run whose supervisor and recorded gnome-shell are not both running in its own session. A run lives at most
-20 minutes (`setsid timeout`; `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` sets another limit). `stop` ends the
-shell, both services (or the sampler and systemd's stand-in) and the windows `window` opened, and signals only
+20 minutes (`setsid timeout`; `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` sets another limit); when that time is up,
+the run's supervisor ends the windows `window` opened and every process left in its session, and a second TERM
+from `timeout` cannot cut that short. `stop` ends the shell, both services (or the sampler and systemd's
+stand-in) and the windows `window` opened, and signals only
 processes in the run's own session, only while that session is still led by the run's own `timeout`: a run
 that already ended is just cleaned up, since its session id may since belong to something else. Any isolation
 step that fails stops the run with exit 2, and a shell whose unsafe-mode helper did not load is reported
@@ -2585,8 +2587,8 @@ CI's steps, to every table.
   against gsettings, gnome-extensions and gnome-shell stubs.
 - `scripts/test-resource-pulse-nested.sh` (62 checks): the nested-shell harness before anything starts: its usage,
   eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
-- `scripts/test-resource-pulse-nested-runs.sh` (68 checks): the harness's stop and start, and the run start prepares:
-  its buses, environment, services, build, fixture and monitor config.
+- `scripts/test-resource-pulse-nested-runs.sh` (70 checks): the harness's stop and start, the supervisor's exit, and
+  the run start prepares: its buses, environment, services, build, fixture and monitor config.
 - `scripts/test-resource-pulse-nested-check.sh` (51 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (10 checks): what ends `check cockpit` and the stand-ins, and when:
