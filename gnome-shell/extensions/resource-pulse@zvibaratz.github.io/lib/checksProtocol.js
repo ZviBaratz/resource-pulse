@@ -15,17 +15,22 @@
 //   is empty, and an entry of one that is not an object is left out;
 // - text that is not JSON, or JSON that is not an object, parses to null as a whole.
 // The builders run the checks through the same readers before they stringify, so a field no reader lists never leaves
-// the service. Every label and session name goes through lib/nameGuard.js's guard on both sides, and the gate's own
-// sentence through its free-text one. A breaking change needs a new interface, Checks2, served beside this one.
+// the service. Every label, session name and sentence of the gate's goes through lib/nameGuard.js on both sides: a
+// label or a sentence is guarded whole, then cut to its limit. A breaking change needs a new interface, Checks2, served
+// beside this one.
+//
+// The checks are those of one queue: the gate on the sampler's own machine. A reader that does not know of other
+// machines draws every entry of `running`, `waiting` and `latest`, and every minute of `hour`, as that queue's, so a
+// later sampler that also knows of checks elsewhere sends them in a list of their own, never among these.
 //
 // A message carries no age: it carries when each check arrived or started, when nothing has run since and the minute
 // its hour was read in, so the passing of time alone changes nothing that has to be sent (lib/checksHour.js's
 // isSameChecks), and whoever draws the checks works the ages out (lib/checksTileWords.js).
 import {
     booleanOrNull, countOrNull, enumOrNull, finiteNumberOrNull, isPlainObject, nonNegativeNumberOrNull, parseJsonObject,
-    stringOrNull,
 } from './jsonFields.js';
 import {guardDisplayName, guardFreeText} from './nameGuard.js';
+import {COCKPIT_NAME_MAX_CHARS, COCKPIT_REDACTED_NAME, COCKPIT_SESSION_ID_MAX_CHARS} from './constants.js';
 import {RESOURCE_PULSE_BUS_NAME, RESOURCE_PULSE_OBJECT_PATH} from './protocol.js';
 import {SESSIONS_REFUSAL_ERROR_NAMES} from './sessionsProtocol.js';
 
@@ -54,6 +59,12 @@ export const CHECKS_CHANGED_SIGNAL_SIGNATURE = '(s)';
 export const CHECKS_REFUSAL_ERROR_NAMES = SESSIONS_REFUSAL_ERROR_NAMES;
 /** The most waiting checks a message lists, the first in the gate's order; `waitingCount` counts them all. */
 export const CHECKS_WAITING_MOST_LISTED = 40;
+/** The most characters of a check's label; a longer one is cut, its last character CUT_MARK. */
+export const CHECKS_LABEL_MAX_CHARS = COCKPIT_NAME_MAX_CHARS;
+/** The most characters of the gate's own sentence; a longer one is cut the same way. */
+export const CHECKS_REASON_MAX_CHARS = 300;
+/** What a text that was cut ends with. */
+const CUT_MARK = '…';
 /** What the first waiting check waits on while nothing runs, as the gate tells it. */
 export const ChecksWait = Object.freeze({
     TURN: 'turn', RUN: 'run', MEMORY: 'memory', WINDOW: 'window', UNKNOWN: 'unknown',
@@ -89,11 +100,13 @@ export const CHECKS_INTERFACE_XML = `<node>
 
 /**
  * @typedef {object} RunningCheck
- * @property {string} label - Its display label; COCKPIT_REDACTED_NAME for one the guard refuses.
+ * @property {string} label - Its display label, CHECKS_LABEL_MAX_CHARS characters at most; COCKPIT_REDACTED_NAME for
+ *     none, or for one the guard refuses.
  * @property {boolean} isExclusive - Whether it runs alone (a measurement); false when not said.
  * @property {number|null} startedAtUsec - Real time it started, in microseconds.
  * @property {number|null} neededMemoryBytes - The memory it asked for.
- * @property {string|null} sessionId - The Claude Code session that queued it, as a session row's `id`; null for none.
+ * @property {string|null} sessionId - The Claude Code session that queued it, as a session row's `id`, at most
+ *     COCKPIT_SESSION_ID_MAX_CHARS characters; null for none, or a longer one.
  * @property {string|null} sessionName - That session's name; null for none.
  */
 
@@ -114,10 +127,12 @@ export const CHECKS_INTERFACE_XML = `<node>
  *     first, first. The gate may run several at once.
  * @property {Array<WaitingCheck>} waiting - The first CHECKS_WAITING_MOST_LISTED waiting, in the gate's order.
  * @property {number|null} waitingCount - How many wait in all.
- * @property {{sinceUsec: number|null, waitsOn: string|null, reason: string|null}|null} hold - Only while nothing runs
- *     and checks wait: the real time nothing has run since (the end of the last run, or the first arrival after it),
- *     in microseconds; what the first check waits on (a ChecksWait; null for one not said or not known here); and the
- *     gate's own sentence for it.
+ * @property {{sinceUsec: number|null, waitsOn: string|null, reason: string|null}|null} hold - Sent whenever nothing
+ *     runs and checks wait, from the first moment (how long a pause is a hold is the reader's to say), and null
+ *     otherwise. `sinceUsec` is the real time the queue has stood still since, in microseconds: the later of the end of
+ *     the last run and the earliest arrival among the checks still waiting. `waitsOn` is what the first check waits on
+ *     (a ChecksWait; null for one not said or not known here), and `reason` the gate's own sentence for it, at most
+ *     CHECKS_REASON_MAX_CHARS characters.
  * @property {{label: string, endedAtUsec: number|null}|null} latest - The check that ended last.
  * @property {string|null} hour - The last hour, a CHECKS_HOUR_LETTERS letter a minute, the oldest first.
  * @property {number|null} hourLastMinuteUsec - Real time at which the last letter's minute starts, in microseconds.
@@ -128,7 +143,8 @@ export const CHECKS_INTERFACE_XML = `<node>
  * @property {number|null} serviceStartedAtUsec - Real time the sampler started, in microseconds.
  * @property {number|null} latestPublishedAtUsec - Real time of the latest ChecksChanged, in microseconds; null before
  *     the first.
- * @property {Checks|null} checks - The checks; null when the sampler could not read them.
+ * @property {Checks|null} checks - The checks; null when the sampler could not read the gate: what is drawn then is no
+ *     data, never the checks read before.
  */
 
 /**
@@ -236,13 +252,48 @@ function readCheckList(checkList, timeFieldName) {
     if (!Array.isArray(checkList))
         return [];
     return checkList.filter(isPlainObject).map(check => ({
-        label: guardDisplayName(check.label),
+        label: readLabel(check.label),
         isExclusive: booleanOrNull(check.isExclusive) ?? false,
         [timeFieldName]: finiteNumberOrNull(check[timeFieldName]),
         neededMemoryBytes: nonNegativeNumberOrNull(check.neededMemoryBytes),
-        sessionId: stringOrNull(check.sessionId),
+        sessionId: readSessionId(check.sessionId),
         sessionName: typeof check.sessionName === 'string' ? guardDisplayName(check.sessionName) : null,
     }));
+}
+
+/**
+ * A text of another program's, guarded whole and then cut, so a secret past the cut redacts it too.
+ *
+ * @param {string} text - The text.
+ * @param {number} mostCharacters - The most characters to keep, CUT_MARK included.
+ * @returns {string} The text, cut where it is longer; COCKPIT_REDACTED_NAME for one the guard refuses.
+ */
+function guardedAndCut(text, mostCharacters) {
+    const guardedText = guardFreeText(text);
+    const characters = [...guardedText];
+    if (characters.length <= mostCharacters)
+        return guardedText;
+    const keptText = characters.slice(0, mostCharacters - 1).join('');
+    return `${keptText}${CUT_MARK}`;
+}
+
+/**
+ * @param {*} label - A parsed JSON value.
+ * @returns {string} The label as it is drawn; COCKPIT_REDACTED_NAME for an empty one, or none.
+ */
+function readLabel(label) {
+    return typeof label === 'string' && label !== ''
+        ? guardedAndCut(label, CHECKS_LABEL_MAX_CHARS) : COCKPIT_REDACTED_NAME;
+}
+
+/**
+ * @param {*} sessionId - A parsed JSON value.
+ * @returns {string|null} The session's id; null for anything but a string of 1 to COCKPIT_SESSION_ID_MAX_CHARS.
+ */
+function readSessionId(sessionId) {
+    const isSessionId = typeof sessionId === 'string' && sessionId !== '' &&
+        sessionId.length <= COCKPIT_SESSION_ID_MAX_CHARS;
+    return isSessionId ? sessionId : null;
 }
 
 /**
@@ -257,7 +308,7 @@ function readHold(hold) {
     return {
         sinceUsec: finiteNumberOrNull(hold.sinceUsec),
         waitsOn: enumOrNull(hold.waitsOn, Object.values(ChecksWait)),
-        reason: typeof hold.reason === 'string' ? guardFreeText(hold.reason) : null,
+        reason: typeof hold.reason === 'string' ? guardedAndCut(hold.reason, CHECKS_REASON_MAX_CHARS) : null,
     };
 }
 
@@ -270,7 +321,7 @@ function readHold(hold) {
 function readLatestCheck(latestCheck) {
     if (!isPlainObject(latestCheck))
         return null;
-    return {label: guardDisplayName(latestCheck.label), endedAtUsec: finiteNumberOrNull(latestCheck.endedAtUsec)};
+    return {label: readLabel(latestCheck.label), endedAtUsec: finiteNumberOrNull(latestCheck.endedAtUsec)};
 }
 
 /**

@@ -139,25 +139,30 @@ test('sampler checks client: seen, it watches first and reads second, holds the 
             [[WATCH, GET], [{checks: CHECKS, isAbsent: false}], true, []]);
     });
 
-test('sampler checks client: nothing is asked with no owner; covered, it reads once and watches nothing', () => {
+test('sampler checks client: nothing is asked with no owner; covered, it reads once, to know whether there is ' +
+    'anything to draw, watches nothing and holds no checks', () => {
     const {client, link} = makeAnsweredFixture({isWatchWanted: false});
     const calledWithOwner = [...link.calledMethodNames];
     link.setNameOwner(null);
     client.setWatchWanted(true);
     assertEqual([calledWithOwner, link.calledMethodNames, client.isWatchHeld, client.checks],
-        [[GET], [GET], false, CHECKS]);
+        [[GET], [GET], false, null]);
 });
 
-test('sampler checks client: covered it lets the watch go, and seen again it watches and reads afresh; setting what ' +
-    'is already so sends nothing', () => {
+test('sampler checks client: covered it lets the watch and the checks go, and seen again it watches and reads ' +
+    'afresh, holding none until it is answered; setting what is already so changes nothing', () => {
     const {client, link, told} = makeAnsweredFixture();
+    const held = [client.checks];
     client.setWatchWanted(true);
+    held.push(client.checks);
     client.setWatchWanted(false);
+    held.push(client.checks);
     client.setWatchWanted(false);
     client.setWatchWanted(true);
+    held.push(client.checks);
     link.answerChecks(CHANGED_CHECKS);
-    assertEqual([link.calledMethodNames, told.map(({checks}) => checks.waitingCount)],
-        [[WATCH, GET, UNWATCH, WATCH, GET], [18, 17]]);
+    assertEqual([link.calledMethodNames, held, told.map(({checks}) => checks.waitingCount)],
+        [[WATCH, GET, UNWATCH, WATCH, GET], [CHECKS, CHECKS, null, null], [18, 17]]);
 });
 
 test('sampler checks client: each change is held and told; one that comes with no watch held is dropped', () => {
@@ -165,7 +170,7 @@ test('sampler checks client: each change is held and told; one that comes with n
     link.emitChecks(CHANGED_CHECKS);
     client.setWatchWanted(false);
     link.emitChecks(CHECKS);
-    assertEqual([told.map(({checks}) => checks.waitingCount), client.checks.waitingCount], [[18, 17], 17]);
+    assertEqual([told.map(({checks}) => checks.waitingCount), client.checks], [[18, 17], null]);
 });
 
 test('sampler checks client: a sampler from before Checks1 refuses both calls: no tile, no line in the journal and ' +
@@ -190,8 +195,8 @@ test('sampler checks client: a machine with no gate: no tile, its watch let go, 
         [true, 1, [WATCH, GET, UNWATCH], false]);
 });
 
-test('sampler checks client: a new owner is asked again, whatever the last one answered; the checks held stay until ' +
-    'it answers, and an answer the last one still owed is dropped', () => {
+test('sampler checks client: a new owner is asked again, whatever the last one answered; the last one\'s checks ' +
+    'go with it, isAbsent stays until it answers, and an answer the last one still owed is dropped', () => {
     const {client, link, told} = makeFixture();
     const answerOfTheFirstOwner = link.calls[1].onAnswered;
     link.refuse(GET, UNKNOWN_METHOD);
@@ -199,12 +204,12 @@ test('sampler checks client: a new owner is asked again, whatever the last one a
     const isAbsentBeforeAnswer = client.isAbsent;
     link.answerChecks(CHECKS);
     link.setNameOwner(null);
-    const heldWithNoOwner = [client.checks, client.isWatchHeld];
+    const heldWithNoOwner = [client.checks, client.isWatchHeld, client.isAbsent];
     link.setNameOwner(OWNER);
     answerOfTheFirstOwner(Gio.DBusError.new_for_dbus_error(UNKNOWN_METHOD, 'late'), null);
     assertEqual([isAbsentBeforeAnswer, heldWithNoOwner, client.isAbsent, client.checks,
         told.map(({isAbsent}) => isAbsent), link.calledMethodNames],
-    [true, [CHECKS, false], false, CHECKS, [true, false], [WATCH, GET, WATCH, GET, WATCH, GET]]);
+    [true, [null, false, false], false, null, [true, false], [WATCH, GET, WATCH, GET, WATCH, GET]]);
 });
 
 test('sampler checks client: only the answer to the latest read is taken', () => {
@@ -217,17 +222,20 @@ test('sampler checks client: only the answer to the latest read is taken', () =>
     assertEqual([checksAfterTheFirst, client.checks, told.length], [null, CHECKS, 1]);
 });
 
-test('sampler checks client: checks the sampler could not read (null) leave those held, and are no absence', () => {
+test('sampler checks client: checks the sampler could not read (null) leave none held, so nothing read before grows ' +
+    'old, and are no absence; the next change is held again', () => {
     const {client, link} = makeAnsweredFixture();
     link.emitChecks(null);
+    const afterUnreadable = [client.checks, client.isAbsent];
+    link.emitChecks(CHANGED_CHECKS);
     const {client: unansweredClient, link: unansweredLink} = makeFixture();
     unansweredLink.answerChecks(null);
-    assertEqual([client.checks, client.isAbsent, unansweredClient.checks, unansweredClient.isAbsent],
-        [CHECKS, false, null, false]);
+    assertEqual([afterUnreadable, client.checks, unansweredClient.checks, unansweredClient.isAbsent],
+        [[null, false], CHANGED_CHECKS, null, false]);
 });
 
-test('sampler checks client: another failure, or an answer that cannot be read, is logged, once each, and changes ' +
-    'nothing; the next change asks for the checks whole', () => {
+test('sampler checks client: another failure, or an answer that cannot be read, is logged, once each, and told: ' +
+    'nothing is known then; the next change asks for the checks whole', () => {
     const {client, link, logged, told} = makeFixture();
     link.refuse(GET, NO_REPLY);
     link.emitChecks(CHECKS);
@@ -239,7 +247,25 @@ test('sampler checks client: another failure, or an answer that cannot be read, 
     link.emit(new GLib.Variant('(u)', [7]));
     link.emit(new GLib.Variant('(s)', ['[]']));
     assertEqual([beforeReadable, link.calledMethodNames, client.checks, told.length, logged.length],
-        [[null, false, 0], [WATCH, GET, GET, GET], CHECKS, 1, 3]);
+        [[null, false, 2], [WATCH, GET, GET, GET], CHECKS, 3, 3]);
+});
+
+test('sampler checks client: seen again, a read that fails leaves no checks from before; and after a sampler with ' +
+    'nothing to draw, a new owner whose read fails is no absence, so it is asked again when next seen', () => {
+    const {client, link} = makeAnsweredFixture();
+    client.setWatchWanted(false);
+    client.setWatchWanted(true);
+    link.refuse(GET, NO_REPLY);
+    const checksAfterFailure = client.checks;
+    const {client: absentClient, link: replacedLink} = makeFixture();
+    replacedLink.refuse(GET, UNKNOWN_METHOD);
+    replacedLink.setNameOwner(NEXT_OWNER);
+    replacedLink.refuse(GET, NO_REPLY);
+    const isAbsentAfterFailure = absentClient.isAbsent;
+    absentClient.setWatchWanted(false);
+    absentClient.setWatchWanted(true);
+    replacedLink.answerChecks(CHECKS);
+    assertEqual([checksAfterFailure, isAbsentAfterFailure, absentClient.checks], [null, false, CHECKS]);
 });
 
 test('sampler checks client: destroyed, it lets a held watch go with a call no cancel stops, cancels the rest, ends ' +

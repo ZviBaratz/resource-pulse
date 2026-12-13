@@ -100,6 +100,20 @@ test('checks protocol: a label, a session name and the gate\'s sentence that hol
         latest.label, hold.reason], [false, ...Array(5).fill(REDACTED)]);
 });
 
+test('checks protocol: a label past 64 characters and a sentence past 300 are cut, ending in "…", and cut again ' +
+    'read the same; a credential past the cut still redacts the whole; a session id past 257 is none', () => {
+    const checks = makeChecks({
+        running: [runningCheck('a'.repeat(65), 1, {sessionId: 'w'.repeat(258)}),
+            runningCheck('b'.repeat(64), 1, {sessionId: 'w'.repeat(257)}),
+            runningCheck(`${'c'.repeat(70)} ${SECRET_SHAPED_TEXT}`, 1, {sessionId: ''})],
+        hold: {...HOLD, reason: 'd'.repeat(301)},
+    });
+    const readChecks = checksProtocol.parseChecks(checks);
+    assertEqual([readChecks.running.map(check => check.label), readChecks.hold.reason,
+        readChecks.running.map(check => check.sessionId?.length ?? null), checksProtocol.parseChecks(readChecks)],
+    [[`${'a'.repeat(63)}…`, 'b'.repeat(64), REDACTED], `${'d'.repeat(299)}…`, [null, 257, null], readChecks]);
+});
+
 test('checks protocol: an hour keeps its length: a letter not known reads as a quiet minute, and only the newest ' +
     'sixty of a longer one are kept', () => {
     const readHour = hour => checksProtocol.parseChecks({hour}).hour;

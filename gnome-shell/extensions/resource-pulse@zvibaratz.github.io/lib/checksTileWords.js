@@ -6,7 +6,7 @@
 //   one, then "held" and why once that has lasted HELD_FROM_SECONDS; or that none runs, and the last one that did.
 // - The second line is about what waits: how many, the next ones with their waits, and how many more.
 // - Amber is for a queue that has stopped: nothing running for AMBER_FROM_SECONDS with checks waiting. A long queue
-//   that moves is a normal evening, and is never amber, however long its first check has waited.
+//   that moves is never amber, however long its first check has waited.
 // - Nothing here asks for a message or a timer: the ages come from the times the checks carry and the clock handed in,
 //   so a tile that calls this at each Sample it draws anyway is always right, and its texts change at most once a
 //   minute each (checkAgeText writes no seconds).
@@ -65,7 +65,8 @@ const HOLD_TEXT_BY_WAIT = Object.freeze({
 /**
  * The tile's words.
  *
- * @param {import('./checksProtocol.js').Checks|null} checks - The latest checks; null before the sampler answered any.
+ * @param {import('./checksProtocol.js').Checks|null} checks - The checks as they are watched
+ *     (samplerChecksClient.js's `checks`); null while they are not known.
  * @param {object} reading - When and how the checks are read.
  * @param {number} reading.nowUsec - The wall clock, in microseconds.
  * @param {boolean} reading.isSamplerSilent - Whether the sampler has stopped sending Samples.
@@ -83,8 +84,8 @@ export function checksTileWords(checks, {
     if (checks?.isGateInstalled === false)
         return null;
     if (checks === null || isSamplerSilent) {
-        const lastHeardAtUsec = checks === null ? null : samplerHeardAtUsec;
-        return noDataWords(noDataText(lastHeardAtUsec, formatClock));
+        const missingSinceUsec = isSamplerSilent ? samplerHeardAtUsec : null;
+        return noDataWords(noDataText(missingSinceUsec, formatClock));
     }
     const waitingCount = Math.max(checks.waitingCount ?? 0, checks.waiting.length);
     return {

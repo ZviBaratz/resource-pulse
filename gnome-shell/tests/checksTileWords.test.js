@@ -150,14 +150,14 @@ test('checks tile words: idle with no check in the journal, or one with no end: 
     assertEqual(detailTexts, Array(2).fill(['idle', null]));
 });
 
-test('checks tile words: no data before the sampler has answered, and no data since it was last heard once it is ' +
-    'silent: the tile\'s name, no second line and no hour', () => {
+test('checks tile words: no data while the checks are not known, and no data since it was last heard once the ' +
+    'sampler is silent: the tile\'s name, no second line and no hour', () => {
     const noData = detailText => ({...EMPTY_FIRST_LINE, state: 'no-data', leadText: 'Checks', detailText, hour: null,
         ...NO_SECOND_LINE});
     assertEqual([wordsOf(null), wordsOf(null, {isSamplerSilent: true, samplerHeardAtUsec: null}),
-        wordsOf(makeChecks(), {isSamplerSilent: true}),
+        wordsOf(null, {isSamplerSilent: true}), wordsOf(makeChecks(), {isSamplerSilent: true}),
         wordsOf(heldChecks(12 * SECONDS_PER_MINUTE, 'memory'), {isSamplerSilent: true})],
-    [noData('no data'), noData('no data'), noData('no data since 13:41'), noData('no data since 13:41')]);
+    [noData('no data'), noData('no data'), ...Array(3).fill(noData('no data since 13:41'))]);
 });
 
 test('checks tile words: no gate is no tile: null, heard or silent; a sampler that does not say draws one', () => {

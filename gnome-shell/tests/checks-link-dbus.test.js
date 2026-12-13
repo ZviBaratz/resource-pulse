@@ -169,8 +169,9 @@ test('checks double on a private bus: with no watch the gate is read for a GetCh
         {protocol: 1, serviceStartedAtUsec: SERVICE_STARTED_AT_USEC, latestPublishedAtUsec: null, checks: CHECKS}]);
 }));
 
-test('checks double on a private bus: a tick sends a change once, whole, and nothing when only a minute has passed',
-    () => withScope(async scope => {
+test('checks double on a private bus: a tick sends a change once, whole, and nothing when only a minute has ' +
+    'passed; GetChecks then answers that change and when it was sent', () =>
+    withScope(async scope => {
         const gate = new FakeChecksGate(CHECKS);
         const {connection: serviceConnection, service} = serveChecks(scope, gate);
         const caller = scope.open();
@@ -186,8 +187,13 @@ test('checks double on a private bus: a tick sends a change once, whole, and not
             gate.checks = checks;
             service.tick();
         }
-        await callChecks(caller, serviceConnection, GET);
-        assertEqual(changes, [{publishedAtUsec: PUBLISHED_AT_USEC, checks: CHANGED_CHECKS}]);
+        const reply = await callChecks(caller, serviceConnection, GET);
+        const [stateText] = reply.deepUnpack();
+        assertEqual([changes, parseChecksStatePayload(stateText)], [
+            [{publishedAtUsec: PUBLISHED_AT_USEC, checks: CHANGED_CHECKS}],
+            {protocol: 1, serviceStartedAtUsec: SERVICE_STARTED_AT_USEC, latestPublishedAtUsec: PUBLISHED_AT_USEC,
+                checks: CHANGED_CHECKS},
+        ]);
     }));
 
 test('checks double on a private bus: watches are counted per caller, an unwatch drops only the caller\'s own, and a ' +
@@ -204,6 +210,23 @@ test('checks double on a private bus: watches are counted per caller, an unwatch
     await waitUntil(() => service.watchCount === 1, CALL_TIMEOUT_MS);
     assertEqual([watchCounts, service.watchCount], [[1, 2, 3, 2, 2, 3], 1]);
 }));
+
+test('checks double on a private bus: a gate that cannot be read is sent as null checks, once', () =>
+    withScope(async scope => {
+        const gate = new FakeChecksGate(CHECKS);
+        const {connection: serviceConnection, service} = serveChecks(scope, gate);
+        const {client, toldCounts} = followChecks(scope);
+        client.setWatchWanted(true);
+        await ownSamplerName(scope, serviceConnection);
+        await waitUntil(() => toldCounts.length === 1, CALL_TIMEOUT_MS);
+        gate.checks = null;
+        service.tick();
+        service.tick();
+        gate.checks = CHANGED_CHECKS;
+        service.tick();
+        await waitUntil(() => toldCounts.length === 3, CALL_TIMEOUT_MS);
+        assertEqual([toldCounts, client.isAbsent], [[18, null, 17], false]);
+    }));
 
 test('checks link on a private bus: seen, the client watches and reads, takes each change, and lets the watch ' +
     'go when covered and when destroyed', () => withScope(async scope => {
