@@ -7,8 +7,8 @@
 // arrives.
 //
 // Each interface is followed this way through a link of its own, described by a ServiceLinkDescriptor (the names, and
-// whether the link subscribes from creation). Beside these two, the sampler's sessions and its checks queue have theirs
-// in samplerSessionsClient.js and samplerChecksClient.js:
+// whether the link subscribes from creation). The sampler's sessions and its checks queue have theirs in
+// samplerSessionsClient.js and samplerChecksClient.js. The two services' own are:
 // - Resource Pulse (createResourcePulseLink, here; its client is pulseClient.js): subscribed to its Sample signal from
 //   creation until destroy(), since a Sample is the card's tick.
 // - the cockpit (its maker lives in cockpitClient.js, so this file names no cockpit constant): unsubscribed from its

@@ -288,11 +288,12 @@ function readLabel(label) {
 
 /**
  * @param {*} sessionId - A parsed JSON value.
- * @returns {string|null} The session's id; null for anything but a string of 1 to COCKPIT_SESSION_ID_MAX_CHARS.
+ * @returns {string|null} The session's id; null for anything but a string of 1 to COCKPIT_SESSION_ID_MAX_CHARS
+ *     characters (code points).
  */
 function readSessionId(sessionId) {
     const isSessionId = typeof sessionId === 'string' && sessionId !== '' &&
-        sessionId.length <= COCKPIT_SESSION_ID_MAX_CHARS;
+        [...sessionId].length <= COCKPIT_SESSION_ID_MAX_CHARS;
     return isSessionId ? sessionId : null;
 }
 

@@ -8,8 +8,9 @@
 // - Amber is for a queue that has stopped: nothing running for AMBER_FROM_SECONDS with checks waiting. A long queue
 //   that moves is never amber, however long its first check has waited.
 // - Nothing here asks for a message or a timer: the ages come from the times the checks carry and the clock handed in,
-//   so a tile that calls this at each Sample it draws anyway is always right, and its texts change at most once a
-//   minute each (checkAgeText writes no seconds).
+//   so a tile that calls this at each Sample it draws anyway is right at each, and its texts change at most once a
+//   minute each (checkAgeText writes no seconds). Where the checks come from (samplerChecksClient.js) says when there
+//   is no tile at all, and when a tile coming back into view is to wait for them.
 import {checksHourAt} from './checksHour.js';
 import {ChecksWait} from './checksProtocol.js';
 import {idleText, noDataText} from './cockpitFormat.js';
@@ -75,7 +76,8 @@ const HOLD_TEXT_BY_WAIT = Object.freeze({
  * @param {number} [reading.mostRunningNamed] - The most running checks the first line has room to name.
  * @param {number} [reading.mostWaitingNamed] - The most waiting checks the second line has room to name.
  * @returns {(ChecksFirstLine & ChecksSecondLine & {hour: string|null})|null} The words, and the hour to draw the strip
- *     of (lib/checksHour.js); null where the machine has no checks gate, so there is no tile.
+ *     of (lib/checksHour.js); null for checks of a machine with no checks gate, so there is no tile. The client
+ *     holds no checks then, so a caller of both asks its isAbsent first.
  */
 export function checksTileWords(checks, {
     nowUsec, isSamplerSilent, samplerHeardAtUsec, formatClock,

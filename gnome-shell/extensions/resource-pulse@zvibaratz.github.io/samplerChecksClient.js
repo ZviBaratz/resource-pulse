@@ -19,15 +19,20 @@
 // - `checks` is held only while it is known to be so: from an answer read under the watch now held, for as long as that
 //   watch is. A watch let go, a new owner, a read that failed and checks the sampler could not read (null) each leave
 //   none, because ages are worked out from the clock: checks kept past their watch would grow old by themselves, and a
-//   pause of seconds read hours later would look like a queue that had stopped. A drawing that comes back into view
-//   keeps what it last drew until onChecksChanged, which every read ends with, unless the owner leaves first.
+//   pause of seconds read hours later would look like a queue that had stopped.
+// - So a drawing asks isAbsent first (with nothing to draw `checks` is null too), and draws again at onChecksChanged
+//   and at each Sample, but not while isReadPending: coming back into view it keeps what it last drew until the read
+//   that begins there ends, and it is told of that end whatever came of it. Covered, it is told only of isAbsent
+//   changing.
 // - isAbsent says there is nothing to draw at all: the sampler refused Checks1 (it is from before it:
 //   lib/checksProtocol.js CHECKS_REFUSAL_ERROR_NAMES, read in silence), or said its machine has no checks gate. Then
 //   nothing more is asked, and no watch is held, until the sampler's name gets a new owner, or by the next client: each
 //   enable makes one, so a gate installed later is found at the next login or unlock. It is kept when the owner leaves,
-//   so a restarted sampler does not make the drawing come and go; a read of the next owner that fails clears it.
+//   so a restarted sampler does not make the drawing come and go; whatever else the next owner answers clears it, a
+//   failure and checks it could not read included.
 // - A read that failed otherwise (a timeout, an unreadable reply) is logged, at most once per 10 minutes by the shared
-//   logger: the next ChecksChanged, owner or wanted watch asks again. There is no poll.
+//   logger. The next ChecksChanged, owner or wanted watch asks again, and so does readAgainIfFailed, which a drawing
+//   calls at each Sample it draws at: a queue where nothing happens sends no change, and would stay unknown without it.
 // - destroy() sends UnwatchChecks, uncancellable and best-effort, while a watch is held: the shell's bus connection
 //   outlives the extension, and the sampler drops a caller's watches only when the caller's name vanishes.
 import Gio from 'gi://Gio';
@@ -90,8 +95,9 @@ export class SamplerChecksClient {
      *     sampler: createSamplerChecksLink.
      * @param {import('./lib/errorLog.js').RateLimitedLogger} options.errorLog - Where failures go; it outlives every
      *     client.
-     * @param {() => void} options.onChecksChanged - Called after each read, whatever came of it, and each change that
-     *     was applied, with `checks` and `isAbsent` already as they say.
+     * @param {() => void} options.onChecksChanged - Called with `checks` and `isAbsent` already as they say: while the
+     *     watch is wanted, after each read, whatever came of it, and each change that was applied; while it is not,
+     *     only when isAbsent changed.
      */
     constructor(connection, {createLink = createSamplerChecksLink, errorLog, onChecksChanged}) {
         this._errorLog = errorLog;
@@ -110,6 +116,8 @@ export class SamplerChecksClient {
         // Each GetChecks sent takes the next number; only the answer to the latest one is applied.
         this._checksRequestNumber = 0;
         this._isChecksRequestInFlight = false;
+        // True once the latest GetChecks failed, until another is sent.
+        this._hasLatestReadFailed = false;
         this._isWatchWanted = false;
         // True from a WatchChecks sent to the current owner until an UnwatchChecks follows, the owner refuses the
         // interface or it leaves (its watches leave with it).
@@ -143,6 +151,14 @@ export class SamplerChecksClient {
     }
 
     /**
+     * @returns {boolean} True while the checks are watched, none are held and a read of them is on its way: what is
+     *     drawn is then to be left as it is, until onChecksChanged.
+     */
+    get isReadPending() {
+        return this._isWatchHeld && this._isChecksRequestInFlight && this._checks === null;
+    }
+
+    /**
      * Says whether something that draws the checks is seen. Becoming so watches the checks and then reads them afresh
      * (once there is an owner, and unless it said there is nothing to draw); no longer so lets the watch go. Only a
      * change acts, and nothing once destroyed.
@@ -159,6 +175,17 @@ export class SamplerChecksClient {
             this._sendUnwatch(this._cancellable);
         else if (this._nameOwner !== null && !this._isOwnerAbsent)
             this._watchAndRead();
+    }
+
+    /**
+     * Asks for the checks again if the latest read of them failed, they are watched and none is on its way. For a
+     * drawing to call at each Sample it draws at: nothing is sent otherwise.
+     *
+     * @returns {void}
+     */
+    readAgainIfFailed() {
+        if (!this._isDestroyed && this._isWatchHeld && this._hasLatestReadFailed)
+            this._requestChecks();
     }
 
     /**
@@ -200,6 +227,7 @@ export class SamplerChecksClient {
         this._hasChecksFromOwner = false;
         this._checksRequestNumber++;
         this._isChecksRequestInFlight = false;
+        this._hasLatestReadFailed = false;
         if (nameOwner === null)
             return;
         if (this._isWatchWanted)
@@ -229,6 +257,7 @@ export class SamplerChecksClient {
         this._checksRequestNumber++;
         const checksRequestNumber = this._checksRequestNumber;
         this._isChecksRequestInFlight = true;
+        this._hasLatestReadFailed = false;
         this._link.call(GET_CHECKS_METHOD_NAME, NO_PARAMETERS, this._cancellable, (error, reply) => {
             if (this._isDestroyed || checksRequestNumber !== this._checksRequestNumber)
                 return;
@@ -239,7 +268,7 @@ export class SamplerChecksClient {
 
     /**
      * Reads GetChecks's answer: a refusal says there is nothing to draw, another failure or an unreadable reply is
-     * logged and leaves nothing known, and readable checks are applied. Each is told.
+     * logged and leaves nothing known, and readable checks are applied.
      *
      * @param {Error|null} error - Why the call failed, or null.
      * @param {GLib.Variant|null} reply - The reply.
@@ -249,21 +278,19 @@ export class SamplerChecksClient {
         if (isRemoteErrorNamed(error, CHECKS_REFUSAL_ERROR_NAMES)) {
             // The WatchChecks sent before it was refused as well: there is no watch to let go.
             this._isWatchHeld = false;
-            this._isOwnerAbsent = true;
-            this._isAbsent = true;
-            this._onChecksChanged();
+            this._applyOutcome(null, true);
             return;
         }
         if (error !== null) {
             this._logCallFailure(GET_CHECKS_METHOD_NAME, error);
-            this._forgetChecks();
+            this._applyFailedRead();
             return;
         }
         const state = parseChecksStatePayload(stringOfVariant(reply, CHECKS_REPLY_SIGNATURE));
         if (state === null) {
             this._errorLog.log(`sampler ${GET_CHECKS_METHOD_NAME} answered something that is not a checks state`,
                 UNREADABLE_CHECKS_LOG_KEY);
-            this._forgetChecks();
+            this._applyFailedRead();
             return;
         }
         this._hasChecksFromOwner = true;
@@ -271,15 +298,14 @@ export class SamplerChecksClient {
     }
 
     /**
-     * Records that a read failed, so nothing is known of the checks, and tells of it.
+     * Records that a read failed: nothing is known of the checks, nor whether there are any.
      *
      * @returns {void}
      */
-    _forgetChecks() {
+    _applyFailedRead() {
         this._hasChecksFromOwner = false;
-        this._checks = null;
-        this._isAbsent = false;
-        this._onChecksChanged();
+        this._hasLatestReadFailed = true;
+        this._applyOutcome(null, false);
     }
 
     /**
@@ -315,20 +341,33 @@ export class SamplerChecksClient {
     }
 
     /**
-     * Takes checks the sampler sent: whether there is anything to draw, and the checks themselves while they are
-     * watched; tells of them, and lets the watch go where the machine has no gate to watch.
+     * Takes checks the sampler sent.
      *
      * @param {import('./lib/checksProtocol.js').Checks|null} checks - The checks read; null when the sampler could not
      *     read them, which says nothing of whether there is a gate.
      * @returns {void}
      */
     _applyChecks(checks) {
-        this._isAbsent = checks?.isGateInstalled === false;
-        this._isOwnerAbsent = this._isAbsent;
-        if (this._isOwnerAbsent)
+        this._applyOutcome(checks, checks?.isGateInstalled === false);
+    }
+
+    /**
+     * Applies what came of a read or a change, and tells of it (the constructor's onChecksChanged says when): whether
+     * there is anything to draw, whose watch is let go where there is not, and the checks while they are watched.
+     *
+     * @param {import('./lib/checksProtocol.js').Checks|null} checks - The checks; null for none known.
+     * @param {boolean} isAbsent - Whether the current owner said there is nothing to draw.
+     * @returns {void}
+     */
+    _applyOutcome(checks, isAbsent) {
+        const wasAbsent = this._isAbsent;
+        this._isAbsent = isAbsent;
+        this._isOwnerAbsent = isAbsent;
+        if (isAbsent)
             this._sendUnwatch(this._cancellable);
         this._checks = this._isWatchHeld ? checks : null;
-        this._onChecksChanged();
+        if (this._isWatchWanted || isAbsent !== wasAbsent)
+            this._onChecksChanged();
     }
 
     /**

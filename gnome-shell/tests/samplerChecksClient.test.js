@@ -141,12 +141,13 @@ test('sampler checks client: seen, it watches first and reads second, holds the 
 
 test('sampler checks client: nothing is asked with no owner; covered, it reads once, to know whether there is ' +
     'anything to draw, watches nothing and holds no checks', () => {
-    const {client, link} = makeAnsweredFixture({isWatchWanted: false});
+    const {client, link, told} = makeAnsweredFixture({isWatchWanted: false});
     const calledWithOwner = [...link.calledMethodNames];
+    const checksAfterAnswer = client.checks;
     link.setNameOwner(null);
     client.setWatchWanted(true);
-    assertEqual([calledWithOwner, link.calledMethodNames, client.isWatchHeld, client.checks],
-        [[GET], [GET], false, null]);
+    assertEqual([calledWithOwner, checksAfterAnswer, told, link.calledMethodNames, client.isWatchHeld],
+        [[GET], null, [], [GET], false]);
 });
 
 test('sampler checks client: covered it lets the watch and the checks go, and seen again it watches and reads ' +
@@ -163,6 +164,56 @@ test('sampler checks client: covered it lets the watch and the checks go, and se
     link.answerChecks(CHANGED_CHECKS);
     assertEqual([link.calledMethodNames, held, told.map(({checks}) => checks.waitingCount)],
         [[WATCH, GET, UNWATCH, WATCH, GET], [CHECKS, CHECKS, null, null], [18, 17]]);
+});
+
+test('sampler checks client: covered before the read is answered, the answer holds no checks and is not told; one ' +
+    'that says there is nothing to draw is, covered or not', () => {
+    const {client, link, told} = makeFixture();
+    client.setWatchWanted(false);
+    link.answerChecks(CHECKS);
+    const afterPresent = [client.checks, told.length];
+    const {client: absentClient, link: absentLink, told: absentTold} = makeFixture({isWatchWanted: false});
+    absentLink.answerChecks(CHECKS_WITHOUT_GATE);
+    assertEqual([afterPresent, absentTold, absentClient.isAbsent, absentLink.calledMethodNames],
+        [[null, 0], [{checks: null, isAbsent: true}], true, [GET]]);
+});
+
+test('sampler checks client: a read is pending from coming into view until it is answered, whatever the answer; not ' +
+    'while covered, and not for a read made with checks held', () => {
+    const {client, link} = makeFixture();
+    const pending = [client.isReadPending];
+    link.answerChecks(CHECKS);
+    pending.push(client.isReadPending);
+    client.setWatchWanted(false);
+    pending.push(client.isReadPending);
+    client.setWatchWanted(true);
+    pending.push(client.isReadPending);
+    link.refuse(GET, NO_REPLY);
+    pending.push(client.isReadPending);
+    const {client: coveredClient} = makeFixture({isWatchWanted: false});
+    pending.push(coveredClient.isReadPending);
+    assertEqual(pending, [true, false, false, true, false, false]);
+});
+
+test('sampler checks client: at a Sample, a read that failed is asked again, once at a time, until one is answered; ' +
+    'nothing is asked after an answer, while covered, or once destroyed', () => {
+    const {client, link} = makeFixture();
+    client.readAgainIfFailed();
+    link.refuse(GET, NO_REPLY);
+    client.readAgainIfFailed();
+    client.readAgainIfFailed();
+    link.answerChecks(CHECKS);
+    client.readAgainIfFailed();
+    const calledInView = [...link.calledMethodNames];
+    const {client: coveredClient, link: coveredLink} = makeFixture({isWatchWanted: false});
+    coveredLink.refuse(GET, NO_REPLY);
+    coveredClient.readAgainIfFailed();
+    const {client: destroyedClient, link: destroyedLink} = makeFixture();
+    destroyedLink.refuse(GET, NO_REPLY);
+    destroyedClient.destroy();
+    destroyedClient.readAgainIfFailed();
+    assertEqual([calledInView, client.checks, coveredLink.calledMethodNames, destroyedLink.calledMethodNames],
+        [[WATCH, GET, GET], CHECKS, [GET], [WATCH, GET, UNWATCH]]);
 });
 
 test('sampler checks client: each change is held and told; one that comes with no watch held is dropped', () => {
