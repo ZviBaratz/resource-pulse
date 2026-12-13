@@ -217,6 +217,11 @@ impl WatchBus for RefusingReplyBus {
     fn send_sessions_changed_text(&self, _changed_text: &str) -> Result<(), String> {
         Ok(())
     }
+
+    /// Sends nothing.
+    fn send_checks_changed_text(&self, _changed_text: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 impl ProgramBus for RefusingReplyBus {

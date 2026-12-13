@@ -1,0 +1,154 @@
+//! `checksHourAt` and `isSameChecks`, ported: the cases of `gnome-shell/tests/checksHour.test.js`
+//! and the ones the program meets, each an answer the gjs functions give.
+
+use super::*;
+use crate::checks::checks_state::ChecksWait;
+use crate::checks::published_checks::{PublishedCheck, PublishedHold};
+
+/// A whole minute of the wall clock, the minute the checks below were read in.
+const READ_MINUTE_USEC: f64 = 29_900_000.0 * MICROSECONDS_PER_MINUTE;
+
+/// A check, running or waiting, of this label.
+fn check(label: &str) -> PublishedCheck {
+    PublishedCheck {
+        label: label.to_string(),
+        is_exclusive: false,
+        time_usec: Some(READ_MINUTE_USEC - MICROSECONDS_PER_MINUTE),
+        needed_memory_bytes: None,
+        session_id: None,
+        session_name: None,
+    }
+}
+
+/// Checks read in READ_MINUTE_USEC's minute, with this hour, one running check or none, and two
+/// waiting.
+fn checks_with(hour: &str, is_running: bool) -> PublishedChecks {
+    PublishedChecks {
+        is_gate_installed: Some(true),
+        running: if is_running {
+            vec![check("npm test")]
+        } else {
+            Vec::new()
+        },
+        waiting: vec![check("pre-commit"), check("cargo test")],
+        waiting_count: Some(2.0),
+        hold: None,
+        latest: None,
+        hour: Some(hour.to_string()),
+        hour_last_minute_usec: Some(READ_MINUTE_USEC),
+    }
+}
+
+/// The same checks read `minutes` later: the hour moved on by that many letters of `letter`.
+fn read_later(checks: &PublishedChecks, minutes: usize, letter: char) -> PublishedChecks {
+    let hour = checks.hour.as_deref().unwrap();
+    let moved_hour: String = hour
+        .chars()
+        .skip(minutes)
+        .chain(std::iter::repeat_n(letter, minutes))
+        .collect();
+    PublishedChecks {
+        hour: Some(moved_hour),
+        hour_last_minute_usec: Some(READ_MINUTE_USEC + minutes as f64 * MICROSECONDS_PER_MINUTE),
+        ..checks.clone()
+    }
+}
+
+/// The hour carried on: a running check's minutes are ran ones, none's quiet ones, at most an
+/// hour of them; a time before the hour's minute leaves it as it was; a short hour is padded.
+#[test]
+fn the_hour_is_carried_on_to_a_later_minute() {
+    let hour = format!("{}e", ".".repeat(59));
+    let running = checks_with(&hour, true);
+    let idle = checks_with(&hour, false);
+    let two_minutes_later = READ_MINUTE_USEC + 2.5 * MICROSECONDS_PER_MINUTE;
+    let short = PublishedChecks {
+        hour: Some("re".to_string()),
+        ..idle.clone()
+    };
+    assert_eq!(
+        [
+            checks_hour_at(&running, two_minutes_later),
+            checks_hour_at(&idle, two_minutes_later),
+            checks_hour_at(&running, READ_MINUTE_USEC + 90.0 * MICROSECONDS_PER_MINUTE),
+            checks_hour_at(&running, READ_MINUTE_USEC - MICROSECONDS_PER_MINUTE),
+            checks_hour_at(&short, READ_MINUTE_USEC),
+            checks_hour_at(
+                &PublishedChecks {
+                    hour: None,
+                    ..idle.clone()
+                },
+                READ_MINUTE_USEC
+            ),
+        ],
+        [
+            Some(format!("{}err", ".".repeat(57))),
+            Some(format!("{}e..", ".".repeat(57))),
+            Some("r".repeat(60)),
+            Some(hour.clone()),
+            Some(format!("{}re", ".".repeat(58))),
+            None,
+        ]
+    );
+}
+
+/// Only time passed: the same checks read minutes later, the hour carried on, are the same;
+/// equal checks are the same; checks that could not be read are the same only as each other.
+#[test]
+fn checks_that_only_aged_are_the_same() {
+    let checks = checks_with(&format!("{}r", ".".repeat(59)), true);
+    let idle_checks = checks_with(&".".repeat(60), false);
+    assert_eq!(
+        [
+            is_same_checks(Some(&checks), Some(&checks.clone())),
+            is_same_checks(Some(&checks), Some(&read_later(&checks, 3, 'r'))),
+            is_same_checks(Some(&idle_checks), Some(&read_later(&idle_checks, 3, '.'))),
+            is_same_checks(None, None),
+            is_same_checks(None, Some(&checks)),
+            is_same_checks(Some(&checks), None),
+        ],
+        [true, true, true, true, false, false]
+    );
+}
+
+/// What a drawing shows changed: a minute in which a check ended, a count, the head's reason, or a
+/// label; a rewrite that leaves every published field as it was (a later check's reason, which
+/// is never published) is the same.
+#[test]
+fn checks_that_differ_in_anything_drawn_are_not_the_same() {
+    let checks = PublishedChecks {
+        hold: Some(PublishedHold {
+            since_usec: Some(READ_MINUTE_USEC),
+            waits_on: Some(ChecksWait::Turn),
+            reason: Some("waiting for its turn".to_string()),
+        }),
+        ..checks_with(&".".repeat(60), false)
+    };
+    let ended_since = read_later(&checks, 1, 'e');
+    let counted_again = PublishedChecks {
+        waiting_count: Some(3.0),
+        ..checks.clone()
+    };
+    let head_reason_changed = PublishedChecks {
+        hold: Some(PublishedHold {
+            reason: Some("waiting for memory".to_string()),
+            ..checks.hold.clone().unwrap()
+        }),
+        ..checks.clone()
+    };
+    let relabelled = PublishedChecks {
+        waiting: vec![check("pre-commit"), check("cargo test --all")],
+        ..checks.clone()
+    };
+    let non_head_rewritten = checks.clone();
+    assert_eq!(
+        [
+            is_same_checks(Some(&checks), Some(&ended_since)),
+            is_same_checks(Some(&checks), Some(&counted_again)),
+            is_same_checks(Some(&checks), Some(&head_reason_changed)),
+            is_same_checks(Some(&checks), Some(&relabelled)),
+            is_same_checks(Some(&checks), Some(&non_head_rewritten)),
+        ],
+        [false, false, false, false, true]
+    );
+}

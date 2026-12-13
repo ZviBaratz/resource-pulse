@@ -33,13 +33,16 @@ fn the_flags_choose_the_mode_and_anything_else_is_refused() {
         [
             Some(ProgramMode::Serve(
                 settings(b"/", DEFAULT_TICK_INTERVAL_USEC),
-                None
+                ServeFixtures::default()
             )),
             Some(ProgramMode::PrintSamples(
                 settings(b"/", DEFAULT_TICK_INTERVAL_USEC),
                 None
             )),
-            Some(ProgramMode::Serve(settings(b"/fixture", 50_000), None)),
+            Some(ProgramMode::Serve(
+                settings(b"/fixture", 50_000),
+                ServeFixtures::default()
+            )),
             Some(ProgramMode::PrintSamples(
                 settings(b"/b\xff", DEFAULT_TICK_INTERVAL_USEC),
                 None
@@ -142,6 +145,10 @@ fn the_sessions_fixture_is_served_without_print_alone() {
         parse_arguments(&arguments)
     };
     let fixture_path = Some(PathBuf::from("/run/state/cockpit-fixture.json"));
+    let sessions_fixture = |sessions_fixture_path| ServeFixtures {
+        sessions_fixture_path,
+        checks_fixture_path: None,
+    };
     assert_eq!(
         [
             parse(&["--sessions-fixture", "/run/state/cockpit-fixture.json"]),
@@ -163,14 +170,14 @@ fn the_sessions_fixture_is_served_without_print_alone() {
                     fs_root: PathBuf::from(DEFAULT_FS_ROOT),
                     tick_interval_usec: DEFAULT_TICK_INTERVAL_USEC,
                 },
-                fixture_path.clone()
+                sessions_fixture(fixture_path.clone())
             )),
             Some(ProgramMode::Serve(
                 SamplerSettings {
                     fs_root: PathBuf::from(DEFAULT_FS_ROOT),
                     tick_interval_usec: 50_000,
                 },
-                fixture_path
+                sessions_fixture(fixture_path)
             )),
             Some(ProgramMode::PrintConstants),
         ]
@@ -186,6 +193,57 @@ fn the_sessions_fixture_is_served_without_print_alone() {
             "--with-sessions",
         ],
         &["--source-hash", "--sessions-fixture", "/fixture.json"],
+    ];
+    let refused: Vec<Option<ProgramMode>> = refused_calls.iter().map(|call| parse(call)).collect();
+    assert!(refused.iter().all(Option::is_none), "{refused:?}");
+}
+
+/// `--checks-fixture <path>` serves the checks from that file, beside a sessions fixture or alone,
+/// and is refused without its path, with `--print` and with `--source-hash`.
+#[test]
+fn the_checks_fixture_flag_names_its_file_for_serving_alone() {
+    let parse = |arguments: &[&str]| {
+        let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
+        parse_arguments(&arguments)
+    };
+    let default_settings = SamplerSettings {
+        fs_root: PathBuf::from(DEFAULT_FS_ROOT),
+        tick_interval_usec: DEFAULT_TICK_INTERVAL_USEC,
+    };
+    let checks_path = Some(PathBuf::from("/run/state/checks.json"));
+    let sessions_path = Some(PathBuf::from("/run/state/cockpit-fixture.json"));
+    assert_eq!(
+        [
+            parse(&["--checks-fixture", "/run/state/checks.json"]),
+            parse(&[
+                "--sessions-fixture",
+                "/run/state/cockpit-fixture.json",
+                "--checks-fixture",
+                "/run/state/checks.json",
+            ]),
+        ],
+        [
+            Some(ProgramMode::Serve(
+                default_settings.clone(),
+                ServeFixtures {
+                    sessions_fixture_path: None,
+                    checks_fixture_path: checks_path.clone(),
+                }
+            )),
+            Some(ProgramMode::Serve(
+                default_settings,
+                ServeFixtures {
+                    sessions_fixture_path: sessions_path,
+                    checks_fixture_path: checks_path,
+                }
+            )),
+        ]
+    );
+    let refused_calls: [&[&str]; 4] = [
+        &["--checks-fixture"],
+        &["--checks-fixture", ""],
+        &["--print", "--checks-fixture", "/checks.json"],
+        &["--source-hash", "--checks-fixture", "/checks.json"],
     ];
     let refused: Vec<Option<ProgramMode>> = refused_calls.iter().map(|call| parse(call)).collect();
     assert!(refused.iter().all(Option::is_none), "{refused:?}");

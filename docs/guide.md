@@ -62,10 +62,10 @@ service goes on sampling them too, for an extension or a sampler older than this
 what runs, what waits, and whether the queue has stopped ([The tiles](#drawing-the-cockpit)). The extension takes it
 from the sampler, as `io.github.zvibaratz.ResourcePulse.Checks1` (`lib/checksProtocol.js`), through a client
 (`samplerChecksClient.js`) it makes only while the layout names `checks` (`cockpitChecksSource.js`), and watches it
-only while the tile or its plate's "Checks held" is seen. The sampler is to read the gate's files only while it is
-watched. The sampler in `resource-pulse-sampler/` does not serve the queue yet. Until the sampler first answers, a
-layout that names `checks` draws the tile with "no data", as for a sampler that has not answered; once it says it
-has no such interface, the cockpit is laid out once more without the tile, with nothing in the journal. The extension
+only while the tile or its plate's "Checks held" is seen. The sampler in `resource-pulse-sampler/` serves it, and reads
+the gate's files only while it is watched ([The checks queue the sampler serves](#the-checks-queue-the-sampler-serves)).
+Until the sampler first answers, a layout that names `checks` draws the tile with "no data", as for a sampler that has
+not answered; once an older sampler says it has no such interface, the cockpit is laid out once more without the tile, with nothing in the journal. The extension
 asks again at each enable, an unlock among them, and whenever the sampler's bus name gets a new owner. An enable
 after that answer, while GNOME Shell runs, lays the cockpit out without the tile from the start, and brings the tile
 back only once the sampler answers otherwise.
@@ -453,6 +453,42 @@ so the extension draws them from resource-pulse-cockpit.service, as before`, the
 one that gives `GetSessions` no reply within 3 s, or an error, another, naming its journal; the cockpit service's
 sessions are judged in both.
 
+### The checks queue the sampler serves
+
+On a machine whose heavy checks run under [checks-gate](https://github.com/ZviBaratz/checks-gate), the sampler serves
+the queue on the same bus name and object, as `io.github.zvibaratz.ResourcePulse.Checks1` (protocol 1,
+`lib/checksProtocol.js`), for the cockpit's `checks` tile ([The checks queue](#how-it-runs)):
+
+- `GetChecks`: when the sampler started, when it last sent the checks, and the `checks` object: what runs, what waits
+  and how many, the hold, the latest check to end and the gate's last hour; null for checks it could not read. On a
+  machine without the gate it says so (`isGateInstalled` false) and the rest is empty.
+- `ChecksChanged`: the checks, when a look at the gate changed what the tile draws. A ticket's heartbeat, or a ticket
+  rewritten with nothing drawn changed, sends nothing.
+- `WatchChecks` / `UnwatchChecks`: held while the tile or its plate's "Checks held" is seen, counted per caller apart
+  from the other watches, and dropped with them when the caller leaves the bus.
+
+**Nothing of the gate is read while no watch is held.** The first watch reads the gate before its reply, and sends no
+signal; a `GetChecks` with no watch held reads it for that answer alone. While a watch is held, `GetChecks` answers
+the checks last read and reads nothing, and each tick looks at the gate after its Sample has been sent, on the
+program's one thread: no thread, timer or file watch of its own. A look reads only what changed since the last: the
+queue folder's time, the head ticket, a new ticket's name. The gate's folders are found as checks-gate finds them,
+under `$XDG_RUNTIME_DIR/checks` and `$XDG_STATE_HOME/checks` (`~/.local/state` without it).
+
+A label and the gate's reason pass the free-text guard first, so one holding a control character, a line separator, a
+bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64 characters and a reason to 300, `…`
+the last of them. An empty label reads as the redacted name too. A check run from a Claude
+Code session in herdr names it: the sampler follows the check's process up its parents, at most 16, reading each
+`/proc/<pid>/status`'s `PPid:` line alone, to a session it already samples. It never starts sampling the sessions for
+the checks, so while no client asks for the sessions, or while they come from a fixture file, every check's session is
+null. A check that panics the reader costs that look alone: the sampler sends null checks once, logs one line at most
+once in a while, and reads the gate whole at the next look.
+
+**From a fixture file.** With `--checks-fixture <file>` the sampler serves the checks from a file holding a checks
+object (or null), the shape `GetChecks` carries in `checks`, and never reads the gate. It looks at the file's
+modification time at each watched tick, and a rewrite that changes the checks sends one `ChecksChanged`; one that does
+not read keeps the last checks served, with one line in its log, at most once in a while. A file that cannot be served
+at the start makes it exit 1 before it asks for its bus name. It cannot be given with `--print`.
+
 ### The watchdog, and a machine without the program
 
 - **The watchdog.** The program tells systemd it is alive on every tick. After 120 s without that
@@ -552,17 +588,19 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (778 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (805 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
-- `scripts/test-resource-pulse-sampler-constants.sh` (54 checks): the constants against the extension's
-  (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`), and the app names
+- `scripts/test-resource-pulse-sampler-constants.sh` (62 checks): the constants against the extension's
+  (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,
+  `lib/checksProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
   taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (49 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (57 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
-  sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, its lines
-  under the journal, and
+  sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, the checks
+  queue it serves from a checks-gate of the row's own or from a fixture file, the row holding their double to it and
+  the row counting its threads, its lines under the journal, and
   the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
   built with cargo between edits.
@@ -855,8 +893,8 @@ The template has two groups: `machine` holds `system`, `apps` and `connections`,
 ([The checks queue](#how-it-runs)). To draw it, add `"checks"` to a group's `cards` in `cockpit.json`: after
 `"connections"` in the machine group, where it stands under the machine's three tiles, or in the agents group, where it
 stands at the foot of Sessions' column (`"cards": ["sessions", "checks"]`). The service reads the edit at once. Where
-no sampler serves the queue, the tile says "no data" until the sampler first answers, then the cockpit is laid out as
-without it, and comes with the tile once a sampler serves it.
+the sampler is older than the queue, the tile says "no data" until the sampler first answers, then the cockpit is laid
+out as without it, and comes with the tile once a sampler serves it.
 
 **Where.** The cockpit monitor is the one the config's `monitor` block names, its `vendor` and `product`
 both equal to what Mutter's DisplayConfig reports; else the only monitor; else the largest one that is not
@@ -2507,8 +2545,9 @@ reads the facts, and a search stats the transcript in each project directory in 
 
 **A tick of the checks queue's reader** (`scripts/test-resource-pulse-sampler-checks-work.sh`), over a gate laid out
 under a fixture root, one check running and three waiting. The reader of
-[checks-gate](https://github.com/ZviBaratz/checks-gate)'s files is part of the sampler's crate, but nothing in the
-program calls it yet, so the table runs it through the crate's probe, `examples/checks_gate_ticks.rs`:
+[checks-gate](https://github.com/ZviBaratz/checks-gate)'s files is part of the sampler's crate, and the program runs it
+on each watched tick; the table runs it alone, through the crate's probe, `examples/checks_gate_ticks.rs`, so the
+counts are the reader's own and no bus is needed:
 
 | The tick | Files opened | Folders listed | Other looks at a path | System calls |
 |---|---|---|---|---|
