@@ -2471,9 +2471,9 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
   dropped, down to 8760.
 - **Updating keeps the log.** Columns added since the first version, `shell_anon_kib` and `shell_swap_kib` so far, come
   after `breaches`, so that a log from before them reads as it did: its first line is widened to name them, and its
-  earlier lines stay as they were, without them. Read the log by its column names, and take a line with fewer fields than the
-  first line as one written before the last columns. A log whose first line names any other columns is set aside as
-  `footprint.old.tsv` (replacing an earlier one), and a new log starts.
+  earlier lines stay as they were, without them. Read the log by its column names, and take a line with fewer fields
+  than the first line as one written before the last columns. A log whose first line names any other columns is set
+  aside as `footprint.old.tsv` (replacing an earlier one), and a new log starts.
 - **What it reads:** one `systemctl --user show` of the three units, the boot id, `/proc/uptime`, each unit's main
   process's status file, the services' cgroup memory files, the suspend count, and the names in the sessions folder.
   Never an argument list or an environment.
@@ -2491,7 +2491,7 @@ CI's steps, to every table.
 - `scripts/test-resource-pulse-source.sh` (69 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
-- `scripts/test-resource-pulse-cost.sh` (29 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
+- `scripts/test-resource-pulse-cost.sh` (30 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
 - `scripts/test-resource-pulse-bus.sh` (88 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
   sessions' and its checks queue's among them), the cockpit's D-Bus face and entry point, the clients of both, and

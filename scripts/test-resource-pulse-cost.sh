@@ -553,7 +553,7 @@ footprint_run --now
 footprint_not_recorded_summary+=" argument=$FOOTPRINT_EXIT/$(grep -c -F 'usage:' <<<"$FOOTPRINT_OUTPUT")/$([[ -e "$FOOTPRINT_LOG" ]] && echo log || echo no-log)"
 check "footprint: no answer from systemctl, or any argument, records nothing and exits 2" \
   "$footprint_not_recorded_summary" "no-manager=2/1/no-log argument=2/1/no-log"
-# A log an earlier version wrote, under other columns, and an oversized one.
+# A log written under other columns, and an oversized one.
 footprint_show "$FOOTPRINT_SAMPLER_CPU_NS_FIRST" "$FOOTPRINT_COCKPIT_CPU_NS_FIRST"
 footprint_fresh_log
 mkdir -p "${FOOTPRINT_LOG%/*}" && printf 'time\tolder_column\n2026-01-01T00:00:00+0000\t7\n' >"$FOOTPRINT_LOG"
@@ -585,6 +585,27 @@ footprint_widened_summary+=" said=$(grep -c -F 'shell_anon_kib shell_swap_kib to
 check "footprint: a log written before shell_anon_kib and shell_swap_kib is kept, its column names widened in place and its earlier line as it was; the line before, of the earlier width, still gives the interval and both CPU figures" \
   "$footprint_widened_summary" \
   "exit=0 widths=30,$FOOTPRINT_EARLIER_COLUMN_COUNT,30 header=full earlier-line=kept set-aside=no interval_s=3600.00 sampler_cpu_pct=0.051 cockpit_cpu_pct=0.100 breaches=- shell_swap_kib=168243 said=1"
+# Which first lines are widened: one that names the leading columns through
+# breaches and one more is; one that stops short of breaches, or whose last name
+# is cut short, is set aside.
+footprint_header_width_summary=""
+for footprint_case in width-29 width-27 name-cut-short; do
+  footprint_fresh_log
+  case "$footprint_case" in
+    width-29) footprint_case_header="$(cut -f 1-29 <<<"$footprint_full_header_line")" ;;
+    width-27) footprint_case_header="$(cut -f 1-27 <<<"$footprint_full_header_line")" ;;
+    name-cut-short) footprint_case_header="$footprint_earlier_header_line"$'\tshell_anon' ;;
+  esac
+  printf '%s\n' "$footprint_case_header" >"$FOOTPRINT_LOG"
+  footprint_run
+  footprint_header_width_summary+="$footprint_case:exit=$FOOTPRINT_EXIT"
+  footprint_header_width_summary+=" set-aside=$([[ -e "$FOOTPRINT_SET_ASIDE_LOG" ]] && echo yes || echo no)"
+  footprint_header_width_summary+=" header=$([[ "$(head -n 1 "$FOOTPRINT_LOG")" == "$footprint_full_header_line" ]] && echo full)"
+  footprint_header_width_summary+=" said=[$(grep -o -E 'names [a-z_ ]+ too' <<<"$FOOTPRINT_OUTPUT")]|"
+done
+check "footprint: a first line naming the columns through breaches and more, but not all, is widened, naming only those added since; one that stops before breaches, or ends in a name cut short, is set aside" \
+  "$footprint_header_width_summary" \
+  "width-29:exit=0 set-aside=no header=full said=[names shell_swap_kib too]|width-27:exit=0 set-aside=yes header=full said=[]|name-cut-short:exit=0 set-aside=yes header=full said=[]|"
 footprint_header_line="$(head -n 1 "$FOOTPRINT_LOG")"
 { printf '%s\n' "$footprint_header_line"; seq -f 'oldest-%g' 1 9000; } >"$FOOTPRINT_LOG"
 footprint_run
@@ -595,7 +616,7 @@ check "footprint: past 9000 lines the oldest are dropped, down to the column nam
 check "footprint: the script never reads an argument list or environment, runs ps, or opens a session's file" \
   "$(grep -c -E "$FORBIDDEN_READS_PATTERN|\\.ke""y|<[^<]*SESSIONS_DIR" "$FOOTPRINT_SCRIPT" 2>/dev/null)" 0
 
-EXPECTED_ROWS=29
+EXPECTED_ROWS=30
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

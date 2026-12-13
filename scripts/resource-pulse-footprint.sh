@@ -56,9 +56,9 @@
 # A log an earlier version wrote, whose first line names this version's columns
 # up to breaches or later but not the last ones, is kept: its first line is
 # widened to name them all, and its earlier lines stay as they are, without the
-# columns added since. A log whose first line names any other columns is set aside as footprint.old.tsv, replacing any earlier
-# one, and a new log starts. Past LOG_MAX_READINGS lines the oldest are
-# dropped, down to LOG_KEPT_READINGS.
+# columns added since. A log whose first line names any other columns is set
+# aside as footprint.old.tsv, replacing any earlier one, and a new log starts.
+# Past LOG_MAX_READINGS lines the oldest are dropped, down to LOG_KEPT_READINGS.
 #
 # Reads only systemd's properties of the three units (one `systemctl --user
 # show`), /proc/uptime, the boot id, and <proc root>/<pid>/status of each
@@ -453,6 +453,7 @@ for column_index in "${!LOG_COLUMNS[@]}"; do
   [[ "${LOG_COLUMNS[$column_index]}" == "$FIRST_VERSION_LAST_COLUMN" ]] && FIRST_VERSION_COLUMN_COUNT=$(( column_index + 1 ))
 done
 readonly FIRST_VERSION_COLUMN_COUNT
+(( FIRST_VERSION_COLUMN_COUNT > 0 )) || not_recorded "$FIRST_VERSION_LAST_COLUMN is not among the log's columns"
 
 read_unit_properties || not_recorded "systemctl --user show gave no answer within ${SYSTEMCTL_TIMEOUT_SECONDS} s"
 read_clock_columns
