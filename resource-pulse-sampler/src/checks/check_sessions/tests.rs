@@ -1,6 +1,7 @@
 //! The walk from a check to its session: through `status` files alone, bounded, stopping at pid 1
-//! or 0 and at a file that cannot be read, each chain walked once while its check is listed, and
-//! nothing read with no session known.
+//! or 0 and at a file that cannot be read, each chain walked once while its check is listed (twice
+//! when the first walk was cut by a file that could not be read), and nothing read with no session
+//! known.
 
 use std::cell::RefCell;
 
@@ -199,5 +200,29 @@ fn nothing_is_read_without_sessions_and_a_chain_lives_as_long_as_its_check() {
             ancestors.kept_count()
         ),
         (None, 0, None, 1, 0)
+    );
+}
+
+/// A status that stays unreadable costs one walk more, not one at every match: the second walk is
+/// kept as it is, and later matches read nothing.
+#[test]
+fn a_chain_cut_twice_is_kept_and_read_no_more() {
+    let processes = FakeProcesses::chain(&[900, 800, CLAUDE_PID, 1]);
+    processes
+        .unreadable_reads_left_by_pid
+        .borrow_mut()
+        .insert(800, usize::MAX);
+    let root = Path::new(FS_ROOT);
+    let mut ancestors = CheckAncestors::default();
+    let sessions_found: Vec<Option<CheckSession>> = (0..4)
+        .map(|_| ancestors.session_of(900, &one_session(), &processes, root))
+        .collect();
+    assert_eq!(
+        (
+            sessions_found,
+            ancestors.kept_count(),
+            processes.read_paths().len()
+        ),
+        (vec![None, None, None, None], 1, 4)
     );
 }

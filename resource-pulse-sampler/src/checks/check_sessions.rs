@@ -9,8 +9,9 @@
 //!   the gate walks only the new ones; the chains are matched against the sessions of the moment
 //!   when the checks are made. Only a whole chain is kept: one that ended at pid 1 or 0, at the
 //!   bound, or at a process that is gone. A chain cut by any other failure to read (a process
-//!   between `fork` and `exec`, say) is walked again at the next match, so its check can still
-//!   find its session once the processes settle.
+//!   between `fork` and `exec`, say) is walked once more at the next match, so its check can still
+//!   find its session once the processes settle, and then kept as it is: a failure that lasts
+//!   (`/proc` mounted with `hidepid=1`, say) costs one walk more, not one at every match.
 //! - **No sessions, no walk:** with no session known (the sessions not sampled, or served from a
 //!   fixture), nothing is read and every check's session is `None`.
 
@@ -38,6 +39,9 @@ const LAST_ANCESTOR_PIDS: [u32; 2] = [0, 1];
 pub struct CheckAncestors {
     /// Each check's pid, then its parent's, and so on, by the check's pid.
     chain_by_check_pid: HashMap<u32, Vec<u32>>,
+    /// The checks whose chain was cut short once by a status that could not be read: the next
+    /// walk of each is kept, whole or not.
+    cut_once_check_pids: HashSet<u32>,
 }
 
 impl CheckAncestors {
@@ -59,7 +63,10 @@ impl CheckAncestors {
         }
         let walked = ancestor_chain(check_pid, files, fs_root);
         let session = session_in_chain(&walked.pids, sessions);
-        if walked.is_whole {
+        // A cut chain is walked once more; the second walk is kept, whole or not.
+        let is_retry_spent = !self.cut_once_check_pids.insert(check_pid);
+        if walked.is_whole || is_retry_spent {
+            self.cut_once_check_pids.remove(&check_pid);
             self.chain_by_check_pid.insert(check_pid, walked.pids);
         }
         session
@@ -69,6 +76,8 @@ impl CheckAncestors {
     pub fn keep_only(&mut self, check_pids: &HashSet<u32>) {
         self.chain_by_check_pid
             .retain(|check_pid, _| check_pids.contains(check_pid));
+        self.cut_once_check_pids
+            .retain(|check_pid| check_pids.contains(check_pid));
     }
 
     /// How many chains are kept.

@@ -45,21 +45,33 @@ impl GateLook for ScriptedLook {
     }
 }
 
-/// The gate's origin over scripted readers, the processes' status files under `root`.
+/// The gate's origin over scripted readers whose checks are one waiting check, the processes'
+/// status files under `root`.
 fn gate_origin(script: &Rc<RefCell<ReaderScript>>, root: &TestRoot) -> GateOrigin {
+    let waiting = vec![WaitingCheck {
+        label: "npm test".to_string(),
+        is_exclusive: false,
+        arrived_at_usec: NOW_USEC,
+        needed_memory_bytes: None,
+        pid: CHECK_PID,
+    }];
+    gate_origin_with_waiting(script, root, waiting)
+}
+
+/// The gate's origin over scripted readers whose checks are `waiting` alone, the processes' status
+/// files under `root`.
+fn gate_origin_with_waiting(
+    script: &Rc<RefCell<ReaderScript>>,
+    root: &TestRoot,
+    waiting: Vec<WaitingCheck>,
+) -> GateOrigin {
     let shared_script = Rc::clone(script);
     let make_look: MakeGateLook = Box::new(move || {
         shared_script.borrow_mut().made_count += 1;
         let checks = Checks {
             is_gate_installed: true,
-            waiting: vec![WaitingCheck {
-                label: "npm test".to_string(),
-                is_exclusive: false,
-                arrived_at_usec: NOW_USEC,
-                needed_memory_bytes: None,
-                pid: CHECK_PID,
-            }],
-            waiting_count: 1,
+            waiting_count: waiting.len(),
+            waiting: waiting.clone(),
             ..Checks::without_gate()
         };
         Box::new(ScriptedLook {
@@ -153,6 +165,48 @@ fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
             Some("billing".to_string()),
             (7, 2),
         )
+    );
+}
+
+/// With no check listed, a new sample of the sessions costs nothing: the sessions by their process
+/// are not made, and nothing is made again.
+#[test]
+fn sessions_sampled_with_no_check_listed_make_nothing() {
+    let root = TestRoot::new();
+    let script = Rc::new(RefCell::new(ReaderScript::default()));
+    let mut origin = gate_origin_with_waiting(&script, &root, Vec::new());
+    let sessions_made_count = RefCell::new(0_usize);
+    let counted_sessions = || {
+        *sessions_made_count.borrow_mut() += 1;
+        SessionByProcessId::new()
+    };
+    script.borrow_mut().next_outcome = Some(TickOutcome::Read);
+    let read = origin.look(
+        NOW_USEC,
+        &ChecksSessions {
+            sample_key: Some(7),
+            make: &counted_sessions,
+        },
+    );
+    let later_samples: Vec<ChecksLook> = [8, 9]
+        .into_iter()
+        .map(|sample_key| {
+            origin.look(
+                NOW_USEC,
+                &ChecksSessions {
+                    sample_key: Some(sample_key),
+                    make: &counted_sessions,
+                },
+            )
+        })
+        .collect();
+    assert_eq!(
+        (
+            matches!(read, ChecksLook::Made(Some(_))),
+            later_samples,
+            *sessions_made_count.borrow()
+        ),
+        (true, vec![ChecksLook::Unchanged, ChecksLook::Unchanged], 0)
     );
 }
 

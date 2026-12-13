@@ -6,9 +6,9 @@
 //! The checks are made again from the gate's last read when its files changed, and also when a new
 //! sample of the sessions changed the session some listed check is matched to, so a session found
 //! later names its checks. Nothing else makes them: a look at an unchanged gate between samples of
-//! the sessions allocates nothing, and a new sample costs the sessions by their process and one match
-//! of the listed checks' chains (each walked once while its check is listed), not the checks made
-//! again.
+//! the sessions allocates nothing, and a new sample costs, while any check is listed, the sessions
+//! by their process and one match of the listed checks' kept chains ([`super::check_sessions`]), not
+//! the checks made again; with none listed, nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -108,7 +108,10 @@ impl GateOrigin {
             return ChecksLook::Unchanged;
         }
         self.sessions_key_made_with = sessions.sample_key;
-        let sessions_by_process = if sessions.sample_key.is_some() {
+        let checks_read = self.look.checks();
+        let is_any_check_listed =
+            !checks_read.running.is_empty() || !checks_read.waiting.is_empty();
+        let sessions_by_process = if sessions.sample_key.is_some() && is_any_check_listed {
             (sessions.make)()
         } else {
             SessionByProcessId::new()
