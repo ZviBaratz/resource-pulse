@@ -12,7 +12,7 @@ use crate::constants::{
     CHECKS_INTERFACE_NAME, GET_CHECKS_METHOD_NAME, UNWATCH_CHECKS_METHOD_NAME,
     WATCH_CHECKS_METHOD_NAME,
 };
-use crate::program::calls::{answer_call, drop_vanished_caller, CallReply};
+use crate::program::calls::{answer_call, drop_vanished_caller, end_watch, start_watch, CallReply};
 use crate::program::checks_serving::sessions_by_process_of;
 use crate::program::tick_loop::{BusOutlet, TickLoopOutlet};
 use crate::test_support::sessions_source_of;
@@ -275,6 +275,68 @@ fn a_vanished_callers_checks_watches_are_dropped() {
             checks.events_but_samples()
         ),
         (false, 1, vec![format!("follow {FIRST_CALLER}")])
+    );
+}
+
+/// A caller holding a checks watch beside a sessions watch is unfollowed only once its last watch of
+/// any kind ends; a caller holding a detail watch and a checks watch that vanishes drops both, and
+/// the sampler hears no detail watch is held, so a later caller's detail watch, past the reveal
+/// cooldown, reveals again.
+#[test]
+fn a_caller_with_watches_of_two_kinds_stays_followed_until_its_last_and_vanishes_whole() {
+    let mut checks = ChecksService::new();
+    let reveal_count = |checks: &ChecksService| {
+        let events = checks.outlet.bus.events();
+        events
+            .iter()
+            .filter(|event| event.ends_with(" reveal"))
+            .count()
+    };
+    let watch_call = |checks: &mut ChecksService, is_start: bool, kind: WatchKind, caller: &str| {
+        let watch_step = if is_start { start_watch } else { end_watch };
+        watch_step(kind, &checks.outlet.bus, &mut checks.test.service, caller);
+    };
+    watch_call(&mut checks, true, WatchKind::Sessions, FIRST_CALLER);
+    watch_call(&mut checks, true, WatchKind::Checks, FIRST_CALLER);
+    watch_call(&mut checks, false, WatchKind::Sessions, FIRST_CALLER);
+    let events_after_sessions_unwatch = checks.events_but_samples();
+    watch_call(&mut checks, false, WatchKind::Checks, FIRST_CALLER);
+    let events_after_checks_unwatch = checks.events_but_samples();
+    checks.tick();
+    checks.tick();
+    checks.test.advance_clock(WATCH_AFTER_LAST_TICK_USEC);
+    watch_call(&mut checks, true, WatchKind::Detail, SECOND_CALLER);
+    watch_call(&mut checks, true, WatchKind::Checks, SECOND_CALLER);
+    drop_vanished_caller(&checks.outlet.bus, &mut checks.test.service, SECOND_CALLER);
+    let service = &checks.test.service;
+    let watches_after_vanish = (
+        service.checks_face.is_watched(),
+        service.face.detail_watches.total(),
+        service.sessions_face.watches.total(),
+    );
+    let reveals_before = reveal_count(&checks);
+    for _ in 0..3 {
+        checks.tick();
+    }
+    checks.test.advance_clock(WATCH_AFTER_LAST_TICK_USEC);
+    watch_call(&mut checks, true, WatchKind::Detail, THIRD_CALLER);
+    let reveals_after = reveal_count(&checks);
+    assert_eq!(
+        (
+            events_after_sessions_unwatch,
+            events_after_checks_unwatch,
+            watches_after_vanish,
+            (reveals_before, reveals_after),
+        ),
+        (
+            vec![format!("follow {FIRST_CALLER}")],
+            vec![
+                format!("follow {FIRST_CALLER}"),
+                format!("unfollow {FIRST_CALLER}")
+            ],
+            (false, 0, 0),
+            (1, 2),
+        )
     );
 }
 
