@@ -6855,7 +6855,8 @@ test('checksTile.js: a running or a waiting check is a hover row given its sessi
 test('checksTile.js: each "+N" is measured on a hidden twin of its own line, so a Sample where neither count changed ' +
     'sets no text on either; the first running check\'s label is cut with an ellipsis at the room its line leaves it ' +
     '(lib/checksTileFit.js checksFirstRunningLabelMostPx), its most width set as a style only where it changed, so ' +
-    'a long label gives way before the hour strip; the lead takes the hover only while it has tooltip lines', () => {
+    'a long label gives way before the hour strip; the lead takes the hover only while it has tooltip ' +
+    'lines, its tracking turned on before its new lines are shown and off after, so a changed tooltip shows or hides', () => {
     const source = codeOf('checksTile.js');
     const statements = statementsOf(source);
     assertEqual({
@@ -6869,15 +6870,17 @@ test('checksTile.js: each "+N" is measured on a hidden twin of its own line, so 
             'this._buildCheckSlot(this._labelLine, {isFirstOnLine: slotIndex === 0, isLabelCut: slotIndex === 0}));'),
         mostWidthSet: occurrenceCount(source,
             'setActorStyle(slot.labelLabel, pixelLengthStyle(\'max-width\', labelMostPx));'),
-        leadHoverFollowsLines: occurrenceCount(methodBody(source, '_showLead('),
-            'setHoverTracked(this._leadRow.actor, pointerWords.leadTooltipLines.length > 0);'),
+        leadHoverOnBeforeItsLines: occurrenceCount(methodBody(source, '_showLead('),
+            'if (hasLeadTooltip)\n            setHoverTracked(this._leadRow.actor, true);\n' +
+            '        this._showHoverRow(this._leadRow, pointerWords.leadTooltipLines, pointerWords.leadSessionId);\n' +
+            '        if (!hasLeadTooltip)\n            setHoverTracked(this._leadRow.actor, false);'),
     }, {
         twinsBuilt: [
             'this._moreRunningTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});',
             'this._moreWaitingTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});',
         ],
         twinsMeasured: 2, twinsSetByEachMeasure: 1, labelCutWhereAsked: 1, firstRunningCut: 1, mostWidthSet: 1,
-        leadHoverFollowsLines: 1,
+        leadHoverOnBeforeItsLines: 1,
     });
 });
 

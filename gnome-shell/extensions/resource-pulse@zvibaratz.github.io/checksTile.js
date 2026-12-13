@@ -98,7 +98,7 @@ function newCutLabel(styleClass) {
 
 /**
  * Makes an actor follow the pointer's hover, so it takes the hover class and its row shows a tooltip, only where that
- * changed.
+ * changed. In St, turning tracking on sets `hover` from where the pointer is, and turning it off clears `hover`.
  *
  * @param {St.Widget} actor - A hover row's actor.
  * @param {boolean} isTracked - True to follow the hover.
@@ -479,10 +479,15 @@ class ChecksTile extends CockpitTileBase {
         this._leadInkClass = swapStyleClass(this._leadLabel, this._leadInkClass, leadInkClass);
         setLabelText(this._detailLabel, words.detailText ?? '');
         setActorStyle(this._detailLabel, words.detailText === null ? NO_GAP_STYLE : ITEM_GAP_STYLE);
-        // Hover is tracked only after the row has its new lines: turning tracking off clears St's `hover`, and a
-        // shown tooltip is hidden only while `hover` still says the pointer is on the row.
+        const hasLeadTooltip = pointerWords.leadTooltipLines.length > 0;
+        // Turning tracking on syncs St's `hover` to the pointer and turning it off clears it; _showHoverRow shows or
+        // hides a changed tooltip only while `hover` says the pointer is on the row, so tracking comes on before it
+        // and goes off after it.
+        if (hasLeadTooltip)
+            setHoverTracked(this._leadRow.actor, true);
         this._showHoverRow(this._leadRow, pointerWords.leadTooltipLines, pointerWords.leadSessionId);
-        setHoverTracked(this._leadRow.actor, pointerWords.leadTooltipLines.length > 0);
+        if (!hasLeadTooltip)
+            setHoverTracked(this._leadRow.actor, false);
     }
 
     /**
