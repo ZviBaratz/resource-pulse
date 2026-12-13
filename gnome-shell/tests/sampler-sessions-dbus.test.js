@@ -365,8 +365,8 @@ test('conformance: the sessions double, fed the program\'s own sessions, gives a
     }));
 
 test('program: with --sessions-fixture, GetSessions has the file\'s sessions at once, every FocusSession gets its ' +
-    'focusReply, a rewrite sends one SessionsChanged, one that no longer reads keeps the last, and the listening herdr ' +
-    'is asked nothing', () =>
+    'focusReply, a rewrite sends one SessionsChanged, one that no longer reads keeps the last until the file reads ' +
+    'again, and the listening herdr is asked nothing', () =>
     withFixtureServedSessions(async ({ownerName, openClient, herdr, fixturePath, cockpitFixture}) => {
         const record = await startSessionsRecord(openClient(), ownerName);
         await record.call(WATCH_SESSIONS_METHOD_NAME);
@@ -387,6 +387,12 @@ test('program: with --sessions-fixture, GetSessions has the file\'s sessions at 
         GLib.file_set_contents(fixturePath, '{"state":');
         await delay(FIXTURE_LOOK_WAIT_MS);
         const afterUnreadable = parseSessionsStatePayload(await record.call(GET_SESSIONS_METHOD_NAME));
+        // A file that reads again is served again: the program went on looking after the reading that failed.
+        const recoveredSessions = {...rewrittenSessions, sampledAtUsec: rewrittenSessions.sampledAtUsec + 1};
+        writeFixtureFile(fixturePath, {
+            ...rewrittenFixture, state: {...rewrittenFixture.state, sources: {sessions: recoveredSessions}},
+        });
+        await awaitProgram('send the sessions of the file that reads again', () => record.changes.length > 1);
         record.stop();
         assertEqual({
             atStart: atStart.sessions,
@@ -401,7 +407,7 @@ test('program: with --sessions-fixture, GetSessions has the file\'s sessions at 
             latestPublishedAtStart: null,
             focusReplies: [cockpitFixture.focusReply, cockpitFixture.focusReply],
             changeCountUnwritten: 0,
-            changes: [parsedSessionsOf(rewrittenSessions)],
+            changes: [parsedSessionsOf(rewrittenSessions), parsedSessionsOf(recoveredSessions)],
             afterUnreadable: parsedSessionsOf(rewrittenSessions),
             herdrConnectionCount: 0,
         });

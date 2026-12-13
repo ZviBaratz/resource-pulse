@@ -5918,6 +5918,9 @@ open_probe_window() {
         note "could not open the $window_title window, or name it in the run's fixture"
         return "$EXIT_REFUSED"
     fi
+    # The sampler answers FocusSession from the fixture, and reads a rewrite only at its next tick: a click before
+    # then would be answered with the window named before.
+    sleep "$FIXTURE_RELOAD_WAIT_SECONDS"
     pid_options="$(jq -cn --argjson pid "$OPENED_WINDOW_PID" '{pid: $pid}')"
     poll_nested "$WINDOW_APPEAR_ATTEMPTS" ask_check window-shown "$pid_options"
     if [[ "$CHECK_VERDICT" != "$CHECK_OK_VERDICT" ]]; then
