@@ -280,14 +280,16 @@ check_stub_call_count() { grep -c "$1" "$CHECK_CALLS"; }
 # check_cockpit_stubbed <answers dir> [again] runs `check cockpit` with sleep and perf stubbed, on a fresh run, or,
 # with again, on the run as the last pass left it (another pass in the same run). CHECK_STUB_RESTORE_FAILS=1 makes
 # every put-back of the run's fixture fail; CHECK_STUB_OVERRIDES holds definitions the child evaluates last (a case's
-# own stand-ins for the script's functions). Leaves CHECK_STUB_OUTPUT and CHECK_STUB_EXIT.
+# own stand-ins for the script's functions). Leaves CHECK_STUB_OUTPUT and CHECK_STUB_EXIT. The check takes INT as it
+# does in a terminal's foreground, even when the table runs as a background job, which ignores INT: bash cannot trap a
+# signal ignored when it started.
 check_cockpit_stubbed() {
   [[ "${2:-}" == again ]] || make_check_run yes gc-log=1 replay=1
   : >"$CHECK_CALLS"
   : >"$CHECK_CALL_OPTIONS"
   : >"$CHECK_UNHANDLED_CALLS"
   # shellcheck disable=SC2016  # Expanded by the child bash.
-  CHECK_STUB_OUTPUT="$(env "${LIVE_SETTINGS_BARRIER[@]}" RESOURCE_PULSE_NESTED_DIR="$CHECK_RUN" \
+  CHECK_STUB_OUTPUT="$(env --default-signal=INT "${LIVE_SETTINGS_BARRIER[@]}" RESOURCE_PULSE_NESTED_DIR="$CHECK_RUN" \
     PATH="$CHECK_STUB_BIN:$PATH" CHECK_STUB_ANSWERS="$1" CHECK_STUB_CALLS="$CHECK_CALLS" \
     CHECK_STUB_SHELL_LOG="$CHECK_RUN/log/shell.log" CHECK_STUB_RESTORE_FAILS="${CHECK_STUB_RESTORE_FAILS:-}" \
     CHECK_STUB_OVERRIDES="${CHECK_STUB_OVERRIDES:-}" bash -c '
