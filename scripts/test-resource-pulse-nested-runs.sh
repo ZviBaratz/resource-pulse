@@ -5,9 +5,8 @@
 #
 # State table for the Resource Pulse nested-shell harness (scripts/resource-pulse-nested.sh), second of four: stop,
 # start and the run start prepares. stop's and the supervisor's sweep of a session, a second TERM to the
-# supervisor during its sweep included; start's base directory,
-# options and records; the run's cockpit fixture; its two buses, its environment allowlist, fake-gdm.js and the
-# replay service; the unsafe-mode helper and the nested settings; the in-bus stage and the services it starts; the
+# supervisor during its sweep included; start's base directory, options and records; the run's cockpit fixture;
+# its two buses, its environment allowlist, fake-gdm.js and the replay service; the unsafe-mode helper and the nested settings; the in-bus stage and the services it starts; the
 # sampler program's build and the cargo-target-dir helper; stop of the services; the fixture's rewrite; the
 # check's log reader; and probe-window.js's refusals. Nothing is started for real: every service, tool and
 # session a row runs is a stand-in or a sacrificial session of its own.
@@ -153,8 +152,10 @@ rm -rf "$SWEEP_RUN"
 # run marked ended. No row can time that second signal, so here it is sent at
 # fixed points: by a member of the swept session as the sweep's TERM reaches it
 # (it ignores that TERM, so the sweep must KILL it), during the grace, after the
-# supervisor ended on a first TERM (term) or by itself (own-exit); and by the
-# supervisor to itself before its exit's first statement (gap). Each case runs
+# supervisor ended on a first TERM (term) or by a plain exit, as on a refusal
+# (own-exit); and by the supervisor to itself before its exit's first
+# statement, after a first TERM (gap) or at its own end, which supervise_run
+# takes through exit_with_signals_ignored (own-end-gap). Each case runs
 # the script's own trap installation in a session of its own, led by `timeout`
 # as a run's is. The member ends by itself after SUPERVISOR_SWEEP_MEMBER_LIFETIME_SECONDS,
 # and the row KILLs it if a sweep left it running.
@@ -170,7 +171,7 @@ end_recorded_windows() { printf 'windows-ended\n' >>"$run_dir/state/sweep-record
 deaf_session_member() {
   local lifetime_end=$((SECONDS + member_lifetime_seconds))
   trap 'kill -TERM "$$" 2>/dev/null' TERM
-  printf '%s\n' "$BASHPID" >"$run_dir/state/member.pid"
+  printf '%s %s\n' "$BASHPID" "$(starttime_of_process /proc "$BASHPID")" >"$run_dir/state/member.pid"
   while (( SECONDS < lifetime_end )); do sleep 0.1; done
 }
 deaf_session_member &
@@ -180,10 +181,11 @@ install_supervisor_exit_traps "$run_dir" "$session_id"
 case "$case_name" in
   term) kill -TERM "$$" ;;
   own-exit) exit 0 ;;
-  gap)
+  gap | own-end-gap)
     eval "script_$(declare -f end_supervised_session)"
     end_supervised_session() { kill -TERM "$$"; script_end_supervised_session "$@"; }
-    kill -TERM "$$" ;;
+    [[ "$case_name" == gap ]] && kill -TERM "$$"
+    exit_with_signals_ignored 0 ;;
   forked-child)
     exit_holding_parent_exit_trap() { eval "$1"; exit 143; }
     exit_holding_parent_exit_trap "$(trap -p EXIT)" &
@@ -193,22 +195,22 @@ case "$case_name" in
 esac
 exit 99
 SANDBOX
-# supervisor_exit_with_second_term <term, own-exit or gap> <run directory suffix> prints
+# supervisor_exit_with_second_term <term, own-exit, gap, own-end-gap or forked-child> <run directory suffix> prints
 # <exit status>:windows=<times ended>:member=<gone or running>:ended=<yes or no>:exited=<times recorded>, then
 # :child=<its status> for a case whose child recorded one.
 supervisor_exit_with_second_term() {
-  local case_run="$NESTED_BASE/rpn.$2" case_exit member_pid member_starttime member_state=gone child_status
+  local case_run="$NESTED_BASE/rpn.$2" case_exit member_pid="" member_starttime="" member_state=gone child_status
   make_run_dir "$case_run"
   : >"$case_run/state/sweep-record" && : >"$case_run/state/run.values"
   setsid timeout "$SUPERVISOR_SWEEP_SESSION_TIMEOUT_SECONDS" bash "$SACRIFICE_DIR/supervisor-second-term.sh" \
     "$NESTED_SCRIPT" "$case_run" "$1" "$SUPERVISOR_SWEEP_MEMBER_LIFETIME_SECONDS" </dev/null >/dev/null 2>&1
   case_exit=$?
-  member_pid="$(cat "$case_run/state/member.pid" 2>/dev/null)"
+  read -r member_pid member_starttime 2>/dev/null <"$case_run/state/member.pid"
   if [[ -n "$member_pid" ]] && is_running "$member_pid"; then
     member_state=running
-    member_starttime="$(starttime_of "$member_pid")"
-    # Only while it is still the row's own member (comm bash, the start time just read).
-    [[ "$(cat "/proc/$member_pid/comm" 2>/dev/null)" == bash && -n "$member_starttime" ]] && kill -KILL "$member_pid"
+    # Only while it is still the row's own member: a bash with the start time the member recorded for itself.
+    [[ "$(cat "/proc/$member_pid/comm" 2>/dev/null)" == bash && -n "$member_starttime" ]] \
+      && [[ "$(starttime_of "$member_pid")" == "$member_starttime" ]] && kill -KILL "$member_pid"
   fi
   printf '%s:windows=%s:member=%s:ended=%s:exited=%s' "$case_exit" \
     "$(grep -c -x -F windows-ended "$case_run/state/sweep-record" 2>/dev/null)" "$member_state" \
@@ -221,9 +223,10 @@ supervisor_exit_with_second_term() {
 supervisor_term_summary="term=$(supervisor_exit_with_second_term term SupTerm1)"
 supervisor_term_summary+=" own-exit=$(supervisor_exit_with_second_term own-exit SupTerm2)"
 supervisor_term_summary+=" gap=$(supervisor_exit_with_second_term gap SupTerm3)"
-check "nested: a second TERM while the supervisor's exit sweeps its session (after a first TERM, after the supervisor ended by itself, or before the exit's first statement) cuts no step short: the windows ended once, a member deaf to TERM KILLed after the grace, the run marked ended" \
+supervisor_term_summary+=" own-end-gap=$(supervisor_exit_with_second_term own-end-gap SupTerm5)"
+check "nested: a second TERM while the supervisor's exit sweeps its session (after a first TERM, after a plain exit, or before the exit's first statement after a first TERM or at the supervisor's own end) cuts no step short: the windows ended once, a member deaf to TERM KILLed after the grace, the run marked ended" \
   "$supervisor_term_summary" \
-  "term=143:windows=1:member=gone:ended=yes:exited=1 own-exit=0:windows=1:member=gone:ended=yes:exited=1 gap=143:windows=1:member=gone:ended=yes:exited=1"
+  "term=143:windows=1:member=gone:ended=yes:exited=1 own-exit=0:windows=1:member=gone:ended=yes:exited=1 gap=143:windows=1:member=gone:ended=yes:exited=1 own-end-gap=0:windows=1:member=gone:ended=yes:exited=1"
 # A child bash forks for a background job or a command substitution holds the
 # supervisor's EXIT trap for a moment, and a TERM to the process group just
 # then ends the child through it. Only the supervisor may sweep: a child here

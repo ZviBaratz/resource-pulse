@@ -2264,10 +2264,10 @@ signal_session() {
 # run, and mark the run ended, so looking for a live run never finds it. No
 # TERM or INT can cut it short: when a run's time is up, `timeout` sends TERM
 # to the supervisor and then to its whole process group, so a second one can
-# land during the sweep. On a signal's path they are ignored before the exit
-# (exit_with_signals_ignored), and on any other here first. Only the supervisor
-# itself sweeps, never a child just forked that still holds the EXIT trap (see
-# end_perf_run).
+# land during the sweep. On a signal's path and at the supervisor's own end
+# they are ignored before the exit (exit_with_signals_ignored), and on any other
+# (a refusal) here first. Only the supervisor itself sweeps, never a child just
+# forked that still holds the EXIT trap (see end_perf_run).
 # Arguments:
 #   $1 - run directory
 #   $2 - session id
@@ -2373,6 +2373,9 @@ supervise_run() {
     wait "$shell_session_pid"
     shell_session_status=$?
     record_run_value "$run_dir" dbus-run-session-exit "$shell_session_status"
+    # The supervisor's own end ignores TERM and INT before its exit too: `timeout`'s TERM at the end of a run's
+    # lifetime can land just as the run ends by itself, before the exit's first statement.
+    exit_with_signals_ignored "$?"
 }
 
 #######################################
