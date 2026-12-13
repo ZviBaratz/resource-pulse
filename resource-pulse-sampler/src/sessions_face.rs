@@ -79,10 +79,25 @@ impl SessionsFace {
             .is_none_or(|latest_text| {
                 text_without_sample_time(latest_text) != text_without_sample_time(&source_text)
             });
-        let change = is_changed.then(|| SessionsChange {
+        if !is_changed {
+            self.latest_source_text = Some(source_text);
+            return None;
+        }
+        Some(self.replace_source_text(source_text, published_at_usec))
+    }
+
+    /// Takes a source, by its JSON text, at the real time `published_at_usec`, its caller having
+    /// found that it changed the sessions (a fixture compares its own). Returns the
+    /// `SessionsChanged` to send then.
+    pub fn replace_source_text(
+        &mut self,
+        source_text: String,
+        published_at_usec: u64,
+    ) -> SessionsChange {
+        let change = SessionsChange {
             payload_text: changed_payload(&source_text, published_at_usec),
             published_at_usec,
-        });
+        };
         self.latest_source_text = Some(source_text);
         change
     }

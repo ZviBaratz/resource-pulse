@@ -14,7 +14,7 @@ use crate::watchdog::Notification;
 
 use super::calls::{
     answer_call, answer_failed_message, answer_focus, drop_vanished_caller,
-    publish_sessions_outcome, send_sample, ProgramBus,
+    publish_sessions_outcome, send_sample, send_sessions_change, ProgramBus,
 };
 use super::ending::{serving_line, LoopEnd};
 use super::sampler_service::SamplerService;
@@ -177,7 +177,8 @@ impl<Bus: ProgramBus> TickLoopOutlet for BusOutlet<Bus> {
         write_log_line(LinePriority::Info, &serving_line());
     }
 
-    /// Sends the tick's Sample, then tells systemd the program is alive, whatever the tick did.
+    /// Sends the tick's Sample, then the sessions when a sessions fixture's new reading changed
+    /// them, then tells systemd the program is alive, whatever the tick did.
     fn finish_tick(
         &mut self,
         service: &mut SamplerService,
@@ -185,6 +186,9 @@ impl<Bus: ProgramBus> TickLoopOutlet for BusOutlet<Bus> {
     ) -> ControlFlow<LoopEnd> {
         if let Some(sample_text) = sample_text {
             send_sample(&self.bus, service, sample_text);
+        }
+        if let Some(change) = service.look_at_sessions_fixture() {
+            send_sessions_change(&self.bus, service, change);
         }
         if let Err(error) = (self.notify_watchdog)() {
             service.log_failure(

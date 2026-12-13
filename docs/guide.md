@@ -426,6 +426,27 @@ UPower; the sampler, which has no connection to the system bus, reads the mains 
 A laptop that charges by USB-C and whose firmware shows no mains supply there, only the `USB` ones, reads as on mains
 to the sampler, so its sessions keep the mains pace on battery.
 
+**From a fixture file.** With `--sessions-fixture <file>` the sampler serves the sessions from the cockpit service's
+own fixture file (its `state.sources.sessions` and `focusReply`, the shape of
+`gnome-shell/tests/fixtures/cockpit/nested-state.json`) and never asks herdr: `FocusSession` answers with the file's
+`focusReply`. It looks at the file's modification time at each 2 s tick, and a rewrite that changes the sessions sends
+one `SessionsChanged`, so it is seen up to 2 s after the cockpit service, which reads its own copy 200 ms after the
+change. A file that cannot be served at the start makes it exit 1 before it asks for its bus name; a later rewrite that
+does not read keeps the last sessions served, with one line in its log, at most once in a while. It cannot be given
+with `--print`. A nested run gives it the run's fixture
+([Trying changes in a nested shell](#trying-changes-in-a-nested-shell)).
+
+**In the status report.** While the cockpit service is active, and the sampler is active and answered `GetState`, the
+status report asks the sampler `GetSessions` too, and judges the sessions' staleness from its answer while it carries a
+sessions object, as the extension then draws them; its `cockpit:` line then says `sessions from the sampler` before
+`stale:` ([Checking that it runs](#checking-that-it-runs)). It never asks on a machine without the cockpit, since the
+first `GetSessions` starts the sampling for good. A sampler with no sessions sample yet answers null, and the extension
+still draws the cockpit service's then, so the report judges those. A sampler from before it served the sessions is a
+⚠ (`resource-pulse.service runs a sampler program from before it served the sessions (GetSessions is unknown to it),
+so the extension draws them from resource-pulse-cockpit.service, as before`, then the build and a `try-restart`), and
+one that gives `GetSessions` no reply within 3 s, or an error, another, naming its journal; the cockpit service's
+sessions are judged in both.
+
 ### The watchdog, and a machine without the program
 
 - **The watchdog.** The program tells systemd it is alive on every tick. After 120 s without that
@@ -525,16 +546,17 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (708 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (715 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (54 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
   taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (47 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (49 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
-  sessions it serves, asked of a fake herdr, and the row holding their double to it, its lines under the journal, and
+  sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, its lines
+  under the journal, and
   the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
   built with cargo between edits.
@@ -767,6 +789,9 @@ publishes the `configError` `missing`. The sources are served either way.
   line is `inactive (not running)`, and a ⚠ says to start it.
 - `active` comes from `GetState`. The last publish is the latest `Changed`, or the start, so a quiet
   service's can be long ago, which is no fault. `stale:` names each stale source (`stale: sessions, mounts`).
+  While the sampler serves the sessions, they are judged from its `GetSessions` and the line reads
+  `active, protocol 1, last publish 4 s ago, sessions from the sampler, stale: none`
+  ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
 - These come with a ⚠ naming the remedy:
   - `failed (not running)` and `activating (auto-restart: restarting after a failure)`: its journal;
   - `active, no answer`, when `GetState` did not answer within 3 s: its journal;
@@ -1357,7 +1382,9 @@ followed first); `RESOURCE_PULSE_ROOT` names another checkout.
   2 s unchanged, so at 2 or less the build-script call runs out first, and is named instead of the
   program. Set to anything else (`0` or empty too), it is a ⚠ naming the value, and the default
   bounds hold. A call that runs out of its bound says which bound.
-- `cockpit:` is the cockpit service's line; its forms are in [The cockpit service](#the-cockpit-service).
+- `cockpit:` is the cockpit service's line; its forms are in [The cockpit service](#the-cockpit-service). While the
+  cockpit service is active, the sampler is also asked `GetSessions`, bounded as `GetState` is, and the sessions are
+  judged from it while it serves them ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
 - A ⚠ line follows, with its own remedy, for each of:
   - the service **failed**, or is **restarting after an unplanned end** (`auto-restart`): its journal;
   - while the extension is enabled (and not also disabled), from the first login after linking on:
@@ -1368,6 +1395,9 @@ followed first); `RESOURCE_PULSE_ROOT` names another checkout.
     start it; or it is still **starting**;
   - it does **not answer**, or it has **not sampled for more than 6 s**, compared to the
     microsecond as the extension does (it shows no data then);
+  - while the cockpit service is active, it **runs a sampler from before it served the sessions** (it refuses
+    `GetSessions`, and the extension draws the cockpit service's sessions, as before: build and `try-restart`), or it
+    answered `GetState` but **not `GetSessions`** (no reply within 3 s, or an error: its journal);
   - it **runs an older program** than the one installed: the installed sampler program
     (`~/.local/lib/resource-pulse/resource-pulse-sampler`, followed through a link) changed after the
     unit started, as when the refresh step's restart failed (`systemctl --user try-restart
@@ -1473,7 +1503,14 @@ pids `service=` and `cockpit=` in `state/run.values`).
 The cockpit runs in fixture mode ([The cockpit service](#the-cockpit-service)): it serves the run's
 `state/cockpit-fixture.json`, written at the start from `gnome-shell/tests/fixtures/cockpit/nested-state.json`
 with every source stamped then and none going stale within the run, and answers every `FocusSession` with
-the fixture's reply, which names no window until `window` names one; it asks no herdr. The fixture's layout
+the fixture's reply, which names no window until `window` names one; it asks no herdr. The sampler program is
+started with `--sessions-fixture state/cockpit-fixture.json` (the run's own path), so it serves the same sessions
+and reply ([The sessions the sampler serves](#the-sessions-the-sampler-serves)): the extension draws the sampler's
+sessions over the cockpit service's, and the run's config home has no herdr for the sampler to ask. The fixture is
+written while the run is laid out, before either service starts, and a run without it refuses before the sampler
+starts. With `--no-cockpit` the sampler gets no argument, and with `--replay` the replay service serves no sessions,
+so the cockpit service's are drawn. `check cockpit` waits 4 s after each rewrite of the fixture, since the sampler
+sees a rewrite only at its next 2 s tick. The fixture's layout
 is the template's groups with no monitor named, so the cockpit is drawn on the nested shell's one monitor. Its
 lists are full, so every tile is measured at its most: 42 sessions in every state, five of them waiting on you, four
 blocked, each with another `waitingFor`, and one idle that waits by `need_since` alone, with an `ask` (at the default
@@ -2507,7 +2544,7 @@ CI's steps, to every table.
   kernel that lets a process trace its own child: without them it stops with exit 2.
 - `scripts/test-resource-pulse-units.sh` (51 checks): the services' systemd units, the footprint recorder's service
   and timer, and the services' refresh step, against a systemctl stub.
-- `scripts/test-resource-pulse-status.sh` (60 checks): the status report, `scripts/resource-pulse-status.sh`,
+- `scripts/test-resource-pulse-status.sh` (64 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
 - `scripts/test-resource-pulse-nested.sh` (62 checks): the nested-shell harness before anything starts: its usage,
   eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.

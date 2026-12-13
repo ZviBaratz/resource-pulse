@@ -18,6 +18,11 @@
 //!   at the first ask, a `GetSessions` or a `WatchSessions` on the bus, or that flag; a program
 //!   nobody asks never starts it, and reads nothing of the sessions. Each `FocusSession` has a
 //!   thread of its own, which ends with it, and what comes of it is on the same channel.
+//! - **`--sessions-fixture <file>`**, for the nested test harness, serves the sessions and every
+//!   `FocusSession`'s answer from the cockpit service's fixture file
+//!   (`sessions/sessions_fixture.rs`) in place of all that: no worker, no focus thread, and herdr is
+//!   never asked. Each tick, once its Sample has gone, looks at the file's time, and a new reading
+//!   that changed the sessions is sent as one `SessionsChanged`.
 //! - **A fault costs one tick, one call or one sessions sample, never the process:** a panic is caught, logged
 //!   rate-limited under a stable key, and the next tick runs.
 //! - **Ticks do not drift, and a missed one is skipped** (`tick_schedule.rs`); a tick's number
@@ -30,7 +35,8 @@
 //!   flags, never environment variables.
 //! - **Exit status:** 0 once the bus has gone away after the name was owned, its connection closed
 //!   (an end of file, a reset or a broken pipe: a logout), and for `--print`'s closed pipe; 1 when
-//!   the name is held by another copy or the bus cannot be reached, when the stream of bus messages
+//!   the name is held by another copy or the bus cannot be reached, when a sessions fixture cannot
+//!   be served at the start (before the bus is asked for the name), when the stream of bus messages
 //!   ended any other way (on an unexpected error, or with no error while the connection did not
 //!   close), and when the thread that receives from the bus died; 2 for a flag it does not know. The
 //!   unit's `Restart=always` starts it again after a 0 or a 1 that no stop asked for, never after a 2
@@ -48,13 +54,15 @@ mod sessions_sampling;
 mod tick_loop;
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{mpsc, Arc};
 
 use crate::bus::{BusError, BusLink, NameOutcome};
-use crate::constants::{constant_lines, RESOURCE_PULSE_BUS_NAME};
+use crate::constants::{constant_lines, LOG_PREFIX, RESOURCE_PULSE_BUS_NAME};
 use crate::log_line::{write_log_line, LinePriority};
+use crate::real_ports::SessionFileSystem;
+use crate::sessions::sessions_fixture::SessionsFixture;
 use crate::watchdog::notify_alive;
 use ending::{ending_of_loop, ending_of_name_not_owned, ending_of_output_failure, exit_with};
 use sampler_service::{SamplerService, StartSessions};
@@ -69,6 +77,8 @@ const NAME_NOT_OWNED_EXIT_CODE: u8 = 1;
 /// Exit status when `--print` or `--print-constants` cannot write, for a reason other than a reader
 /// that went away.
 const OUTPUT_FAILED_EXIT_CODE: u8 = 1;
+/// Exit status when the sessions fixture cannot be served at the start.
+const SESSIONS_FIXTURE_NOT_SERVED_EXIT_CODE: u8 = 1;
 /// Exit status when the thread that receives from the bus died: a failure, which the journal records as one
 /// (`Result=exit-code`).
 const RECEIVING_THREAD_ENDED_EXIT_CODE: u8 = 1;
@@ -97,6 +107,7 @@ const BUS_LINK_FAILURE_LOG_KEY: &str = "bus link failed";
 const FOCUS_FAILURE_LOG_KEY: &str = "FocusSession failed";
 const SESSIONS_TURN_FAILURE_LOG_KEY: &str = "sessions turn failed";
 const SESSIONS_OUTCOME_FAILURE_LOG_KEY: &str = "taking a sessions sample failed";
+const SESSIONS_FIXTURE_FAILURE_LOG_KEY: &str = "the sessions fixture no longer serves";
 const MESSAGE_FAILURE_LOG_KEY: &str = "receiving a message failed";
 
 /// Where the sampler reads and how fast it ticks.
@@ -175,15 +186,49 @@ pub fn print_samples(settings: &SamplerSettings, sessions: Option<&SessionsSetti
 /// Serves on the session bus, in the gjs service's order: the service, so its start time is taken
 /// before anything else; the sampler's `initialize` (the gjs service initialized before
 /// `bus_own_name`); a connection that listens; the name; then the tick loop until the bus goes
-/// away. The sessions are sampled once a client asks for them. A copy that does not get the name
-/// has done its start-up reads, and logged them, first, as the gjs service had.
-pub fn serve(settings: &SamplerSettings) -> ExitCode {
+/// away. The sessions are sampled once a client asks for them; with `sessions_fixture_path`, they
+/// are served from that file instead, which is read before the bus is reached, so that a file that
+/// cannot be served never takes the name. A copy that does not get the name has done its start-up
+/// reads, and logged them, first, as the gjs service had.
+pub fn serve(settings: &SamplerSettings, sessions_fixture_path: Option<&Path>) -> ExitCode {
     let mut service = SamplerService::with_real_ports(&settings.fs_root);
     service.initialize();
+    let opened_fixture = sessions_fixture_path
+        .map(|path| SessionsFixture::open(path, Box::new(SessionFileSystem::new())))
+        .transpose();
+    let sessions_fixture = match opened_fixture {
+        Ok(sessions_fixture) => sessions_fixture,
+        Err(failure_line) => {
+            write_log_line(
+                LinePriority::Error,
+                &format!("{LOG_PREFIX} shutting down: {failure_line}"),
+            );
+            return ExitCode::from(SESSIONS_FIXTURE_NOT_SERVED_EXIT_CODE);
+        }
+    };
     let bus_link = match connect_and_own_name() {
         Ok(bus_link) => bus_link,
         Err(failure) => return exit_with(&ending_of_name_not_owned(failure.as_ref())),
     };
+    match sessions_fixture {
+        Some(sessions_fixture) => service.serve_sessions_fixture(sessions_fixture),
+        None => serve_real_sessions(&mut service, settings, &bus_link),
+    }
+    let mut outlet = BusOutlet {
+        bus: bus_link,
+        notify_watchdog: Box::new(notify_alive),
+    };
+    let loop_end = run_tick_loop(&mut service, settings.tick_interval_usec, &mut outlet);
+    exit_with(&ending_of_loop(loop_end))
+}
+
+/// Has the service bring sessions to the front over the user's herdr, and sample them once a client
+/// asks, each outcome put on the channel the loop waits on.
+fn serve_real_sessions(
+    service: &mut SamplerService,
+    settings: &SamplerSettings,
+    bus_link: &BusLink,
+) {
     let environment = |name: &str| std::env::var(name).ok();
     let locations = SessionsSettings::default().locations(&environment);
     service.focus_sessions_with(focus_threads_with_real_ports(
@@ -191,14 +236,7 @@ pub fn serve(settings: &SamplerSettings) -> ExitCode {
         &locations,
         bus_link.focus_outcome_sender(),
     ));
-    service
-        .sample_sessions_once_asked(sessions_started_for_the_bus(settings, locations, &bus_link));
-    let mut outlet = BusOutlet {
-        bus: bus_link,
-        notify_watchdog: Box::new(notify_alive),
-    };
-    let loop_end = run_tick_loop(&mut service, settings.tick_interval_usec, &mut outlet);
-    exit_with(&ending_of_loop(loop_end))
+    service.sample_sessions_once_asked(sessions_started_for_the_bus(settings, locations, bus_link));
 }
 
 /// What the first ask on the bus starts: the sampling of the sessions at `locations`, each outcome

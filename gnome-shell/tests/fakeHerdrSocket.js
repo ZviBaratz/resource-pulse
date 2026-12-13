@@ -28,6 +28,8 @@ export class FakeHerdrSocket {
         /** @type {object[]} The desk's agents, which a row may change between samples. */
         this.agents = agents;
         this.snapshotCount = 0;
+        /** How many connections it took, whether or not they asked anything. */
+        this.connectionCount = 0;
         /** @type {Array<{method: string, params: object}>} Each request to focus, in the order they came. */
         this.focusRequests = [];
         /** @type {{code: string, message: string}|null} What herdr answers a request to focus; null to grant it. */
@@ -40,6 +42,7 @@ export class FakeHerdrSocket {
         this._socketService.add_address(Gio.UnixSocketAddress.new(socketPath), Gio.SocketType.STREAM,
             Gio.SocketProtocol.DEFAULT, null);
         this._socketService.connect('incoming', (_service, connection) => {
+            this.connectionCount++;
             this._answerConnection(connection);
             return true;
         });

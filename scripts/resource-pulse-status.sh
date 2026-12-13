@@ -58,7 +58,10 @@ rp_has_command() {
 # sampler service, resource-pulse.service (linked, never enabled), itself.
 # State is the shell's own verdict (ACTIVE / ERROR / OUT OF DATE), so a silent
 # failure after an update shows here. Everything below only reads: settings,
-# the two units' properties, each service's GetState (under a timeout), file
+# the two units' properties, each service's GetState (under a timeout), the
+# sampler's GetSessions (under the same timeout, and only while the cockpit
+# service is active: the first GetSessions starts the sampler's sampling of the
+# sessions for the rest of its life, as the extension's own does), file
 # mtimes, the sampler build script's read-only questions (--check,
 # --installed-path: it builds nothing then), whether the cockpit's
 # config file exists, and the desktop shell's
@@ -71,6 +74,17 @@ rp_bus_name="io.github.zvibaratz.ResourcePulse1"
 rp_object_path="/io/github/zvibaratz/ResourcePulse1"
 # Both services answer GetState on an interface named as their bus name.
 rp_get_state_method_name="GetState"
+# The sessions the sampler serves (Sessions1), on its bus name and object beside
+# GetState: GetSessions answers one string, its start, its latest SessionsChanged
+# and the sessions object the cockpit's GetState carries (null until its first
+# sessions sample). A sampler from before it served them refuses the call with
+# one of these errors (the extension's lib/sessionsProtocol.js
+# SESSIONS_REFUSAL_ERROR_NAMES), and the extension then draws the cockpit
+# service's sessions. The one source the sampler may serve in the cockpit's place.
+rp_sessions_interface_name="io.github.zvibaratz.ResourcePulse.Sessions1"
+rp_get_sessions_method_name="GetSessions"
+rp_sessions_refusal_error_names=(org.freedesktop.DBus.Error.UnknownMethod org.freedesktop.DBus.Error.UnknownInterface)
+rp_sampler_served_source_name="sessions"
 # The cockpit service (resource-pulse-cockpit.service), opt-in by its config file: under
 # $XDG_CONFIG_HOME, or ~/.config when that is unset or empty, as the unit's
 # ConditionPathExists (%E) and the service's GLib both look for it. The
@@ -196,6 +210,8 @@ rp_not_running_warning=""; rp_runs_older_copy="no"
 # build script, the program's directory) are the older-program question's
 # too, so that question then adds no cannot-tell of its own: one ⚠ per cause.
 rp_said_cannot_tell_about_program="no"
+# Whether the active sampler answered GetState: only then is it asked GetSessions.
+rp_sampler_answered_get_state="no"
 
 # rp_is_whole_number <text>: succeeds when the text is one or more digits.
 rp_is_whole_number() {
@@ -570,15 +586,38 @@ rp_warn_when_sampler_runs_older_program() {
   fi
 }
 
-# rp_call_get_state <bus name> <object path>: the service's GetState reply,
-# its GVariant string escapes undone, so the JSON in it reads as JSON.
-# Fails when it does not answer within rp_call_limit_seconds.
+# rp_call_service_method <bus name> <object path> <interface> <method>: a
+# service's reply to a method that takes no argument and answers one string,
+# its GVariant string escapes undone, so the JSON in it reads as JSON. gdbus
+# prints that reply alone on one line, opening with (' or (" (GVariant
+# escapes a newline in a string), so the last such line is read; a line gdbus
+# or GLib wrote on stderr, before it or after it, opens otherwise (GLib's own
+# with "(gdbus:<pid>)") and is never read. Fails when the call fails or does
+# not answer within rp_call_limit_seconds, printing what gdbus said (its error
+# line, or nothing when the call was ended), so a caller can tell a method the
+# service does not know from one it did not answer; and fails printing nothing,
+# as a call with no answer, when gdbus succeeded without a reply line.
+rp_call_service_method() {
+  local bus_name="$1" object_path="$2" interface_name="$3" method_name="$4" call_output output_line
+  local reply_line=""
+  if ! call_output="$("${rp_call_limit[@]}" gdbus call --session --dest "$bus_name" \
+    --object-path "$object_path" --method "$interface_name.$method_name" \
+    --timeout "$rp_reply_timeout_seconds" 2>&1)"; then
+    printf '%s\n' "$call_output"
+    return 1
+  fi
+  while IFS= read -r output_line; do
+    [[ "$output_line" == "('"* || "$output_line" == '("'* ]] && reply_line="$output_line"
+  done <<<"$call_output"
+  [[ -n "$reply_line" ]] || return 1
+  rp_unescaped_gvariant_string "$reply_line"
+}
+
+# rp_call_get_state <bus name> <object path>: the service's GetState reply
+# (rp_call_service_method), on the interface named as its bus name. Fails when
+# it does not answer within rp_call_limit_seconds.
 rp_call_get_state() {
-  local bus_name="$1" object_path="$2" state_reply
-  state_reply="$("${rp_call_limit[@]}" gdbus call --session --dest "$bus_name" \
-    --object-path "$object_path" --method "$bus_name.$rp_get_state_method_name" \
-    --timeout "$rp_reply_timeout_seconds" 2>/dev/null)" || return 1
-  rp_unescaped_gvariant_string "$state_reply"
+  rp_call_service_method "$1" "$2" "$1" "$rp_get_state_method_name"
 }
 
 # rp_json_string_after <JSON text> <key>: the string value of the first
@@ -627,6 +666,7 @@ rp_describe_running_service() {
     rp_warnings+=("$rp_service_unit is active but did not answer GetState within $rp_call_limit_seconds s — journalctl --user -u $rp_service_unit -e")
     return 0
   fi
+  rp_sampler_answered_get_state="yes"
   # The service writes protocol, its times and the sequence before the
   # snapshot (lib/protocol.js buildStatePayload): only that part is read.
   top_level_fields="${state_reply%%\"snapshot\":*}"
@@ -670,6 +710,35 @@ rp_cockpit_source_is_stale() {
   (( now_usec - sampled_at_usec > stale_after_usec ))
 }
 
+# rp_read_sampler_sessions: asks the sampler for GetSessions, only while it
+# answered GetState (rp_sampler_answered_get_state). Called only while the
+# cockpit service is active and answered GetState: the first GetSessions starts
+# the sampler's sampling of the sessions for the rest of its life, so on a
+# machine without the cockpit the report never makes it ask herdr. Run as a
+# plain call, never in a substitution, so what it sets is kept: the reply in
+# rp_sampler_sessions_reply, and in rp_sampler_sessions_outcome what it says:
+# "served" (it carries a sessions object), "none-yet" (null, as before the
+# sampler's first sessions sample, or no object at all), "refused" (an error of
+# rp_sessions_refusal_error_names: a sampler from before it served them),
+# "no-answer" (any other error, or no answer within rp_call_limit_seconds), or
+# "not-asked".
+rp_read_sampler_sessions() {
+  local call_output refusal_error_name
+  rp_sampler_sessions_reply=""; rp_sampler_sessions_outcome="not-asked"
+  [ "$rp_sampler_answered_get_state" = "yes" ] || return 0
+  if call_output="$(rp_call_service_method "$rp_bus_name" "$rp_object_path" "$rp_sessions_interface_name" \
+    "$rp_get_sessions_method_name")"; then
+    rp_sampler_sessions_reply="$call_output"
+    rp_sampler_sessions_outcome="none-yet"
+    [[ "$call_output" != *"\"$rp_sampler_served_source_name\":{"* ]] || rp_sampler_sessions_outcome="served"
+    return 0
+  fi
+  rp_sampler_sessions_outcome="no-answer"
+  for refusal_error_name in "${rp_sessions_refusal_error_names[@]}"; do
+    [[ "$call_output" != *"$refusal_error_name"* ]] || rp_sampler_sessions_outcome="refused"
+  done
+}
+
 # rp_describe_running_cockpit: asks the active cockpit service for GetState
 # and sets rp_cockpit_line ("active, protocol 1, last publish 4 s ago,
 # stale: none"), naming each stale source. Adds a ⚠ when it does not answer
@@ -677,11 +746,17 @@ rp_cockpit_source_is_stale() {
 # it carries one. The service writes protocol and its times before the
 # layout and the sources (lib/cockpitProtocol.js buildCockpitStatePayload),
 # and configError before the sources: those are read from the part before
-# "sources" only.
+# "sources" only. The sessions are judged as the extension draws them: from
+# the sampler while it serves a sessions object (rp_read_sampler_sessions),
+# which the line then says ("…, sessions from the sampler, stale: none"), and
+# from the cockpit's own otherwise. With null from the sampler the extension
+# still draws the cockpit's (cockpitClient.js draws the sampler's only while
+# it holds an object), so those are judged then. A sampler that refuses
+# GetSessions, or does not answer it, is a ⚠ of its own.
 rp_describe_running_cockpit() {
   local state_reply top_level_fields sources_text protocol_version latest_published_at_usec now_usec=""
   local publish_age_usec publish_age_seconds publish_age_text publish_text stale_text stale_source_list source_name
-  local config_error
+  local config_error sessions_sources_text sessions_origin_text="" judged_sources_text
   local -a stale_source_names=()
   if ! rp_has_command gdbus; then
     rp_cockpit_line="active (gdbus not found, so not asked)"
@@ -696,6 +771,17 @@ rp_describe_running_cockpit() {
   sources_text=""
   [[ "$top_level_fields" != "$state_reply" ]] && sources_text="${state_reply#*\"sources\":}"
   protocol_version="$(rp_first_number_after "$top_level_fields" protocol)" || protocol_version="unknown"
+  sessions_sources_text="$sources_text"
+  rp_read_sampler_sessions
+  case "$rp_sampler_sessions_outcome" in
+    served)
+      sessions_sources_text="$rp_sampler_sessions_reply"
+      sessions_origin_text=", sessions from the sampler" ;;
+    refused)
+      rp_warnings+=("$rp_service_unit runs a sampler program from before it served the sessions ($rp_get_sessions_method_name is unknown to it), so the extension draws them from $rp_cockpit_unit, as before — run $rp_rebuild_command, then systemctl --user try-restart $rp_service_unit (its histories start again)") ;;
+    no-answer)
+      rp_warnings+=("$rp_service_unit answered GetState but not $rp_get_sessions_method_name (no reply within $rp_call_limit_seconds s, or an error), so the sessions are judged here from $rp_cockpit_unit's — $rp_journal_hint") ;;
+  esac
   now_usec="$(rp_now_usec)" || now_usec=""
   if ! latest_published_at_usec="$(rp_first_number_after "$top_level_fields" latestPublishedAtUsec)"; then
     publish_text="last publish not reported"
@@ -712,12 +798,15 @@ rp_describe_running_cockpit() {
     stale_text="stale: not known (date cannot say the time)"
   else
     for source_name in "${rp_cockpit_source_names[@]}"; do
-      rp_cockpit_source_is_stale "$sources_text" "$source_name" "$now_usec" && stale_source_names+=("$source_name")
+      judged_sources_text="$sources_text"
+      [ "$source_name" != "$rp_sampler_served_source_name" ] || judged_sources_text="$sessions_sources_text"
+      rp_cockpit_source_is_stale "$judged_sources_text" "$source_name" "$now_usec" &&
+        stale_source_names+=("$source_name")
     done
     stale_source_list="$(rp_join_with_comma_space "${stale_source_names[@]}")"
     stale_text="stale: ${stale_source_list:-none}"
   fi
-  rp_cockpit_line="active, protocol $protocol_version, $publish_text, $stale_text"
+  rp_cockpit_line="active, protocol $protocol_version, $publish_text$sessions_origin_text, $stale_text"
   if config_error="$(rp_json_string_after "$top_level_fields" configError)"; then
     rp_warnings+=("cockpit: config invalid: $config_error — fix $rp_cockpit_config_display_path; the service rereads it when it changes")
   fi
@@ -845,7 +934,12 @@ fi
 #     sessions, mounts): from GetState. The last publish is the latest
 #     Changed, or the start, so a quiet service's can be long ago, which is
 #     no fault. A source is stale once its last sample is older than
-#     rp_cockpit_stale_intervals of its own intervals.
+#     rp_cockpit_stale_intervals of its own intervals. With ", sessions from
+#     the sampler" before the stale list, the sessions were judged from the
+#     sampler's GetSessions, as the extension then draws them; a sampler that
+#     refuses GetSessions (one from before it served the sessions) is a ⚠ to
+#     rebuild and restart it, and one that does not answer it a ⚠ naming its
+#     journal, the cockpit's own sessions judged in both.
 #   active, no answer / failed (not running) / activating (auto-restart:
 #     restarting after a failure)  always a ⚠ naming its journal.
 #   inactive (not running)  a ⚠ to start it while the file exists.
