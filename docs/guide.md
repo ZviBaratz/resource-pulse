@@ -2442,6 +2442,7 @@ The log is tab-separated, and its first line names the columns:
 | `sampler_mem_kib`, `sampler_anon_kib`, `sampler_file_kib`, `sampler_peak_kib`, and the same for `cockpit_` | each service's cgroup: `memory.current`, the `anon` and `file` lines of `memory.stat`, and `memory.peak` |
 | `shell_since`, `shell_rss_kib`, `shell_hwm_kib` | when GNOME Shell's unit (`org.gnome.Shell@<mode>.service`) started, and its process's `VmRSS` and `VmHWM` |
 | `breaches` | the budgets the line breaks, comma-separated, such as `cockpit_rss_kib>49152`, or `-` |
+| `shell_anon_kib`, `shell_swap_kib` | GNOME Shell's resident anonymous memory and its memory swapped out, its process's `RssAnon` and `VmSwap` |
 
 Memory is in KiB. A value that cannot be read, or belongs to a unit that is not running, is `-`.
 
@@ -2462,9 +2463,17 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
   10 s, a state folder it cannot create, another run holding the log for 30 s, or a log it cannot write.
 - **"Flat over 24 h"** is read from the lines, not judged by one: compare `sampler_rss_kib`, `cockpit_anon_kib` and
   `shell_rss_kib` a day apart, each with the same `since`.
-- **The log stays small.** A line is about 240 bytes. Past 9000 lines, a little over a year of hours, the oldest are
-  dropped, down to 8760. A log whose first line names other columns, as an earlier version's may, is set aside as
-  `footprint.old.tsv` (replacing an earlier one), and a new log starts.
+- **GNOME Shell's resident memory can fall without anything being freed.** Under memory pressure the kernel swaps
+  part of the shell out, and `shell_rss_kib` drops by what went to swap, as it does by the file pages the kernel
+  reclaims. `shell_anon_kib` plus `shell_swap_kib` is the shell's anonymous memory wherever it is, so read a fall in
+  `shell_rss_kib` against it.
+- **The log stays small.** A line is about 250 bytes. Past 9000 lines, a little over a year of hours, the oldest are
+  dropped, down to 8760.
+- **Updating keeps the log.** Columns added since the first version, `shell_anon_kib` and `shell_swap_kib` so far, come
+  after `breaches`, so that a log from before them reads as it did: its first line is widened to name them, and its
+  earlier lines stay as they were, without them. Read the log by its column names, and take a line with fewer fields
+  than the first line as one written before the last columns. A log whose first line names any other columns is set
+  aside as `footprint.old.tsv` (replacing an earlier one), and a new log starts.
 - **What it reads:** one `systemctl --user show` of the three units, the boot id, `/proc/uptime`, each unit's main
   process's status file, the services' cgroup memory files, the suspend count, and the names in the sessions folder.
   Never an argument list or an environment.
@@ -2482,7 +2491,7 @@ CI's steps, to every table.
 - `scripts/test-resource-pulse-source.sh` (69 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
-- `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
+- `scripts/test-resource-pulse-cost.sh` (30 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
 - `scripts/test-resource-pulse-bus.sh` (88 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
   sessions' and its checks queue's among them), the cockpit's D-Bus face and entry point, the clients of both, and

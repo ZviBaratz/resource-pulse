@@ -38,7 +38,12 @@
 #   - shell_since, shell_rss_kib, shell_hwm_kib: when GNOME Shell's unit
 #     (org.gnome.Shell@<mode>.service) started, and its process's resident
 #     memory and high-water mark (VmRSS, VmHWM);
-#   - breaches: the budgets this line breaks, comma-separated, or "-".
+#   - breaches: the budgets this line breaks, comma-separated, or "-";
+#   - shell_anon_kib, shell_swap_kib: GNOME Shell's resident anonymous memory
+#     and its memory swapped out (RssAnon, VmSwap), so that memory swapped out
+#     does not read as memory freed. They come after breaches because they were
+#     added later: every column since the first version's last, breaches
+#     (FIRST_VERSION_LAST_COLUMN), is added at the end.
 # A value that cannot be read, or a unit that is not running, is "-".
 #
 # The budgets it checks are docs/guide.md's: the sampler's resident memory at
@@ -48,10 +53,12 @@
 # unwatched time.
 # "Flat over 24 h" needs a day of lines, not one: compare the lines.
 #
-# A log whose first line names other columns (one an earlier version wrote) is
-# set aside as footprint.old.tsv, replacing any earlier one, and a new log
-# starts. Past LOG_MAX_READINGS lines the oldest are dropped, down to
-# LOG_KEPT_READINGS.
+# A log an earlier version wrote, whose first line names this version's columns
+# up to breaches or later but not the last ones, is kept: its first line is
+# widened to name them all, and its earlier lines stay as they are, without the
+# columns added since. A log whose first line names any other columns is set
+# aside as footprint.old.tsv, replacing any earlier one, and a new log starts.
+# Past LOG_MAX_READINGS lines the oldest are dropped, down to LOG_KEPT_READINGS.
 #
 # Reads only systemd's properties of the three units (one `systemctl --user
 # show`), /proc/uptime, the boot id, and <proc root>/<pid>/status of each
@@ -114,7 +121,12 @@ readonly LOG_COLUMNS=(
   cockpit_peak_kib
   shell_since shell_rss_kib shell_hwm_kib
   breaches
+  shell_anon_kib shell_swap_kib
 )
+# The first version's last column. Every column since is added at the end of
+# LOG_COLUMNS, so a line an earlier version wrote holds the leading columns
+# alone, at least up to this one, and reads as having none of the others.
+readonly FIRST_VERSION_LAST_COLUMN="breaches"
 
 # not_recorded <message>: says why nothing was recorded, and exits 2.
 not_recorded() {
@@ -132,6 +144,7 @@ script_dir="${script_file%/*}"
 readonly CHECKOUT_ROOT="${RESOURCE_PULSE_ROOT:-${script_dir%/*}}"
 readonly STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/resource-pulse"
 readonly LOG_FILE="$STATE_DIR/footprint.tsv"
+readonly WIDENED_LOG_FILE="$LOG_FILE.widened"
 readonly SET_ASIDE_LOG_FILE="$STATE_DIR/footprint.old.tsv"
 readonly LOG_LOCK_FILE="$STATE_DIR/footprint.lock"
 readonly SESSIONS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions"
@@ -239,17 +252,18 @@ set_reading_since() {
   set_reading_digits "$1" "${started#@}"
 }
 
-# read_process_memory <pid> <rss column> [<high-water column>]: reads VmRSS (and
-# VmHWM) of the process into reading, in KiB.
+# read_process_memory <pid> <status key>=<column>...: reads each named line of
+# the process's status file (VmRSS, VmHWM, RssAnon, VmSwap: all in kB) into its
+# column of reading, in KiB.
 read_process_memory() {
-  local pid="$1" rss_column="$2" hwm_column="${3:-}" key value _unit
+  local pid="$1" key_and_column key value _unit
+  local -A column_of_key=()
+  for key_and_column in "${@:2}"; do column_of_key[${key_and_column%%=*}]="${key_and_column#*=}"; done
   [[ "$pid" =~ ^[1-9][0-9]*$ && -r "$PROC_ROOT/$pid/status" ]] || return 0
   while IFS=$': \t' read -r key value _unit; do
-    case "$key" in
-      VmRSS) set_reading_digits "$rss_column" "$value" ;;
-      VmHWM) [[ -n "$hwm_column" ]] && set_reading_digits "$hwm_column" "$value" ;;
-    esac
+    [[ -n "$key" && -n "${column_of_key[$key]:-}" ]] && set_reading_digits "${column_of_key[$key]}" "$value"
   done 2>/dev/null <"$PROC_ROOT/$pid/status"
+  return 0
 }
 
 # set_reading_kib_from_bytes_file <column> <path>: the whole number of bytes in
@@ -287,7 +301,7 @@ record_service() {
   [[ "${unit_property[$unit|ActiveState]:-}" == active ]] || return 0
   set_reading_since "${prefix}_since" "$unit"
   set_reading_digits "${prefix}_cpu_ns" "${unit_property[$unit|CPUUsageNSec]:-}"
-  read_process_memory "${unit_property[$unit|MainPID]:-0}" "${prefix}_rss_kib"
+  read_process_memory "${unit_property[$unit|MainPID]:-0}" "VmRSS=${prefix}_rss_kib"
   read_cgroup_memory "${unit_property[$unit|ControlGroup]:-}" "$prefix"
 }
 
@@ -326,15 +340,17 @@ count_claude_sessions() {
   reading[claude_sessions]="${#session_files[@]}"
 }
 
-# read_previous_line: the log's last line, by column name, when the log holds one under its header.
+# read_previous_line: the log's last line, by column name, when the log holds one
+# under its header: of this version's width, or of an earlier version's
+# (FIRST_VERSION_COLUMN_COUNT fields or more), its later columns then unset.
 read_previous_line() {
   local last_line fields=() column_index
   [[ -f "$LOG_FILE" ]] || return 0
   last_line="$(tail -n 1 "$LOG_FILE" 2>/dev/null)" || return 0
   [[ -n "$last_line" && "$last_line" != "$header_line" ]] || return 0
   IFS=$'\t' read -r -a fields <<<"$last_line"
-  (( ${#fields[@]} == ${#LOG_COLUMNS[@]} )) || return 0
-  for column_index in "${!LOG_COLUMNS[@]}"; do
+  (( ${#fields[@]} >= FIRST_VERSION_COLUMN_COUNT && ${#fields[@]} <= ${#LOG_COLUMNS[@]} )) || return 0
+  for column_index in "${!fields[@]}"; do
     previous[${LOG_COLUMNS[$column_index]}]="${fields[$column_index]}"
   done
 }
@@ -394,6 +410,29 @@ judge_cpu_budget() {
     "$MESSAGE_PREFIX" "$what" "$figure" "$shown_budget" >&2
 }
 
+# find_earlier_header_width <first line>: sets earlier_header_width to how many
+# columns the line names when it is an earlier version's header: this version's
+# leading columns, at least FIRST_VERSION_COLUMN_COUNT of them and not all.
+# Fails otherwise.
+find_earlier_header_width() {
+  local header_fields=()
+  [[ "$header_line" == "$1"$'\t'* ]] || return 1
+  IFS=$'\t' read -r -a header_fields <<<"$1"
+  (( ${#header_fields[@]} >= FIRST_VERSION_COLUMN_COUNT )) || return 1
+  earlier_header_width="${#header_fields[@]}"
+}
+
+# widen_log_header: rewrites the log's first line as this version's, keeping
+# every line under it as it is. Fails, leaving the log untouched, when it cannot.
+widen_log_header() {
+  if { printf '%s\n' "$header_line" && tail -n +2 "$LOG_FILE"; } >"$WIDENED_LOG_FILE" 2>/dev/null \
+    && mv -f "$WIDENED_LOG_FILE" "$LOG_FILE" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$WIDENED_LOG_FILE"
+  return 1
+}
+
 # trim_log: past LOG_MAX_READINGS lines, keeps the header and the newest LOG_KEPT_READINGS.
 trim_log() {
   local line_count trimmed_file="$LOG_FILE.trimmed"
@@ -409,6 +448,12 @@ trim_log() {
 
 join_fields header_line $'\t' "${LOG_COLUMNS[@]}"
 readonly header_line
+FIRST_VERSION_COLUMN_COUNT=0
+for column_index in "${!LOG_COLUMNS[@]}"; do
+  [[ "${LOG_COLUMNS[$column_index]}" == "$FIRST_VERSION_LAST_COLUMN" ]] && FIRST_VERSION_COLUMN_COUNT=$(( column_index + 1 ))
+done
+readonly FIRST_VERSION_COLUMN_COUNT
+(( FIRST_VERSION_COLUMN_COUNT > 0 )) || not_recorded "$FIRST_VERSION_LAST_COLUMN is not among the log's columns"
 
 read_unit_properties || not_recorded "systemctl --user show gave no answer within ${SYSTEMCTL_TIMEOUT_SECONDS} s"
 read_clock_columns
@@ -419,7 +464,8 @@ record_service "$COCKPIT_UNIT" cockpit
 find_active_shell_unit
 if [[ -n "$shell_unit" ]]; then
   set_reading_since shell_since "$shell_unit"
-  read_process_memory "${unit_property[$shell_unit|MainPID]:-0}" shell_rss_kib shell_hwm_kib
+  read_process_memory "${unit_property[$shell_unit|MainPID]:-0}" VmRSS=shell_rss_kib VmHWM=shell_hwm_kib \
+    RssAnon=shell_anon_kib VmSwap=shell_swap_kib
 fi
 
 [[ -d "$STATE_DIR" ]] || mkdir -p "$STATE_DIR" 2>/dev/null || not_recorded "cannot create $STATE_DIR"
@@ -427,11 +473,18 @@ exec {log_lock_fd}>"$LOG_LOCK_FILE" || not_recorded "cannot open $LOG_LOCK_FILE"
 flock -w "$LOG_LOCK_WAIT_SECONDS" "$log_lock_fd" \
   || not_recorded "another run held $LOG_LOCK_FILE for ${LOG_LOCK_WAIT_SECONDS} s"
 
-# A log written under other columns is set aside, never mixed with this one's.
-if [[ -s "$LOG_FILE" ]] && read_first_line "$LOG_FILE" && [[ "$first_line" != "$header_line" ]]; then
-  mv -f "$LOG_FILE" "$SET_ASIDE_LOG_FILE" || not_recorded "cannot set aside $LOG_FILE, written under other columns"
-  printf '%s %s was written under other columns, so it is now %s\n' \
-    "$MESSAGE_PREFIX" "$LOG_FILE" "$SET_ASIDE_LOG_FILE" >&2
+# A log written before the added columns is widened; one written under other
+# columns is set aside, never mixed with this one's.
+if [[ -s "$LOG_FILE" ]] && read_first_line "$LOG_FILE"; then
+  if find_earlier_header_width "$first_line"; then
+    widen_log_header || not_recorded "cannot widen the column names of $LOG_FILE"
+    printf '%s %s now names %s too; its earlier lines stay without them\n' \
+      "$MESSAGE_PREFIX" "$LOG_FILE" "${LOG_COLUMNS[*]:earlier_header_width}" >&2
+  elif [[ "$first_line" != "$header_line" ]]; then
+    mv -f "$LOG_FILE" "$SET_ASIDE_LOG_FILE" || not_recorded "cannot set aside $LOG_FILE, written under other columns"
+    printf '%s %s was written under other columns, so it is now %s\n' \
+      "$MESSAGE_PREFIX" "$LOG_FILE" "$SET_ASIDE_LOG_FILE" >&2
+  fi
 fi
 read_previous_line
 if find_awake_interval; then
