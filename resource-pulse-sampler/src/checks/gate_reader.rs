@@ -13,7 +13,8 @@
 //!   or still starting, its process. And a ticket goes stale, or fresh again, by its time alone:
 //!   the queue passes over a ticket untouched for [`STALE_TICKET_AGE_USEC`]. So a ticket's time is
 //!   looked at again once it is old enough to have gone stale, and at every tick while it is
-//!   stale; a fresh one touched every 10 s is looked at about once in 50 s.
+//!   stale or ahead of the tick, as after the wall clock was set back; a fresh one touched every
+//!   10 s is looked at about once in 50 s.
 //! - **The read.** Both folders are listed; a ticket is read when its name is new, and so is the
 //!   first one's, whose reason is shown; each record whose name is a run's, as a record can
 //!   outlive its run; and the journal's new lines. Each ticket's time is looked at, for the order

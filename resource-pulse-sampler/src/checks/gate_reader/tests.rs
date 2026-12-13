@@ -417,7 +417,10 @@ fn after_the_clock_was_set_back_a_tickets_time_ahead_of_the_tick_is_looked_at() 
         &gate.root.path.join(format!("run/checks/queue/{name}")),
         NOW_USEC,
     );
-    gate.tick(NOW_USEC + 2 * TICK_USEC);
+    assert_eq!(
+        gate.tick(NOW_USEC + 2 * TICK_USEC).0,
+        TickOutcome::Unchanged
+    );
     assert_eq!(
         gate.tick(NOW_USEC + STALE_TICKET_AGE_USEC + TICK_USEC).0,
         TickOutcome::Read
