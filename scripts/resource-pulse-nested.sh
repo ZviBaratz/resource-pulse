@@ -3694,10 +3694,13 @@ end_perf_moment_count() {
 # that fails never skips the others, and none exits: it acts on the nested run
 # and perf's own children only. No TERM or INT can cut it short: on a signal's
 # path they are ignored before the exit (exit_with_signals_ignored), and on any
-# other (a failure, a breach, the end) here first.
+# other (a failure, a breach, the end) here first. Only perf itself puts the run
+# back: a child bash forks for a background job or a pipeline holds the EXIT trap
+# for a moment, and a signal that ends it just then runs the trap there too.
 #######################################
 end_perf_run() {
     trap '' TERM INT
+    (( BASHPID == $$ )) || return 0
     end_perf_window
     end_perf_cost_job
     end_perf_moment_count
@@ -7638,10 +7641,12 @@ note_check_cockpit_stopping() {
 # check's windows ended, the run's fixture put back, the dropdown closed. Each
 # step guarded. No TERM or INT can cut it short: on a signal's path they are
 # ignored before the exit (exit_with_signals_ignored), and on any other here
-# first.
+# first. Only the check itself does this, never a child just forked that still
+# holds the EXIT trap (see end_perf_run).
 #######################################
 end_check_cockpit() {
     trap '' TERM INT
+    (( BASHPID == $$ )) || return 0
     end_check_perf
     end_recorded_window "$CHECK_RUN_DIR" "$HERDR_PROBE_WINDOW_TITLE"
     end_recorded_window "$CHECK_RUN_DIR" "$DECOY_WINDOW_TITLE"
