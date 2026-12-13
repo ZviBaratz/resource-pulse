@@ -39,6 +39,8 @@ struct FactsOfSession {
     transcript_modified_usec: Option<f64>,
     process_started_at_usec: Option<f64>,
     memory_bytes: Option<f64>,
+    /// The session's Claude process, alive when it was read.
+    process_id: Option<u32>,
 }
 
 /// What one full sample reads at most once, whichever of its sessions needs it first.
@@ -180,6 +182,7 @@ impl SessionFactsReader {
             process_started_at_usec: shared_reads
                 .process_started_at_usec(start_time_ticks, &reads.processes),
             memory_bytes,
+            process_id: Some(pid),
         })
     }
 
@@ -219,6 +222,7 @@ impl SessionFactsReader {
             memory_bytes: process
                 .pid
                 .and_then(|pid| reads.processes.memory_bytes_of(pid)),
+            process_id: process.pid,
         })
     }
 
@@ -269,11 +273,16 @@ fn add_facts(facts: &mut SessionFacts, agent: &ClaudeAgent, facts_of_session: &F
         pane_id,
         facts_of_session.memory_bytes,
     );
+    set_fact(
+        &mut facts.process_id_by_pane_id,
+        pane_id,
+        facts_of_session.process_id,
+    );
 }
 
 /// Sets the fact of one id, or takes out what an earlier agent of the same id set when this one's is
 /// not known. Without an id there is nothing to set.
-fn set_fact(fact_by_id: &mut HashMap<String, f64>, id: Option<&str>, fact: Option<f64>) {
+fn set_fact<Fact>(fact_by_id: &mut HashMap<String, Fact>, id: Option<&str>, fact: Option<Fact>) {
     let Some(id) = id else {
         return;
     };

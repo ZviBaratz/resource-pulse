@@ -114,6 +114,8 @@ fn each_sample_gives_the_javascripts_source_keys_and_states() {
             ),
             process_started_at_usec_by_pane_id: numbers_by_id(case, "processStartedAtUsecByPaneId"),
             memory_bytes_by_pane_id: numbers_by_id(case, "memoryBytesByPaneId"),
+            // Never published: the golden sources do not depend on it.
+            process_id_by_pane_id: HashMap::new(),
         };
         let source = SessionsSource::of_inputs(&SessionsInputs {
             snapshot: &snapshot,
