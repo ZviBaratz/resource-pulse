@@ -219,6 +219,7 @@ test('checks tile pointer: the running check\'s tooltip is its label and run, th
             sessionId: 'wT:p1'}],
         moreRunningTooltipLines: [],
         leadTooltipLines: [],
+        leadSessionId: null,
         waiting: [
             {tooltipLines: ['billing tables, waiting 24m, next', 'behind npm test', 'asked for 512 MiB',
                 '↗ billing-api'], sessionId: 'wB:p2'},
@@ -244,22 +245,51 @@ test('checks tile pointer: a check that runs alone says so; one whose session ha
     ]);
 });
 
-test('checks tile pointer: "held" carries the gate\'s own sentence, whole; with nothing running the next check is ' +
-    'behind nothing; "next:" and idle carry none; no data, or no words, point at nothing', () => {
+test('checks tile pointer: "held" carries the gate\'s own sentence, whole, and no session; with nothing running the ' +
+    'next check is behind nothing; idle carries none; no data, or no words, point at nothing', () => {
     const held = heldChecks(12 * SECONDS_PER_MINUTE, 'memory');
     const heldPointer = checksTileWordsModule.checksTilePointerWords(held, wordsOf(held), NOW_USEC);
-    const between = heldChecks(30, 'memory');
-    const betweenPointer = checksTileWordsModule.checksTilePointerWords(between, wordsOf(between), NOW_USEC);
-    const empty = {running: [], moreRunningTooltipLines: [], leadTooltipLines: [], waiting: [],
+    const idle = makeChecks({running: [], waiting: [], waitingCount: 0});
+    const idlePointer = checksTileWordsModule.checksTilePointerWords(idle, wordsOf(idle), NOW_USEC);
+    const empty = {running: [], moreRunningTooltipLines: [], leadTooltipLines: [], leadSessionId: null, waiting: [],
         moreWaitingTooltipLines: []};
-    assertEqual([heldPointer.leadTooltipLines, heldPointer.waiting[0].tooltipLines, betweenPointer.leadTooltipLines,
+    assertEqual([[heldPointer.leadTooltipLines, heldPointer.leadSessionId], heldPointer.waiting[0].tooltipLines,
+        [idlePointer.leadTooltipLines, idlePointer.leadSessionId],
         checksTileWordsModule.checksTilePointerWords(null, wordsOf(null), NOW_USEC),
         checksTileWordsModule.checksTilePointerWords(makeChecks(), wordsOf(makeChecks(), {isSamplerSilent: true}),
             NOW_USEC),
         checksTileWordsModule.checksTilePointerWords(makeChecks(), null, NOW_USEC)], [
-        ['memory: needs 10240 MiB available'], ['billing tables, waiting 24m, next', 'asked for 512 MiB'], [],
-        empty, empty, empty,
+        [['memory: needs 10240 MiB available'], null], ['billing tables, waiting 24m, next', 'asked for 512 MiB'],
+        [[], null], empty, empty, empty,
     ]);
+});
+
+test('checks tile pointer: between two checks the lead, "next:" and the first waiting check, hands on that check\'s ' +
+    'tooltip and session, so it hovers and clicks as the same check on the second line, and does so where the second ' +
+    'line names none; a first check no session queued gives the lead its lines and no click', () => {
+    const queuedBySession = waitingCheck('billing tables', 24.5, {sessionId: 'wB:p2', sessionName: 'billing-api'});
+    const between = makeChecks({running: [], waiting: [queuedBySession, ...WAITING_CHECKS.slice(1)],
+        hold: {sinceUsec: minutesAgoUsec(0.5), waitsOn: 'memory', reason: 'memory: needs 10240 MiB available'}});
+    const leadOf = (checks, options) => {
+        const words = wordsOf(checks, options);
+        const pointer = checksTileWordsModule.checksTilePointerWords(checks, words, NOW_USEC);
+        return {leadText: words.leadText, tooltipLines: pointer.leadTooltipLines, sessionId: pointer.leadSessionId,
+            isTheFirstWaitingOnes: pointer.waiting.length === 0 ||
+                JSON.stringify(pointer.waiting[0]) === JSON.stringify({tooltipLines: pointer.leadTooltipLines,
+                    sessionId: pointer.leadSessionId})};
+    };
+    const firstLines = ['billing tables, waiting 24m, next', 'asked for 512 MiB'];
+    assertEqual({
+        named: leadOf(between), noneNamed: leadOf(between, {mostWaitingNamed: 0}),
+        noSession: leadOf(heldChecks(30, 'memory')),
+    }, {
+        named: {leadText: 'next: billing tables', tooltipLines: [...firstLines, '↗ billing-api'], sessionId: 'wB:p2',
+            isTheFirstWaitingOnes: true},
+        noneNamed: {leadText: 'next: billing tables', tooltipLines: [...firstLines, '↗ billing-api'],
+            sessionId: 'wB:p2', isTheFirstWaitingOnes: true},
+        noSession: {leadText: 'next: billing tables', tooltipLines: firstLines, sessionId: null,
+            isTheFirstWaitingOnes: true},
+    });
 });
 
 test('checks tile pointer: "+N more" names at most twenty labels, then counts the rest', () => {

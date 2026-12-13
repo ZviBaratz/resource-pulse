@@ -260,19 +260,21 @@ function secondLineWords(waiting, waitingCount, nowUsec, mostWaitingNamed) {
 
 /**
  * What the pointer finds on the tile's words: the tooltip and the click of each check the lines name, what "+N more"
- * and "+1" stand for, and the gate's own sentence behind "held". Read from the same checks and clock as the words, and
- * keyed by them: one entry a named check, in their order.
+ * and "+1" stand for, the gate's own sentence behind "held", and behind "next:" the first waiting check's tooltip and
+ * click, as that check has them on the second line. Read from the same checks and clock as the words, and keyed by
+ * them: one entry a named check, in their order.
  *
  * @param {import('./checksProtocol.js').Checks|null} checks - The checks the words were made from.
  * @param {ReturnType<typeof checksTileWords>} words - The words, as the tile draws them.
  * @param {number} nowUsec - The wall clock the words were made at, in microseconds.
  * @returns {{running: ChecksPointedCheck[], moreRunningTooltipLines: string[], leadTooltipLines: string[],
- *     waiting: ChecksPointedCheck[], moreWaitingTooltipLines: string[]}} Each part's lines; none where the words say
- *     nothing of the checks (no data, or no words at all).
+ *     leadSessionId: (string|null), waiting: ChecksPointedCheck[], moreWaitingTooltipLines: string[]}} Each part's
+ *     lines, and where a click on the lead goes (null for none); none where the words say nothing of the checks (no
+ *     data, or no words at all).
  */
 export function checksTilePointerWords(checks, words, nowUsec) {
     if (checks === null || words === null || words.state === ChecksTileState.NO_DATA) {
-        return {running: [], moreRunningTooltipLines: [], leadTooltipLines: [], waiting: [],
+        return {running: [], moreRunningTooltipLines: [], leadTooltipLines: [], leadSessionId: null, waiting: [],
             moreWaitingTooltipLines: []};
     }
     const namedRunning = checks.running.slice(0, words.running.length);
@@ -282,21 +284,48 @@ export function checksTilePointerWords(checks, words, nowUsec) {
         nowUsec));
     const holdReason = checks.hold?.reason ?? null;
     const isHeld = words.state === ChecksTileState.HELD;
+    const lead = leadPointedCheck(checks, words.state, nowUsec);
     return {
         running: namedRunning.map(check => pointedCheck(check, [
             runningCheckFirstLine(check, nowUsec), ...askedForLines(check),
         ])),
         moreRunningTooltipLines: otherRunningLines,
-        leadTooltipLines: isHeld && holdReason !== null ? [holdReason] : [],
-        waiting: namedWaiting.map((check, index) => {
-            const behindLabel = index === 0 ? checks.running[0]?.label ?? null : checks.waiting[index - 1].label;
-            const behindLines = behindLabel === null ? [] : [`${BEHIND_PREFIX}${behindLabel}`];
-            return pointedCheck(check, [waitingCheckFirstLine(check, index, nowUsec), ...behindLines,
-                ...askedForLines(check)]);
-        }),
+        leadTooltipLines: isHeld && holdReason !== null ? [holdReason] : lead.tooltipLines,
+        leadSessionId: lead.sessionId,
+        waiting: namedWaiting.map((check, index) => pointedWaitingCheck(checks, index, nowUsec)),
         moreWaitingTooltipLines: moreWaitingLines(checks.waiting.slice(namedWaiting.length),
             waitingCount - namedWaiting.length),
     };
+}
+
+/**
+ * What the pointer finds on a waiting check, as the second line names it.
+ *
+ * @param {import('./checksProtocol.js').Checks} checks - The checks.
+ * @param {number} index - The check's place among the waiting ones.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @returns {ChecksPointedCheck} Its wait, the next one marked, what it is behind and its memory, and its click.
+ */
+function pointedWaitingCheck(checks, index, nowUsec) {
+    const check = checks.waiting[index];
+    const behindLabel = index === 0 ? checks.running[0]?.label ?? null : checks.waiting[index - 1].label;
+    const behindLines = behindLabel === null ? [] : [`${BEHIND_PREFIX}${behindLabel}`];
+    return pointedCheck(check, [waitingCheckFirstLine(check, index, nowUsec), ...behindLines, ...askedForLines(check)]);
+}
+
+/**
+ * What the pointer finds on the lead, beside "held"'s sentence: between two checks ("next:"), the first waiting
+ * check's tooltip and click, so the lead hovers and clicks as that check does on the second line, named there or not.
+ *
+ * @param {import('./checksProtocol.js').Checks} checks - The checks.
+ * @param {string} state - The words' ChecksTileState.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @returns {ChecksPointedCheck} The lead's lines and click; none in any other state.
+ */
+function leadPointedCheck(checks, state, nowUsec) {
+    if (state !== ChecksTileState.BETWEEN || checks.waiting.length === 0)
+        return {tooltipLines: [], sessionId: null};
+    return pointedWaitingCheck(checks, 0, nowUsec);
 }
 
 /**

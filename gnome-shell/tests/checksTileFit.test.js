@@ -5,7 +5,7 @@ import {test, assertEqual} from './harness.js';
 import * as checksTileFit from '../extensions/resource-pulse@zvibaratz.github.io/lib/checksTileFit.js';
 import {DEFAULT_COCKPIT_SIZES} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCompositionSizes.js';
 import {
-    CHECKS_TILE_FIXED_HEIGHT_PX,
+    CHECKS_TILE_FIXED_HEIGHT_PX, CHECKS_TILE_ITEM_GAP_PX, CHECKS_TILE_WORD_GAP_PX,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/drawingConstants.js';
 
 /** The laptop's column, the agents column of a narrower screen, and the narrowest the composition gives the tile. */
@@ -80,6 +80,42 @@ test('checks tile fit: the label line names one running check however narrow, an
             contentWidthPx: checksTileFit.checksTileContentWidthPx(NARROWEST_TILE_WIDTH_PX), hourBlockWidthPx,
         }),
     }, {hourBlockWidthPx: 18 + 10 + 120 + 10 + 26, running: [2, 1, 1], roomAt440: 400 - 22 - 10 - 184});
+});
+
+/** A running check's label of the most characters a label may have, 64, as St measures it in the rows' size. */
+const LONGEST_LABEL_PX = 410;
+/** "alone" and "+1", as St measures them. */
+const ALONE_PX = 33;
+const PLUS_ONE_PX = 18;
+
+test('checks tile fit: the first running check, named however narrow the line, is cut to the room its line leaves ' +
+    'it: at the narrowest 440 px, a label of 64 characters, with "alone", its age and "+1", ends where the hour ' +
+    'block\'s room begins, so the block stands whole inside the line; a label with room enough is not cut', () => {
+    const hourBlockWidthPx = checksTileFit.checksHourBlockWidthPx(SCALE_WIDTHS_PX);
+    const lineRoomPx = checksTileFit.checksLabelLineRoomPx({
+        contentWidthPx: checksTileFit.checksTileContentWidthPx(NARROWEST_TILE_WIDTH_PX), hourBlockWidthPx,
+    });
+    const [, agePx] = RUNNING_ITEM_PX;
+    const labelMostPx = checksTileFit.checksFirstRunningLabelMostPx?.({
+        lineRoomPx, agePx, alonePx: ALONE_PX, moreWidthPx: PLUS_ONE_PX,
+    });
+    const drawnLabelPx = Math.min(LONGEST_LABEL_PX, labelMostPx);
+    const usedPx = checksTileFit.checksItemWidthPx({labelPx: drawnLabelPx, agePx, alonePx: ALONE_PX}) +
+        CHECKS_TILE_ITEM_GAP_PX + PLUS_ONE_PX;
+    assertEqual({
+        isCut: drawnLabelPx < LONGEST_LABEL_PX, usedPx, lineRoomPx,
+        alone: checksTileFit.checksFirstRunningLabelMostPx?.({lineRoomPx, agePx}),
+        atTheLaptopsWidth: checksTileFit.checksFirstRunningLabelMostPx?.({
+            lineRoomPx: checksTileFit.checksLabelLineRoomPx({
+                contentWidthPx: checksTileFit.checksTileContentWidthPx(LAPTOP_TILE_WIDTH_PX), hourBlockWidthPx,
+            }),
+            agePx,
+        }) >= RUNNING_ITEM_PX[0],
+        noRoom: checksTileFit.checksFirstRunningLabelMostPx?.({lineRoomPx: 20, agePx, moreWidthPx: PLUS_ONE_PX}),
+    }, {
+        isCut: true, usedPx: lineRoomPx, lineRoomPx: 184,
+        alone: 184 - CHECKS_TILE_WORD_GAP_PX - agePx, atTheLaptopsWidth: true, noRoom: 0,
+    });
 });
 
 test('checks tile fit: a width that is not a number names none, but the least asked for; an alone check is wider by ' +

@@ -10,11 +10,14 @@
 //   keeps the composition's height (sizes.checks.heightPx) in every state.
 // - How many checks each line names is decided at the update, from the widths St gives the texts (each read off its
 //   own label, after its style), never inside a layout or a paint: the words are first asked for at their most, each
-//   text measured, and then asked for again with the counts that fit. "+N more" is measured at its widest, on a hidden
-//   twin, so its room never falls short of the line drawn.
-// - Each named check, "+1", "+N more" and "held" is a hover row with its tooltip. A check a session queued takes a
-//   click, which goes to that session's pane as a Sessions row does (onSessionActivated), with the hand; the others
-//   take none. The strip has no tooltip.
+//   text measured, and then asked for again with the counts that fit. Each "+N" is measured at its widest, on a hidden
+//   twin of its own line, so its room never falls short of the line drawn, and a Sample where neither count changed
+//   sets no text on either. The first running check is named however narrow the line, and its label is cut with an
+//   ellipsis at the room the line leaves it (lib/checksTileFit.js checksFirstRunningLabelMostPx), so a long label
+//   gives way before the hour strip.
+// - Each named check, "+1", "+N more" and the lead while it has a tooltip ("held", "next:") is a hover row with its
+//   tooltip. A check a session queued takes a click, "next:" too where it names one, which goes to that session's
+//   pane as a Sessions row does (onSessionActivated), with the hand; the others take none. The strip has no tooltip.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -26,8 +29,8 @@ import {
     CockpitTileBase, labelTextWidthPx, pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText, swapStyleClass,
 } from './cockpitTileBase.js';
 import {
-    checksHourBlockWidthPx, checksItemWidthPx, checksLabelLineRoomPx, checksNamedCountThatFits,
-    checksTileContentWidthPx,
+    checksFirstRunningLabelMostPx, checksHourBlockWidthPx, checksItemWidthPx, checksLabelLineRoomPx,
+    checksNamedCountThatFits, checksTileContentWidthPx,
 } from './lib/checksTileFit.js';
 import {
     ChecksTileState, MOST_RUNNING_NAMED, MOST_WAITING_NAMED, checksTilePointerWords, checksTileWords,
@@ -91,6 +94,19 @@ function newCutLabel(styleClass) {
     const label = new St.Label({style_class: styleClass, y_align: Clutter.ActorAlign.CENTER});
     label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
     return label;
+}
+
+/**
+ * Makes an actor follow the pointer's hover, so it takes the hover class and its row shows a tooltip, only where that
+ * changed.
+ *
+ * @param {St.Widget} actor - A hover row's actor.
+ * @param {boolean} isTracked - True to follow the hover.
+ * @returns {void}
+ */
+function setHoverTracked(actor, isTracked) {
+    if (actor.track_hover !== isTracked)
+        actor.track_hover = isTracked;
 }
 
 /**
@@ -183,11 +199,16 @@ class ChecksTile extends CockpitTileBase {
         });
         this._markInkClass = null;
         this._labelLine.add_child(this._markIcon);
-        // The first running check stands right after the mark, which carries its own gap.
+        // The first running check stands right after the mark, which carries its own gap; named however narrow the
+        // line, it alone can be too wide for it, so its label alone is cut.
         this._runningSlots = Array.from({length: MOST_RUNNING_NAMED}, (_, slotIndex) =>
-            this._buildCheckSlot(this._labelLine, {isFirstOnLine: slotIndex === 0}));
+            this._buildCheckSlot(this._labelLine, {isFirstOnLine: slotIndex === 0, isLabelCut: slotIndex === 0}));
         this._moreRunning = this._buildMoreRow(this._labelLine, MORE_STYLE_CLASS);
-        const leadActor = new St.BoxLayout({style_class: ITEM_STYLE_CLASS, track_hover: true, visible: false});
+        // Measures "+1" for this line; never shown.
+        this._moreRunningTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
+        this._labelLine.add_child(this._moreRunningTwinLabel);
+        // It follows the hover only while it has a tooltip (_showLead).
+        const leadActor = new St.BoxLayout({style_class: ITEM_STYLE_CLASS, track_hover: false, visible: false});
         this._leadLabel = newCutLabel(LABEL_STYLE_CLASS);
         this._leadInkClass = null;
         this._detailLabel = newCutLabel(QUIET_STYLE_CLASS);
@@ -223,11 +244,11 @@ class ChecksTile extends CockpitTileBase {
         this._waitingLine.add_child(this._waitingWordsLabel);
         // Every waiting check stands after the count, or after the check before it.
         this._waitingSlots = Array.from({length: MOST_WAITING_NAMED}, () =>
-            this._buildCheckSlot(this._waitingLine, {isFirstOnLine: false}));
+            this._buildCheckSlot(this._waitingLine, {isFirstOnLine: false, isLabelCut: false}));
         this._moreWaiting = this._buildMoreRow(this._waitingLine, MORE_STYLE_CLASS);
-        // Measures "+N more" at its widest and "+1" for the label line; never shown.
-        this._moreTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
-        this._waitingLine.add_child(this._moreTwinLabel);
+        // Measures "+N more" at its widest for this line; never shown.
+        this._moreWaitingTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
+        this._waitingLine.add_child(this._moreWaitingTwinLabel);
         this._dataBox.add_child(this._waitingLine);
     }
 
@@ -235,17 +256,19 @@ class ChecksTile extends CockpitTileBase {
      * Builds one named check's slot on a line: its label, "alone" and its age, a hover row.
      *
      * @param {St.BoxLayout} line - The line it stands on.
-     * @param {object} place - Where it stands on it.
+     * @param {object} place - Where it stands on it, and how.
      * @param {boolean} place.isFirstOnLine - It stands first, with no gap before it; otherwise
      *     CHECKS_TILE_ITEM_GAP_PX after what is before it.
+     * @param {boolean} place.isLabelCut - Its label is cut with an ellipsis at the most width it is given
+     *     (_capFirstRunningLabel); otherwise never cut.
      * @returns {{hoverRow: object, labelLabel: St.Label, aloneLabel: St.Label, ageLabel: St.Label}} The slot.
      */
-    _buildCheckSlot(line, {isFirstOnLine}) {
+    _buildCheckSlot(line, {isFirstOnLine, isLabelCut}) {
         const slotActor = new St.BoxLayout({
             style_class: ITEM_STYLE_CLASS, track_hover: true, visible: false,
             style: isFirstOnLine ? NO_GAP_STYLE : ITEM_GAP_STYLE,
         });
-        const labelLabel = newUncutLabel(LABEL_STYLE_CLASS);
+        const labelLabel = isLabelCut ? newCutLabel(LABEL_STYLE_CLASS) : newUncutLabel(LABEL_STYLE_CLASS);
         const aloneLabel = newUncutLabel(QUIET_STYLE_CLASS, {style: NO_GAP_STYLE});
         const ageLabel = newUncutLabel(QUIET_STYLE_CLASS, {style: WORD_GAP_STYLE});
         for (const slotPart of [labelLabel, aloneLabel, ageLabel])
@@ -326,11 +349,14 @@ class ChecksTile extends CockpitTileBase {
         const runningWidthsPx = mostWords.running.map((runningWords, slotIndex) =>
             this._setCheckSlotText(this._runningSlots[slotIndex], runningWords));
         const fewestRunningWords = checksTileWords(checks, {...reading, mostRunningNamed: 1});
+        const labelLineRoomPx = checksLabelLineRoomPx({contentWidthPx: this._contentWidthPx, hourBlockWidthPx});
+        const moreRunningWidthPx =
+            this._twinTextWidthPx(this._moreRunningTwinLabel, fewestRunningWords.moreRunningText);
         const runningNamed = checksNamedCountThatFits({
-            lineWidthPx: checksLabelLineRoomPx({contentWidthPx: this._contentWidthPx, hourBlockWidthPx}),
-            leadWidthPx: 0, itemWidthsPx: runningWidthsPx, totalCount: checks.running.length,
-            moreWidthPx: this._twinTextWidthPx(fewestRunningWords.moreRunningText), leastNamedCount: 1,
+            lineWidthPx: labelLineRoomPx, leadWidthPx: 0, itemWidthsPx: runningWidthsPx,
+            totalCount: checks.running.length, moreWidthPx: moreRunningWidthPx, leastNamedCount: 1,
         });
+        this._capFirstRunningLabel(labelLineRoomPx, runningNamed === 1 ? moreRunningWidthPx : 0);
         this._setWaitingLeadText(mostWords);
         const waitingLeadWidthPx = labelTextWidthPx(this._countLabel) + labelTextWidthPx(this._waitingWordsLabel);
         const waitingWidthsPx = mostWords.waiting.map((waitingWords, slotIndex) =>
@@ -339,18 +365,39 @@ class ChecksTile extends CockpitTileBase {
         const waitingNamed = checksNamedCountThatFits({
             lineWidthPx: this._contentWidthPx, leadWidthPx: waitingLeadWidthPx, itemWidthsPx: waitingWidthsPx,
             totalCount: Math.max(checks.waitingCount ?? 0, checks.waiting.length),
-            moreWidthPx: this._twinTextWidthPx(noneNamedWords.moreWaitingText),
+            moreWidthPx: this._twinTextWidthPx(this._moreWaitingTwinLabel, noneNamedWords.moreWaitingText),
         });
         return {runningNamed, waitingNamed};
     }
 
     /**
+     * Measures a "+N" text on its line's hidden twin; the text is set only where it changed.
+     *
+     * @param {St.Label} twinLabel - The line's twin.
      * @param {string|null} text - A "+N" text; null for none.
      * @returns {number} Its width on the hidden twin; 0 for none.
      */
-    _twinTextWidthPx(text) {
-        setLabelText(this._moreTwinLabel, text ?? '');
-        return labelTextWidthPx(this._moreTwinLabel);
+    _twinTextWidthPx(twinLabel, text) {
+        setLabelText(twinLabel, text ?? '');
+        return labelTextWidthPx(twinLabel);
+    }
+
+    /**
+     * Gives the first running check's label the most width its line leaves it (lib/checksTileFit.js
+     * checksFirstRunningLabelMostPx), from the texts its slot holds now, measured: a wider label is cut there, so the
+     * hour strip keeps its room. The style is set only where it changed.
+     *
+     * @param {number} labelLineRoomPx - The room the label line leaves for what runs.
+     * @param {number} moreWidthPx - "+1" (or "+N") after it, where the line shows one; 0 otherwise.
+     * @returns {void}
+     */
+    _capFirstRunningLabel(labelLineRoomPx, moreWidthPx) {
+        const slot = this._runningSlots[0];
+        const labelMostPx = checksFirstRunningLabelMostPx({
+            lineRoomPx: labelLineRoomPx, agePx: labelTextWidthPx(slot.ageLabel),
+            alonePx: labelTextWidthPx(slot.aloneLabel), moreWidthPx,
+        });
+        setActorStyle(slot.labelLabel, pixelLengthStyle('max-width', labelMostPx));
     }
 
     /**
@@ -415,7 +462,8 @@ class ChecksTile extends CockpitTileBase {
 
     /**
      * Shows the lead and its detail ("held 3m" and why, "next: billing tables", the idle words, "Checks" and "no
-     * data"), or hides them while checks run.
+     * data"), or hides them while checks run. It follows the hover only while it has tooltip lines, and takes the
+     * click its words hand on ("next:" the first waiting check's).
      *
      * @param {ReturnType<typeof checksTileWords>} words - The words.
      * @param {ReturnType<typeof checksTilePointerWords>} pointerWords - What the pointer finds on them.
@@ -431,7 +479,8 @@ class ChecksTile extends CockpitTileBase {
         this._leadInkClass = swapStyleClass(this._leadLabel, this._leadInkClass, leadInkClass);
         setLabelText(this._detailLabel, words.detailText ?? '');
         setActorStyle(this._detailLabel, words.detailText === null ? NO_GAP_STYLE : ITEM_GAP_STYLE);
-        this._showHoverRow(this._leadRow, pointerWords.leadTooltipLines);
+        setHoverTracked(this._leadRow.actor, pointerWords.leadTooltipLines.length > 0);
+        this._showHoverRow(this._leadRow, pointerWords.leadTooltipLines, pointerWords.leadSessionId);
     }
 
     /**

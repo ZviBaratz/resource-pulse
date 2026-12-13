@@ -8,7 +8,8 @@
 //   a session's strip. The waiting line: the count, then the next checks, then "+N more".
 // - How many checks a line names is worked out from the widths of their texts, measured, never from a count per width:
 //   a line names each check while it and the room "+N more" needs after it still fit, so the count of what is left
-//   out always has its room. The label line names one running check at least, whatever the width.
+//   out always has its room. The label line names one running check at least, whatever the width, and that check's
+//   label is cut to the room the line leaves it (checksFirstRunningLabelMostPx), so the hour strip stays whole.
 import {
     CHECKS_TILE_ITEM_GAP_PX, CHECKS_TILE_MARK_GAP_PX, CHECKS_TILE_MARK_SIZE_PX, CHECKS_TILE_STRIP_GAP_PX,
     CHECKS_TILE_WORD_GAP_PX, SESSION_STRIP_WIDTH_PX, TILE_BORDER_WIDTH_PX, TILE_PADDING_INLINE_PX,
@@ -59,6 +60,25 @@ export function checksLabelLineRoomPx({contentWidthPx, hourBlockWidthPx}) {
 export function checksItemWidthPx({labelPx, agePx, alonePx = 0}) {
     const alonePartPx = alonePx > 0 ? CHECKS_TILE_WORD_GAP_PX + alonePx : 0;
     return labelPx + alonePartPx + CHECKS_TILE_WORD_GAP_PX + agePx;
+}
+
+/**
+ * The most the first running check's label may take: the label line's room less what stands beside the label, its
+ * "alone" and its age, and "+N" after it where the line shows one, so the label line never runs past the hour strip.
+ * A label as wide or narrower is drawn whole; a wider one, as only the first running check can be (it is named
+ * however narrow the line), is cut there.
+ *
+ * @param {object} line - The line's lengths, each measured.
+ * @param {number} line.lineRoomPx - The room the label line leaves for what runs (checksLabelLineRoomPx).
+ * @param {number} line.agePx - The check's age text.
+ * @param {number} [line.alonePx] - "alone", for a check that runs alone; 0 or left out otherwise.
+ * @param {number} [line.moreWidthPx] - "+N" after it, where the line shows one; 0 or left out otherwise.
+ * @returns {number} The label's most width, never below 0.
+ */
+export function checksFirstRunningLabelMostPx({lineRoomPx, agePx, alonePx = 0, moreWidthPx = 0}) {
+    const besideLabelPx = checksItemWidthPx({labelPx: 0, agePx, alonePx});
+    const morePartPx = moreWidthPx > 0 ? CHECKS_TILE_ITEM_GAP_PX + moreWidthPx : 0;
+    return Math.max(0, lineRoomPx - besideLabelPx - morePartPx);
 }
 
 /**

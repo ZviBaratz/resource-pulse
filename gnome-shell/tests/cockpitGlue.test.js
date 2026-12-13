@@ -6635,8 +6635,9 @@ test('extension.js, its own methods on a stand-in: the layout drawn is the clien
 });
 
 test('checksTile.js: a running or a waiting check is a hover row given its session\'s id, so the base shows a hand and ' +
-    'a click calls onSessionActivated (the layer\'s, which focuses the session) only where a session queued it; ' +
-    '"+N more" and the lead ("held") are given no id, so they take no click; the hour strip is no hover row', () => {
+    'a click calls onSessionActivated (the layer\'s, which focuses the session) only where a session queued it; the ' +
+    'lead is given the id its words hand on ("next:" a waiting check\'s, nothing else any); "+N more" is given no id, ' +
+    'so it takes no click; the hour strip is no hover row', () => {
     const source = codeOf('checksTile.js');
     assertEqual({
         handedTheClick: occurrenceCount(source, 'onRowActivated: onSessionActivated'),
@@ -6646,11 +6647,40 @@ test('checksTile.js: a running or a waiting check is a hover row given its sessi
         handedTheClick: 1,
         shownRows: [
             'this._showHoverRow(slot.hoverRow, tooltipLines, sessionId);',
-            'this._showHoverRow(this._leadRow, pointerWords.leadTooltipLines);',
+            'this._showHoverRow(this._leadRow, pointerWords.leadTooltipLines, pointerWords.leadSessionId);',
             'this._showHoverRow(slot.hoverRow, tooltipLines, sessionId);',
             'this._showHoverRow(moreRow.hoverRow, tooltipLines);',
         ],
         stripIsARow: 0,
+    });
+});
+
+test('checksTile.js: each "+N" is measured on a hidden twin of its own line, so a Sample where neither count changed ' +
+    'sets no text on either; the first running check\'s label is cut with an ellipsis at the room its line leaves it ' +
+    '(lib/checksTileFit.js checksFirstRunningLabelMostPx), its most width set as a style only where it changed, so ' +
+    'a long label gives way before the hour strip; the lead takes the hover only while it has tooltip lines', () => {
+    const source = codeOf('checksTile.js');
+    const statements = statementsOf(source);
+    assertEqual({
+        twinsBuilt: statements.filter(statement => /^this\._\w+TwinLabel = /.test(statement)),
+        twinsMeasured: statements.filter(statement => statement.includes('this._twinTextWidthPx(')).length,
+        twinsSetByEachMeasure: occurrenceCount(methodBody(source, '_twinTextWidthPx('),
+            'setLabelText(twinLabel, text ?? \'\');'),
+        labelCutWhereAsked: occurrenceCount(source,
+            'const labelLabel = isLabelCut ? newCutLabel(LABEL_STYLE_CLASS) : newUncutLabel(LABEL_STYLE_CLASS);'),
+        firstRunningCut: occurrenceCount(source,
+            'this._buildCheckSlot(this._labelLine, {isFirstOnLine: slotIndex === 0, isLabelCut: slotIndex === 0}));'),
+        mostWidthSet: occurrenceCount(source,
+            'setActorStyle(slot.labelLabel, pixelLengthStyle(\'max-width\', labelMostPx));'),
+        leadHoverFollowsLines: occurrenceCount(methodBody(source, '_showLead('),
+            'setHoverTracked(this._leadRow.actor, pointerWords.leadTooltipLines.length > 0);'),
+    }, {
+        twinsBuilt: [
+            'this._moreRunningTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});',
+            'this._moreWaitingTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});',
+        ],
+        twinsMeasured: 2, twinsSetByEachMeasure: 1, labelCutWhereAsked: 1, firstRunningCut: 1, mostWidthSet: 1,
+        leadHoverFollowsLines: 1,
     });
 });
 
