@@ -764,3 +764,44 @@
 .rp-heaviest-row-counterpart {
   background-color: rgba(255, 255, 255, 0.06);
 }
+
+/* Added with the checks queue's tile. Every block above stays byte for byte as it was, and a table pins each one: an
+   older copy of the code sets none of these classes. The tile's two lines are the rows' size (the tiles' text
+   block); what is drawn top right is a session's hour strip, painted by the code. */
+
+/* The tile's lines: a check's label, the count and "Checks", white; its run or wait, "alone", the words after the
+   count and the lead's detail, quieter; "+N more" quieter still. */
+.rp-checks-tile {
+  color: #ffffff;
+}
+.rp-checks-count {
+  color: #ffffff;
+}
+.rp-checks-quiet,
+.rp-checks-no-data,
+.rp-checks-scale {
+  color: rgba(255, 255, 255, 0.62);
+}
+.rp-checks-more {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+/* A named check, "+N more" and "held", lit while the pointer is over it. */
+.rp-checks-item {
+  border-radius: 4px;
+}
+.rp-checks-item:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+/* The mark: muted, teal while a check runs (the CPU graph's, lib/drawingConstants.js CPU_GRAPH_RGBA). The mark and
+   "held" turn amber once the queue has been held for five minutes. */
+.rp-checks-mark {
+  color: rgba(255, 255, 255, 0.45);
+}
+.rp-checks-running {
+  color: #30adc4;
+}
+.rp-checks-amber {
+  color: #f0b429;
+}

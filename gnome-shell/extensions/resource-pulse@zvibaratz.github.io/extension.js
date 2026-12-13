@@ -106,6 +106,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {activatableWindowsByStacking} from './activatableWindows.js';
 import {PulseCard} from './card.js';
+import {CockpitChecksSource} from './cockpitChecksSource.js';
 import {CockpitClient} from './cockpitClient.js';
 import {CockpitLayer} from './cockpitLayer.js';
 import {CockpitLengthsMeasurer} from './cockpitLengthsMeasurer.js';
@@ -117,6 +118,7 @@ import {
     AgentsTrackRecorder, cockpitClientSessionsReading, cockpitClientSessionsSource, presentWorkingCount,
 } from './lib/agentsTrack.js';
 import {captionTooltipReadingsOf} from './lib/captionTooltipReadings.js';
+import {isChecksWatchWanted} from './lib/checksPresence.js';
 import {
     COCKPIT_SYSTEM_CARD_ID, COVER_FALLBACK_INTERVAL_SECONDS, CockpitClientEventType,
 } from './lib/constants.js';
@@ -254,6 +256,9 @@ export default class ResourcePulseExtension extends Extension {
         super(metadata);
         this._client = null;
         this._cockpitClient = null;
+        // The checks queue's source (cockpitChecksSource.js): made with the cockpit client, it asks the sampler for
+        // the checks only while the layout names the card.
+        this._checksSource = null;
         this._indicator = null;
         this._lengthsMeasurer = null;
         // The actor the measurer builds its hidden labels under, kept on the cockpit monitor (_newLengthsAnchor).
@@ -331,6 +336,10 @@ export default class ResourcePulseExtension extends Extension {
         // Kept the same way: the cockpit's layout the layer was drawn from (lib/cockpitWiring.js cockpitLayoutToKeep),
         // seeded into the next cockpit client, so after an unlock or a blank the cockpit is drawn at once.
         this._lastCockpitLayout = null;
+        // Kept the same way: whether the last enable drew no checks queue, the sampler having said there is none, so
+        // the next draws none either until the sampler answers otherwise, and an unlock does not make the tile come
+        // and go.
+        this._isChecksAbsentKept = false;
         // Kept the same way: whether the journal line for a cockpit held back by its work area was written since
         // that began, so it is written once, and not again at each unlock or blank while it lasts.
         this._isCockpitHeldBackLineWritten = false;
@@ -373,6 +382,11 @@ export default class ResourcePulseExtension extends Extension {
             // Held from here to disable, seen or not, so the top bar's mark and the captions follow the cockpit while
             // it is covered; the watch alone follows what is seen (_syncCockpitWatch).
             this._cockpitClient.setSubscriptionWanted(true);
+            this._checksSource = new CockpitChecksSource({
+                errorLog: this._clientLog, isAbsentAtStart: this._isChecksAbsentKept,
+                onPresenceChanged: () => this._onChecksPresenceChanged(),
+                onChecksChanged: () => this._layer?.onChecksChanged(),
+            });
             this._followOverviewWithDetailWatch();
             this._followHistoriesForAgentsTrack();
             this._lengthsMeasurer = this._newLengthsMeasurer();
@@ -700,6 +714,10 @@ export default class ResourcePulseExtension extends Extension {
         this._isCockpitSeen = isSeen;
         this._cockpitClient?.setWatchWanted(isSeen);
         this._layer?.setSeen(isSeen);
+        this._checksSource?.setWatchWanted(isChecksWatchWanted({
+            visiblePartIds: this._visiblePartIds, checksPartIds: this._layer?.checksPartIds ?? [],
+            isOverviewVisible: this._isOverviewVisible,
+        }));
         this._syncLayerReader();
     }
 
@@ -885,6 +903,7 @@ export default class ResourcePulseExtension extends Extension {
             this._syncCardCover();
         else
             this._syncCoverFallbackTimer();
+        this._checksSource?.onSample();
         this._repaintFrozenCardsIfDue();
         this._layer?.onSampleTick();
     }
@@ -1516,6 +1535,7 @@ export default class ResourcePulseExtension extends Extension {
      * @returns {string} The CockpitLayerChange made: anything but NONE placed what is drawn.
      */
     _syncCockpitLayer(isLayoutEvent) {
+        this._checksSource?.followLayout(this._cockpitClient.layout);
         const layerChange = this._cockpitLayerChangeNow(isLayoutEvent);
         if (layerChange === CockpitLayerChange.REMOVE) {
             this._removeCockpitLayer();
@@ -1524,6 +1544,29 @@ export default class ResourcePulseExtension extends Extension {
             this._drawCockpitLayer(layerChange);
         }
         return layerChange;
+    }
+
+    /**
+     * The layout the cockpit is drawn from: the cockpit client's, without the checks queue's card where the sampler
+     * says there is no queue (cockpitChecksSource.js layoutToDraw), so the cockpit is then composed and drawn exactly
+     * as from a layout that never named it.
+     *
+     * @returns {object|null} The layout; null while the client holds none.
+     */
+    _cockpitLayoutToDraw() {
+        const layout = this._cockpitClient.layout;
+        return this._checksSource?.layoutToDraw(layout) ?? layout;
+    }
+
+    /**
+     * Whether the checks queue's card is drawn changed (the sampler answered): kept for the next enable, and the
+     * layer follows the new layout to draw as at a layout event, so the cockpit is composed once more.
+     *
+     * @returns {void}
+     */
+    _onChecksPresenceChanged() {
+        this._isChecksAbsentKept = this._checksSource.isAbsent;
+        this._syncCockpitLayer(true);
     }
 
     /**
@@ -1541,7 +1584,7 @@ export default class ResourcePulseExtension extends Extension {
      */
     _cockpitLayerChangeNow(isLayoutEvent) {
         const clientState = this._cockpitClient.state;
-        const layout = this._cockpitClient.layout;
+        const layout = this._cockpitLayoutToDraw();
         const failedLayout = this._failedCockpitLayout;
         if (layout !== null)
             this._askDisplayConfigForTheseMonitors();
@@ -1805,7 +1848,7 @@ export default class ResourcePulseExtension extends Extension {
             if (layerChange === CockpitLayerChange.ADD)
                 this._addCockpitLayer();
             else if (layerChange === CockpitLayerChange.REBUILD)
-                this._layer.setLayout(this._cockpitClient.layout);
+                this._layer.setLayout(this._cockpitLayoutToDraw());
             this._placeAfterLayerChange();
         } catch (error) {
             this._fallBackToTopRightCard(error);
@@ -1836,7 +1879,7 @@ export default class ResourcePulseExtension extends Extension {
      * @returns {void}
      */
     _fallBackToTopRightCard(error) {
-        this._failedCockpitLayout = this._cockpitClient.layout;
+        this._failedCockpitLayout = this._cockpitLayoutToDraw();
         const errorText = describeErrorWithStack(error);
         this._errorLog.log(`could not draw the cockpit layer, so the card is drawn top right: ${errorText}`,
             COCKPIT_LAYER_FAILURE_LOG_KEY);
@@ -1876,14 +1919,16 @@ export default class ResourcePulseExtension extends Extension {
         // for a theme node it cannot give.
         this._card.setFrozen(true);
         this._card.get_parent()?.remove_child(this._card);
-        const {sheet} = this._cockpitLengthsFor(this._cockpitClient.layout.groups);
+        const layout = this._cockpitLayoutToDraw();
+        const {sheet} = this._cockpitLengthsFor(layout.groups);
         this._layer = new CockpitLayer({
             cockpitClient: this._cockpitClient, pulseClient: this._client, agentsRecorder: this._agentsRecorder,
             errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),
             onWaitingActivated: () => this._activateLongestWait(),
             captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
                 this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
-            sessionsSidePaddingPx: sheet.sessions.sidePaddingPx,
+            sessionsSidePaddingPx: sheet.sessions.sidePaddingPx, layout,
+            checksSourceNow: () => this._checksSource,
         });
         this._layer.setSeen(this._isCockpitSeen);
         this._layer.setLights(this._indicator?.litCaptions ?? null, {mayFade: false});
@@ -2061,6 +2106,7 @@ export default class ResourcePulseExtension extends Extension {
         const lengthsAnchor = this._lengthsAnchor;
         const client = this._client;
         const cockpitClient = this._cockpitClient;
+        const checksSource = this._checksSource;
         const displayConfigReader = this._displayConfigReader;
         const cardCoverListenerId = this._cardCoverListenerId;
         const cockpitListenerId = this._cockpitListenerId;
@@ -2074,13 +2120,16 @@ export default class ResourcePulseExtension extends Extension {
         }
         // The layout the layer was drawn from (none once SKIPPED, nor one that failed to draw in this enable); with no
         // client the layout already kept stays.
+        // Judged as it was drawn, it is kept as the client names its cards, the checks queue's included where it does:
+        // the next enable decides again whether to draw that card.
         try {
-            this._lastCockpitLayout = cockpitClient === null
-                ? this._lastCockpitLayout
-                : cockpitLayoutToKeep({
-                    clientState: cockpitClient.state, layout: cockpitClient.layout,
+            if (cockpitClient !== null) {
+                const drawnLayoutToKeep = cockpitLayoutToKeep({
+                    clientState: cockpitClient.state, layout: this._cockpitLayoutToDraw(),
                     failedLayout: this._failedCockpitLayout,
                 });
+                this._lastCockpitLayout = drawnLayoutToKeep === null ? null : cockpitClient.layout;
+            }
         } catch (error) {
             this._logTearDownFailure('read the cockpit client\'s layout', error);
         }
@@ -2100,8 +2149,10 @@ export default class ResourcePulseExtension extends Extension {
         this._isSessionsFirstAnswerAwaited = false;
         this._placementsOwedAfterStartup = 0;
         this._lastCockpitSeen = NOTHING_OF_THE_COCKPIT_SEEN;
+        this._isChecksAbsentKept = checksSource?.isAbsent ?? this._isChecksAbsentKept;
         this._client = null;
         this._cockpitClient = null;
+        this._checksSource = null;
         this._displayConfigReader = null;
         this._displayConfigState = null;
         this._isDisplayConfigAsked = false;
@@ -2153,6 +2204,7 @@ export default class ResourcePulseExtension extends Extension {
             {name: 'destroy the indicator', run: () => indicator?.destroy()},
             {name: 'destroy the lengths measurer', run: () => lengthsMeasurer?.destroy()},
             {name: 'destroy the lengths anchor', run: () => lengthsAnchor?.destroy()},
+            {name: 'destroy the checks queue\'s source', run: () => checksSource?.destroy()},
             {name: 'destroy the cockpit client', run: () => cockpitClient?.destroy()},
             {name: 'destroy the client', run: () => client?.destroy()},
         ], (stepName, error) => this._logTearDownFailure(stepName, error));

@@ -100,6 +100,10 @@ const TILE_LAYOUT_PARTS_BY_CARD_ID = Object.freeze({
         textWidthsPx: lengths.textWidthsPx.sessions,
         columnGapPx: lengths.sheet.sessions.columnGapPx,
     }),
+    // The checks queue's tile has one form: its two lines are each a row's line box.
+    [COCKPIT_TILE_CARD_ID.CHECKS]: ({lengths}) => ({
+        lineBoxesPx: lengths.lineBoxesPx,
+    }),
 });
 
 /**

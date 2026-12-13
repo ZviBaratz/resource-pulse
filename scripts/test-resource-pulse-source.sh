@@ -112,7 +112,7 @@ fi
 # there proves the file parsed.
 for tile_file in cockpitTileBase.js heaviestTile.js connectionsTile.js sessionsTile.js sessionsTileColumns.js \
   sessionsTileRow.js sessionsTileStrip.js sessionsTileCells.js monitorTile.js monitorLayout.js monitorPlotMoment.js \
-  cockpitCaptionPlate.js; do
+  cockpitCaptionPlate.js checksTile.js checksHourStrip.js; do
   tile_path="$EXT_DIR/$tile_file"
   row_name="$tile_file parses and gets as far as its Clutter import"
   if [[ ! -r "$tile_path" ]]; then
@@ -197,17 +197,19 @@ shell_side_files_matching() {
 }
 
 # lib/, pulseClient.js, pulseServiceStart.js, serviceLink.js, cockpitClient.js,
-# samplerSessionsClient.js, samplerChecksClient.js, busReplies.js,
+# samplerSessionsClient.js, samplerChecksClient.js, cockpitChecksSource.js, busReplies.js,
 # displayConfig.js, cockpitSourceDrawing.js, graph.js and traceGraph.js run under plain gjs in
 # the JS rows above, which only works while they import nothing from the Shell.
 # A listed file that is missing fails the row: an absent file contains nothing,
 # which is not a pass.
 PURE_MODULE_PATHS=("$EXT_DIR/pulseClient.js" "$EXT_DIR/pulseServiceStart.js" "$EXT_DIR/serviceLink.js"
   "$EXT_DIR/cockpitClient.js" "$EXT_DIR/samplerSessionsClient.js"
-  "$EXT_DIR/samplerChecksClient.js" "$EXT_DIR/busReplies.js" "$EXT_DIR/displayConfig.js"
+  "$EXT_DIR/samplerChecksClient.js" "$EXT_DIR/cockpitChecksSource.js" "$EXT_DIR/busReplies.js"
+  "$EXT_DIR/displayConfig.js"
   "$EXT_DIR/cockpitSourceDrawing.js" "$EXT_DIR/graph.js" "$EXT_DIR/traceGraph.js")
 row_name="lib/, pulseClient.js, pulseServiceStart.js, serviceLink.js, cockpitClient.js, samplerSessionsClient.js,"
-row_name+=" samplerChecksClient.js, busReplies.js, displayConfig.js, cockpitSourceDrawing.js, graph.js and traceGraph.js import nothing from resource:///"
+row_name+=" samplerChecksClient.js, cockpitChecksSource.js, busReplies.js, displayConfig.js, cockpitSourceDrawing.js,"
+row_name+=" graph.js and traceGraph.js import nothing from resource:///"
 if ! list_files_under "$EXT_DIR/lib" LIB_MODULE_PATHS -type f -name '*.js'; then
   bad "$row_name — cannot list the JavaScript under $EXT_DIR/lib"
 elif (( ${#LIB_MODULE_PATHS[@]} == 0 )); then
@@ -559,20 +561,21 @@ check "no shell-side file overrides vfunc_paint or vfunc_paint_node: a planted o
 # card left behind would show frozen numbers as live, the indicator, then the
 # lengths measurer the indicator's Sessions tile was handed, the anchor that
 # measurer builds its hidden labels under (after it, since the measurer follows
-# the anchor's destroy), and last the two clients.
+# the anchor's destroy), the checks queue's source, and last the two clients.
 EXTENSION_JS="$EXT_DIR/extension.js"
 teardown_destroy_order="$(grep -E "run: \(\) => [A-Za-z]+\?\.destroy\(\)" "$EXTENSION_JS" 2>/dev/null \
   | sed -E 's/.*=> ([A-Za-z]+)\?\.destroy.*/\1/' | tr '\n' ' ')"
-check "extension.js tears down in guarded steps (runEveryStep): the DisplayConfig read, the layer, the card, the indicator, the lengths measurer, its anchor, the cockpit client, then the client" \
+check "extension.js tears down in guarded steps (runEveryStep): the DisplayConfig read, the layer, the card, the indicator, the lengths measurer, its anchor, the checks queue's source, the cockpit client, then the client" \
   "$teardown_destroy_order|$(grep -c -F 'runEveryStep([' "$EXTENSION_JS" 2>/dev/null)" \
-  "displayConfigReader layer card indicator lengthsMeasurer lengthsAnchor cockpitClient client |1"
+  "displayConfigReader layer card indicator lengthsMeasurer lengthsAnchor checksSource cockpitClient client |1"
 # The client's own failures (a StartUnit refused, a call timed out) heal by
 # themselves, so they stay warnings; the extension's teardown failures are
 # errors. Each kind has one limiter that outlives every enable.
-# Three clients take it: the pulse client, the cockpit client and the
+# Four clients take it: the pulse client, the cockpit client, the checks
+# queue's source (for the client of the sampler's queue it makes) and the
 # DisplayConfig reader.
 check "extension.js hands every client one rate-limited logger that writes warnings and spans enables" \
-  "$(grep -c -F 'errorLog: this._clientLog' "$EXTENSION_JS" 2>/dev/null):$(grep -c -E 'this\._clientLog = new RateLimitedLogger\(\{nowUsec, write: line => console\.warn\(line\)\}\)' "$EXTENSION_JS" 2>/dev/null)" "3:1"
+  "$(grep -c -F 'errorLog: this._clientLog' "$EXTENSION_JS" 2>/dev/null):$(grep -c -E 'this\._clientLog = new RateLimitedLogger\(\{nowUsec, write: line => console\.warn\(line\)\}\)' "$EXTENSION_JS" 2>/dev/null)" "4:1"
 # A client lives for one enable (every unlock and blank makes a new one), so the
 # last good clock label is kept in the extension, as the loggers are: set once,
 # saved from the client before teardown destroys it and never reset there, and
@@ -599,12 +602,17 @@ check "extension.js keeps the last good clock label across enables: set once, sa
 # cockpitLayoutToKeep keeps: none once the cockpit is SKIPPED, nor one that
 # failed to build in this enable, so a broken layout is never
 # seeded into the next enable), never reset there, and seeded into each new
-# cockpit client as its cached layout. The call's argument lines are read
-# joined, from the line after its opening one to its closing one.
-LAYOUT_SAVE_STATEMENT='this._lastCockpitLayout = cockpitClient === null'
-LAYOUT_KEPT_STATEMENT=': cockpitLayoutToKeep({'
-LAYOUT_KEPT_ARGUMENTS='clientState: cockpitClient.state, layout: cockpitClient.layout, failedLayout: this._failedCockpitLayout, });'
+# cockpit client as its cached layout. It is judged as it was drawn (without the
+# checks queue's card where the sampler serves no queue, as the layout that
+# failed was drawn) and kept as the client names it. With no cockpit client the
+# layout already kept stays. The call's argument lines are read joined, from
+# the line after its opening one to its closing one, and the line after them
+# keeps the client's layout.
+LAYOUT_SAVE_STATEMENT='if (cockpitClient !== null) {'
+LAYOUT_KEPT_STATEMENT='const drawnLayoutToKeep = cockpitLayoutToKeep({'
+LAYOUT_KEPT_ARGUMENTS='clientState: cockpitClient.state, layout: this._cockpitLayoutToDraw(), failedLayout: this._failedCockpitLayout, });'
 LAYOUT_KEPT_ARGUMENT_LINE_COUNT=3
+LAYOUT_KEPT_ASSIGNMENT='this._lastCockpitLayout = drawnLayoutToKeep === null ? null : cockpitClient.layout;'
 COCKPIT_CLIENT_DESTROY_STEP="{name: 'destroy the cockpit client', run: () => cockpitClient?.destroy()},"
 layout_save_line_number="$(grep -n -x -F "$LAYOUT_SAVE_STATEMENT" <<<"$teardown_lines" | head -n 1 | cut -d: -f1)"
 layout_kept_line_number="$(grep -n -x -F "$LAYOUT_KEPT_STATEMENT" <<<"$teardown_lines" | head -n 1 | cut -d: -f1)"
@@ -612,7 +620,7 @@ cockpit_destroy_line_number="$(grep -n -x -F "$COCKPIT_CLIENT_DESTROY_STEP" <<<"
   | head -n 1 | cut -d: -f1)"
 layout_saved_before_destroy="no"
 if [[ -n "$layout_save_line_number" && -n "$layout_kept_line_number" && -n "$cockpit_destroy_line_number" ]] \
-  && (( layout_save_line_number + 2 == layout_kept_line_number )) \
+  && (( layout_save_line_number + 1 == layout_kept_line_number )) \
   && (( layout_kept_line_number < cockpit_destroy_line_number )); then
   layout_saved_before_destroy="yes"
 fi
@@ -622,7 +630,9 @@ if [[ -n "$layout_kept_line_number" ]]; then
   layout_kept_last_argument_line=$(( layout_kept_line_number + LAYOUT_KEPT_ARGUMENT_LINE_COUNT ))
   layout_kept_arguments="$(sed -n "${layout_kept_first_argument_line},${layout_kept_last_argument_line}p" \
     <<<"$teardown_lines" | tr '\n' ' ')"
-  if [[ "${layout_kept_arguments% }" == "$LAYOUT_KEPT_ARGUMENTS" ]]; then
+  layout_kept_assignment="$(sed -n "$(( layout_kept_last_argument_line + 1 ))p" <<<"$teardown_lines")"
+  if [[ "${layout_kept_arguments% }" == "$LAYOUT_KEPT_ARGUMENTS" \
+    && "$layout_kept_assignment" == "$LAYOUT_KEPT_ASSIGNMENT" ]]; then
     layout_failed_not_kept="yes"
   fi
 fi
@@ -876,7 +886,7 @@ sorted_closure() {
 # and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
 # (dropdownSessions.js, which indicator.js imports) imports three of them, for
 # its Sessions tile (cockpitSourceDrawing.js, cockpitTooltip.js and
-# lib/cockpitWiring.js), with lib/teardown.js, one of the five both sides share;
+# lib/cockpitWiring.js), with lib/teardown.js, one of the seven both sides share;
 # indicator.js imports cockpitTooltip.js itself too, for its caption line's tooltip.
 # indicator.js also reaches lib/cockpitCaptions.js, and through it
 # lib/mountFaults.js, for the captions it judges from the cockpit client. The
@@ -908,16 +918,23 @@ sorted_closure() {
 # with its arrangements, column and checks tile modules, lib/keptCockpitComposition.js with
 # lib/sessionsColumnCount.js, and lib/cockpitHeldBackLine.js with
 # lib/cockpitLeastWorkAreas.js; and lib/captionTooltipReadings.js, what a caption's
-# tooltip reads from the two clients.
+# tooltip reads from the two clients. The checks queue's tile comes where a layout
+# names it: cockpitChecksSource.js with lib/checksPresence.js, the client of the
+# sampler's queue (samplerChecksClient.js, with lib/checksProtocol.js and through it
+# lib/nameGuard.js), and the tile (checksTile.js, with checksHourStrip.js,
+# lib/checksHour.js and through it lib/sessionStateHistory.js, lib/checksTileFit.js
+# and lib/checksTileWords.js).
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
-EXPECTED_SHELL_CLOSURE='activatableWindows.js busReplies.js card.js cockpitCaptionPlate.js cockpitClient.js cockpitLayer.js '
+EXPECTED_SHELL_CLOSURE='activatableWindows.js busReplies.js card.js checksHourStrip.js checksTile.js '
+EXPECTED_SHELL_CLOSURE+='cockpitCaptionPlate.js cockpitChecksSource.js cockpitClient.js cockpitLayer.js '
 EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
 EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
 EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js groupWindows.js heaviestTile.js '
 EXPECTED_SHELL_CLOSURE+='indicator.js '
 EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/appGroups.js lib/captionTooltipReadings.js lib/cardRepaint.js '
-EXPECTED_SHELL_CLOSURE+='lib/chipMarkup.js lib/clickDestinations.js '
+EXPECTED_SHELL_CLOSURE+='lib/checksHour.js lib/checksPresence.js lib/checksProtocol.js lib/checksTileFit.js '
+EXPECTED_SHELL_CLOSURE+='lib/checksTileWords.js lib/chipMarkup.js lib/clickDestinations.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js lib/cockpitCompositionChecks.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionGroups.js '
@@ -936,11 +953,12 @@ EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machine
 EXPECTED_SHELL_CLOSURE+='lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
 EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '
 EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/monitorLanes.js lib/monitorPresentBoxes.js lib/monitorText.js '
-EXPECTED_SHELL_CLOSURE+='lib/mountFaults.js '
+EXPECTED_SHELL_CLOSURE+='lib/mountFaults.js lib/nameGuard.js '
 EXPECTED_SHELL_CLOSURE+='lib/plateCaptions.js lib/plateCells.js lib/plotMoment.js lib/plotMomentPlaces.js '
 EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
 EXPECTED_SHELL_CLOSURE+='lib/protocol.js lib/pulseSnapshots.js lib/sessionOrder.js '
-EXPECTED_SHELL_CLOSURE+='lib/sessionsColumnCount.js lib/sessionsFlow.js lib/sessionsProtocol.js '
+EXPECTED_SHELL_CLOSURE+='lib/sessionStateHistory.js lib/sessionsColumnCount.js lib/sessionsFlow.js '
+EXPECTED_SHELL_CLOSURE+='lib/sessionsProtocol.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsTileContent.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js lib/surfaceLuminance.js '
 EXPECTED_SHELL_CLOSURE+='lib/teardown.js lib/tileLineBoxes.js lib/tileRenderGate.js lib/tooltipMarkup.js '
@@ -948,7 +966,8 @@ EXPECTED_SHELL_CLOSURE+='lib/topbarColumns.js '
 EXPECTED_SHELL_CLOSURE+='lib/traceRaster.js lib/visibility.js lib/wiring.js lib/wrappedRows.js '
 EXPECTED_SHELL_CLOSURE+='machineCaptionsRow.js machineMark.js monitorGraph.js monitorLayout.js '
 EXPECTED_SHELL_CLOSURE+='monitorPlotMoment.js monitorTile.js pulseClient.js pulseServiceStart.js '
-EXPECTED_SHELL_CLOSURE+='resourcesApp.js samplerSessionsClient.js serviceLink.js sessionsTile.js '
+EXPECTED_SHELL_CLOSURE+='resourcesApp.js samplerChecksClient.js samplerSessionsClient.js serviceLink.js '
+EXPECTED_SHELL_CLOSURE+='sessionsTile.js '
 EXPECTED_SHELL_CLOSURE+='sessionsTileCells.js sessionsTileColumns.js sessionsTileRow.js '
 EXPECTED_SHELL_CLOSURE+='sessionsTileStrip.js traceGraph.js wrappedRowsLayout.js '
 check "closure: on the real tree, extension.js gives exactly the modules it imports, directly or not" \
@@ -958,9 +977,10 @@ check "closure: on the real tree, extension.js gives exactly the modules it impo
 # service/herdrSocket.js and service/sources/'s claudeSessionFiles, mounts,
 # network, sessions and sourceIo), the file helpers (service/fileIo.js), and
 # lib/'s claudeSessionFiles, cockpitConfig, mounts, nameGuard, network,
-# processTree, procPid, sessions and sessionStateHistory, with the five it shares
-# with the shell. A module that joins or leaves it changes what restarts the
-# cockpit, so it is pinned whole, like the shell's.
+# processTree, procPid, sessions and sessionStateHistory, with the seven it shares
+# with the shell (two of them, nameGuard and sessionStateHistory, through the
+# checks queue's tile). A module that joins or leaves it changes what restarts
+# the cockpit, so it is pinned whole, like the shell's.
 EXPECTED_COCKPIT_CLOSURE='lib/claudeSessionFiles.js '
 EXPECTED_COCKPIT_CLOSURE+='lib/cockpitConfig.js lib/cockpitProtocol.js lib/constants.js lib/errorLog.js '
 EXPECTED_COCKPIT_CLOSURE+='lib/jsonFields.js lib/mounts.js lib/nameGuard.js lib/network.js lib/procPid.js '
@@ -1206,7 +1226,7 @@ check "no file under service/ or lib/ names a stat-only path outside lib/constan
   "real: $(stat_only_mentions "$EXT_DIR") fixture: $(stat_only_mentions "$STAT_ONLY_FIXTURE_DIR")" \
   "real: named-in=[] list=closed fixture: named-in=[lib/constants.js service/sources/planted.js service/sources/plantedLocal.js] list=closed"
 
-EXPECTED_ROWS=69
+EXPECTED_ROWS=71
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

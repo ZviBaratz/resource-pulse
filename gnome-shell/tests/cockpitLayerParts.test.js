@@ -126,6 +126,25 @@ test('cockpitLayerParts: each tile is handed its rectangle\'s size, its form and
     });
 });
 
+test('cockpitLayerParts: the checks queue\'s tile is handed its rectangle\'s size and the line boxes, in the agents ' +
+    'group or the machine group; the layer holds it and its group\'s plate carries Checks held', () => {
+    const inTheAgents = [TEMPLATE_GROUPS[0], {...TEMPLATE_GROUPS[1], cards: ['sessions', 'checks']}];
+    const inTheMachine = [{...TEMPLATE_GROUPS[0], cards: [...TEMPLATE_GROUPS[0].cards, 'checks']}, TEMPLATE_GROUPS[1]];
+    const {plates, tileCardIds} = cockpitLayerPartsOf(inTheAgents);
+    const sizesOf = layout => [layout.heightPx, layout.lineBoxesPx, Object.keys(layout).sort()];
+    assertEqual({
+        agents: sizesOf(tileLayoutOf(inTheAgents, 'checks')),
+        machine: sizesOf(tileLayoutOf(inTheMachine, 'checks')),
+        tileCardIds,
+        lastCaptions: plates.map(({plateCaptions}) => plateCaptions.captions.at(-1)),
+    }, {
+        agents: [72, LINE_BOXES_PX, ['heightPx', 'lineBoxesPx', 'widthPx']],
+        machine: [72, LINE_BOXES_PX, ['heightPx', 'lineBoxesPx', 'widthPx']],
+        tileCardIds: ['system', 'apps', 'connections', 'sessions', 'checks'],
+        lastCaptions: ['Stale', 'Checks held'],
+    });
+});
+
 test('cockpitLayerParts: the monitor draws its agents track only where the layout draws the Sessions tile, ' +
     'whatever form it takes: a layout with no sessions card hands it none', () => {
     assertEqual({

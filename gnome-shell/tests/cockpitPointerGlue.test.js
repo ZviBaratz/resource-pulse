@@ -1128,6 +1128,7 @@ test('cockpitLayer.js: each Sample, after the pacing, refreshes the tooltip of a
     });
     const layerStandIn = {
         _pacing: {onSample: () => calls.push('pacing')},
+        _drawChecksAtSample: () => calls.push('checks'),
         _plates: [{plateId: 'plate:0'}, {plateId: 'plate:1'}],
         _partsById: new Map([['plate:0', plateWith('plate:0', false)], ['plate:1', plateWith('plate:1', true)]]),
         _guardPartDraw: drawStep => {
@@ -1137,7 +1138,7 @@ test('cockpitLayer.js: each Sample, after the pacing, refreshes the tooltip of a
     };
     layerStandIn._refreshHoveredCaptions = compiledMethodOf(LAYER_SOURCE_FILE, '_refreshHoveredCaptions() {', []);
     compiledMethodOf(LAYER_SOURCE_FILE, 'onSampleTick() {', []).call(layerStandIn);
-    assertEqual(calls, ['pacing', 'guarded', 'refresh plate:1']);
+    assertEqual(calls, ['pacing', 'checks', 'guarded', 'refresh plate:1']);
 });
 
 test('extension.js: a click on a lit "Waiting on you" goes to the session that has waited longest, as the waiting ' +

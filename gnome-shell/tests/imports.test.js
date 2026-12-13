@@ -15,12 +15,12 @@ const GLUE_FILE_NAMES = [
     'cockpitLayer.js', 'cockpitLengthsMeasurer.js', 'cockpitTileBase.js', 'heaviestTile.js', 'connectionsTile.js',
     'sessionsTile.js', 'sessionsTileColumns.js', 'sessionsTileRow.js', 'sessionsTileStrip.js', 'sessionsTileCells.js',
     'monitorTile.js', 'monitorLayout.js', 'monitorPlotMoment.js',
-    'cockpitCaptionPlate.js',
+    'cockpitCaptionPlate.js', 'checksTile.js', 'checksHourStrip.js',
 ];
 /** The modules outside lib/ that plain gjs can load (lib/ is listed from the disk). */
 const PURE_TOP_LEVEL_FILE_NAMES = [
     'pulseClient.js', 'pulseServiceStart.js', 'serviceLink.js', 'cockpitClient.js', 'samplerSessionsClient.js',
-    'samplerChecksClient.js', 'busReplies.js',
+    'samplerChecksClient.js', 'cockpitChecksSource.js', 'busReplies.js',
     'displayConfig.js',
     'cockpitSourceDrawing.js', 'graph.js', 'traceGraph.js', 'monitorGraph.js',
 ];

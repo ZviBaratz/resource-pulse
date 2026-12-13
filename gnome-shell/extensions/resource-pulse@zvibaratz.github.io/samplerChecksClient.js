@@ -145,6 +145,15 @@ export class SamplerChecksClient {
         return this._isAbsent;
     }
 
+    /**
+     * @returns {boolean} True once the current owner has answered whether there is anything to draw: checks read, or
+     *     nothing to draw. False before any owner, after it leaves and after a read that failed, when isAbsent is only
+     *     what the last owner said.
+     */
+    get hasOwnerAnswered() {
+        return this._hasChecksFromOwner || this._isOwnerAbsent;
+    }
+
     /** @returns {boolean} True while the current owner holds a WatchChecks of this client's. */
     get isWatchHeld() {
         return this._isWatchHeld;

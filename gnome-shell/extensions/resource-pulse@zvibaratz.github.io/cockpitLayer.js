@@ -1,7 +1,8 @@
 // The cockpit's layer: one actor in the layout manager's background group, above the wallpaper and below every window
 // (ding's DESKTOP window included), holding the cockpit on its monitor: a caption plate (cockpitCaptionPlate.js) for
 // each group of the layout that draws a card, and a tile for each card this release draws (the monitor, Heaviest,
-// Connections and Sessions), each at the rectangle one composition gives it (lib/cockpitComposition.js). Shell glue
+// Connections, Sessions and the checks queue), each at the rectangle one composition gives it
+// (lib/cockpitComposition.js). Shell glue
 // only: which parts a layout has and what each is handed is decided in lib/ (cockpitLayerParts.js, cockpitWiring.js);
 // this file reads the two clients, calls those rules and assigns.
 //
@@ -27,6 +28,12 @@
 //   draws the latest at once; what the pacing held while nothing of the cockpit was seen (the overview open) is drawn
 //   as it is seen again, never live, so it shows at once; each Sample while the cockpit is seen pulls its suspect
 //   sources (pullIfSuspicious).
+//   The checks queue's tile draws the checks the extension's source holds (cockpitChecksSource.js, read through
+//   checksSourceNow): at each Sample, so its ages move with no message, and at each answer the source tells
+//   (onChecksChanged); never while a read it waits for is on its way, so coming back into view it keeps what it drew.
+//   Held long enough to be amber, it lights "Checks held" on its group's plate (lib/plateCells.js
+//   plateLightsWithChecksHeld), and the layer answers that caption's tooltip itself, as the indicator does not show
+//   the queue. A tile the composition leaves out (the checks queue's, where its group has no room for it) is hidden.
 //   The plates show what is lit, as the layer is told it (setLights), and whether its change may fade "Waiting on
 //   you" in; a plate built at a layout change is given what is lit with no fade.
 // - A click on the monitor, or on a plate's wait or Swapping lit, opens the system monitor on the page that shows more
@@ -47,17 +54,21 @@
 // destroy() removes everything the layer added outside itself, each step guarded: both client listeners and the
 // pacing (its fallback timeout) first, so nothing runs against a half-destroyed tile; then the tiles, the plates,
 // and last the tooltip, which a tile hides as it goes.
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {ChecksTile} from './checksTile.js';
 import {CockpitCaptionPlate} from './cockpitCaptionPlate.js';
 import {CockpitSourcePacing, drawCockpitDataCard} from './cockpitSourceDrawing.js';
 import {CockpitTooltip} from './cockpitTooltip.js';
 import {ConnectionsTile} from './connectionsTile.js';
 import {goToGroup, hasWindowOfGroup} from './groupWindows.js';
 import {HeaviestTile} from './heaviestTile.js';
+import {CHECKS_CARD_ID} from './lib/checksPresence.js';
+import {checksHeldCaptionTooltipLines, isChecksQueueHeld} from './lib/checksTileWords.js';
 import {COCKPIT_SYSTEM_CARD_ID} from './lib/constants.js';
 import {appsNoDataSinceClockLabel} from './lib/cockpitFormat.js';
 import {
@@ -66,6 +77,8 @@ import {
 } from './lib/cockpitLayerParts.js';
 import {cockpitPlateId} from './lib/cockpitWiring.js';
 import {describeErrorWithStack, runLoggingFailure} from './lib/errorLog.js';
+import {PlateCaption} from './lib/plateCaptions.js';
+import {plateLightsWithChecksHeld} from './lib/plateCells.js';
 import {runEveryStep} from './lib/teardown.js';
 import {MonitorTile} from './monitorTile.js';
 import {openResourcesApp} from './resourcesApp.js';
@@ -92,6 +105,7 @@ const TILE_MAKERS_BY_ID = Object.freeze({
     connections: ({tooltip}) => new ConnectionsTile({tooltip}),
     sessions: ({tooltip, onSessionActivated, sessionsSidePaddingPx}) =>
         new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),
+    checks: ({tooltip, onSessionActivated}) => new ChecksTile({tooltip, onSessionActivated}),
 });
 
 /**
@@ -138,11 +152,15 @@ class CockpitLayer extends St.Widget {
      *     now, given its PlateCaption value and the sources its plate's Stale stands for.
      * @param {number} options.sessionsSidePaddingPx - The Sessions tile's side padding, the composition's sizes'
      *     own, so the tile and the composition hold one figure.
+     * @param {object} options.layout - The layout to build: the cockpit client's, without the checks queue's
+     *     card where the sampler serves no queue (cockpitChecksSource.js layoutToDraw).
+     * @param {function(): (import('./cockpitChecksSource.js').CockpitChecksSource|null)} options.checksSourceNow - The
+     *     checks queue's source as it is now; null while the layout names no checks queue.
      * @returns {void}
      */
     _init({
         cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, onWaitingActivated,
-        captionTooltipLinesNow, sessionsSidePaddingPx,
+        captionTooltipLinesNow, sessionsSidePaddingPx, layout, checksSourceNow,
     }) {
         super._init({style_class: LAYER_STYLE_CLASS, reactive: false});
         // Every field _onDestroy reads is set before anything below can throw.
@@ -152,7 +170,10 @@ class CockpitLayer extends St.Widget {
         this._errorLog = errorLog;
         this._onSessionActivated = onSessionActivated;
         this._onWaitingActivated = onWaitingActivated;
-        this._captionTooltipLinesNow = captionTooltipLinesNow;
+        this._checksSourceNow = checksSourceNow;
+        // "Checks held"'s lines are the layer's own, from the checks queue; every other caption's the extension's.
+        this._captionTooltipLinesNow = (plateCaption, standsForSourceIds) => this._checksHeldTooltipLinesOr(
+            plateCaption, () => captionTooltipLinesNow(plateCaption, standsForSourceIds));
         this._sessionsSidePaddingPx = sessionsSidePaddingPx;
         this._tooltip = null;
         /**
@@ -173,9 +194,15 @@ class CockpitLayer extends St.Widget {
         /** @type {Set<string>} The ids of the parts frozen, tiles and plates alike. */
         this._frozenPartIds = new Set();
         this._isInteractive = false;
-        // What is lit, and the sessions working now, as last told: a part made later is handed them.
+        // What is lit, as the plates are handed it, and the sessions working now, as last told: a part made later is
+        // handed them. What is lit is the indicator's answer, as last told, with "Checks held" beside it while the
+        // checks queue is held long enough to be amber: one object until either changes.
         this._lights = null;
         this._agentsWorkingCount = null;
+        this._indicatorLights = null;
+        this._isChecksHeld = false;
+        // When the sampler was last heard, for the checks tile's "no data since"; none before its first Sample.
+        this._samplerHeardAtUsec = null;
         // What the data tiles are given and when: its constructor only assigns, so it cannot throw.
         this._pacing = new CockpitSourcePacing({
             cockpitClient, drawnCardIds: () => this.drawnCardIds,
@@ -188,7 +215,7 @@ class CockpitLayer extends St.Widget {
             this._tooltip = new CockpitTooltip();
             // On the stage before setLayout() draws: a tile drawn off it asks St for a theme node it cannot give.
             Main.layoutManager._backgroundGroup.add_child(this);
-            this.setLayout(cockpitClient.layout);
+            this.setLayout(layout);
             this._cockpitListenerId = cockpitClient.addListener(event => this._pacing.onCockpitEvent(event));
             this._snapshotListenerId = pulseClient.addListener(snapshot => this._onSnapshot(snapshot));
         } catch (error) {
@@ -267,6 +294,11 @@ class CockpitLayer extends St.Widget {
         const platePlacements = composition.plates.map(plate => ({
             partId: cockpitPlateId(plate.groupIndex), place: plate, layout: cockpitPlateLayout({plate, lengths}),
         }));
+        // A tile the composition leaves out (the checks queue's, where its group has no room for it) is hidden, so it
+        // never stands at a place no composition gave it.
+        const placedCardIds = new Set(composition.tiles.map(tile => tile.cardId));
+        for (const cardId of this._tileCardIds)
+            this._partsById.get(cardId).visible = placedCardIds.has(cardId);
         let isEveryPartLaidOut = true;
         for (const {partId, place, layout} of [...tilePlacements, ...platePlacements]) {
             const part = this._partsById.get(partId);
@@ -279,6 +311,31 @@ class CockpitLayer extends St.Widget {
         }
         if (isEveryPartLaidOut)
             this._madePlacement = askedPlacement;
+    }
+
+    /**
+     * The parts that draw the checks queue: its tile and the plate that carries its "Checks held", where the layer
+     * holds them, for the extension's watch of the checks (lib/checksPresence.js isChecksWatchWanted).
+     *
+     * @returns {string[]} Their ids; none while the layer draws no checks queue.
+     */
+    get checksPartIds() {
+        const tileIds = this._tileCardIds.includes(CHECKS_CARD_ID) ? [CHECKS_CARD_ID] : [];
+        const plateIds = this._plates
+            .filter(({plateCaptions}) => plateCaptions.captions.includes(PlateCaption.CHECKS_HELD))
+            .map(({plateId}) => plateId);
+        return [...tileIds, ...plateIds];
+    }
+
+    /**
+     * The checks queue's source told of an answer or a change: the tile draws it, and the plates' "Checks held"
+     * follows.
+     *
+     * @returns {void}
+     */
+    onChecksChanged() {
+        this._drawTile(CHECKS_CARD_ID);
+        this._syncChecksHeld();
     }
 
     /**
@@ -379,14 +436,29 @@ class CockpitLayer extends St.Widget {
 
     /**
      * One Sample of the pulse client (the extension's tick), handed to the pacing: while the cockpit is seen, it draws
-     * the sources a Changed or a pull left pending, then pulls on suspicion each source a drawn tile draws. Then a
-     * hovered caption's tooltip follows what it reads.
+     * the sources a Changed or a pull left pending, then pulls on suspicion each source a drawn tile draws. Then the
+     * checks queue's tile draws its checks at this clock, and its "Checks held" follows; last a hovered caption's
+     * tooltip follows what it reads.
      *
      * @returns {void}
      */
     onSampleTick() {
         this._pacing.onSample();
+        this._drawChecksAtSample();
         this._refreshHoveredCaptions();
+    }
+
+    /**
+     * One Sample for the checks queue: the sampler was heard now where it is live, its tile draws at this clock, and
+     * "Checks held" follows.
+     *
+     * @returns {void}
+     */
+    _drawChecksAtSample() {
+        if (this._pulseClient.isLive)
+            this._samplerHeardAtUsec = GLib.get_real_time();
+        this._drawTile(CHECKS_CARD_ID);
+        this._syncChecksHeld();
     }
 
     /**
@@ -415,9 +487,56 @@ class CockpitLayer extends St.Widget {
      * @returns {void}
      */
     setLights(lights, {mayFade = false} = {}) {
-        this._lights = lights;
+        this._indicatorLights = lights;
+        this._handPlateLights({mayFade});
+    }
+
+    /**
+     * Hands every plate what is lit, the indicator's answer with "Checks held" beside it (lib/plateCells.js
+     * plateLightsWithChecksHeld), each guarded (_guardPartDraw). Made anew only here, so a plate is handed one object
+     * until something lights or unlights.
+     *
+     * @param {{mayFade: boolean}} change - Whether the change may fade "Waiting on you" in.
+     * @returns {void}
+     */
+    _handPlateLights({mayFade}) {
+        this._lights = plateLightsWithChecksHeld(this._indicatorLights, this._isChecksHeld);
         for (const {plateId} of this._plates)
-            this._guardPartDraw(() => this._partsById.get(plateId).setLights(lights, {mayFade}));
+            this._guardPartDraw(() => this._partsById.get(plateId).setLights(this._lights, {mayFade}));
+    }
+
+    /**
+     * Follows whether the checks queue is held long enough to be amber (lib/checksTileWords.js isChecksQueueHeld),
+     * while its tile is placed: kept while a read it waits for is on its way, false with no queue. Only a change is
+     * handed to the plates.
+     *
+     * @returns {void}
+     */
+    _syncChecksHeld() {
+        const source = this._checksSourceNow();
+        if (source?.isReadPending)
+            return;
+        const isTilePlaced = this._placedComposition?.tiles.some(tile => tile.cardId === CHECKS_CARD_ID) ?? false;
+        const isChecksHeld = isTilePlaced && isChecksQueueHeld(source?.checks ?? null, GLib.get_real_time());
+        if (isChecksHeld === this._isChecksHeld)
+            return;
+        this._isChecksHeld = isChecksHeld;
+        this._handPlateLights({mayFade: false});
+    }
+
+    /**
+     * A plate caption's tooltip lines now: "Checks held"'s from the checks queue, which the layer reads, and any other
+     * caption's from the extension.
+     *
+     * @param {string} plateCaption - A PlateCaption value.
+     * @param {function(): string[]} otherCaptionLines - Gives any other caption's lines.
+     * @returns {string[]} The lines.
+     */
+    _checksHeldTooltipLinesOr(plateCaption, otherCaptionLines) {
+        if (plateCaption !== PlateCaption.CHECKS_HELD)
+            return otherCaptionLines();
+        const checks = this._checksSourceNow()?.checks ?? null;
+        return checksHeldCaptionTooltipLines(checks, GLib.get_real_time());
     }
 
     /**
@@ -509,9 +628,9 @@ class CockpitLayer extends St.Widget {
 
     /**
      * Draws one tile from what the clients hold now, guarded (_guardPartDraw): a tile of the sampler's snapshot from
-     * the pulse client's latest, a data tile from the cockpit client's sources (cockpitSourceDrawing.js
-     * drawCockpitDataCard), told whether the pacing held them while the cockpit was unseen. A frozen tile only records
-     * it.
+     * the pulse client's latest, the checks queue's from its source (_drawChecksTile), a data tile from the cockpit
+     * client's sources (cockpitSourceDrawing.js drawCockpitDataCard), told whether the pacing held them while the
+     * cockpit was unseen. A frozen tile only records it.
      *
      * @param {string} cardId - A drawn tile's card id.
      * @param {{wasHeld: boolean}} [draw] - The pacing held its sources while the cockpit was unseen; false, the
@@ -521,13 +640,33 @@ class CockpitLayer extends St.Widget {
     _drawTile(cardId, {wasHeld = false} = {}) {
         const tile = this._partsById.get(cardId);
         const drawSnapshotTile = SNAPSHOT_TILE_DRAWERS_BY_ID[cardId];
-        if (drawSnapshotTile) {
+        if (cardId === CHECKS_CARD_ID) {
+            this._drawChecksTile(tile);
+        } else if (drawSnapshotTile) {
             this._guardPartDraw(() =>
                 drawSnapshotTile(tile, this._pulseClient.latestSnapshot, this._pulseClient.lastGoodClockLabel));
         } else {
             this._guardPartDraw(() =>
                 drawCockpitDataCard({cardId, card: tile, cockpitClient: this._cockpitClient, wasHeld}));
         }
+    }
+
+    /**
+     * Draws the checks queue's tile from the source's checks at the wall clock, guarded (_guardPartDraw): nothing
+     * where the layer holds no such tile, nor while a read it waits for is on its way, so what it drew stays.
+     *
+     * @param {import('./checksTile.js').ChecksTile|undefined} tile - The tile, if the layer holds it.
+     * @returns {void}
+     */
+    _drawChecksTile(tile) {
+        const source = this._checksSourceNow();
+        if (tile === undefined || source?.isReadPending)
+            return;
+        const reading = {
+            nowUsec: GLib.get_real_time(), isSamplerSilent: !this._pulseClient.isLive,
+            samplerHeardAtUsec: this._samplerHeardAtUsec,
+        };
+        this._guardPartDraw(() => tile.update(source?.checks ?? null, reading));
     }
 
     /**

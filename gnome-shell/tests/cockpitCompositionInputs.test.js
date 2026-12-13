@@ -497,13 +497,8 @@ test('cockpitComposition inputs: a call changes nothing it is given, and takes f
 // The tiles a layout draws
 // ---------------------------------------------------------------------------------------------------------------
 
-test('cockpitCompositionGroups: the tiles the composition places are the cards the cockpit draws and the checks ' +
-    'queue\'s tile, which a layout cannot yet name', () => {
-    const composedCardIds = Object.values(COCKPIT_TILE_CARD_ID);
-    assertEqual({
-        drawnButNotComposed: COCKPIT_DRAWN_CARD_IDS.filter(cardId => !composedCardIds.includes(cardId)),
-        composedButNotDrawn: composedCardIds.filter(cardId => !COCKPIT_DRAWN_CARD_IDS.includes(cardId)),
-    }, {drawnButNotComposed: [], composedButNotDrawn: ['checks']});
+test('cockpitCompositionGroups: the tiles the composition places are the cards the cockpit draws', () => {
+    assertEqual(Object.values(COCKPIT_TILE_CARD_ID), COCKPIT_DRAWN_CARD_IDS);
 });
 
 test('cockpitCompositionGroups: drawnCockpitGroups gives each group that draws a tile, by its place, with the ' +

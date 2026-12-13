@@ -351,3 +351,22 @@ test('sampler checks client: destroyed by the callback it tells, it stops there;
     assertEqual([fixture.link.calledMethodNames, throwing.logged.length, throwing.client.checks],
         [[WATCH, GET, UNWATCH], 1, CHECKS]);
 });
+
+test('sampler checks client: whether the current owner has answered: not before an owner, nor before its answer; ' +
+    'yes for checks read and for nothing to draw; no again after a read that failed, and after the owner ' +
+    'leaves', () => {
+    const answered = [];
+    const {client, link} = makeFixture();
+    answered.push(client.hasOwnerAnswered);
+    link.answerChecks(CHECKS);
+    answered.push(client.hasOwnerAnswered);
+    link.setNameOwner(null);
+    answered.push(client.hasOwnerAnswered);
+    link.setNameOwner(NEXT_OWNER);
+    link.answer(GET, Gio.DBusError.new_for_dbus_error(NO_REPLY, 'timed out'));
+    answered.push(client.hasOwnerAnswered);
+    client.readAgainIfFailed();
+    link.answerChecks(CHECKS_WITHOUT_GATE);
+    answered.push(client.hasOwnerAnswered);
+    assertEqual(answered, [false, true, false, false, true]);
+});

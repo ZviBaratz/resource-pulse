@@ -335,6 +335,16 @@ test('cockpitCompositionChecks: a group of the checks tile alone draws nothing, 
         placementsOf(composeAt(1536, 928)));
 });
 
+test('cockpitCompositionChecks: version skew: a card id a release does not know, as `checks` is to every release ' +
+    'before this one, composes as the layout without it, in the machine group or the agents group: nothing drawn ' +
+    'for it and no room taken, so an older copy of the code a layout reaches before the next login draws as before',
+() => {
+    const withAnUnknownCard = groups => groups.map(group => ({...group, cards: [...group.cards, 'weather']}));
+    const at = groups => placementsOf(composeAt(1536, 928, {groups}));
+    assertEqual([at(withAnUnknownCard(TEMPLATE_GROUPS)), at(withAnUnknownCard(TEMPLATE_GROUPS).slice(1))],
+        [at(TEMPLATE_GROUPS), at(TEMPLATE_GROUPS.slice(1))]);
+});
+
 test('cockpitCompositionChecks: in one group of five, side by side under one plate, the checks tile stands in the ' +
     'machine\'s column, under Connections', () => {
     assertEqual(placementsOf(composeAt(1920, 1080, {groups: CHECKS_LAYOUTS.inOneGroupOfFive, heldColumnCount: 2})), {
