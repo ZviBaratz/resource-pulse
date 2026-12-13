@@ -125,6 +125,24 @@ export function plotMomentSlot(pointerXPx, plotWidthPx) {
 }
 
 /**
+ * The slot under a pointer read from where the layout places the plot, not from any allocation: the pointer's x in the
+ * tile's parent, less where the tile is placed there and where the plot starts in the tile. A pointer off the plot
+ * (one that a new layout's plot no longer reaches) has none.
+ *
+ * @param {object} pointer - Where the pointer and the plot stand.
+ * @param {number} pointer.pointerXInParentPx - The pointer's x in the tile's parent.
+ * @param {number} pointer.tileLeftPx - Where the tile is placed in its parent.
+ * @param {number} pointer.plotLeftPx - Where the plot starts, from the tile's outer edge.
+ * @param {number} pointer.plotWidthPx - The plot's width.
+ * @returns {number|null} The slot (plotMomentSlot); null off the plot, or where a length cannot be read.
+ */
+export function plotMomentSlotAt({pointerXInParentPx, tileLeftPx, plotLeftPx, plotWidthPx}) {
+    const pointerXPx = pointerXInParentPx - tileLeftPx - plotLeftPx;
+    const isOnPlot = pointerXPx >= 0 && pointerXPx <= plotWidthPx;
+    return isOnPlot ? plotMomentSlot(pointerXPx, plotWidthPx) : null;
+}
+
+/**
  * A moment's age: its slots from the histories' newest, the slots right of it on the plot and the traces' lag.
  *
  * @param {number} slot - The slot pointed at (plotMomentSlot).

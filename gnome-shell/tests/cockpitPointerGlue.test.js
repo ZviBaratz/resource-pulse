@@ -28,6 +28,7 @@ import * as hoveredCaptionTooltip from '../extensions/resource-pulse@zvibaratz.g
 import * as tooltipLinesModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
 import * as cockpitCaptionsModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitCaptions.js';
 import * as sessionOrderModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
+import * as plotMomentModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/plotMoment.js';
 
 const EXTENSION_DIRECTORY_URI =
     GLib.uri_resolve_relative(import.meta.url, '../extensions/resource-pulse@zvibaratz.github.io/', GLib.UriFlags.NONE);
@@ -38,6 +39,8 @@ const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
 const TILE_DRAWN_AT_ONCE = Object.freeze({isLiveDraw: false});
 const MONITOR_TILE_SOURCE_FILE = 'monitorTile.js';
 const MONITOR_LAYOUT_SOURCE_FILE = 'monitorLayout.js';
+/** The moment under the pointer on the monitor's plots, over the tile. */
+const MONITOR_PLOT_MOMENT_SOURCE_FILE = 'monitorPlotMoment.js';
 const SESSIONS_COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
 const SESSIONS_TILE_SOURCE_FILE = 'sessionsTile.js';
 const PLATE_SOURCE_FILE = 'cockpitCaptionPlate.js';
@@ -114,6 +117,22 @@ function compiledMethodOf(sourceFile, declarationLine, parameterNames, scope = {
     // eslint-disable-next-line no-new-func
     const makeMethod = new Function(...scopeNames, methodSource);
     return makeMethod(...scopeNames.map(name => scope[name]));
+}
+
+/**
+ * A method's parameters as its file declares them, so a row can call it by the names it takes.
+ *
+ * @param {string} sourceFile - The file, under the extension's directory.
+ * @param {string} methodName - The method's name.
+ * @returns {string[]} Its parameters, in order.
+ * @throws {Error} Where the file declares no such method.
+ */
+function declaredParameterNames(sourceFile, methodName) {
+    const declarationPattern = new RegExp(`^\\s*${methodName}\\(([^)]*)\\) \\{$`, 'm');
+    const declaration = readExtensionFile(sourceFile).match(declarationPattern);
+    if (declaration === null)
+        throw new Error(`${sourceFile} declares no method ${methodName}`);
+    return declaration[1].split(',').map(parameterName => parameterName.trim()).filter(Boolean);
 }
 
 /** The shared tooltip, recording what it is told. */
@@ -611,6 +630,70 @@ test('monitorLayout.js: a new layout marks the rows\' words stale with its geome
             {measuredForForm: 'wide'}, {measuredForForm: 'medium'}, {measuredForForm: 'medium'},
         ],
         measuredForms: ['wide', 'medium'],
+    });
+});
+
+test('monitorPlotMoment.js: a step after a new layout, before the next allocation, finds the slot from where the ' +
+    'layer placed the tile and where the new layout puts the plot, at the new plot\'s width, never through the old ' +
+    'layout\'s allocations; a pointer off the new plot has no moment; after the allocation the same pointer steps to ' +
+    'the same slot', () => {
+    const LAYER_LEFT_PX = 20;
+    const PLOT_LEFT_PX = 12;
+    const oldLayout = {tileLeftPx: 100, plotWidthPx: 800};
+    const newLayout = {tileLeftPx: 40, plotWidthPx: 600};
+    /** A pointer on the new plot, 268 px from its left edge: 208 px from the old plot's. */
+    const NEW_PLOT_POINTER_STAGE_X_PX = LAYER_LEFT_PX + newLayout.tileLeftPx + PLOT_LEFT_PX + 268;
+    /** A pointer on the old plot, 700 px from its left edge: right of the new plot's 600 px. */
+    const OLD_PLOT_ONLY_POINTER_STAGE_X_PX = LAYER_LEFT_PX + oldLayout.tileLeftPx + PLOT_LEFT_PX + 700;
+    const step = compiledMethodOf(MONITOR_PLOT_MOMENT_SOURCE_FILE, '_onPointerOver(',
+        declaredParameterNames(MONITOR_PLOT_MOMENT_SOURCE_FILE, '_onPointerOver'), {
+            Clutter: CLUTTER_STAND_IN, plotMomentSlot: plotMomentModule.plotMomentSlot,
+            plotMomentSlotAt: plotMomentModule.plotMomentSlotAt,
+        });
+    // The new layout is held (its geometry, and the tile's place as Clutter keeps it from set_position); the tile and
+    // its plot area still stand where the allocated layout put them.
+    const stepsAt = (stageXPx, allocatedLayout) => {
+        const steps = [];
+        const allocatedPlotLeftPx = LAYER_LEFT_PX + allocatedLayout.tileLeftPx + PLOT_LEFT_PX;
+        const momentStandIn = {
+            _pointedRow: null, _pointedSlot: null,
+            _plotMomentTile: {
+                monitorLayout: {geometry: () => ({plotLeftPx: PLOT_LEFT_PX, plotWidthPx: newLayout.plotWidthPx})},
+                tile: {
+                    get_fixed_position: () => [true, newLayout.tileLeftPx, 0],
+                    get_parent: () => ({transform_stage_point: (xPx, yPx) => [true, xPx - LAYER_LEFT_PX, yPx]}),
+                    transform_stage_point: (xPx, yPx) =>
+                        [true, xPx - LAYER_LEFT_PX - allocatedLayout.tileLeftPx, yPx],
+                },
+                rowLabels: {cpu: 'CPU\'s label'},
+            },
+            _isShowable: () => true,
+            _lightLabel: () => {},
+            _draw() {
+                steps.push(`draw slot ${this._pointedSlot}`);
+            },
+            dismiss: () => steps.push('dismiss'),
+        };
+        const argumentsByName = {
+            plotArea: {transform_stage_point: (xPx, yPx) => [true, xPx - allocatedPlotLeftPx, yPx]},
+            row: 'cpu',
+            event: {get_coords: () => [stageXPx, 0]},
+        };
+        step.apply(momentStandIn,
+            declaredParameterNames(MONITOR_PLOT_MOMENT_SOURCE_FILE, '_onPointerOver').map(name => argumentsByName[name]));
+        return steps;
+    };
+    const newPlotSlot = plotMomentModule.plotMomentSlot(268, newLayout.plotWidthPx);
+    assertEqual({
+        firstStepAfterNewLayout: stepsAt(NEW_PLOT_POINTER_STAGE_X_PX, oldLayout),
+        offTheNewPlot: stepsAt(OLD_PLOT_ONLY_POINTER_STAGE_X_PX, oldLayout),
+        afterTheAllocation: stepsAt(NEW_PLOT_POINTER_STAGE_X_PX, newLayout),
+        slotsDiffer: newPlotSlot !== plotMomentModule.plotMomentSlot(208, newLayout.plotWidthPx),
+    }, {
+        firstStepAfterNewLayout: [`draw slot ${newPlotSlot}`],
+        offTheNewPlot: ['dismiss'],
+        afterTheAllocation: [`draw slot ${newPlotSlot}`],
+        slotsDiffer: true,
     });
 });
 

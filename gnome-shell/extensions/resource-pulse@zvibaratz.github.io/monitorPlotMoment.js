@@ -12,6 +12,8 @@
 // - They are built at the first pointer over a plot area, and kept: hidden at the leave and wherever the tile hides
 //   the shared tooltip (a freeze, the tile unmapped, a new layout, the tile no longer taking the pointer), and
 //   destroyed with the tile.
+// - The slot under the pointer is read from where the layer placed the tile and where the geometry puts the plot,
+//   never from an allocation, which a new layout leaves behind until the next relayout.
 // - A step comes only from a pointer over a plot area whose slot or area changed; a Sample while it is shown sets its
 //   words in the Sample's own render (refresh). It has no timer, poll, animation, fade or delay, and keeps no history:
 //   it reads one Sample of each of the tile's own, in place, each time.
@@ -30,7 +32,7 @@ import {
     PLOT_MOMENT_CHIP_MUTED_INK_HEX, PLOT_MOMENT_TIME_CHIP_DESTINATION_INK_HEX, PLOT_MOMENT_TIME_CHIP_MUTED_INK_HEX,
 } from './lib/drawingConstants.js';
 import {LineKind, TILE_TEXT_CLASS} from './lib/measuredLengths.js';
-import {plotMomentReadings, plotMomentSlot} from './lib/plotMoment.js';
+import {plotMomentReadings, plotMomentSlotAt} from './lib/plotMoment.js';
 import {plotMomentPlaces} from './lib/plotMomentPlaces.js';
 
 const LINE_STYLE_CLASS = 'rp-plot-moment-line';
@@ -174,7 +176,7 @@ export class MonitorPlotMoment {
      * @returns {void}
      */
     watchPlotArea(plotArea, row) {
-        const onPointerOver = (_actor, event) => this._onPointerOver(plotArea, row, event);
+        const onPointerOver = (_actor, event) => this._onPointerOver(row, event);
         plotArea.connect('enter-event', onPointerOver);
         plotArea.connect('motion-event', onPointerOver);
         plotArea.connect('leave-event', () => {
@@ -231,20 +233,28 @@ export class MonitorPlotMoment {
     /**
      * A pointer over a plot area: a step only where the slot or the area pointed at changed.
      *
-     * @param {St.Widget} plotArea - The area.
+     * The slot is read from where the layer placed the tile and where the layout puts the plot in it, never from the
+     * tile's or the plot area's allocation: a frame's motion events come before its relayout, so between a new layout
+     * and the next allocation both still stand where the old layout put them, at its width. Nothing is measured: the
+     * tile's place is the one its parent set, the plot's is the geometry's. A tile with no place yet has no slot.
+     *
      * @param {string} row - The PlotMomentRow value of the label row it lights.
      * @param {Clutter.Event} event - The enter or the motion.
      * @returns {boolean} Clutter.EVENT_PROPAGATE: the tile's own handlers see it too.
      */
-    _onPointerOver(plotArea, row, event) {
+    _onPointerOver(row, event) {
         if (!this._isShowable()) {
             this.dismiss();
             return Clutter.EVENT_PROPAGATE;
         }
+        const {tile, monitorLayout} = this._plotMomentTile;
+        const tileParent = tile.get_parent();
+        const [isPlaced, tileLeftPx] = tile.get_fixed_position();
         const [stageXPx, stageYPx] = event.get_coords();
-        const [isTransformed, pointerXPx] = plotArea.transform_stage_point(stageXPx, stageYPx);
-        const plotWidthPx = this._plotMomentTile.monitorLayout.geometry()?.plotWidthPx ?? 0;
-        const slot = isTransformed ? plotMomentSlot(pointerXPx, plotWidthPx) : null;
+        const [isTransformed, pointerXInParentPx] = tileParent?.transform_stage_point(stageXPx, stageYPx) ?? [false];
+        const {plotLeftPx, plotWidthPx} = monitorLayout.geometry();
+        const slot = isPlaced && isTransformed
+            ? plotMomentSlotAt({pointerXInParentPx, tileLeftPx, plotLeftPx, plotWidthPx}) : null;
         if (slot === null) {
             this.dismiss();
             return Clutter.EVENT_PROPAGATE;

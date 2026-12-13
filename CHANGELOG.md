@@ -23,6 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The sampler's program holds new code that it does not run yet, so an update restarts the sampler once, and its
   histories fill again within five minutes. The cockpit service is not restarted.
 
+### Fixed
+
+- After the cockpit is laid out again at another width, the first move of the pointer over the monitor's plots reads
+  the moment under it on the new plot, where it read the slot as if the plot still stood where it was drawn last.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

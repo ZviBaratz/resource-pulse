@@ -113,6 +113,20 @@ test('plotMoment: the pointer\'s slot is its share of the plot\'s width over the
         [plotMoment.plotMomentSlot(10, 0), plotMoment.plotMomentSlot(10, Number.NaN)]),
     [0, 0, 1, 75, 149, 149, 149, 0, null, null, null]));
 
+test('plotMoment: the slot read from where the layout places the plot (plotMomentSlotAt) takes the pointer\'s x in ' +
+    'the tile\'s parent less the tile\'s place and the plot\'s left: both edges of the plot are on it, a pixel past ' +
+    'either is off it and points at none, as does a pointer that cannot be read or a plot with no width', () => {
+    const TILE_LEFT_PX = 40;
+    const PLOT_LEFT_PX = 12;
+    const plotStartInParentPx = TILE_LEFT_PX + PLOT_LEFT_PX;
+    const slotAt = (pointerXInParentPx, plotWidthPx = PLOT_WIDTH_PX) => plotMoment.plotMomentSlotAt({
+        pointerXInParentPx, tileLeftPx: TILE_LEFT_PX, plotLeftPx: PLOT_LEFT_PX, plotWidthPx,
+    });
+    assertEqual([0, 250, 500, -1, 501].map(pointerXPx => slotAt(plotStartInParentPx + pointerXPx)).concat(
+        [slotAt(Number.NaN), slotAt(plotStartInParentPx, 0)]),
+    [0, 75, 149, null, null, null, null]);
+});
+
 test('plotMoment: the left edge (slot 0) reads the oldest Sample of a full history in every lane, and the time chip ' +
     'says how long ago and when: 4m 58s ago at 13:57:38', () => {
     const readings = readingsAt({slot: 0});
