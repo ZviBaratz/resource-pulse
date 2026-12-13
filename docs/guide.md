@@ -489,6 +489,13 @@ modification time at each watched tick, and a rewrite that changes the checks se
 not read keeps the last checks served, with one line in its log, at most once in a while. A file that cannot be served
 at the start makes it exit 1 before it asks for its bus name. It cannot be given with `--print`.
 
+**In the status report.** While the sampler answered `GetState`, the status report asks it `GetChecks` too, which reads
+the gate once, and prints a `checks:` line after the service's: `2 running, 5 waiting`, with `, held for 4 min` while
+the queue is held; `no checks-gate on this machine`; `unreadable (…)` for checks it could not read; `not served (the
+sampler program is from before it served them)` for a sampler that refuses the call; or `no answer to GetChecks within
+3 s, or an error`. None of them is a ⚠: the queue is the gate's to judge
+([Checking that it runs](#checking-that-it-runs)).
+
 ### The watchdog, and a machine without the program
 
 - **The watchdog.** The program tells systemd it is alive on every tick. After 120 s without that
@@ -1456,6 +1463,7 @@ To turn it off, `gnome-extensions disable resource-pulse@zvibaratz.github.io`. T
 ```
 Resource Pulse: linked=yes enabled=yes state=ACTIVE
   service: active, protocol 1, last sample 1 s ago
+  checks: no checks-gate on this machine
   cockpit: skipped (no ~/.config/resource-pulse/cockpit.json)
 ```
 
@@ -1481,6 +1489,8 @@ followed first); `RESOURCE_PULSE_ROOT` names another checkout.
   2 s unchanged, so at 2 or less the build-script call runs out first, and is named instead of the
   program. Set to anything else (`0` or empty too), it is a ⚠ naming the value, and the default
   bounds hold. A call that runs out of its bound says which bound.
+- `checks:`, while the sampler answered `GetState`, is the checks queue it serves, from `GetChecks`; its forms are in
+  [The checks queue the sampler serves](#the-checks-queue-the-sampler-serves).
 - `cockpit:` is the cockpit service's line; its forms are in [The cockpit service](#the-cockpit-service). While the
   cockpit service is active, the sampler is also asked `GetSessions`, bounded as `GetState` is, and the sessions are
   judged from it while it serves them ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
@@ -2679,7 +2689,7 @@ CI's steps, to every table.
   kernel that lets a process trace its own child: without them it stops with exit 2.
 - `scripts/test-resource-pulse-units.sh` (51 checks): the services' systemd units, the footprint recorder's service
   and timer, and the services' refresh step, against a systemctl stub.
-- `scripts/test-resource-pulse-status.sh` (64 checks): the status report, `scripts/resource-pulse-status.sh`,
+- `scripts/test-resource-pulse-status.sh` (67 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
 - `scripts/test-resource-pulse-nested.sh` (62 checks): the nested-shell harness before anything starts: its usage,
   eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
