@@ -341,7 +341,7 @@ pub(super) fn carry_out_call(
     }
 }
 
-/// Starts a watch, in `_addWatch`'s order: a caller that holds no watch of either kind is followed
+/// Starts a watch, in `_addWatch`'s order: a caller that holds no watch of any kind is followed
 /// first, and a follow that fails is answered with an error with nothing counted (a watch held for
 /// a caller nobody follows would keep the sampling at the watched pace for the life of the
 /// program); then the watch is counted, and what it watches is told when "any watch held" changed.
@@ -373,7 +373,7 @@ pub(super) fn start_watch(
 
 /// Ends a watch, in `_removeWatch`'s order: a caller holding no watch of the kind is left alone
 /// (not an error); else one watch fewer is counted, the caller is unfollowed once it holds no watch
-/// of either kind, and what was watched is told when "any watch held" changed. The watch is gone
+/// of any kind, and what was watched is told when "any watch held" changed. The watch is gone
 /// even if the bus could not be told to stop routing the caller's departure, which is logged: a
 /// departure no longer followed is dropped when it comes.
 pub(super) fn end_watch(

@@ -26,13 +26,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   with checks waiting. The tile needs a sampler that serves the queue: until the sampler first answers, the tile says
   "no data", as for a sampler that has not answered, and once an older sampler says there is no queue the cockpit is
   laid out once more without it. The template does not name it.
-- The sampler serves the checks queue for that tile, read from
-  [checks-gate](https://github.com/ZviBaratz/checks-gate)'s own files, and tells the extension only of a change the
-  tile would draw, so a ticket's heartbeat sends nothing. It reads the files only while the tile is seen, on its own
-  tick, with no thread or timer of its own, so a machine whose layout does not name the tile pays nothing for it. A
-  check run from a Claude Code session in herdr names that session. The status report gains a `checks:` line: what
-  runs and what waits, and for how long the queue has been held, or that the machine has no checks-gate, or that the
-  sampler is too old to serve the queue.
+- The sampler serves the checks queue for that tile, read from [checks-gate](https://github.com/ZviBaratz/checks-gate)'s
+  own files, and tells the extension only of a change the tile would draw, so a ticket's heartbeat sends nothing. It
+  reads the files only while the tile is seen, on its own tick, or once for a `GetChecks` such as the status report's,
+  with no thread or timer of its own, so a machine whose layout does not name the tile pays nothing for it. A check run
+  from a Claude Code session in herdr names that session. The status report gains a `checks:` line: what runs and what
+  waits, and for how long the queue has been held, or that the machine has no checks-gate, or that the sampler is too
+  old to serve the queue.
 - The update restarts the cockpit service once, since its layout reader in `lib/constants.js` now takes `checks`.
 
 ### Changed

@@ -124,8 +124,8 @@ impl PublishedChecks {
                 published_check(
                     &check.label,
                     check.is_exclusive,
-                    check.started_at_usec.map(usec_as_double),
-                    check.needed_memory_bytes.map(usec_as_double),
+                    check.started_at_usec.map(gate_number_as_double),
+                    check.needed_memory_bytes.map(gate_number_as_double),
                     check.pid,
                 )
             })
@@ -138,8 +138,8 @@ impl PublishedChecks {
                 published_check(
                     &check.label,
                     check.is_exclusive,
-                    Some(usec_as_double(check.arrived_at_usec)),
-                    check.needed_memory_bytes.map(usec_as_double),
+                    Some(gate_number_as_double(check.arrived_at_usec)),
+                    check.needed_memory_bytes.map(gate_number_as_double),
                     check.pid,
                 )
             })
@@ -152,20 +152,20 @@ impl PublishedChecks {
             hold: checks.hold.as_ref().map(published_hold),
             latest: checks.latest.as_ref().map(published_latest),
             hour: checks.hour.as_deref().map(published_hour),
-            hour_last_minute_usec: checks.hour_last_minute_usec.map(usec_as_double),
+            hour_last_minute_usec: checks.hour_last_minute_usec.map(gate_number_as_double),
         }
     }
 }
 
 /// A whole number the gate gave, as the double the reader reads back from its text.
-fn usec_as_double(value: u64) -> f64 {
+fn gate_number_as_double(value: u64) -> f64 {
     value as f64
 }
 
 /// The hold a read gave, its sentence guarded and cut.
 fn published_hold(hold: &ChecksHold) -> PublishedHold {
     PublishedHold {
-        since_usec: Some(usec_as_double(hold.since_usec)),
+        since_usec: Some(gate_number_as_double(hold.since_usec)),
         waits_on: hold.waits_on,
         reason: hold.reason.as_deref().map(published_reason),
     }
@@ -175,7 +175,7 @@ fn published_hold(hold: &ChecksHold) -> PublishedHold {
 fn published_latest(latest: &LatestCheck) -> PublishedLatest {
     PublishedLatest {
         label: published_label(Some(&latest.label)),
-        ended_at_usec: Some(usec_as_double(latest.ended_at_usec)),
+        ended_at_usec: Some(gate_number_as_double(latest.ended_at_usec)),
     }
 }
 

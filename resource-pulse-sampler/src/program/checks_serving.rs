@@ -45,7 +45,8 @@ pub(super) fn checks_origin_of_environment(fs_root: &Path) -> ChecksOrigin {
 }
 
 /// The sessions of a sample by the pid of their Claude process, each as its row names it; a row
-/// whose process is not known names no check.
+/// whose process is not known names no check. Two rows with one pid (one process is one pane, so
+/// none is expected) keep the later row's session, as the collect keeps the last of a key.
 pub(super) fn sessions_by_process_of(source: Option<&SessionsSource>) -> SessionByProcessId {
     source
         .map(|source| source.rows.as_slice())

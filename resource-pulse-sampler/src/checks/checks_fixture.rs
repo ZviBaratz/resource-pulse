@@ -6,13 +6,16 @@
 //!   that could not be read. Every label in it passes the same guard as a read of the gate's
 //!   ([`super::published_checks_reading`]). It is read through the refusing reader
 //!   ([`SessionFileReader`]), so a path that names a file that may only be stat'ed is never opened.
-//! - **The program has no file watch.** At each watched tick the file's modification time is
-//!   stat'ed, never opened; a time other than that of the reading served reads the file again.
+//! - **The program has no file watch.** At each watched tick, and for a `GetChecks` made while
+//!   no watch is held, the file's modification time is stat'ed, never opened; a time other than that of the reading served reads the file again.
 //!   Whether its checks changed is the caller's to tell, by the rule every reading follows.
 //! - **A file that cannot be served** (it cannot be read, its path is refused, or it holds neither
 //!   an object nor `null`) is refused at the start, where [`ChecksFixture::open`] says why. Later,
 //!   the reading before is kept and the failure is said; its time is not taken as read, so the next
 //!   look reads the file again, until it serves.
+//! - **Two texts `JSON.parse` takes are refused here**: a number out of a double's range (`1e400`,
+//!   which JavaScript reads as `Infinity`) and a lone surrogate escape (`"\ud800"`). Only a
+//!   hand-written fixture holds either, and it is refused as a file that cannot be served.
 
 use std::path::{Path, PathBuf};
 

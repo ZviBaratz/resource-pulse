@@ -61,14 +61,14 @@ service goes on sampling them too, for an extension or a sampler older than this
 [checks-gate](https://github.com/ZviBaratz/checks-gate), the cockpit can draw the queue as a tile of its own, `checks`:
 what runs, what waits, and whether the queue has stopped ([The tiles](#drawing-the-cockpit)). The extension takes it
 from the sampler, as `io.github.zvibaratz.ResourcePulse.Checks1` (`lib/checksProtocol.js`), through a client
-(`samplerChecksClient.js`) it makes only while the layout names `checks` (`cockpitChecksSource.js`), and watches it
-only while the tile or its plate's "Checks held" is seen. The sampler in `resource-pulse-sampler/` serves it, and reads
-the gate's files only while it is watched ([The checks queue the sampler serves](#the-checks-queue-the-sampler-serves)).
+(`samplerChecksClient.js`) it makes only while the layout names `checks` (`cockpitChecksSource.js`), and watches it only
+while the tile or its plate's "Checks held" is seen. The sampler in `resource-pulse-sampler/` serves it, and reads the
+gate's files only while it is watched ([The checks queue the sampler serves](#the-checks-queue-the-sampler-serves)).
 Until the sampler first answers, a layout that names `checks` draws the tile with "no data", as for a sampler that has
-not answered; once an older sampler says it has no such interface, the cockpit is laid out once more without the tile, with nothing in the journal. The extension
-asks again at each enable, an unlock among them, and whenever the sampler's bus name gets a new owner. An enable
-after that answer, while GNOME Shell runs, lays the cockpit out without the tile from the start, and brings the tile
-back only once the sampler answers otherwise.
+not answered; once an older sampler says it has no such interface, the cockpit is laid out once more without the tile,
+with nothing in the journal. The extension asks again at each enable, an unlock among them, and whenever the sampler's
+bus name gets a new owner. An enable after that answer, while GNOME Shell runs, lays the cockpit out without the tile
+from the start, and brings the tile back only once the sampler answers otherwise.
 
 **Updates.** After you pull a change, two steps bring the services up to date
 ([Updating](#updating)): `scripts/resource-pulse-sampler-build.sh` rebuilds and installs the sampler program when
@@ -475,9 +475,9 @@ queue folder's time, the head ticket, a new ticket's name. The gate's folders ar
 under `$XDG_RUNTIME_DIR/checks` and `$XDG_STATE_HOME/checks` (`~/.local/state` without it).
 
 A label and the gate's reason pass the free-text guard first, so one holding a control character, a line separator, a
-bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64 characters and a reason to 300, `…`
-the last of them. An empty label reads as the redacted name too. A check run from a Claude
-Code session in herdr names it: the sampler follows the check's process up its parents, at most 16, reading each
+bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64
+characters and a reason to 300, `…` the last of them. An empty label reads as the redacted name too. A check run from a
+Claude Code session in herdr names it: the sampler follows the check's process up its parents, at most 16, reading each
 `/proc/<pid>/status`'s `PPid:` line alone, to a session it already samples. It never starts sampling the sessions for
 the checks, so while no client asks for the sessions, or while they come from a fixture file, every check's session is
 null. A check that panics the reader costs that look alone: the sampler sends null checks once, logs one line at most
@@ -485,9 +485,10 @@ once in a while, and reads the gate whole at the next look.
 
 **From a fixture file.** With `--checks-fixture <file>` the sampler serves the checks from a file holding a checks
 object (or null), the shape `GetChecks` carries in `checks`, and never reads the gate. It looks at the file's
-modification time at each watched tick, and a rewrite that changes the checks sends one `ChecksChanged`; one that does
-not read keeps the last checks served, with one line in its log, at most once in a while. A file that cannot be served
-at the start makes it exit 1 before it asks for its bus name. It cannot be given with `--print`.
+modification time at each watched tick, and for a `GetChecks` made while no watch is held; a rewrite that changes the
+checks sends one `ChecksChanged`, and one that does not read keeps the last checks served, with one line in its log, at
+most once in a while. A file that cannot be served at the start makes it exit 1 before it asks for its bus name. It
+cannot be given with `--print`.
 
 **In the status report.** While the sampler answered `GetState`, the status report asks it `GetChecks` too, which reads
 the gate once, and prints a `checks:` line after the service's: `2 running, 5 waiting`, with `, held for 4 min` while
