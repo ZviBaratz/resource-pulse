@@ -15,6 +15,7 @@ use crate::constants::{
 use crate::sessions::focus_threads::FocusOutcome;
 use crate::sessions::session_focus::{focus_reply_text, FocusError};
 use crate::sessions::sessions_worker::SessionsOutcome;
+use crate::sessions_face::SessionsChange;
 
 use super::sampler_service::{SamplerService, WatchKind};
 use super::{
@@ -130,16 +131,25 @@ pub(super) fn send_sample(bus: &dyn WatchBus, service: &mut SamplerService, samp
     }
 }
 
-/// Takes what came of a sessions sample and, when it changed the sessions, sends them. A change
-/// that cannot be sent is logged, and the loop goes on: `GetSessions` has it all the same.
+/// Takes what came of a sessions sample and, when it changed the sessions, sends them
+/// ([`send_sessions_change`]).
 pub(super) fn publish_sessions_outcome(
     bus: &dyn ProgramBus,
     service: &mut SamplerService,
     outcome: SessionsOutcome,
 ) {
-    let Some(change) = service.take_changed_sessions(outcome) else {
-        return;
-    };
+    if let Some(change) = service.take_changed_sessions(outcome) {
+        send_sessions_change(bus, service, change);
+    }
+}
+
+/// Sends a change of the sessions. One that cannot be sent is logged, and the loop goes on:
+/// `GetSessions` has it all the same.
+pub(super) fn send_sessions_change(
+    bus: &dyn ProgramBus,
+    service: &mut SamplerService,
+    change: SessionsChange,
+) {
     match bus.send_sessions_changed_text(&change.payload_text) {
         Ok(()) => service
             .sessions_face
@@ -263,6 +273,9 @@ pub(super) fn carry_out_call(
             end_watch(WatchKind::Sessions, bus, service, &call.sender)
         }
         CallRoute::Program(ProgramMethod::FocusSession) => {
+            if let Some(focus_reply_text) = service.sessions_fixture_focus_reply_text() {
+                return CallReply::Text(focus_reply_text);
+            }
             let session_id = string_arguments.first().map_or("", String::as_str);
             match service.start_focus(session_id, call.clone()) {
                 Ok(()) => CallReply::Later,

@@ -41,6 +41,7 @@ mod session_times;
 pub mod session_waits;
 pub mod sessions_ages;
 pub mod sessions_cadence;
+pub mod sessions_fixture;
 pub mod sessions_json;
 pub mod sessions_sampler;
 pub mod sessions_source;

@@ -18,6 +18,7 @@ mod endings;
 mod faults;
 mod log_priority;
 mod real_timer;
+mod sessions_fixture;
 mod sessions_on_the_bus;
 mod sessions_turns;
 mod tick_loop;

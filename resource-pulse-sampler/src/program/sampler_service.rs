@@ -16,6 +16,7 @@ use crate::sampler::{Publish, Sampler, SamplerPorts};
 use crate::service::ServiceFace;
 use crate::sessions::focus_threads::FocusThreads;
 use crate::sessions::session_focus::{FocusError, FocusTarget};
+use crate::sessions::sessions_fixture::SessionsFixture;
 use crate::sessions::sessions_json::sessions_source_text;
 use crate::sessions::sessions_source::SessionsSource;
 use crate::sessions::sessions_turns::SessionsTurns;
@@ -26,7 +27,8 @@ use crate::watch_counts::WatchCounts;
 
 use super::{
     failure_log_writer, WriteLogLine, HOME_VARIABLE, INITIALIZE_FAILURE_LOG_KEY,
-    SESSIONS_OUTCOME_FAILURE_LOG_KEY, SESSIONS_TURN_FAILURE_LOG_KEY, TICK_FAILURE_LOG_KEY,
+    SESSIONS_FIXTURE_FAILURE_LOG_KEY, SESSIONS_OUTCOME_FAILURE_LOG_KEY,
+    SESSIONS_TURN_FAILURE_LOG_KEY, TICK_FAILURE_LOG_KEY,
 };
 
 /// What a watch is held on.
@@ -76,6 +78,9 @@ pub(super) struct SamplerService {
     start_sessions: Option<StartSessions>,
     /// What brings a session to the front; `None` where nobody can ask for it.
     focus_threads: Option<FocusThreads>,
+    /// The file the sessions and every focus are served from, in place of the turns and the focus
+    /// threads (`--sessions-fixture`); `None` for the real sessions.
+    sessions_fixture: Option<SessionsFixture>,
     tick_grid: TickGrid,
 }
 
@@ -112,6 +117,7 @@ impl SamplerService {
             sessions_turns: None,
             start_sessions: None,
             focus_threads: None,
+            sessions_fixture: None,
             tick_grid: TickGrid::default(),
         }
     }
@@ -214,6 +220,50 @@ impl SamplerService {
     /// Brings sessions to the front with these threads.
     pub(super) fn focus_sessions_with(&mut self, focus_threads: FocusThreads) {
         self.focus_threads = Some(focus_threads);
+    }
+
+    /// Serves the sessions and every focus from this fixture, from now on: no turn, no thread and no
+    /// herdr. `GetSessions` has its sessions at once.
+    pub(super) fn serve_sessions_fixture(&mut self, sessions_fixture: SessionsFixture) {
+        let sessions_text = sessions_fixture.sessions_text().to_owned();
+        // Nobody can watch yet, so the change it makes is sent to nobody.
+        self.sessions_face
+            .replace_source_text(sessions_text, self.wall_clock.real_usec());
+        self.sessions_fixture = Some(sessions_fixture);
+    }
+
+    /// What every `FocusSession` is answered with while the sessions are served from a fixture;
+    /// `None` for the real sessions.
+    pub(super) fn sessions_fixture_focus_reply_text(&self) -> Option<String> {
+        self.sessions_fixture
+            .as_ref()
+            .map(|sessions_fixture| sessions_fixture.focus_reply_text().to_owned())
+    }
+
+    /// Looks at the sessions fixture, at a tick, inside a catch. Returns the `SessionsChanged` to send
+    /// when a new reading changed the sessions. A reading that cannot be served is logged, and the
+    /// one before is served still; nothing to do for the real sessions.
+    pub(super) fn look_at_sessions_fixture(&mut self) -> Option<SessionsChange> {
+        let sessions_fixture = self.sessions_fixture.as_mut()?;
+        let looked = catching_panic(|| {
+            sessions_fixture
+                .look()
+                .map(|changed_text| changed_text.map(str::to_owned))
+        });
+        let failure_line = match looked {
+            Ok(Ok(Some(sessions_text))) => {
+                let published_at_usec = self.wall_clock.real_usec();
+                let change = self
+                    .sessions_face
+                    .replace_source_text(sessions_text, published_at_usec);
+                return Some(change);
+            }
+            Ok(Ok(None)) => return None,
+            Ok(Err(failure_line)) => failure_line,
+            Err(panic_text) => format!("looking at the sessions fixture failed: {panic_text}"),
+        };
+        self.log_failure(&failure_line, SESSIONS_FIXTURE_FAILURE_LOG_KEY);
+        None
     }
 
     /// Starts the sampling of the sessions when this is the first ask for them. It then goes on for
