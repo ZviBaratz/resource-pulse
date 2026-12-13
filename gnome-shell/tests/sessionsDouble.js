@@ -4,8 +4,9 @@
 // define the surface the program serves:
 // - GetSessions() answers the latest sessions object, the start time and the real time of the latest SessionsChanged
 //   (null before the first), the protocol written first.
-// - Every publish whose sessions object, as its reader reads it, differs from the last one sent becomes one
-//   SessionsChanged; a publish that changes nothing sends none.
+// - Every publish whose sessions object, as its reader reads it and its sampledAtUsec left out, differs from the one
+//   before becomes one SessionsChanged. Every sample has a time of its own, so one that changes nothing else sends
+//   none, as Cockpit1 sends none (service/cockpitSources.js); GetSessions still carries the new time.
 // - WatchSessions() / UnwatchSessions() are counted per caller (its unique bus name). A caller's watches all drop when
 //   its name vanishes, so a client that crashes or is destroyed cannot leave a watch held. The sampler hears
 //   setSessionsWatched only when "any watch held" changes.
@@ -54,6 +55,8 @@ export class FakeSessionsSampler {
         this.sessionsWatchedCalls = [];
         /** @type {string[]} Every id focusSession was asked for, in order. */
         this.focusSessionCalls = [];
+        /** @type {number[]} The windows it names for a session it focuses, which a row may change. */
+        this.windowPidCandidates = [...FAKE_SAMPLER_WINDOW_PID_CANDIDATES];
         this._listeners = new Map();
         this._nextListenerId = 1;
     }
@@ -102,7 +105,7 @@ export class FakeSessionsSampler {
         this.focusSessionCalls.push(sessionId);
         const isKnownSession = this.sessions?.rows?.some(row => row.id === sessionId) ?? false;
         const reply = isKnownSession
-            ? {focused: true, windowPid: null, error: null, windowPidCandidates: [...FAKE_SAMPLER_WINDOW_PID_CANDIDATES]}
+            ? {focused: true, windowPid: null, error: null, windowPidCandidates: [...this.windowPidCandidates]}
             : {focused: false, windowPid: null, error: COCKPIT_FOCUS_ERROR.UNKNOWN_SESSION, windowPidCandidates: []};
         return Promise.resolve(reply);
     }
@@ -118,6 +121,20 @@ export class FakeSessionsSampler {
         for (const listener of [...this._listeners.values()])
             listener(sessions);
     }
+}
+
+/**
+ * What of a sessions object tells one publish from the next: all its reader reads of it but the time of its sample.
+ *
+ * @param {object|null} sessions - The sessions object, as the sampler holds it; null for none.
+ * @returns {object|null} Those fields, or null for no sessions object.
+ */
+function comparedSessionsOf(sessions) {
+    const readSessions = parseSessionsSource(sessions);
+    if (readSessions === null)
+        return null;
+    const {sampledAtUsec: _sampledAtUsec, ...comparedFields} = readSessions;
+    return comparedFields;
 }
 
 /** Exports the Sessions1 interface on one bus connection for one sessions sampler, as the program serves it. */
@@ -146,8 +163,8 @@ export class SessionsServiceDouble {
         this._errorLog = new RateLimitedLogger({nowUsec: () => GLib.get_monotonic_time(), write: logWriter});
         /** Real time of the latest SessionsChanged, in microseconds; null before the first. */
         this._latestPublishedAtUsec = null;
-        /** The sessions object as last served or sent, read through its reader: what a publish is compared with. */
-        this._latestSessions = parseSessionsSource(sampler.sessions);
+        /** What a publish is compared with: the latest sessions object's (comparedSessionsOf). */
+        this._latestComparedSessions = comparedSessionsOf(sampler.sessions);
         /** @type {Array<{methodName: string, sender: string|null}>} Every call, in the order it arrived. */
         this.calls = [];
         this._watchCountBySender = new Map();
@@ -231,17 +248,17 @@ export class SessionsServiceDouble {
     }
 
     /**
-     * Sends one SessionsChanged for a publish whose sessions object, as its reader reads it, differs from the last one
-     * sent, and records its real time for GetSessions; a publish that changes nothing sends none.
+     * Sends one SessionsChanged for a publish that changes more of the sessions object than the time of its sample, and
+     * records its real time for GetSessions; any other publish sends none.
      *
      * @param {object|null} sessions - The sessions object published.
      * @returns {void}
      */
     _emitSessionsChangedIfChanged(sessions) {
-        const readSessions = parseSessionsSource(sessions);
-        if (isSameAsJson(readSessions, this._latestSessions))
+        const comparedSessions = comparedSessionsOf(sessions);
+        if (isSameAsJson(comparedSessions, this._latestComparedSessions))
             return;
-        this._latestSessions = readSessions;
+        this._latestComparedSessions = comparedSessions;
         const publishedAtUsec = this._nowRealUsec();
         this._latestPublishedAtUsec = publishedAtUsec;
         const changedPayload = buildSessionsChangedPayload({publishedAtUsec, sessions});
