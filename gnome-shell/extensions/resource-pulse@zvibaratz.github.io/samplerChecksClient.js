@@ -154,6 +154,14 @@ export class SamplerChecksClient {
         return this._hasChecksFromOwner || this._isOwnerAbsent;
     }
 
+    /**
+     * @returns {boolean} True while something that draws the checks is seen, as setWatchWanted was last told: with no
+     *     owner too, when no watch can be held, so a drawing tells a sampler that is gone from checks that are covered.
+     */
+    get isWatchWanted() {
+        return this._isWatchWanted;
+    }
+
     /** @returns {boolean} True while the current owner holds a WatchChecks of this client's. */
     get isWatchHeld() {
         return this._isWatchHeld;

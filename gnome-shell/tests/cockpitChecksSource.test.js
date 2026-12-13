@@ -22,11 +22,13 @@ class FakeChecksClient {
         this.isAbsent = false;
         this.hasOwnerAnswered = false;
         this.isReadPending = false;
+        this.isWatchWanted = false;
         this.asked = [];
         this.isDestroyed = false;
     }
 
     setWatchWanted(isWanted) {
+        this.isWatchWanted = isWanted;
         this.asked.push(`watch ${isWanted}`);
     }
 
@@ -173,4 +175,20 @@ test('checks presence: the checks are watched while the tile or its plate is fou
         wanted(['system', 'plate:1'], ['checks', 'plate:0']), wanted(['checks'], ['checks', 'plate:0'], true),
         wanted(['system'], []),
     ], [true, true, false, false, false]);
+});
+
+test('checks source: the checks are watched while its client is told something that draws them is seen, and not ' +
+    'with no client: the layer keeps what the tile drew while they are not', () => {
+    const {source} = makeSource();
+    const watched = [source.isWatched];
+    source.followLayout(CHECKS_LAYOUT);
+    watched.push(source.isWatched);
+    source.setWatchWanted(true);
+    watched.push(source.isWatched);
+    source.setWatchWanted(false);
+    watched.push(source.isWatched);
+    source.setWatchWanted(true);
+    source.followLayout(TEMPLATE_LAYOUT);
+    watched.push(source.isWatched);
+    assertEqual(watched, [false, false, true, false, false]);
 });

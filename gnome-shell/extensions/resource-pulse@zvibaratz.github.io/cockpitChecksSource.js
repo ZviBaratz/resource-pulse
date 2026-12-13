@@ -9,9 +9,11 @@
 //   one that never named it, and nothing is logged. Until the current owner of the sampler's name has answered, the
 //   last answer stands: the one kept from the last enable at first, so a lock and an unlock do not make the tile come
 //   and go. A change of it is told once (onPresenceChanged), and the extension composes the cockpit once more.
-// - What the tile draws is the client's: `checks`, and isReadPending, while which the tile keeps what it drew. A new
-//   answer is told (onChecksChanged); readAgainIfFailed is asked at each Sample (onSample), which also reads the
-//   presence again, since the client tells an answer while the checks are covered only where isAbsent changed.
+// - What the tile draws is the client's: `checks`, and isReadPending, while which the tile keeps what it drew; and
+//   isWatched, false while nothing that draws the checks is seen, when the client holds none and the tile keeps what
+//   it drew too, so it is seen again as it was left. A new answer is told (onChecksChanged); readAgainIfFailed is
+//   asked at each Sample (onSample), which also reads the presence again, since the client tells an answer while the
+//   checks are covered only where isAbsent changed.
 // - It adds no timeout, poll or animation. destroy() destroys the client, whose own destroy lets its watch go.
 import Gio from 'gi://Gio';
 
@@ -71,6 +73,14 @@ export class CockpitChecksSource {
     /** @returns {import('./lib/checksProtocol.js').Checks|null} The checks while known and watched; null otherwise. */
     get checks() {
         return this._client?.checks ?? null;
+    }
+
+    /**
+     * @returns {boolean} True while the client is told that something that draws the checks is seen (its
+     *     isWatchWanted), the sampler there or not; false with no client.
+     */
+    get isWatched() {
+        return this._client?.isWatchWanted ?? false;
     }
 
     /** @returns {boolean} True while a read the tile is to wait for is on its way. */

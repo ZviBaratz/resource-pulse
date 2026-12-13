@@ -370,3 +370,17 @@ test('sampler checks client: whether the current owner has answered: not before 
     answered.push(client.hasOwnerAnswered);
     assertEqual(answered, [false, true, false, false, true]);
 });
+
+test('sampler checks client: whether the watch is wanted, as it was last told: not before it is told, whether or not ' +
+    'an owner holds the name; yes once wanted, with no owner too, so a drawing tells a sampler gone from one that ' +
+    'is covered; no once let go', () => {
+    const wanted = [];
+    const {client, link} = makeFixture({isWatchWanted: false});
+    wanted.push(client.isWatchWanted);
+    link.setNameOwner(null);
+    client.setWatchWanted(true);
+    wanted.push(client.isWatchWanted, client.isWatchHeld);
+    client.setWatchWanted(false);
+    wanted.push(client.isWatchWanted);
+    assertEqual(wanted, [false, true, false, false]);
+});

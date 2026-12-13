@@ -4,7 +4,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
-import {TEMPLATE_GROUPS, layoutOf} from './cockpitCompositionFixtures.js';
+import {CHECKS_LAYOUTS, TEMPLATE_GROUPS, layoutOf} from './cockpitCompositionFixtures.js';
+import {makeChecks, minutesAgoUsec} from './checksFixtures.js';
 import {resourcesPageOfLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
 import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {CockpitClient} from '../extensions/resource-pulse@zvibaratz.github.io/cockpitClient.js';
@@ -17,8 +18,8 @@ import {
 import {cockpitComposition} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitComposition.js';
 import {cockpitHeldBackLine} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitHeldBackLine.js';
 import {
-    DEFAULT_COCKPIT_LENGTHS, cockpitLayerPartsOf, cockpitPartLayoutFailureContext, cockpitPlacementOf,
-    cockpitPlateLayout, cockpitTileLayout, isSameCockpitPlacement,
+    DEFAULT_COCKPIT_LENGTHS, cockpitLayerPartsOf, cockpitLayerPlatesAsPlaced, cockpitPartLayoutFailureContext,
+    cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout, isSameCockpitPlacement,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitLayerParts.js';
 import {
     cockpitMonitorIndexFor, isCockpitMonitorChoiceSettled,
@@ -1015,8 +1016,10 @@ test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit
 test('cockpitLayer.js: placeComposition puts each tile and each plate at its rectangle of a composition and hands ' +
     'each its layout from the one read of the lengths (lib/cockpitLayerParts.js), a plate found by its group\'s ' +
     'place in the layout; tileRects gives the tiles\' rectangles alone and plateRects the plates\', both of the ' +
-    'last placement and none after a new layout; setLayout builds the parts cockpitLayerPartsOf names and draws ' +
-    'each tile; the layer composes nothing itself', () => {
+    'last placement and none after a new layout; a placement follows whether it leaves the checks queue\'s tile ' +
+    'out before any part moves, and "Checks held" follows it once every part is laid out; setLayout builds the ' +
+    'tiles cockpitLayerPartsOf names and the plates as the last placement placed the checks queue\'s tile ' +
+    '(cockpitLayerPlatesAsPlaced), and draws each tile; the layer composes nothing itself', () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
         place: layerMethodStatements('placeComposition('),
@@ -1042,6 +1045,8 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
             'const placedCardIds = new Set(composition.tiles.map(tile => tile.cardId));',
             'for (const cardId of this._tileCardIds)',
             'this._partsById.get(cardId).visible = placedCardIds.has(cardId);',
+            'const isChecksTileLeftOut = this._tileCardIds.includes(CHECKS_CARD_ID) && !placedCardIds.has(CHECKS_CARD_ID);',
+            'this._followChecksTilePlacement(isChecksTileLeftOut);',
             'let isEveryPartLaidOut = true;',
             'for (const {partId, place, layout} of [...tilePlacements, ...platePlacements]) {',
             'const part = this._partsById.get(partId);',
@@ -1052,6 +1057,7 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
             '}',
             'if (isEveryPartLaidOut)',
             'this._madePlacement = askedPlacement;',
+            'this._syncChecksHeld();',
         ],
         tileRects: [
             'const placedTiles = this._placedComposition?.tiles ?? [];',
@@ -1066,9 +1072,9 @@ test('cockpitLayer.js: placeComposition puts each tile and each plate at its rec
             'this._layout = layout;',
             'this._placedComposition = null;',
             'this._madePlacement = null;',
-            'const {plates, tileCardIds} = cockpitLayerPartsOf(layout.groups);',
+            'const {tileCardIds} = cockpitLayerPartsOf(layout.groups);',
             'this._syncTiles(tileCardIds);',
-            'this._rebuildPlates(plates);',
+            'this._rebuildPlates(cockpitLayerPlatesAsPlaced(layout.groups, this._isChecksTileLeftOut));',
             'for (const cardId of this._tileCardIds)',
             'this._drawTile(cardId);',
         ],
@@ -1370,12 +1376,16 @@ test('cockpitLayer.js: the layer\'s own failures are logged rate-limited by thei
     ]));
 
 test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed first, then each new one recorded ' +
-    'under its id, made with the layer\'s tooltip, its caption lines and its waiting click, told what is lit and ' +
-    'given the layer\'s interactivity before it is added to the layer; no plate is frozen with its group: the ' +
-    'extension freezes each by its own cover (setPartFrozen, as any part)', () => {
+    'under its id and at its place, made with the layer\'s tooltip, its caption lines and its waiting click, told ' +
+    'what is lit and given the layer\'s interactivity before it is added to the layer; one plate built again (its ' +
+    'captions changed with the checks queue\'s tile placed or left out) is forgotten before it is destroyed and ' +
+    'built the same way in its place; no plate is frozen with its group: the extension freezes each by its own ' +
+    'cover (setPartFrozen, as any part)', () => {
     const layerCode = codeOf(LAYER_SOURCE_FILE);
     assertEqual({
         rebuild: layerMethodStatements('_rebuildPlates('),
+        oneAgain: layerMethodStatements('_replacePlate('),
+        added: layerMethodStatements('_addPlate('),
         groupRuleMentions: [
             occurrenceCount(layerCode, 'isPlateFrozenWithItsGroup'), occurrenceCount(layerCode, '_freezePlate'),
         ],
@@ -1383,7 +1393,22 @@ test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed
     }, {
         rebuild: [
             'this._destroyPlates();',
-            'for (const layerPlate of plates) {',
+            'for (const layerPlate of plates)',
+            'this._addPlate(layerPlate, this._plates.length);',
+        ],
+        oneAgain: [
+            'const plateIndex = this._plates.findIndex(({plateId}) => plateId === layerPlate.plateId);',
+            'if (plateIndex < 0)',
+            'return;',
+            'const heldPlate = this._partsById.get(layerPlate.plateId);',
+            'this._partsById.delete(layerPlate.plateId);',
+            'this._frozenPartIds.delete(layerPlate.plateId);',
+            'this._plates.splice(plateIndex, 1);',
+            'runEveryStep([{name: \'destroy a plate\', run: () => heldPlate.destroy()}],',
+            '(stepName, error) => this._logFailure(`cockpit layer could not ${stepName}`, error));',
+            'this._addPlate(layerPlate, plateIndex);',
+        ],
+        added: [
             'const plate = new CockpitCaptionPlate({',
             'plateCaptions: layerPlate.plateCaptions, tooltip: this._tooltip,',
             'captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>',
@@ -1392,11 +1417,10 @@ test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed
             'onResourcesPageActivated: page => openResourcesApp(page),',
             '});',
             'this._partsById.set(layerPlate.plateId, plate);',
-            'this._plates.push(layerPlate);',
+            'this._plates.splice(plateIndex, 0, layerPlate);',
             'plate.setLights(this._lights);',
             'plate.setInteractive(this._isInteractive);',
             'this.add_child(plate);',
-            '}',
         ],
         groupRuleMentions: [0, 0],
         platesMade: 1,
@@ -1412,7 +1436,7 @@ test('cockpitLayer.js: what is lit is kept and handed to every plate, with "Chec
         lights: layerMethodStatements('setLights('),
         handed: layerMethodStatements('_handPlateLights('),
         working: layerMethodStatements('showAgentsWorkingCount('),
-        aNewPlateIsToldTheLights: layerMethodStatements('_rebuildPlates(').includes('plate.setLights(this._lights);'),
+        aNewPlateIsToldTheLights: layerMethodStatements('_addPlate(').includes('plate.setLights(this._lights);'),
         aNewMonitorIsToldTheCount: layerMethodStatements('_addTile(').slice(-2),
     }, {
         lightsDeclaration: true,
@@ -1489,6 +1513,8 @@ function layerStandInFor(groups) {
         _partsById: new Map(partIds.map(partId => [partId, recordingLayerPart(partId, calls)])),
         _tileCardIds: tileCardIds, _plates: plates, _frozenPartIds: new Set(), _placedComposition: null,
         _madePlacement: null, _monitorIndex: null, _lights: null, _isInteractive: false,
+        // No layout these rows place names the checks queue's tile, so no placement leaves it out.
+        _isChecksTileLeftOut: false, _syncChecksHeld() {},
         _drawTile: cardId => calls.push(`${cardId} drawn from the clients`),
         _errorLog: {log: (line, key) => loggedFailures.push({line, key})},
         _logFailure() {},
@@ -1503,8 +1529,10 @@ function layerStandInFor(groups) {
         ['monitorIndex', 'composition', 'lengths'],
         {
             cockpitTileLayout, cockpitPlateLayout, cockpitPlateId, cockpitPlacementOf, isSameCockpitPlacement,
-            cockpitPartLayoutFailureContext,
+            cockpitPartLayoutFailureContext, CHECKS_CARD_ID: 'checks',
         });
+    standIn._followChecksTilePlacement = compiledLayerMethod('_followChecksTilePlacement(isChecksTileLeftOut) {',
+        ['isChecksTileLeftOut'], {cockpitLayerPlatesAsPlaced, isSameAsJson});
     standIn.tileRects = compiledLayerMethod('tileRects() {', [], {rectOf});
     standIn.plateRects = compiledLayerMethod('plateRects() {', [], {cockpitPlateId, rectOf});
     standIn._destroyPlates = compiledLayerMethod('_destroyPlates() {', [], {runEveryStep});
@@ -1805,8 +1833,9 @@ test('cockpitLayer.js, its own methods on a stand-in: building a layout\'s plate
             Object.assign(this, recordingLayerPart(this.partName, calls));
         }
     }
-    standIn._rebuildPlates =
-        compiledLayerMethod('_rebuildPlates(plates) {', ['plates'], {CockpitCaptionPlate: RecordingPlate});
+    standIn._rebuildPlates = compiledLayerMethod('_rebuildPlates(plates) {', ['plates']);
+    standIn._addPlate = compiledLayerMethod('_addPlate(layerPlate, plateIndex) {', ['layerPlate', 'plateIndex'],
+        {CockpitCaptionPlate: RecordingPlate});
     // The Sessions tile and its group's old plate are frozen, as under a window; something is lit.
     standIn._frozenPartIds = new Set(['sessions', 'plate:1']);
     standIn._lights = {name: 'what is lit'};
@@ -1899,6 +1928,9 @@ class RecordingBuiltPart {
         this.madeWith = madeWith;
         this.layout = null;
         this.position = null;
+        // What it was last handed to draw and to light, for the rows that read more than the record of the calls.
+        this.lastUpdateArguments = null;
+        this.lastLights = undefined;
         this.recordedCalls = calls;
         calls.push(`${partName} made`);
     }
@@ -1911,12 +1943,17 @@ class RecordingBuiltPart {
         this.recordedCalls.push(`${this.partName} told ${workingCount} working`);
     }
 
-    update() {
+    update(...updateArguments) {
+        this.lastUpdateArguments = updateArguments;
         this.recordedCalls.push(`${this.partName} updated`);
     }
 
     setFrozen(isFrozen) {
         this.recordedCalls.push(`${this.partName} ${isFrozen ? 'frozen' : 'shown'}`);
+    }
+
+    repaintFrozen() {
+        this.recordedCalls.push(`${this.partName} repainted frozen`);
     }
 
     set_position(x, y) {
@@ -1929,6 +1966,7 @@ class RecordingBuiltPart {
     }
 
     setLights(lights) {
+        this.lastLights = lights;
         this.recordedCalls.push(`${this.partName} told what is lit: ${lights?.name ?? 'nothing known'}`);
     }
 
@@ -1945,11 +1983,13 @@ class RecordingBuiltPart {
  * @param {object} layout - The layout the cockpit client holds.
  * @param {object} [options] - What differs from a build that succeeds.
  * @param {string|null} [options.tileNameThatCannotBeMade] - A tile whose constructor throws; none unless given.
+ * @param {object|null} [options.checksSource] - What the layer's checksSourceNow gives: a stand-in for the checks
+ *     queue's source (cockpitChecksSource.js), whose fields a row changes between steps; none unless given.
  * @returns {Promise<{CockpitLayer: Function, layerOptions: object, calls: string[],
  *     loggedFailureContexts: string[]}>} The class, the options to make a layer with, what every stand-in was
  *     told, in order, and the context of each failure the layer logged.
  */
-async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null} = {}) {
+async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null, checksSource = null} = {}) {
     const calls = [];
     const loggedFailureContexts = [];
     /** St.Widget as GObject builds one: `new` calls _init, and the actor records its children and its destroy. */
@@ -2002,6 +2042,10 @@ async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null} = {})
             calls.push(`pacing made for ${madeWith.surfaceName}`);
         }
 
+        onSample() {
+            calls.push('pacing told a Sample');
+        }
+
         destroy() {
             calls.push('pacing destroyed');
         }
@@ -2048,7 +2092,7 @@ async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null} = {})
         agentsRecorder: {name: 'the recorder'},
         errorLog: {log: (_line, context) => loggedFailureContexts.push(context)},
         onSessionActivated() {}, onWaitingActivated() {}, captionTooltipLinesNow: () => [],
-        sessionsSidePaddingPx: 20, layout, checksSourceNow: () => null,
+        sessionsSidePaddingPx: 20, layout, checksSourceNow: () => checksSource,
     };
     return {CockpitLayer, layerOptions, calls, loggedFailureContexts};
 }
@@ -2264,6 +2308,159 @@ test('cockpitLayer.js, built whole on stand-ins: destroying the layer removes bo
             'tooltip destroyed',
         ],
         failedBuildLoggedFailureContexts: [],
+    });
+});
+
+/** A layout that names the checks queue's tile after Connections in the machine group. */
+const CHECKS_IN_THE_MACHINE_GROUP_LAYOUT = Object.freeze({monitor: null, groups: CHECKS_LAYOUTS.inTheMachineGroup});
+/** A queue nothing has moved for twelve minutes, checks waiting: held long enough to be amber. */
+const CHECKS_HELD_TWELVE_MINUTES = makeChecks({
+    running: [], hold: {sinceUsec: minutesAgoUsec(12), waitsOn: 'memory', reason: 'memory: needs 10240 MiB available'},
+});
+/** A queue with a check running. */
+const CHECKS_RUNNING = makeChecks();
+/** A 1366 x 768 screen's work area under its top bar: too low for the checks tile in the machine group. */
+const LAPTOP_1366_WORK_AREA = Object.freeze({x: 0, y: 32, width: 1366, height: 736});
+
+/**
+ * A stand-in for the checks queue's source (cockpitChecksSource.js), as the layer reads it: a row changes its fields
+ * between steps.
+ *
+ * @param {object|null} checks - The checks it holds.
+ * @returns {{isAbsent: boolean, isWatched: boolean, isReadPending: boolean, checks: object|null}} The source,
+ *     watched, with no read on its way.
+ */
+function checksSourceStandIn(checks) {
+    return {isAbsent: false, isWatched: true, isReadPending: false, checks};
+}
+
+/**
+ * @param {object|null|undefined} checks - What a checks tile stand-in was last handed.
+ * @returns {string} Which of the rows' queues it is.
+ */
+function checksNameOf(checks) {
+    if (checks === CHECKS_HELD_TWELVE_MINUTES)
+        return 'held 12 minutes';
+    if (checks === CHECKS_RUNNING)
+        return 'running';
+    return checks === null ? 'no checks (no data)' : 'nothing handed';
+}
+
+/**
+ * A composition of a layout on the 1366 x 736 work area at the default lengths.
+ *
+ * @param {object[]} groups - The layout's groups.
+ * @returns {object} The composition.
+ */
+function laptop1366CompositionOf(groups) {
+    return cockpitComposition({
+        workArea: LAPTOP_1366_WORK_AREA, groups, sizes: DEFAULT_COCKPIT_LENGTHS.sheet, sessionsColumnCount: 1,
+    });
+}
+
+test('cockpitLayer.js, built whole on stand-ins: the checks queue\'s tile keeps what it drew while its checks are ' +
+    'not watched (its tile and plate covered, or the overview open) and while the read that begins as they are ' +
+    'watched again is on its way: no Sample, reveal or change there hands the tile anything, so a frozen tile ' +
+    'records no "no data" to show at its reveal, and "Checks held" stays lit; the answer is drawn', async () => {
+    const source = checksSourceStandIn(CHECKS_HELD_TWELVE_MINUTES);
+    const {CockpitLayer, layerOptions} = await cockpitLayerWorld(CHECKS_IN_THE_MACHINE_GROUP_LAYOUT,
+        {checksSource: source});
+    const layer = new CockpitLayer(layerOptions);
+    layer.placeComposition(0, fullHdCompositionOf(CHECKS_LAYOUTS.inTheMachineGroup), DEFAULT_COCKPIT_LENGTHS);
+    const tile = layer._partsById.get('checks');
+    const reading = () => ({
+        drawn: checksNameOf(tile.lastUpdateArguments?.[0]),
+        isChecksHeldLit: layer._partsById.get('plate:0').lastLights?.isChecksHeld === true,
+    });
+    layer.onChecksChanged();
+    const watched = reading();
+    Object.assign(source, {isWatched: false, checks: null});
+    layer.setPartFrozen('checks', true);
+    layer.onSampleTick();
+    layer.onSampleTick();
+    layer.repaintFrozenPart('checks');
+    const unwatched = reading();
+    Object.assign(source, {isWatched: true, isReadPending: true});
+    layer.setPartFrozen('checks', false);
+    layer.onSampleTick();
+    layer.onChecksChanged();
+    const readPending = reading();
+    Object.assign(source, {isReadPending: false, checks: CHECKS_RUNNING});
+    layer.onChecksChanged();
+    assertEqual({watched, unwatched, readPending, answered: reading()}, {
+        watched: {drawn: 'held 12 minutes', isChecksHeldLit: true},
+        unwatched: {drawn: 'held 12 minutes', isChecksHeldLit: true},
+        readPending: {drawn: 'held 12 minutes', isChecksHeldLit: true},
+        answered: {drawn: 'running', isChecksHeldLit: false},
+    });
+});
+
+test('cockpitLayer.js, built whole on stand-ins: where the composition leaves the checks queue\'s tile out, as on a ' +
+    '1366 x 768 screen (a 1366 x 736 work area), the plates carry the template\'s captions, no "Checks held" among ' +
+    'them, and the layer names no part that draws the checks, so no watch of them is wanted; the placement that ' +
+    'leaves the tile out builds the one plate whose captions change once, and the same placement again builds ' +
+    'nothing', async () => {
+    const source = checksSourceStandIn(null);
+    const checksWorld = await cockpitLayerWorld(CHECKS_IN_THE_MACHINE_GROUP_LAYOUT, {checksSource: source});
+    const checksLayer = new checksWorld.CockpitLayer(checksWorld.layerOptions);
+    const templateWorld = await cockpitLayerWorld(TEMPLATE_LAYOUT);
+    const templateLayer = new templateWorld.CockpitLayer(templateWorld.layerOptions);
+    templateLayer.placeComposition(0, laptop1366CompositionOf(TEMPLATE_GROUPS), DEFAULT_COCKPIT_LENGTHS);
+    const leftOutComposition = laptop1366CompositionOf(CHECKS_LAYOUTS.inTheMachineGroup);
+    const isBuildOrDestroy = call => / (made|destroyed)$/.test(call);
+    const placementBuilds = layerCallsOf(checksWorld.calls,
+        () => checksLayer.placeComposition(0, leftOutComposition, DEFAULT_COCKPIT_LENGTHS)).filter(isBuildOrDestroy);
+    const samePlacementBuilds = layerCallsOf(checksWorld.calls,
+        () => checksLayer.placeComposition(0, leftOutComposition, DEFAULT_COCKPIT_LENGTHS)).filter(isBuildOrDestroy);
+    const platesOf = layer => ({
+        heldCaptions: layer._plates.map(({plateCaptions}) => plateCaptions.captions),
+        madeWithCaptions: layer._plates.map(({plateId}) =>
+            layer._partsById.get(plateId).madeWith.plateCaptions.captions),
+    });
+    assertEqual({
+        isTheTileLeftOut: !leftOutComposition.tiles.some(tile => tile.cardId === 'checks'),
+        plates: platesOf(checksLayer), checksPartIds: checksLayer.checksPartIds, placementBuilds, samePlacementBuilds,
+    }, {
+        isTheTileLeftOut: true, plates: platesOf(templateLayer), checksPartIds: [],
+        placementBuilds: ['plate MACHINE destroyed', 'plate MACHINE made'], samePlacementBuilds: [],
+    });
+});
+
+test('cockpitLayer.js, built whole on stand-ins: a queue held five minutes and over lights "Checks held" on its ' +
+    'group\'s plate; a smaller work area, where the composition leaves the tile out, unlights it at once and the ' +
+    'plate carries it no more; back on the larger one the plate carries it again, unlit while the checks are not ' +
+    'yet watched, and lit again once they are read held', async () => {
+    const source = checksSourceStandIn(CHECKS_HELD_TWELVE_MINUTES);
+    const {CockpitLayer, layerOptions} = await cockpitLayerWorld(CHECKS_IN_THE_MACHINE_GROUP_LAYOUT,
+        {checksSource: source});
+    const layer = new CockpitLayer(layerOptions);
+    const fullHdComposition = fullHdCompositionOf(CHECKS_LAYOUTS.inTheMachineGroup);
+    layer.placeComposition(0, fullHdComposition, DEFAULT_COCKPIT_LENGTHS);
+    const reading = () => {
+        const machinePlate = layer._partsById.get('plate:0');
+        return {
+            isChecksHeldLit: machinePlate.lastLights?.isChecksHeld === true,
+            carriesChecksHeld: machinePlate.madeWith.plateCaptions.captions.includes('Checks held'),
+            checksPartIds: layer.checksPartIds,
+        };
+    };
+    layer.onChecksChanged();
+    const heldAndPlaced = reading();
+    layer.placeComposition(0, laptop1366CompositionOf(CHECKS_LAYOUTS.inTheMachineGroup), DEFAULT_COCKPIT_LENGTHS);
+    const leftOut = reading();
+    Object.assign(source, {isWatched: false, checks: null});
+    layer.onSampleTick();
+    const leftOutAfterASample = reading();
+    layer.placeComposition(0, fullHdComposition, DEFAULT_COCKPIT_LENGTHS);
+    const placedAgain = reading();
+    Object.assign(source, {isWatched: true, checks: CHECKS_HELD_TWELVE_MINUTES});
+    layer.onChecksChanged();
+    assertEqual({heldAndPlaced, leftOut, leftOutAfterASample, placedAgain, readHeldAgain: reading()}, {
+        heldAndPlaced: {isChecksHeldLit: true, carriesChecksHeld: true, checksPartIds: ['checks', 'plate:0']},
+        leftOut: {isChecksHeldLit: false, carriesChecksHeld: false, checksPartIds: []},
+        leftOutAfterASample: {isChecksHeldLit: false, carriesChecksHeld: false, checksPartIds: []},
+        placedAgain: {isChecksHeldLit: false, carriesChecksHeld: true, checksPartIds: ['checks', 'plate:0']},
+        readHeldAgain: {isChecksHeldLit: true, carriesChecksHeld: true, checksPartIds: ['checks', 'plate:0']},
     });
 });
 

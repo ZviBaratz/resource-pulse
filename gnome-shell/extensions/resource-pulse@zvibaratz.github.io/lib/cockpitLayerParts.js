@@ -6,7 +6,8 @@
 // - A layout's parts are one plate for each group that draws a card, and one tile for each card drawn: each known
 //   card once, at the first place the layout names it (lib/plateCaptions.js). A group is told by its place in the
 //   layout, as the composition tells it, so a plate's captions are its own group's whatever groups before it draw
-//   nothing.
+//   nothing. Where a composition leaves the checks queue's tile out, the plates are the layout's without that card
+//   (cockpitLayerPlatesAsPlaced), so no plate carries a "Checks held" that could not light.
 // - Every tile is handed lengths from the read the composition was computed with, so the size the composition gives
 //   a tile is the size the tile lays itself out against: the line boxes, the tile's own text widths, and the sheet's
 //   own lengths where the tile takes one (Heaviest's stop, the gap between two columns of Sessions).
@@ -14,6 +15,7 @@
 //   and plate takes its own defaults for what was not read.
 // - A part that cannot be laid out at a placement has a journal line of its own, named by the part
 //   (cockpitPartLayoutFailureContext), so one part's failure is written whatever another's was.
+import {layoutWithoutTheChecksCard} from './checksPresence.js';
 import {COCKPIT_TILE_CARD_ID} from './cockpitCompositionGroups.js';
 import {DEFAULT_COCKPIT_SIZES} from './cockpitCompositionSizes.js';
 import {cockpitPlateId} from './cockpitWiring.js';
@@ -72,6 +74,21 @@ export function cockpitLayerPartsOf(groups) {
             plates.push({plateId: cockpitPlateId(groupIndex), groupIndex, plateCaptions});
     });
     return {plates, tileCardIds: plates.flatMap(plate => plate.plateCaptions.drawnCardIds)};
+}
+
+/**
+ * The plates the layer holds for a layout as a composition places it: where the composition leaves the checks
+ * queue's tile out (its group has no room for it), the plates of the layout without that card, so no plate carries
+ * "Checks held", which takes no room and could never light there; otherwise the layout's own (cockpitLayerPartsOf).
+ * The two have the same plates, by the same ids: only the captions of the plate whose group names the card differ.
+ *
+ * @param {*} groups - The layout's groups, as the protocol's lenient reader gives them.
+ * @param {boolean} isChecksTileLeftOut - The layout names the checks queue's tile and the composition places none.
+ * @returns {CockpitLayerPlate[]} The plates.
+ */
+export function cockpitLayerPlatesAsPlaced(groups, isChecksTileLeftOut) {
+    const placedGroups = isChecksTileLeftOut ? layoutWithoutTheChecksCard({groups}).groups : groups;
+    return cockpitLayerPartsOf(placedGroups).plates;
 }
 
 /** What each tile's setLayout is handed beside its size, by its card id. */

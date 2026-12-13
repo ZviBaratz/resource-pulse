@@ -30,10 +30,14 @@
 //   sources (pullIfSuspicious).
 //   The checks queue's tile draws the checks the extension's source holds (cockpitChecksSource.js, read through
 //   checksSourceNow): at each Sample, so its ages move with no message, and at each answer the source tells
-//   (onChecksChanged); never while a read it waits for is on its way, so coming back into view it keeps what it drew.
-//   Held long enough to be amber, it lights "Checks held" on its group's plate (lib/plateCells.js
-//   plateLightsWithChecksHeld), and the layer answers that caption's tooltip itself, as the indicator does not show
-//   the queue. A tile the composition leaves out (the checks queue's, where its group has no room for it) is hidden.
+//   (onChecksChanged); never while its checks are not watched (its tile and plate covered, or the overview open: the
+//   source then holds none) nor while the read that begins as they are watched again is on its way, so coming back
+//   into view it keeps what it drew, and a frozen tile records nothing to show at its reveal. Held long enough to be
+//   amber, it lights "Checks held" on its group's plate (lib/plateCells.js plateLightsWithChecksHeld), which keeps its
+//   light by the same rule, and the layer answers that caption's tooltip itself, as the indicator does not show the
+//   queue. A tile the composition leaves out (the checks queue's, where its group has no room for it) is hidden, its
+//   plate carries no "Checks held" (lib/cockpitLayerParts.js cockpitLayerPlatesAsPlaced: the one plate whose captions
+//   change is built again as a placement leaves the tile out or places it again), and no part of it asks for a watch.
 //   The plates show what is lit, as the layer is told it (setLights), and whether its change may fade "Waiting on
 //   you" in; a plate built at a layout change is given what is lit with no fade.
 // - A click on the monitor, or on a plate's wait or Swapping lit, opens the system monitor on the page that shows more
@@ -72,11 +76,12 @@ import {checksHeldCaptionTooltipLines, isChecksQueueHeld} from './lib/checksTile
 import {COCKPIT_SYSTEM_CARD_ID} from './lib/constants.js';
 import {appsNoDataSinceClockLabel} from './lib/cockpitFormat.js';
 import {
-    cockpitLayerPartsOf, cockpitPartLayoutFailureContext, cockpitPlacementOf, cockpitPlateLayout, cockpitTileLayout,
-    isSameCockpitPlacement,
+    cockpitLayerPartsOf, cockpitLayerPlatesAsPlaced, cockpitPartLayoutFailureContext, cockpitPlacementOf,
+    cockpitPlateLayout, cockpitTileLayout, isSameCockpitPlacement,
 } from './lib/cockpitLayerParts.js';
 import {cockpitPlateId} from './lib/cockpitWiring.js';
 import {describeErrorWithStack, runLoggingFailure} from './lib/errorLog.js';
+import {isSameAsJson} from './lib/jsonFields.js';
 import {PlateCaption} from './lib/plateCaptions.js';
 import {plateLightsWithChecksHeld} from './lib/plateCells.js';
 import {runEveryStep} from './lib/teardown.js';
@@ -201,6 +206,9 @@ class CockpitLayer extends St.Widget {
         this._agentsWorkingCount = null;
         this._indicatorLights = null;
         this._isChecksHeld = false;
+        // Whether the last placement left the checks queue's tile out, so its plate carries no "Checks held"; none
+        // before the first, and a layout's plates are built as the last placement placed it.
+        this._isChecksTileLeftOut = false;
         // When the sampler was last heard, for the checks tile's "no data since"; none before its first Sample.
         this._samplerHeardAtUsec = null;
         // What the data tiles are given and when: its constructor only assigns, so it cannot throw.
@@ -251,9 +259,9 @@ class CockpitLayer extends St.Widget {
         this._layout = layout;
         this._placedComposition = null;
         this._madePlacement = null;
-        const {plates, tileCardIds} = cockpitLayerPartsOf(layout.groups);
+        const {tileCardIds} = cockpitLayerPartsOf(layout.groups);
         this._syncTiles(tileCardIds);
-        this._rebuildPlates(plates);
+        this._rebuildPlates(cockpitLayerPlatesAsPlaced(layout.groups, this._isChecksTileLeftOut));
         for (const cardId of this._tileCardIds)
             this._drawTile(cardId);
     }
@@ -295,10 +303,12 @@ class CockpitLayer extends St.Widget {
             partId: cockpitPlateId(plate.groupIndex), place: plate, layout: cockpitPlateLayout({plate, lengths}),
         }));
         // A tile the composition leaves out (the checks queue's, where its group has no room for it) is hidden, so it
-        // never stands at a place no composition gave it.
+        // never stands at a place no composition gave it, and its plate carries no "Checks held".
         const placedCardIds = new Set(composition.tiles.map(tile => tile.cardId));
         for (const cardId of this._tileCardIds)
             this._partsById.get(cardId).visible = placedCardIds.has(cardId);
+        const isChecksTileLeftOut = this._tileCardIds.includes(CHECKS_CARD_ID) && !placedCardIds.has(CHECKS_CARD_ID);
+        this._followChecksTilePlacement(isChecksTileLeftOut);
         let isEveryPartLaidOut = true;
         for (const {partId, place, layout} of [...tilePlacements, ...platePlacements]) {
             const part = this._partsById.get(partId);
@@ -311,16 +321,38 @@ class CockpitLayer extends St.Widget {
         }
         if (isEveryPartLaidOut)
             this._madePlacement = askedPlacement;
+        this._syncChecksHeld();
+    }
+
+    /**
+     * Follows whether a placement leaves the checks queue's tile out: where that changed, the plates whose captions
+     * change (the one whose group names the tile: "Checks held" comes or goes) are built again, each once
+     * (lib/cockpitLayerParts.js cockpitLayerPlatesAsPlaced), and every other plate is kept.
+     *
+     * @param {boolean} isChecksTileLeftOut - The layer holds the checks queue's tile and the composition places none.
+     * @returns {void}
+     */
+    _followChecksTilePlacement(isChecksTileLeftOut) {
+        if (isChecksTileLeftOut === this._isChecksTileLeftOut)
+            return;
+        this._isChecksTileLeftOut = isChecksTileLeftOut;
+        const platesAsPlaced = cockpitLayerPlatesAsPlaced(this._layout.groups, isChecksTileLeftOut);
+        const changedPlates = platesAsPlaced.filter(layerPlate => !isSameAsJson(layerPlate.plateCaptions,
+            this._plates.find(({plateId}) => plateId === layerPlate.plateId)?.plateCaptions));
+        for (const layerPlate of changedPlates)
+            this._replacePlate(layerPlate);
     }
 
     /**
      * The parts that draw the checks queue: its tile and the plate that carries its "Checks held", where the layer
      * holds them, for the extension's watch of the checks (lib/checksPresence.js isChecksWatchWanted).
      *
-     * @returns {string[]} Their ids; none while the layer draws no checks queue.
+     * @returns {string[]} Their ids; none while the layer draws no checks queue, nor while the last placement left
+     *     its tile out (no plate then carries "Checks held").
      */
     get checksPartIds() {
-        const tileIds = this._tileCardIds.includes(CHECKS_CARD_ID) ? [CHECKS_CARD_ID] : [];
+        const isTileDrawn = this._tileCardIds.includes(CHECKS_CARD_ID) && !this._isChecksTileLeftOut;
+        const tileIds = isTileDrawn ? [CHECKS_CARD_ID] : [];
         const plateIds = this._plates
             .filter(({plateCaptions}) => plateCaptions.captions.includes(PlateCaption.CHECKS_HELD))
             .map(({plateId}) => plateId);
@@ -507,17 +539,17 @@ class CockpitLayer extends St.Widget {
 
     /**
      * Follows whether the checks queue is held long enough to be amber (lib/checksTileWords.js isChecksQueueHeld),
-     * while its tile is placed: kept while a read it waits for is on its way, false with no queue. Only a change is
-     * handed to the plates.
+     * while its tile is placed: false at once where it is not, and otherwise kept while what the tile drew is kept
+     * (_isChecksDrawingKept); false with no queue. Only a change is handed to the plates.
      *
      * @returns {void}
      */
     _syncChecksHeld() {
-        const source = this._checksSourceNow();
-        if (source?.isReadPending)
-            return;
         const isTilePlaced = this._placedComposition?.tiles.some(tile => tile.cardId === CHECKS_CARD_ID) ?? false;
-        const isChecksHeld = isTilePlaced && isChecksQueueHeld(source?.checks ?? null, GLib.get_real_time());
+        if (isTilePlaced && this._isChecksDrawingKept())
+            return;
+        const checks = this._checksSourceNow()?.checks ?? null;
+        const isChecksHeld = isTilePlaced && isChecksQueueHeld(checks, GLib.get_real_time());
         if (isChecksHeld === this._isChecksHeld)
             return;
         this._isChecksHeld = isChecksHeld;
@@ -610,20 +642,53 @@ class CockpitLayer extends St.Widget {
      */
     _rebuildPlates(plates) {
         this._destroyPlates();
-        for (const layerPlate of plates) {
-            const plate = new CockpitCaptionPlate({
-                plateCaptions: layerPlate.plateCaptions, tooltip: this._tooltip,
-                captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
-                    this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
-                onWaitingActivated: () => this._onWaitingActivated(),
-                onResourcesPageActivated: page => openResourcesApp(page),
-            });
-            this._partsById.set(layerPlate.plateId, plate);
-            this._plates.push(layerPlate);
-            plate.setLights(this._lights);
-            plate.setInteractive(this._isInteractive);
-            this.add_child(plate);
-        }
+        for (const layerPlate of plates)
+            this._addPlate(layerPlate, this._plates.length);
+    }
+
+    /**
+     * Destroys the plate held by a plate's id and builds it again with its new captions, in its place among the
+     * plates, as _rebuildPlates builds one: not frozen, since the cover check that ends every placement
+     * (extension.js _placeCard) runs in the same turn and freezes it where a window covers it.
+     *
+     * @param {import('./lib/cockpitLayerParts.js').CockpitLayerPlate} layerPlate - The plate as it is now.
+     * @returns {void}
+     */
+    _replacePlate(layerPlate) {
+        const plateIndex = this._plates.findIndex(({plateId}) => plateId === layerPlate.plateId);
+        if (plateIndex < 0)
+            return;
+        // Forgotten before it is destroyed, as _destroyPlates forgets each.
+        const heldPlate = this._partsById.get(layerPlate.plateId);
+        this._partsById.delete(layerPlate.plateId);
+        this._frozenPartIds.delete(layerPlate.plateId);
+        this._plates.splice(plateIndex, 1);
+        runEveryStep([{name: 'destroy a plate', run: () => heldPlate.destroy()}],
+            (stepName, error) => this._logFailure(`cockpit layer could not ${stepName}`, error));
+        this._addPlate(layerPlate, plateIndex);
+    }
+
+    /**
+     * Builds one plate, records it by its id and at its place among the plates held, tells it what is lit, gives it
+     * the layer's interactivity and adds it. A plate whose constructor throws is recorded nowhere.
+     *
+     * @param {import('./lib/cockpitLayerParts.js').CockpitLayerPlate} layerPlate - The plate.
+     * @param {number} plateIndex - Its place among the plates held.
+     * @returns {void}
+     */
+    _addPlate(layerPlate, plateIndex) {
+        const plate = new CockpitCaptionPlate({
+            plateCaptions: layerPlate.plateCaptions, tooltip: this._tooltip,
+            captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
+                this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
+            onWaitingActivated: () => this._onWaitingActivated(),
+            onResourcesPageActivated: page => openResourcesApp(page),
+        });
+        this._partsById.set(layerPlate.plateId, plate);
+        this._plates.splice(plateIndex, 0, layerPlate);
+        plate.setLights(this._lights);
+        plate.setInteractive(this._isInteractive);
+        this.add_child(plate);
     }
 
     /**
@@ -653,20 +718,33 @@ class CockpitLayer extends St.Widget {
 
     /**
      * Draws the checks queue's tile from the source's checks at the wall clock, guarded (_guardPartDraw): nothing
-     * where the layer holds no such tile, nor while a read it waits for is on its way, so what it drew stays.
+     * where the layer holds no such tile, nor while what it drew is kept (_isChecksDrawingKept), so it stays.
      *
      * @param {import('./checksTile.js').ChecksTile|undefined} tile - The tile, if the layer holds it.
      * @returns {void}
      */
     _drawChecksTile(tile) {
-        const source = this._checksSourceNow();
-        if (tile === undefined || source?.isReadPending)
+        if (tile === undefined || this._isChecksDrawingKept())
             return;
         const reading = {
             nowUsec: GLib.get_real_time(), isSamplerSilent: !this._pulseClient.isLive,
             samplerHeardAtUsec: this._samplerHeardAtUsec,
         };
-        this._guardPartDraw(() => tile.update(source?.checks ?? null, reading));
+        const checks = this._checksSourceNow()?.checks ?? null;
+        this._guardPartDraw(() => tile.update(checks, reading));
+    }
+
+    /**
+     * Whether what the checks queue's tile drew is to stay as it is: while its checks are not watched (nothing that
+     * draws them is seen, and the source holds none, which would draw as "no data" and be shown at the reveal), and
+     * while the read that begins as they are watched again is on its way. With the sampler gone the checks are still
+     * watched, so the tile says "no data".
+     *
+     * @returns {boolean} True while it is kept; false with no source.
+     */
+    _isChecksDrawingKept() {
+        const source = this._checksSourceNow();
+        return source !== null && (!source.isWatched || source.isReadPending);
     }
 
     /**
