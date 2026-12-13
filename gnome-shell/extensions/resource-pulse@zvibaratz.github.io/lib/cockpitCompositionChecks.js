@@ -17,10 +17,66 @@
 // - In one row it stands under Heaviest where its group draws Heaviest, and otherwise under the group's last tile, in
 //   that tile's width, which gives it the band's height. The monitor's height is its form's, so a group whose last
 //   tile is the monitor leaves the tile out, and so does a tile that would be left under its least height.
-import {COCKPIT_TILE_CARD_ID, MONITOR_FORMS_LARGEST_FIRST} from './cockpitCompositionGroups.js';
+// - A composition that leaves the tile out is composed again in the room of the layout without it
+//   (roomWithoutALeftOutChecksTile): the plate whose "Checks held" stands for the tile is as wide as its legend less
+//   the room that caption takes, as though the layout never named the tile, so the caption takes no room where it
+//   could never light.
+import {
+    COCKPIT_TILE_CARD_ID, MONITOR_FORMS_LARGEST_FIRST, compositionGroupsWithoutTheChecksTile,
+} from './cockpitCompositionGroups.js';
 import {cockpitTileRectangle, fitCockpitColumn} from './cockpitCompositionColumn.js';
 
 const WIDE_MONITOR_FORM = MONITOR_FORMS_LARGEST_FIRST[0];
+
+/**
+ * The room to compose in instead, where a composition leaves the checks queue's tile out: the same work area and
+ * sizes, the layout as read without the tile (compositionGroupsWithoutTheChecksTile), and the legend of the group that
+ * drew it less the room its "Checks held" takes, as a read of that layout would give it. The tile is left out by
+ * heights alone, and a legend changes nothing but widths, so this room leaves out as much and draws what the first
+ * drew, with the plate that carried "Checks held" as wide as it is without it.
+ *
+ * @param {object} room - The room the composition was arranged in (see cockpitCompositionArrangements.js), its
+ *     legends each group's by its place, as the composition read them.
+ * @param {object} composition - What that room composed, placed.
+ * @returns {object|null} The room to compose in instead; null where the composition draws the tile, draws nothing, or
+ *     the layout draws no group with the tile.
+ */
+export function roomWithoutALeftOutChecksTile(room, composition) {
+    const isTileDrawn = composition.tiles?.some(tile => tile.cardId === COCKPIT_TILE_CARD_ID.CHECKS) ?? false;
+    if (!composition.isDrawn || isTileDrawn || !room.layout.cardIds.includes(COCKPIT_TILE_CARD_ID.CHECKS))
+        return null;
+    const {heldCaptionRoomPx} = room.compositionFacts.sizes.checks;
+    return {
+        ...room,
+        layout: compositionGroupsWithoutTheChecksTile(room.layout),
+        compositionFacts: {
+            ...room.compositionFacts, columnPlansByColumn: new Map(), columnsWithoutTheChecksTile: new Map(),
+        },
+        legendWidthsPx: legendsWithoutChecksHeld(room.layout.drawnGroups, room.legendWidthsPx, heldCaptionRoomPx),
+    };
+}
+
+/**
+ * The legends as a read of the layout without the checks queue's tile would give them: the legend of each group that
+ * draws the tile, which carries its plate's "Checks held" (lib/plateCaptions.js), less the room that caption takes.
+ *
+ * @param {Array<{groupIndex: number, cardIds: string[]}>} drawnGroups - The drawn groups, the tile among their cards.
+ * @param {object|null} legendWidthsPx - Each drawn group's legend by its place, in whole pixels (0 for none); null
+ *     where no legend is given.
+ * @param {number} heldCaptionRoomPx - The room "Checks held" takes in a legend, in whole pixels; 0 where none is known.
+ * @returns {object|null} The legends; those given where there are none or no room is known.
+ */
+function legendsWithoutChecksHeld(drawnGroups, legendWidthsPx, heldCaptionRoomPx) {
+    if (legendWidthsPx === null || heldCaptionRoomPx <= 0)
+        return legendWidthsPx;
+    const carrierGroupIndexes = new Set(drawnGroups
+        .filter(group => group.cardIds.includes(COCKPIT_TILE_CARD_ID.CHECKS))
+        .map(group => group.groupIndex));
+    return Object.fromEntries(Object.entries(legendWidthsPx).map(([groupIndex, legendPx]) => {
+        const isReduced = carrierGroupIndexes.has(Number(groupIndex)) && legendPx > heldCaptionRoomPx;
+        return [groupIndex, isReduced ? legendPx - heldCaptionRoomPx : legendPx];
+    }));
+}
 
 /**
  * @param {Array<{cardIds: string[]}>} columnGroups - A column's groups.

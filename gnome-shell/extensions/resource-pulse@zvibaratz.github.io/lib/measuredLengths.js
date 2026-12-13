@@ -303,6 +303,23 @@ function plateLegendWidthPx({groupCaption, captions}, {annunciatorWidthsPx, coun
 }
 
 /**
+ * The sheet with the room the plate's "Checks held" takes in its legend: its cell and the gap before it, as
+ * plateLegendWidthPx counts them, for the composition to take out of a legend where the checks queue's tile is left
+ * out (lib/cockpitCompositionSizes.js DEFAULT_COCKPIT_SIZES.checks).
+ *
+ * @param {object} sheet - A measured sheet. It is not changed.
+ * @param {*} annunciatorWidthsPx - Each annunciator's caption width, keyed by its PlateCaption value.
+ * @returns {object} A copy of the sheet with `checks.heldCaptionRoomPx` set; the sheet itself where the caption's
+ *     width reads badly, so it keeps its room (none, by default).
+ */
+export function sheetWithChecksHeldCaptionRoom(sheet, annunciatorWidthsPx) {
+    const cellWidthPx = annunciatorCellWidthPx(annunciatorWidthsPx?.[PlateCaption.CHECKS_HELD]);
+    if (cellWidthPx === null)
+        return sheet;
+    return {...sheet, checks: {...sheet.checks, heldCaptionRoomPx: PLATE_ITEM_GAP_PX + cellWidthPx}};
+}
+
+/**
  * Each group's plate legend, by the group's place in `groups`.
  *
  * @param {*} groups - The layout's groups, as the lenient reader gives them.

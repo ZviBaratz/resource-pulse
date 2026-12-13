@@ -73,7 +73,7 @@
 import {cockpitCaptionText} from './lib/cockpitFormat.js';
 import {
     COUNT_SLOT_SAMPLE_TEXT, LINE_SAMPLE_TEXT, LineKind, TILE_TEXT_CLASS, annunciatorCellWidthPx,
-    measuredSessionsLengths, measuredSheet, plateLegendWidthsPx,
+    measuredSessionsLengths, measuredSheet, plateLegendWidthsPx, sheetWithChecksHeldCaptionRoom,
 } from './lib/measuredLengths.js';
 import {sheetHoldingMonitorHeightNeeds} from './lib/measuredMonitorHeights.js';
 import {
@@ -551,7 +551,8 @@ export class CockpitLengthsMeasurer {
 
     /**
      * Reads the labels, and from them the lengths, the tiles' widths and the legends: the sheet's heights first, the
-     * monitor's held to what its tile needs at the same line boxes, then its widths on that sheet.
+     * monitor's held to what its tile needs at the same line boxes, then its widths on that sheet, and the room the
+     * plate's "Checks held" takes in its legend (lib/measuredLengths.js sheetWithChecksHeldCaptionRoom).
      *
      * @returns {CockpitLengths} What was read.
      */
@@ -563,8 +564,9 @@ export class CockpitLengthsMeasurer {
             measuredSheet(this._defaultSheet, lineBoxesPx);
         const heightsSheet = sheetHoldingMonitorHeightNeeds(measuredHeightsSheet, lineBoxesPx);
         const textWidths = measuredTextWidths(TILE_TEXT_WIDTH_ENTRIES, sampleWidthsPx);
-        const {sheet, fallbackNames: sheetWidthFallbackNames} =
+        const {sheet: sheetWithWidths, fallbackNames: sheetWidthFallbackNames} =
             measuredSheetWidths(heightsSheet, TILE_TEXT_WIDTH_ENTRIES, textWidths);
+        const sheet = sheetWithChecksHeldCaptionRoom(sheetWithWidths, annunciatorWidthsPx);
         const {lengths: sessionsLengths, fallbackNames: sessionsFallbackNames} =
             measuredSessionsLengths(this._defaultSessionsLengths, lineBoxesPx);
         const legendWidthsPx = plateLegendWidthsPx(this._groups,

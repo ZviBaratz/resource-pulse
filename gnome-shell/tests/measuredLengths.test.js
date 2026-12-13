@@ -297,6 +297,27 @@ test('measuredLengths: a legend is the plate\'s border and room at both ends, it
     // 4 + 1.
     assertEqual(measuredLengths.plateLegendWidthsPx(TEMPLATE_GROUPS, captionWidths()), [546, 270]));
 
+test('measuredLengths: "Checks held" takes its cell and the gap before it in the legend of the plate that carries ' +
+    'it, and that room is put in the sheet beside the checks queue\'s tile, where the composition reads it; a ' +
+    'width that reads badly leaves the sheet as it was', () => {
+    const widths = captionWidths({annunciatorWidthsPx: {...ANNUNCIATOR_WIDTHS_PX, 'Checks held': 80}});
+    const machineWithChecks = {...TEMPLATE_GROUPS[0], cards: [...TEMPLATE_GROUPS[0].cards, 'checks']};
+    const legendWithChecksPx = measuredLengths.plateLegendWidthsPx([machineWithChecks], widths)[0];
+    const legendWithoutPx = measuredLengths.plateLegendWidthsPx([TEMPLATE_GROUPS[0]], widths)[0];
+    const sheet = {plate: {heightPx: 26}, checks: {heightPx: 72, heldCaptionRoomPx: 0}};
+    const sheetWithRoom = measuredLengths.sheetWithChecksHeldCaptionRoom?.(sheet, widths.annunciatorWidthsPx);
+    assertEqual({
+        legendDifferencePx: legendWithChecksPx - legendWithoutPx,
+        sheetWithRoom,
+        badReadings: [{}, {'Checks held': NaN}, null].map(annunciatorWidthsPx =>
+            measuredLengths.sheetWithChecksHeldCaptionRoom?.(sheet, annunciatorWidthsPx) === sheet),
+    }, {
+        legendDifferencePx: 2 + 16 + 80,
+        sheetWithRoom: {plate: {heightPx: 26}, checks: {heightPx: 72, heldCaptionRoomPx: 2 + 16 + 80}},
+        badReadings: [true, true, true],
+    });
+});
+
 test('measuredLengths: a plate over Connections alone carries Offline, Mount and Stale', () =>
     assertEqual(measuredLengths.plateLegendWidthsPx(
         [{id: 'links', caption: 'Machine', columns: 1, cards: ['connections']}], captionWidths()), [270]));

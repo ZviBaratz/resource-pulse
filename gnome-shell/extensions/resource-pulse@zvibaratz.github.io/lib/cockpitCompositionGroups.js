@@ -93,7 +93,28 @@ export function drawnCockpitGroups(groups) {
  *     `sideBySideCut` is null where side by side does not apply.
  */
 export function compositionGroupsOf(groups) {
-    const drawnGroups = drawnCockpitGroups(groups);
+    return compositionGroupsOfDrawnGroups(drawnCockpitGroups(groups));
+}
+
+/**
+ * What the composition knows of a layout it has read, without the checks queue's tile: each drawn group with every
+ * card but that one. A drawn group draws another tile beside it, so every group stays drawn, at its place.
+ *
+ * @param {{drawnGroups: Array<object>}} layout - The layout as compositionGroupsOf read it.
+ * @returns {{drawnGroups: Array<object>, cardIds: string[], sideBySideCut: object|null}} The same layout without the
+ *     tile, as compositionGroupsOf would read the layout's groups had they never named it.
+ */
+export function compositionGroupsWithoutTheChecksTile({drawnGroups}) {
+    return compositionGroupsOfDrawnGroups(drawnGroups.map(group =>
+        ({...group, cardIds: cardIdsBesideTheChecksTile(group.cardIds)})));
+}
+
+/**
+ * @param {Array<{groupIndex: number, groupId: *, cardIds: string[]}>} drawnGroups - A layout's drawn groups.
+ * @returns {{drawnGroups: Array<object>, cardIds: string[], sideBySideCut: object|null}} What the composition needs
+ *     to know of them (compositionGroupsOf).
+ */
+function compositionGroupsOfDrawnGroups(drawnGroups) {
     return {
         drawnGroups,
         cardIds: drawnGroups.flatMap(group => group.cardIds),

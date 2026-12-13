@@ -68,14 +68,22 @@ function gapsAboveAndBelowOf(composition, workAreaHeightPx) {
 
 test('cockpitCompositionChecks: on a 1536 x 928 work area under a top bar, the checks tile in the machine group ' +
     'stands under Connections across the group, Heaviest at seven rows, with 24 px above the composition and 54 ' +
-    'below it', () => {
+    'below it; with St\'s line boxes, the lengths the guide quotes, 24 and 49, 16 less than the template has', () => {
     const composition = composeAt(1536, 928, {groups: CHECKS_LAYOUTS.inTheMachineGroup, y: TOP_BAR_HEIGHT_PX});
-    assertEqual({...placementsOf(composition), gaps: gapsAboveAndBelowOf(composition, 928)}, {
+    const gapsWithStLineBoxesOf = groups => gapsAboveAndBelowOf(composeAt(1536, 928,
+        {groups, sizes: SIZES_WITH_ST_LINE_BOXES, y: TOP_BAR_HEIGHT_PX}), 928);
+    assertEqual({
+        ...placementsOf(composition), gaps: gapsAboveAndBelowOf(composition, 928),
+        gapsWithStLineBoxes: gapsWithStLineBoxesOf(CHECKS_LAYOUTS.inTheMachineGroup),
+        templateGapsWithStLineBoxes: gapsWithStLineBoxesOf(TEMPLATE_GROUPS),
+    }, {
         arrangement: 'side-by-side',
         plates: ['machine 24,56 892x26', 'agents 948,56 564x26'],
         tiles: ['system 24,90 892x384 wide', 'apps 24,490 892x256 7', 'connections 24,762 892x56 line',
             'checks 24,834 892x72 null', 'sessions 948,90 564x816 1'],
         gaps: {abovePx: 24, belowPx: 54},
+        gapsWithStLineBoxes: {abovePx: 24, belowPx: 49},
+        templateGapsWithStLineBoxes: {abovePx: 24, belowPx: 65},
     });
 });
 
@@ -340,9 +348,39 @@ test('cockpitCompositionChecks: version skew: a card id a release does not know,
     'for it and no room taken, so an older copy of the code a layout reaches before the next login draws as before',
 () => {
     const withAnUnknownCard = groups => groups.map(group => ({...group, cards: [...group.cards, 'weather']}));
+    const withAnUnknownCardInTheAgentsGroup = TEMPLATE_GROUPS.map((group, groupIndex) =>
+        (groupIndex === 1 ? {...group, cards: [...group.cards, 'weather']} : group));
     const at = groups => placementsOf(composeAt(1536, 928, {groups}));
-    assertEqual([at(withAnUnknownCard(TEMPLATE_GROUPS)), at(withAnUnknownCard(TEMPLATE_GROUPS).slice(1))],
-        [at(TEMPLATE_GROUPS), at(TEMPLATE_GROUPS.slice(1))]);
+    assertEqual([
+        at(withAnUnknownCard(TEMPLATE_GROUPS)), at(withAnUnknownCard(TEMPLATE_GROUPS).slice(1)),
+        at(withAnUnknownCardInTheAgentsGroup),
+    ], [at(TEMPLATE_GROUPS), at(TEMPLATE_GROUPS.slice(1)), at(TEMPLATE_GROUPS)]);
+});
+
+/** The room "Checks held" takes in its plate's legend, as a read gives it: its cell and the gap before it. */
+const CHECKS_HELD_CAPTION_ROOM_PX = 104;
+/** The template's two plates' legends, as a read gives them, and the same with the machine plate's "Checks held". */
+const TEMPLATE_LEGENDS_PX = Object.freeze([610, 300]);
+const LEGENDS_WITH_CHECKS_HELD_PX = Object.freeze([610 + CHECKS_HELD_CAPTION_ROOM_PX, 300]);
+
+test('cockpitCompositionChecks: where the tile in the machine group is left out, as on a 1366 x 768 screen, its ' +
+    'plate\'s "Checks held" takes no room: with the legends a read gives and the room it gives that caption, the ' +
+    'composition is the template\'s with the template\'s legends; where the tile is drawn the plate is as wide as ' +
+    'its legend with the caption; with no room known for it (the default sizes) the legend is taken whole', () => {
+    const sizes = {...DEFAULT_COCKPIT_SIZES,
+        checks: {...DEFAULT_COCKPIT_SIZES.checks, heldCaptionRoomPx: CHECKS_HELD_CAPTION_ROOM_PX}};
+    const at = (width, height, groups, plateLegendWidthsPx) =>
+        composeAt(width, height, {groups, sizes, plateLegendWidthsPx, y: TOP_BAR_HEIGHT_PX});
+    assertEqual({
+        leftOut: at(1366, 736, CHECKS_LAYOUTS.inTheMachineGroup, LEGENDS_WITH_CHECKS_HELD_PX),
+        drawnPlates: placementsOf(at(1536, 928, CHECKS_LAYOUTS.inTheMachineGroup, LEGENDS_WITH_CHECKS_HELD_PX)).plates,
+        withNoRoomKnown: composeAt(1366, 736, {groups: CHECKS_LAYOUTS.inTheMachineGroup,
+            plateLegendWidthsPx: LEGENDS_WITH_CHECKS_HELD_PX, y: TOP_BAR_HEIGHT_PX}).plates[0].width,
+    }, {
+        leftOut: at(1366, 736, TEMPLATE_GROUPS, TEMPLATE_LEGENDS_PX),
+        drawnPlates: ['machine 24,56 714x26', 'agents 948,56 300x26'],
+        withNoRoomKnown: 610 + CHECKS_HELD_CAPTION_ROOM_PX,
+    });
 });
 
 test('cockpitCompositionChecks: in one group of five, side by side under one plate, the checks tile stands in the ' +
