@@ -7,7 +7,7 @@
 // It samples network and mounts only. The sessions are the sampler's, served on its own bus interface (Sessions1),
 // which the extension reads, and sends FocusSession to, whenever the sampler serves them. Cockpit1 keeps its interface
 // and protocol unchanged for clients of any age: its `sources.sessions` is always null, and FocusSession stays on the
-// bus, for older clients call it, answering COCKPIT_FOCUS_ERROR.UNKNOWN_SESSION for every id.
+// bus, since older clients call it, answering COCKPIT_FOCUS_ERROR.UNKNOWN_SESSION for every id.
 //
 // - The object is exported when the bus connection is up, before the name is requested, so a client that sees the
 //   name can call it at once; systemd counts the unit started at the same moment. The sources start once the name is

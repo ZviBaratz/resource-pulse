@@ -1,6 +1,7 @@
-//! The sampler on made-up desks: every row of the extension's
-//! `gnome-shell/tests/cockpitSources.test.js` on its sessions source, but those of GJS's garbage
-//! collection, which a compiled program has none of; then the work one sample does on a desk of 42
+//! The sampler on made-up desks: every row that the extension's
+//! `gnome-shell/tests/cockpitSources.test.js` held on its sessions source (since removed), but
+//! those of GJS's garbage collection, which a compiled program has none of; then the work one
+//! sample does on a desk of 42
 //! sessions, the golden cases one sample can give, and the size of the `SessionsChanged` a desk of 42
 //! sessions sends.
 
