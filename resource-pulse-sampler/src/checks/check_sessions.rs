@@ -7,7 +7,10 @@
 //!   or at a file that cannot be read.
 //! - **Off the steady state:** each check's chain is kept while its check is listed, so a read of
 //!   the gate walks only the new ones; the chains are matched against the sessions of the moment
-//!   when the checks are made.
+//!   when the checks are made. Only a whole chain is kept: one that ended at pid 1 or 0, at the
+//!   bound, or at a process that is gone. A chain cut by any other failure to read (a process
+//!   between `fork` and `exec`, say) is walked again at the next match, so its check can still
+//!   find its session once the processes settle.
 //! - **No sessions, no walk:** with no session known (the sessions not sampled, or served from a
 //!   fixture), nothing is read and every check's session is `None`.
 
@@ -16,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use super::gate_files::GateFiles;
 use super::published_checks::{CheckSession, SessionByProcessId};
+use crate::ports::ReadFailure;
 
 /// The most parents followed up from a check's `checks` process: a session's shell, a `timeout`,
 /// a `bash -c` and a few wrappers stand between them at most.
@@ -50,11 +54,15 @@ impl CheckAncestors {
         if sessions.is_empty() {
             return None;
         }
-        let chain = self
-            .chain_by_check_pid
-            .entry(check_pid)
-            .or_insert_with(|| ancestor_chain(check_pid, files, fs_root));
-        chain.iter().find_map(|pid| sessions.get(pid)).cloned()
+        if let Some(kept_chain) = self.chain_by_check_pid.get(&check_pid) {
+            return session_in_chain(kept_chain, sessions);
+        }
+        let walked = ancestor_chain(check_pid, files, fs_root);
+        let session = session_in_chain(&walked.pids, sessions);
+        if walked.is_whole {
+            self.chain_by_check_pid.insert(check_pid, walked.pids);
+        }
+        session
     }
 
     /// Forgets the chains of checks no longer listed.
@@ -69,35 +77,74 @@ impl CheckAncestors {
     }
 }
 
+/// The first session among a chain's pids, the check's own first.
+fn session_in_chain(chain: &[u32], sessions: &SessionByProcessId) -> Option<CheckSession> {
+    chain.iter().find_map(|pid| sessions.get(pid)).cloned()
+}
+
+/// A walked chain of parents, and whether it may be kept for the life of its check.
+#[derive(Debug, PartialEq, Eq)]
+struct AncestorChain {
+    /// The check's pid, then its parent's, and so on.
+    pids: Vec<u32>,
+    /// Whether the walk ended where a later walk would end too: before pid 1 or 0, at the bound,
+    /// or at a process that is gone. A walk cut by any other failure is not whole.
+    is_whole: bool,
+}
+
+/// What one look at a process's status file says of its parent.
+enum ParentOf {
+    /// Its parent's pid.
+    Parent(u32),
+    /// The process is gone, so the chain above it can never be read: the chain ends here for good.
+    Gone,
+    /// The file could not be read for another reason, or held no parent: a later walk may read it.
+    Unread,
+}
+
 /// `pid`, then its parent, and so on: at most [`CHECK_ANCESTOR_MAX_DEPTH`] parents, ending before
 /// pid 1 or 0, or at the last whose status could be read.
-fn ancestor_chain(pid: u32, files: &dyn GateFiles, fs_root: &Path) -> Vec<u32> {
-    let mut chain = vec![pid];
+fn ancestor_chain(pid: u32, files: &dyn GateFiles, fs_root: &Path) -> AncestorChain {
+    let mut pids = vec![pid];
     let mut current_pid = pid;
     for _ in 0..CHECK_ANCESTOR_MAX_DEPTH {
         if LAST_ANCESTOR_PIDS.contains(&current_pid) {
             break;
         }
-        let Some(parent_pid) = parent_pid_of(current_pid, files, fs_root) else {
-            break;
+        let parent_pid = match parent_of(current_pid, files, fs_root) {
+            ParentOf::Parent(parent_pid) => parent_pid,
+            ParentOf::Gone => break,
+            ParentOf::Unread => {
+                return AncestorChain {
+                    pids,
+                    is_whole: false,
+                }
+            }
         };
         if LAST_ANCESTOR_PIDS.contains(&parent_pid) {
             break;
         }
-        chain.push(parent_pid);
+        pids.push(parent_pid);
         current_pid = parent_pid;
     }
-    chain
+    AncestorChain {
+        pids,
+        is_whole: true,
+    }
 }
 
-/// The parent of `pid`, from its status file's `PPid:` line; `None` when it cannot be read or says
-/// none.
-fn parent_pid_of(pid: u32, files: &dyn GateFiles, fs_root: &Path) -> Option<u32> {
-    let status_text = files.read_to_text(&status_path(fs_root, pid)).ok()?;
+/// The parent of `pid`, from its status file's `PPid:` line.
+fn parent_of(pid: u32, files: &dyn GateFiles, fs_root: &Path) -> ParentOf {
+    let status_text = match files.read_to_text(&status_path(fs_root, pid)) {
+        Ok(status_text) => status_text,
+        Err(ReadFailure::NotFound) => return ParentOf::Gone,
+        Err(_) => return ParentOf::Unread,
+    };
     status_text
         .lines()
         .find_map(|line| line.strip_prefix(PARENT_PID_KEY))
         .and_then(|value| value.trim().parse().ok())
+        .map_or(ParentOf::Unread, ParentOf::Parent)
 }
 
 /// `<fs_root>/proc/<pid>/status`.

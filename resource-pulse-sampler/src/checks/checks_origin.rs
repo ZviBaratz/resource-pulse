@@ -3,11 +3,14 @@
 //! program with no runtime directory to find one in; or the checks fixture
 //! (`--checks-fixture`), in place of the gate.
 //!
-//! The checks are made again from the gate's last read when its files changed, and also when the
-//! sessions the checks are matched to were sampled again since, so a session found later names its
-//! checks. Nothing else makes them: a look at an unchanged gate allocates nothing.
+//! The checks are made again from the gate's last read when its files changed, and also when a new
+//! sample of the sessions changed the session some listed check is matched to, so a session found
+//! later names its checks. Nothing else makes them: a look at an unchanged gate between samples of
+//! the sessions allocates nothing, and a new sample costs the sessions by their process and one match
+//! of the listed checks' chains (each walked once while its check is listed), not the checks made
+//! again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use super::check_sessions::CheckAncestors;
@@ -15,7 +18,7 @@ use super::checks_fixture::{ChecksFixture, ChecksFixtureLook};
 use super::checks_state::Checks;
 use super::gate_files::GateFiles;
 use super::gate_reader::{ChecksGateReader, TickOutcome};
-use super::published_checks::{PublishedChecks, SessionByProcessId};
+use super::published_checks::{CheckSession, PublishedChecks, SessionByProcessId};
 
 /// The gate's reader, as a look needs it: the real one over the real files, or a row's.
 pub trait GateLook {
@@ -67,9 +70,15 @@ pub struct GateOrigin {
     /// The root `/proc` is read under.
     fs_root: PathBuf,
     ancestors: CheckAncestors,
-    /// The sessions' sample the checks were last made with.
+    /// The sessions' sample the checks were last matched with.
     sessions_key_made_with: Option<u64>,
+    /// The session each listed check was matched to when the checks were last made, by the check's
+    /// pid.
+    session_by_check_pid_made_with: SessionByCheckPid,
 }
+
+/// The session each listed check is matched to, `None` for none, by the check's pid.
+type SessionByCheckPid = HashMap<u32, Option<CheckSession>>;
 
 impl GateOrigin {
     /// The gate, read through the readers `make_look` makes, each check's parents read through
@@ -86,11 +95,12 @@ impl GateOrigin {
             fs_root,
             ancestors: CheckAncestors::default(),
             sessions_key_made_with: None,
+            session_by_check_pid_made_with: SessionByCheckPid::new(),
         }
     }
 
-    /// Looks at the gate at `now_usec`, and makes the checks again when it was read again or the
-    /// sessions were sampled since they were last made.
+    /// Looks at the gate at `now_usec`, and makes the checks again when it was read again, or when
+    /// the sessions were sampled since and the session some listed check is matched to changed.
     fn look(&mut self, now_usec: u64, sessions: &ChecksSessions) -> ChecksLook {
         let outcome = self.look.tick(now_usec);
         let have_sessions_changed = sessions.sample_key != self.sessions_key_made_with;
@@ -98,11 +108,30 @@ impl GateOrigin {
             return ChecksLook::Unchanged;
         }
         self.sessions_key_made_with = sessions.sample_key;
-        ChecksLook::Made(Some(self.make_checks(sessions)))
+        let sessions_by_process = if sessions.sample_key.is_some() {
+            (sessions.make)()
+        } else {
+            SessionByProcessId::new()
+        };
+        let session_by_check_pid = self.match_listed_checks(&sessions_by_process);
+        if outcome == TickOutcome::Unchanged
+            && session_by_check_pid == self.session_by_check_pid_made_with
+        {
+            return ChecksLook::Unchanged;
+        }
+        let checks = PublishedChecks::of_gate(self.look.checks(), |pid| {
+            session_by_check_pid.get(&pid).cloned().flatten()
+        });
+        self.session_by_check_pid_made_with = session_by_check_pid;
+        ChecksLook::Made(Some(checks))
     }
 
-    /// The checks of the last read, each matched to its session.
-    fn make_checks(&mut self, sessions: &ChecksSessions) -> PublishedChecks {
+    /// The session each check of the last read is matched to, by its pid; the chains of checks no
+    /// longer listed are forgotten.
+    fn match_listed_checks(
+        &mut self,
+        sessions_by_process: &SessionByProcessId,
+    ) -> SessionByCheckPid {
         let checks = self.look.checks();
         let listed_pids: HashSet<u32> = checks
             .running
@@ -111,25 +140,25 @@ impl GateOrigin {
             .chain(checks.waiting.iter().map(|check| check.pid))
             .collect();
         self.ancestors.keep_only(&listed_pids);
-        let sessions_by_process = if sessions.sample_key.is_some() {
-            (sessions.make)()
-        } else {
-            SessionByProcessId::new()
-        };
         let (ancestors, files, fs_root) = (
             &mut self.ancestors,
             self.process_files.as_ref(),
             &self.fs_root,
         );
-        PublishedChecks::of_gate(checks, |pid| {
-            ancestors.session_of(pid, &sessions_by_process, files, fs_root)
-        })
+        listed_pids
+            .into_iter()
+            .map(|pid| {
+                let session = ancestors.session_of(pid, sessions_by_process, files, fs_root);
+                (pid, session)
+            })
+            .collect()
     }
 
     /// Starts again with a reader that has read nothing, and forgets what it made with.
     fn start_again(&mut self) {
         self.look = (self.make_look)();
         self.sessions_key_made_with = None;
+        self.session_by_check_pid_made_with.clear();
     }
 }
 

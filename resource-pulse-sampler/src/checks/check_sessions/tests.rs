@@ -6,7 +6,6 @@ use std::cell::RefCell;
 
 use super::*;
 use crate::checks::gate_files::{FileSpan, SpanStart};
-use crate::ports::ReadFailure;
 
 /// The root the rows' processes are under.
 const FS_ROOT: &str = "/fixture-root";
@@ -20,6 +19,8 @@ const SESSION_NAME: &str = "billing";
 struct FakeProcesses {
     parent_by_pid: HashMap<u32, u32>,
     read_paths: RefCell<Vec<PathBuf>>,
+    /// How many more reads of a pid's status fail as unreadable (not gone), by pid.
+    unreadable_reads_left_by_pid: RefCell<HashMap<u32, usize>>,
 }
 
 impl FakeProcesses {
@@ -50,13 +51,19 @@ impl GateFiles for FakeProcesses {
     /// A status file of a known process, its `PPid:` line among others.
     fn read_to_text(&self, path: &Path) -> Result<String, ReadFailure> {
         self.read_paths.borrow_mut().push(path.to_path_buf());
-        let parent_of = |pid: &u32| self.parent_by_pid.get(pid).copied();
-        let parent_pid = self
+        let pid = self
             .parent_by_pid
             .keys()
-            .find(|pid| status_path(Path::new(FS_ROOT), **pid) == path)
-            .and_then(parent_of)
+            .copied()
+            .find(|pid| status_path(Path::new(FS_ROOT), *pid) == path)
             .ok_or(ReadFailure::NotFound)?;
+        if let Some(reads_left) = self.unreadable_reads_left_by_pid.borrow_mut().get_mut(&pid) {
+            if *reads_left > 0 {
+                *reads_left -= 1;
+                return Err(ReadFailure::Other("permission denied".to_string()));
+            }
+        }
+        let parent_pid = self.parent_by_pid[&pid];
         Ok(format!(
             "Name:\tbash\nState:\tS (sleeping)\nPid:\t1\nPPid:\t{parent_pid}\nTracerPid:\t0\n"
         ))
@@ -119,18 +126,55 @@ fn the_walk_is_bounded_and_stops_at_init_or_a_missing_file() {
         parent_by_pid: HashMap::from([(900, 800), (800, 900)]),
         ..FakeProcesses::default()
     };
+    let whole_chain = |pids: Vec<u32>| AncestorChain {
+        pids,
+        is_whole: true,
+    };
     assert_eq!(
         [
             ancestor_chain(900, &to_init, root),
             ancestor_chain(900, &to_nothing, root),
             ancestor_chain(1, &to_init, root),
         ],
-        [vec![900, 800], vec![900, 800], vec![1]]
+        [
+            whole_chain(vec![900, 800]),
+            whole_chain(vec![900, 800]),
+            whole_chain(vec![1])
+        ]
     );
     let looped_chain = ancestor_chain(900, &looping, root);
     assert_eq!(
-        (looped_chain.len(), looping.read_paths().len()),
-        (CHECK_ANCESTOR_MAX_DEPTH + 1, CHECK_ANCESTOR_MAX_DEPTH)
+        (
+            looped_chain.pids.len(),
+            looped_chain.is_whole,
+            looping.read_paths().len()
+        ),
+        (CHECK_ANCESTOR_MAX_DEPTH + 1, true, CHECK_ANCESTOR_MAX_DEPTH)
+    );
+}
+
+/// A chain cut by a status that could not be read for another reason than the process being gone
+/// is not kept: the next match walks it again, and finds the session once the file reads.
+#[test]
+fn a_chain_cut_by_an_unreadable_status_is_walked_again() {
+    let processes = FakeProcesses::chain(&[900, 800, CLAUDE_PID, 1]);
+    processes
+        .unreadable_reads_left_by_pid
+        .borrow_mut()
+        .insert(800, 1);
+    let root = Path::new(FS_ROOT);
+    let mut ancestors = CheckAncestors::default();
+    let cut_short = ancestors.session_of(900, &one_session(), &processes, root);
+    let kept_after_cut = ancestors.kept_count();
+    let walked_again = ancestors.session_of(900, &one_session(), &processes, root);
+    assert_eq!(
+        (
+            cut_short,
+            kept_after_cut,
+            walked_again.map(|session| session.name),
+            ancestors.kept_count()
+        ),
+        (None, 0, Some(SESSION_NAME.to_string()), 1)
     );
 }
 

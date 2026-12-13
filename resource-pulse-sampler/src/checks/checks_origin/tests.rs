@@ -1,6 +1,7 @@
 //! What one look at each origin makes: the gate's checks are made again only when its reader read
-//! again or the sessions were sampled since; a session found later names its checks; a reader
-//! started again has read nothing; and no gate is always the checks of a machine without one.
+//! again or a new sample of the sessions changed a check's session; a session found later names its
+//! checks; a reader started again has read nothing; and no gate is always the checks of a machine
+//! without one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -78,7 +79,8 @@ fn session_name_of(look: &ChecksLook) -> Option<String> {
 }
 
 /// Unchanged files make nothing; a read makes the checks; sessions sampled since make them again,
-/// naming the check's session; and a reader started again is a new one.
+/// naming the check's session; a later sample that matches every check as before makes nothing,
+/// one that renames the check's session makes them again; and a reader started again is a new one.
 #[test]
 fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
     let root = TestRoot::new();
@@ -89,13 +91,15 @@ fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
     let script = Rc::new(RefCell::new(ReaderScript::default()));
     let mut origin = gate_origin(&script, &root);
     let no_sessions = || SessionByProcessId::new();
-    let one_session = || {
+    let session_named = |name: &str| {
         let session = CheckSession {
             id: "w1:p1".to_string(),
-            name: "billing".to_string(),
+            name: name.to_string(),
         };
         HashMap::from([(CLAUDE_PID, session)])
     };
+    let one_session = || session_named("billing");
+    let renamed_session = || session_named("invoices");
     let unsampled = ChecksSessions {
         sample_key: None,
         make: &no_sessions,
@@ -109,6 +113,20 @@ fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
     let read = origin.look(NOW_USEC, &unsampled);
     let with_sessions = origin.look(NOW_USEC, &sampled);
     let again = origin.look(NOW_USEC, &sampled);
+    let same_matches = origin.look(
+        NOW_USEC,
+        &ChecksSessions {
+            sample_key: Some(8),
+            make: &one_session,
+        },
+    );
+    let renamed = origin.look(
+        NOW_USEC,
+        &ChecksSessions {
+            sample_key: Some(9),
+            make: &renamed_session,
+        },
+    );
     origin.start_again();
     let after_start_again = origin.look(NOW_USEC, &sampled);
     let script = script.borrow();
@@ -119,6 +137,8 @@ fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
             session_name_of(&read),
             session_name_of(&with_sessions),
             again,
+            same_matches,
+            session_name_of(&renamed),
             session_name_of(&after_start_again),
             (script.tick_count, script.made_count),
         ),
@@ -128,8 +148,10 @@ fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
             None,
             Some("billing".to_string()),
             ChecksLook::Unchanged,
+            ChecksLook::Unchanged,
+            Some("invoices".to_string()),
             Some("billing".to_string()),
-            (5, 2),
+            (7, 2),
         )
     );
 }
