@@ -110,7 +110,6 @@ fn start_test_worker(
             assert!(!should_end, "made to end");
             job_sender
         },
-        goes_ahead: |_| false,
         run_job: |job_sender: &mut Sender<SessionsJob>, job| job_sender.send(job).unwrap(),
         deliver: |_| (),
     };

@@ -24,16 +24,6 @@ pub enum SessionsJob {
     },
 }
 
-impl SessionsJob {
-    /// Whether the job goes ahead of the waiting ones that do not: a sample does not, since nobody
-    /// waits for it.
-    fn goes_ahead(&self) -> bool {
-        match self {
-            SessionsJob::Sample { .. } => false,
-        }
-    }
-}
-
 /// What came of a job.
 #[derive(Debug)]
 pub enum SessionsOutcome {
@@ -54,7 +44,6 @@ pub fn start_sessions_worker<Herdr: HerdrRequester + 'static>(
 ) -> io::Result<Worker<SessionsJob>> {
     let duties = WorkerDuties {
         make_state: make_sampler,
-        goes_ahead: SessionsJob::goes_ahead,
         run_job: |sampler: &mut SessionsSampler<Herdr>, job| match job {
             SessionsJob::Sample { interval_seconds } => sampler.sample(interval_seconds),
         },

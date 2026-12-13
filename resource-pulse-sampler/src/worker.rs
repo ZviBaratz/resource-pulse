@@ -2,7 +2,6 @@
 //! sleeps on a channel between jobs, with no timeout, and hands each job's outcome to the function
 //! it was started with.
 
-use std::collections::VecDeque;
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
@@ -25,10 +24,7 @@ pub struct WorkerDuties<MakeState, Job, State, Outcome, Deliver> {
     /// Makes, on the worker's thread, what its jobs work on and keep between them, which so need
     /// not be `Send`.
     pub make_state: MakeState,
-    /// Whether a job goes ahead of the waiting ones that do not. It never interrupts the job that
-    /// runs.
-    pub goes_ahead: fn(&Job) -> bool,
-    /// Does one job. A panic in it is caught, and costs that job alone.
+    /// Does one job, in the order they were given. A panic in it is caught, and costs that job alone.
     pub run_job: fn(&mut State, Job) -> Outcome,
     /// Takes each job's outcome, or the text of the panic that ended the job, on the worker's
     /// thread.
@@ -77,30 +73,13 @@ fn do_jobs<MakeState, Job, State, Outcome, Deliver>(
 {
     let WorkerDuties {
         make_state,
-        goes_ahead,
         run_job,
         deliver,
     } = duties;
     let mut state = make_state();
-    let mut waiting_jobs = VecDeque::new();
-    while let Some(job) = next_job(job_receiver, &mut waiting_jobs, goes_ahead) {
+    for job in job_receiver {
         deliver(catching_panic(|| run_job(&mut state, job)));
     }
-}
-
-/// The job to do next: of all those given so far, the first that goes ahead, else the first. Sleeps
-/// until there is one, and is `None` once there is none and nobody is left to give one.
-fn next_job<Job>(
-    job_receiver: &Receiver<Job>,
-    waiting_jobs: &mut VecDeque<Job>,
-    goes_ahead: fn(&Job) -> bool,
-) -> Option<Job> {
-    if waiting_jobs.is_empty() {
-        waiting_jobs.push_back(job_receiver.recv().ok()?);
-    }
-    waiting_jobs.extend(job_receiver.try_iter());
-    let next_place = waiting_jobs.iter().position(goes_ahead).unwrap_or(0);
-    waiting_jobs.remove(next_place)
 }
 
 #[cfg(test)]
