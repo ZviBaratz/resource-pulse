@@ -166,31 +166,29 @@ export const REMOVABLE_MOUNT_PREFIXES = ['/media/', '/run/media/', '/mnt/'];
 /** The RTF_GATEWAY bit of a /proc/net/route `Flags` column: the route goes via a gateway. */
 export const ROUTE_FLAG_GATEWAY = 0x0002;
 /**
- * Milliseconds the cockpit service waits for herdr to answer one request over its socket: connect, send and the reply
- * together. A herdr that has not answered by then fails the request, so a hung herdr marks the sessions source stale
- * instead of stalling the service.
+ * Milliseconds the sampler's sessions worker waits for herdr to answer one request over its socket: connect, send and
+ * the reply together. A herdr that has not answered by then fails the request, so a hung herdr marks the sessions
+ * stale instead of stalling the worker. No module here reads it: the sampler's constants table holds the program's
+ * value to it.
  */
 export const HERDR_REQUEST_TIMEOUT_MS = 2000;
 /**
- * Milliseconds the cockpit service waits for herdr to answer each of FocusSession's two focus requests (workspace, then
- * pane): shorter than HERDR_REQUEST_TIMEOUT_MS, so that twice it, with FOCUS_SESSION_REPLY_MARGIN_MS, fits under the
- * client's DBUS_CALL_TIMEOUT_MS and a slow herdr is answered herdr-unreachable before the client gives up.
+ * Milliseconds the sampler's sessions worker waits for herdr to answer each of FocusSession's two focus requests
+ * (workspace, then pane): shorter than HERDR_REQUEST_TIMEOUT_MS, so that twice it, with FOCUS_SESSION_REPLY_MARGIN_MS,
+ * fits under the client's DBUS_CALL_TIMEOUT_MS and a slow herdr is answered herdr-unreachable before the client gives
+ * up. Held, like the two around it, to the program's value by the sampler's constants table.
  */
 export const HERDR_FOCUS_REQUEST_TIMEOUT_MS = 750;
 /**
- * Milliseconds FocusSession leaves, after its two focus requests and under the client's DBUS_CALL_TIMEOUT_MS, for its
- * /proc scan for the window candidates and the bus's round trips.
+ * Milliseconds the sampler's FocusSession leaves, after its two focus requests and under the client's
+ * DBUS_CALL_TIMEOUT_MS, for its /proc scan for the window candidates and the bus's round trips.
  */
 export const FOCUS_SESSION_REPLY_MARGIN_MS = 400;
-/** herdr's API socket's path under the user's config home (XDG_CONFIG_HOME). */
+/** herdr's API socket's path under the user's config home (XDG_CONFIG_HOME), where the sessions worker finds it. */
 export const HERDR_SOCKET_RELATIVE_PATH = 'herdr/herdr.sock';
-/** Where the kernel lists its processes: one directory per pid, named by the pid. */
-export const PROC_ROOT_PATH = '/proc';
-/** A process's stat file, under its directory in PROC_ROOT_PATH: one line, its pid, comm, state, ppid and on. */
-export const PROC_PID_STAT_FILE_NAME = 'stat';
 /**
- * Most entries of one process's chain of parents that lib/processTree.js follows, the process itself included: a
- * deeper chain is cut there. A herdr client's terminal is its second or third parent.
+ * Most entries of one process's chain of parents that the sampler's sessions worker follows, the process itself
+ * included: a deeper chain is cut there. A herdr client's terminal is its second or third parent.
  */
 export const PROCESS_ANCESTOR_MAX_DEPTH = 16;
 /**
@@ -205,18 +203,19 @@ export const FOCUS_WINDOW_PID_CANDIDATES_MAX = 64;
  */
 export const COCKPIT_FIXTURE_ENVIRONMENT_VARIABLE = 'RESOURCE_PULSE_COCKPIT_FIXTURE';
 /**
- * Most characters of herdr's own error text (its code and message) a rejection's message carries; the rest is cut. An
- * unknown method's message lists every method herdr has, about 2,000 characters.
+ * Most characters of herdr's own error text (its code and message) a rejection's message carries in the sampler's
+ * sessions worker; the rest is cut. An unknown method's message lists every method herdr has, about 2,000 characters.
  */
 export const HERDR_ERROR_MESSAGE_MAX_CHARS = 200;
 /**
- * Longest reply line, in bytes, the herdr client reads (8 MiB); a longer one is rejected as soon as the cap is passed,
- * so a runaway reply cannot fill the service's memory. A live session snapshot measured about 63 KB.
+ * Longest reply line, in bytes, the cockpit service's herdr client read (8 MiB), when the service sampled the sessions;
+ * no module reads it now. The sampler's sessions worker reads up to 1 MiB, and the sampler's constants table holds both
+ * values, so that neither changes alone. A live session snapshot measured about 63 KB.
  */
 export const HERDR_REPLY_MAX_BYTES = 8 * 1024 * 1024;
-/** Seconds between samples of the sessions source while a client watches the cockpit. */
+/** Seconds between the sampler's samples of the sessions while a client watches the cockpit. */
 export const SESSIONS_WATCHED_INTERVAL_SECONDS = 10;
-/** Seconds between samples of the sessions source while no client watches the cockpit: its standing cost. */
+/** Seconds between the sampler's samples of the sessions while no client watches the cockpit: their standing cost. */
 export const SESSIONS_UNWATCHED_INTERVAL_SECONDS = 60;
 /**
  * Seconds between samples of the network source while a client watches the cockpit (NetworkManager's signals cover

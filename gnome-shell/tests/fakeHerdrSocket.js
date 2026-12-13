@@ -1,11 +1,11 @@
 // A fake herdr for the rows that start the compiled sampler on a private bus: a desk of Claude Code sessions a row
 // sets, served on a socket of the row's own from the runner's main loop. It speaks herdr's framing
-// (service/herdrSocket.js's header): one JSON request line, one reply line, then the connection closes. It answers
-// `session.snapshot` with the desk, and `pane.process_info` with no foreground process, so nothing about a session is
-// known but what the snapshot says, and nothing of a sample moves by itself but its time; and it records each request
-// to focus a workspace or a pane, which it grants unless a row says otherwise. A row may also have it fall silent: it
-// then takes each request and never answers. fakeHerdrDesk.js is the other fake, a
-// program of its own that moves its desk on by itself, for the tables that measure.
+// (resource-pulse-sampler/src/sessions/herdr_protocol.rs): one JSON request line, one reply line, then the connection
+// closes. It answers `session.snapshot` with the desk, and `pane.process_info` with no foreground process, so nothing
+// about a session is known but what the snapshot says, and nothing of a sample moves by itself but its time; and it
+// records each request to focus a workspace or a pane, which it grants unless a row says otherwise. A row may also have
+// it fall silent: it then takes each request and never answers. fakeHerdrDesk.js is the other fake, a program of its
+// own that moves its desk on by itself, for the tables that measure.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 

@@ -6,10 +6,8 @@
 # State table for the compiled Resource Pulse sampler (resource-pulse-sampler/): its cargo tests, and the program's
 # flags. It counts each cargo test as a row (the sum of cargo's `test result:` lines; tests/golden.rs holds the program
 # to gnome-shell/tests/golden/, the definition of what the sampler computes, edited by hand; tests/sessions_golden.rs
-# holds the sessions model to gnome-shell/tests/golden/sessions/, which the JavaScript writes), then checks:
-#   - a row that writes the sessions goldens again from the JavaScript (gnome-shell/tests/write-sessions-goldens.js) and
-#     fails on any difference from the committed files, so the two cannot drift apart;
-#   and builds the program and checks:
+# holds the sessions model to gnome-shell/tests/golden/sessions/, written by JavaScript modules since removed, and fixed
+# now), then builds the program and checks:
 #   - a row that fails if zbus is built with its object server (`service`);
 #   - the program's flags and exit statuses, and the journal priority of a usage error's line when JOURNAL_STREAM
 #     names its stderr (and no priority when it names another file);
@@ -59,18 +57,6 @@ printf 'cargo test: one row per test\n'
 CARGO_TEST_OUTPUT="$(off_bus cargo test --locked --manifest-path "$MANIFEST_PATH" 2>&1)"
 count_cargo_test_rows "cargo test" "$CARGO_TEST_OUTPUT" "$?"
 
-printf '\nthe sessions goldens, written again from the JavaScript\n'
-SESSIONS_GOLDEN_DIRECTORY="$REPO_ROOT/gnome-shell/tests/golden/sessions"
-REWRITTEN_SESSIONS_GOLDENS="$WORK_DIR/sessions-goldens"
-off_bus gjs -m "$REPO_ROOT/gnome-shell/tests/write-sessions-goldens.js" "$REWRITTEN_SESSIONS_GOLDENS" \
-  >"$WORK_DIR/sessions-goldens.log" 2>&1
-sessions_goldens_write_exit=$?
-SESSIONS_GOLDENS_DIFFERENCE="$(diff -r "$SESSIONS_GOLDEN_DIRECTORY" "$REWRITTEN_SESSIONS_GOLDENS" 2>&1)"
-sessions_goldens_diff_exit=$?
-[[ "$sessions_goldens_write_exit:$sessions_goldens_diff_exit" == "0:0" ]] || \
-  { cat "$WORK_DIR/sessions-goldens.log"; printf '%s\n' "$SESSIONS_GOLDENS_DIFFERENCE" | head -20; }
-check "the JavaScript writes the sessions goldens again, and they are the committed files exactly" \
-  "$sessions_goldens_write_exit:$sessions_goldens_diff_exit" "0:0"
 printf '\nthe program\n'
 if cargo build --locked --manifest-path "$MANIFEST_PATH" >"$WORK_DIR/build.log" 2>&1; then
   ok "cargo build --locked builds the program"
@@ -166,13 +152,12 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # 17 of the reader's ticks and reads, and 1 of the golden scenarios))
 # + 10 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
 #   answers and of which files are hashed; 1 of the print-and-exit precedence; 1 of the sessions fixture's flag)
-# + 1 row of the sessions goldens written again + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a
-#   line's journal priority under JOURNAL_STREAM
-# = 777: 765 cargo tests (755 + 10) + 12. Of the six rows a mutation sweep added, five are cargo tests here
+# + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a line's journal priority under JOURNAL_STREAM
+# = 776: 765 cargo tests (755 + 10) + 11. Of the six rows a mutation sweep added, five are cargo tests here
 # (the listing's UTF-16 order, the probe cap, the name cache's bound, a refused reply's log line, a call with arguments
 # and no interface); the sixth, the reply methods' "no reply expected", is a bus_link test of
 # scripts/test-resource-pulse-sampler-bus.sh.
-EXPECTED_ROWS=777
+EXPECTED_ROWS=776
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

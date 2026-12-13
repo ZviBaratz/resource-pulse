@@ -874,9 +874,9 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# hundred and one modules and the cockpit service's twenty-one (below), five
-# of them
-# (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
+# hundred and twenty-five modules and the cockpit service's sixteen (below),
+# six of them
+# (cockpitProtocol, constants, errorLog, jsonFields, nameGuard, teardown) on both.
 # The shell's eight cockpit modules are its client
 # (cockpitClient.js, which brings the client of the sampler's sessions,
 # samplerSessionsClient.js, lib/sessionsProtocol.js and, as pulseClient.js does,
@@ -886,7 +886,7 @@ sorted_closure() {
 # and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
 # (dropdownSessions.js, which indicator.js imports) imports three of them, for
 # its Sessions tile (cockpitSourceDrawing.js, cockpitTooltip.js and
-# lib/cockpitWiring.js), with lib/teardown.js, one of the seven both sides share;
+# lib/cockpitWiring.js), with lib/teardown.js, one of the six both sides share;
 # indicator.js imports cockpitTooltip.js itself too, for its caption line's tooltip.
 # indicator.js also reaches lib/cockpitCaptions.js, and through it
 # lib/mountFaults.js, for the captions it judges from the cockpit client. The
@@ -922,8 +922,7 @@ sorted_closure() {
 # names it: cockpitChecksSource.js with lib/checksPresence.js, the client of the
 # sampler's queue (samplerChecksClient.js, with lib/checksProtocol.js and through it
 # lib/nameGuard.js), and the tile (checksTile.js, with checksHourStrip.js,
-# lib/checksHour.js and through it lib/sessionStateHistory.js, lib/checksTileFit.js
-# and lib/checksTileWords.js).
+# lib/checksHour.js, lib/checksTileFit.js and lib/checksTileWords.js).
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
 EXPECTED_SHELL_CLOSURE='activatableWindows.js busReplies.js card.js checksHourStrip.js checksTile.js '
@@ -957,7 +956,7 @@ EXPECTED_SHELL_CLOSURE+='lib/mountFaults.js lib/nameGuard.js '
 EXPECTED_SHELL_CLOSURE+='lib/plateCaptions.js lib/plateCells.js lib/plotMoment.js lib/plotMomentPlaces.js '
 EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
 EXPECTED_SHELL_CLOSURE+='lib/protocol.js lib/pulseSnapshots.js lib/sessionOrder.js '
-EXPECTED_SHELL_CLOSURE+='lib/sessionStateHistory.js lib/sessionsColumnCount.js lib/sessionsFlow.js '
+EXPECTED_SHELL_CLOSURE+='lib/sessionsColumnCount.js lib/sessionsFlow.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsProtocol.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsTileContent.js '
 EXPECTED_SHELL_CLOSURE+='lib/sessionsTileGeometry.js lib/sessionsTileSlots.js lib/surfaceLuminance.js '
@@ -973,23 +972,17 @@ EXPECTED_SHELL_CLOSURE+='sessionsTileStrip.js traceGraph.js wrappedRowsLayout.js
 check "closure: on the real tree, extension.js gives exactly the modules it imports, directly or not" \
   "$(sorted_closure "$EXT_DIR" extension.js)" "${EXPECTED_SHELL_CLOSURE}exit=0"
 # resource-pulse-cockpit.service's closure decides its own restarts: its entry, its
-# D-Bus face (service/cockpitDbusService.js), its sources (service/cockpitSources.js,
-# service/herdrSocket.js and service/sources/'s claudeSessionFiles, mounts,
-# network, sessions and sourceIo), the file helpers (service/fileIo.js), and
-# lib/'s claudeSessionFiles, cockpitConfig, mounts, nameGuard, network,
-# processTree, procPid, sessions and sessionStateHistory, with the seven it shares
-# with the shell (two of them, nameGuard and sessionStateHistory, through the
-# checks queue's tile). A module that joins or leaves it changes what restarts
-# the cockpit, so it is pinned whole, like the shell's.
-EXPECTED_COCKPIT_CLOSURE='lib/claudeSessionFiles.js '
-EXPECTED_COCKPIT_CLOSURE+='lib/cockpitConfig.js lib/cockpitProtocol.js lib/constants.js lib/errorLog.js '
-EXPECTED_COCKPIT_CLOSURE+='lib/jsonFields.js lib/mounts.js lib/nameGuard.js lib/network.js lib/procPid.js '
-EXPECTED_COCKPIT_CLOSURE+='lib/processTree.js lib/sessionStateHistory.js lib/sessions.js lib/teardown.js '
+# D-Bus face (service/cockpitDbusService.js), its sources (service/cockpitSources.js
+# and service/sources/'s mounts, network and sourceIo), the file helpers
+# (service/fileIo.js), and lib/'s cockpitConfig, mounts and network, with the six
+# it shares with the shell (one of them, nameGuard, through the checks queue's
+# client). A module that joins or leaves it changes what restarts the cockpit, so
+# it is pinned whole, like the shell's.
+EXPECTED_COCKPIT_CLOSURE='lib/cockpitConfig.js lib/cockpitProtocol.js lib/constants.js lib/errorLog.js '
+EXPECTED_COCKPIT_CLOSURE+='lib/jsonFields.js lib/mounts.js lib/nameGuard.js lib/network.js lib/teardown.js '
 EXPECTED_COCKPIT_CLOSURE+='service/cockpit.js service/cockpitDbusService.js '
-EXPECTED_COCKPIT_CLOSURE+='service/cockpitSources.js service/fileIo.js service/herdrSocket.js '
-EXPECTED_COCKPIT_CLOSURE+='service/sources/claudeSessionFiles.js '
-EXPECTED_COCKPIT_CLOSURE+='service/sources/mounts.js service/sources/network.js service/sources/sessions.js '
-EXPECTED_COCKPIT_CLOSURE+='service/sources/sourceIo.js '
+EXPECTED_COCKPIT_CLOSURE+='service/cockpitSources.js service/fileIo.js '
+EXPECTED_COCKPIT_CLOSURE+='service/sources/mounts.js service/sources/network.js service/sources/sourceIo.js '
 check "closure: on the real tree, service/cockpit.js gives exactly the modules it imports, directly or not" \
   "$(sorted_closure "$EXT_DIR" service/cockpit.js)" "${EXPECTED_COCKPIT_CLOSURE}exit=0"
 

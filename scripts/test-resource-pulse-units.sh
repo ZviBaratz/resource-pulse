@@ -374,11 +374,11 @@ case "$*" in
 esac'
 # The fixture's modules, relative to its extension directory, beside the two
 # below that import others.
-REFRESH_EMPTY_MODULES=(lib/protocol.js lib/sessions.js lib/visibility.js service/fileIo.js stylesheet.css)
+REFRESH_EMPTY_MODULES=(lib/protocol.js lib/network.js lib/visibility.js service/fileIo.js stylesheet.css)
 # reset_refresh_fixture: the fixture with every file older than the units'
 # start: an extension directory whose modules import one another as the real
 # ones do, in small (service/cockpit.js, resource-pulse-cockpit.service's entry, imports
-# service/fileIo.js and lib/sessions.js; extension.js imports lib/protocol.js
+# service/fileIo.js and lib/network.js; extension.js imports lib/protocol.js
 # and lib/visibility.js), both units' files, and the installed program.
 reset_refresh_fixture() {
   local empty_module
@@ -390,7 +390,7 @@ reset_refresh_fixture() {
   mkdir -p "$REFRESH_EXTENSION_DIR/lib" "$REFRESH_EXTENSION_DIR/service" "${REFRESH_UNIT_FILE%/*}" \
     "$REFRESH_PROGRAM_DIRECTORY" || fatal "cannot create the refresh fixture's directories"
   printf '%s\n' "import {readFileToEnd} from './fileIo.js';" \
-    "import {buildSessionsSource} from '../lib/sessions.js';" >"$REFRESH_EXTENSION_DIR/service/cockpit.js" \
+    "import {parseRouteTable} from '../lib/network.js';" >"$REFRESH_EXTENSION_DIR/service/cockpit.js" \
     || fatal "cannot write the fixture's service/cockpit.js"
   printf '%s\n' "import {PROTOCOL_VERSION} from './lib/protocol.js';" \
     "import {isCardCovered} from './lib/visibility.js';" >"$REFRESH_EXTENSION_DIR/extension.js" \
@@ -499,7 +499,7 @@ check "refresh: a program newer than the sampler's start try-restarts it, after 
   "$(run_refresh 0 0 active "$STARTED_AT" 0)" "exit=0 calls=[$CALLS_WITH_RESTART] output=[${SAMPLER_PROGRAM_RESTART_LINE%|}]"
 # Nor does any module of the extension: the cockpit's entry and the modules it
 # imports, or the shell's entry and its modules.
-REFRESH_EXTENSION_MODULES=(service/cockpit.js service/fileIo.js lib/sessions.js extension.js lib/protocol.js
+REFRESH_EXTENSION_MODULES=(service/cockpit.js service/fileIo.js lib/network.js extension.js lib/protocol.js
   lib/visibility.js)
 refresh_module_summary=""
 expected_refresh_module_summary=""
@@ -508,7 +508,7 @@ for changed_module in "${REFRESH_EXTENSION_MODULES[@]}"; do
   refresh_module_summary+="$changed_module:$(run_refresh 0 0 active "$STARTED_AT" 0) "
   expected_refresh_module_summary+="$changed_module:exit=0 calls=[$CALLS_UP_TO_START_TIME] output=[] "
 done
-check "refresh: no module of the extension restarts the sampler (the cockpit's service/cockpit.js, service/fileIo.js and lib/sessions.js, the shell's extension.js, lib/protocol.js and lib/visibility.js), so its histories survive" \
+check "refresh: no module of the extension restarts the sampler (the cockpit's service/cockpit.js, service/fileIo.js and lib/network.js, the shell's extension.js, lib/protocol.js and lib/visibility.js), so its histories survive" \
   "$refresh_module_summary" "$expected_refresh_module_summary"
 # The start is read to the microsecond: a deploy that rebuilds the
 # program writes it and restarts the sampler within one second, so a program
@@ -720,7 +720,7 @@ check "refresh: a program newer than resource-pulse.service's start try-restarts
   "${sampler_program_changed_run%% output=*} said=[$(restart_lines "$sampler_program_changed_run")]" \
   "exit=0 calls=[$CALLS_SAMPLER_RESTARTED] said=[$SAMPLER_PROGRAM_RESTART_LINE]"
 refresh_by_closure_summary=""
-for changed_module in service/fileIo.js lib/sessions.js lib/visibility.js; do
+for changed_module in service/fileIo.js lib/network.js lib/visibility.js; do
   refresh_fixture_with_newer "$REFRESH_EXTENSION_DIR/$changed_module"
   refresh_closure_run="$(run_refresh_both_active)"
   refresh_by_closure_summary+="$changed_module:${refresh_closure_run%% output=*} "
@@ -728,9 +728,9 @@ done
 refresh_fixture_with_newer "$REFRESH_COCKPIT_UNIT_FILE"
 refresh_closure_run="$(run_refresh_both_active)"
 refresh_by_closure_summary+="cockpit-unit-file:${refresh_closure_run%% output=*} said=[$(restart_lines "$refresh_closure_run")]"
-check "refresh: a module resource-pulse-cockpit.service runs (service/fileIo.js, lib/sessions.js), or its own unit file, restarts only it; one it does not run (lib/visibility.js) restarts neither unit" \
+check "refresh: a module resource-pulse-cockpit.service runs (service/fileIo.js, lib/network.js), or its own unit file, restarts only it; one it does not run (lib/visibility.js) restarts neither unit" \
   "$refresh_by_closure_summary" \
-  "service/fileIo.js:exit=0 calls=[$CALLS_COCKPIT_RESTARTED] lib/sessions.js:exit=0 calls=[$CALLS_COCKPIT_RESTARTED] lib/visibility.js:exit=0 calls=[$CALLS_BOTH_UNCHANGED] cockpit-unit-file:exit=0 calls=[$CALLS_COCKPIT_RESTARTED] said=[  ✓ resource-pulse-cockpit.service restarted: its unit file changed since it started|]"
+  "service/fileIo.js:exit=0 calls=[$CALLS_COCKPIT_RESTARTED] lib/network.js:exit=0 calls=[$CALLS_COCKPIT_RESTARTED] lib/visibility.js:exit=0 calls=[$CALLS_BOTH_UNCHANGED] cockpit-unit-file:exit=0 calls=[$CALLS_COCKPIT_RESTARTED] said=[  ✓ resource-pulse-cockpit.service restarted: its unit file changed since it started|]"
 # The cockpit's start is read to the microsecond too, and its modules compared against it.
 reset_refresh_fixture
 touch -d "$SAME_SECOND_BEFORE_START" "$REFRESH_EXTENSION_DIR/service/cockpit.js" \
@@ -760,7 +760,7 @@ check "refresh: it asks the find command, never a shell function named find in i
 # service/cockpit.js missing while lib/ holds a newer module it imported: which
 # modules resource-pulse-cockpit.service runs cannot be worked out, and a partial answer must
 # never decide a restart.
-refresh_fixture_with_newer "$REFRESH_EXTENSION_DIR/lib/sessions.js"
+refresh_fixture_with_newer "$REFRESH_EXTENSION_DIR/lib/network.js"
 rm -f "$REFRESH_EXTENSION_DIR/service/cockpit.js" || fatal "cannot remove the fixture's service/cockpit.js"
 unlistable_run="$(run_refresh_both_active)"
 check "refresh: when it cannot work out which modules resource-pulse-cockpit.service runs (service/cockpit.js missing, a newer module beside it), it warns, naming the unit and that, restarts nothing and returns 0" \

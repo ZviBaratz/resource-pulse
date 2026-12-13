@@ -7,11 +7,21 @@
 // - By the same rule the sampler, and the tests' double, tell a change from the mere passing of time (isSameChecks).
 // - A minute is wall-clock time, not monotonic, because the strip is drawn against "now", as a session's is.
 import {CHECKS_HOUR_CELLS, CHECKS_HOUR_LETTERS} from './checksProtocol.js';
+import {MICROSECONDS_PER_SECOND, SECONDS_PER_MINUTE} from './constants.js';
 import {
     SESSION_STRIP_CELL_WIDTH_PX, SESSION_STRIP_HEIGHT_PX, SESSION_STRIP_WORKING_BAND_HEIGHT_PX,
 } from './drawingConstants.js';
 import {isSameAsJson} from './jsonFields.js';
-import {minuteIndexOfUsec} from './sessionStateHistory.js';
+
+const MICROSECONDS_PER_MINUTE = SECONDS_PER_MINUTE * MICROSECONDS_PER_SECOND;
+
+/**
+ * @param {number} usec - A wall-clock time, in microseconds since the epoch.
+ * @returns {number} Its minute: whole minutes since the epoch.
+ */
+export function minuteIndexOfUsec(usec) {
+    return Math.floor(usec / MICROSECONDS_PER_MINUTE);
+}
 
 /** What a rectangle of the strip draws: minutes in which a check ran, or a minute in which one ended. */
 export const ChecksHourRectangleKind = Object.freeze({RAN: 'ran', ENDED: 'ended'});

@@ -75,18 +75,19 @@
 //   outlives the extension, and the service drops a caller's watches only when its connection closes.
 // - Where the sessions come from: from the sampler while it serves them (io.github.zvibaratz.ResourcePulse.Sessions1,
 //   followed by samplerSessionsClient.js, which holds that policy) and holds a sessions object, from Cockpit1
-//   otherwise. A sampler answers null sessions until its first sessions sample, and its client keeps the latest
-//   object that was not null, so a sampler that has only just started never blanks the sessions drawn. A sampler from
-//   before Sessions1 refuses it, so with one the sessions come from Cockpit1 alone, as they always did. The sampler is
-//   asked nothing until the cockpit service has been on the bus (setConfigured, at each of its owners), so a desktop
-//   without the cockpit never asks it. The client forwards its subscription and watch wants to it. While the
-//   sampler's sessions are drawn, sourcesByName.sessions, the sessions' freshness and stale bit, a sessions pull and
-//   focusSession all go to them; Cockpit1's are still stored, but neither told nor allowed to clear the sessions'
-//   pull stamps. A sampler that leaves the bus leaves its latest sessions drawn (they read stale at the next pull, as
-//   Cockpit1's sources do when the cockpit service leaves); Cockpit1's are drawn again once a sampler refuses
-//   Sessions1. Each time the object drawn changes, whichever side it comes from, it is told as one sources event
-//   naming sessions, and a switch of side clears their pull stamps, so a later sampler can take the sessions over
-//   with no blank tile between.
+//   otherwise. A sampler answers null sessions until its first sessions sample, and its client keeps the latest object
+//   that was not null, so a sampler that has only just started never blanks the sessions drawn. A sampler from before
+//   Sessions1 refuses it, so with one the sessions come from Cockpit1 alone, as they always did. The cockpit service of
+//   this release samples no sessions (Cockpit1's sessions are null), so that way gives sessions only from a cockpit
+//   service of an earlier release. The sampler is asked nothing until the cockpit service has been on the bus
+//   (setConfigured, at each of its owners), so a desktop without the cockpit never asks it. The client forwards its
+//   subscription and watch wants to it. While the sampler's sessions are drawn, sourcesByName.sessions, the sessions'
+//   freshness and stale bit, a sessions pull and focusSession all go to them; Cockpit1's are still stored, but neither
+//   told nor allowed to clear the sessions' pull stamps. A sampler that leaves the bus leaves its latest sessions drawn
+//   (they read stale at the next pull, as Cockpit1's sources do when the cockpit service leaves); Cockpit1's are drawn
+//   again once a sampler refuses Sessions1. Each time the object drawn changes, whichever side it comes from, it is
+//   told as one sources event naming sessions, and a switch of side clears their pull stamps, so a later sampler can
+//   take the sessions over with no blank tile between.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -801,7 +802,8 @@ export class CockpitClient {
 
     /**
      * Asks the service whose sessions are drawn to bring one session's herdr pane to the front (FocusSession): the
-     * sampler while its sessions are drawn, the cockpit service otherwise.
+     * sampler while its sessions are drawn, the cockpit service otherwise (which, from this release on, holds no
+     * sessions and answers unknown-session).
      *
      * @param {string} sessionId - The session row's id.
      * @returns {Promise<{focused: boolean|null, windowPid: number|null, error: string|null,

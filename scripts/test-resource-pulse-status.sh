@@ -315,9 +315,9 @@ touch -d "@$BEFORE_SHELL_START_EPOCH" "$LINKED_HOME_PROGRAM_FILE" || fatal "touc
 # unless given. The modules import one another as the real ones do, in small:
 # extension.js imports card.js (which imports lib/format.js), lib/visibility.js,
 # lib/protocol.js and lib/cockpitProtocol.js; service/cockpit.js imports
-# lib/cockpitProtocol.js, lib/sessions.js and service/fileIo.js. So
+# lib/cockpitProtocol.js, lib/network.js and service/fileIo.js. So
 # lib/format.js, lib/visibility.js and lib/protocol.js are the shell's alone,
-# lib/sessions.js and service/fileIo.js the cockpit's alone, and
+# lib/network.js and service/fileIo.js the cockpit's alone, and
 # lib/cockpitProtocol.js both sides'. The sampler runs none of them: it is a
 # compiled program.
 reset_status_extension() {
@@ -334,14 +334,14 @@ reset_status_extension() {
   : >"$STATUS_EXTENSION_DIR/lib/visibility.js"
   : >"$STATUS_EXTENSION_DIR/lib/protocol.js"
   : >"$STATUS_EXTENSION_DIR/lib/cockpitProtocol.js"
-  : >"$STATUS_EXTENSION_DIR/lib/sessions.js"
+  : >"$STATUS_EXTENSION_DIR/lib/network.js"
   : >"$STATUS_EXTENSION_DIR/service/fileIo.js"
   printf '%s\n' "import {COCKPIT_BUS_NAME} from '../lib/cockpitProtocol.js';" \
-    "import {buildSessionsSource} from '../lib/sessions.js';" "import {readFileToEnd} from './fileIo.js';" \
+    "import {parseRouteTable} from '../lib/network.js';" "import {readFileToEnd} from './fileIo.js';" \
     >"$STATUS_EXTENSION_DIR/service/cockpit.js"
   touch -d "@$BEFORE_SHELL_START_EPOCH" "$STATUS_EXTENSION_DIR/extension.js" "$STATUS_EXTENSION_DIR/metadata.json" \
     "$STATUS_EXTENSION_DIR/lib/visibility.js" "$STATUS_EXTENSION_DIR/lib/protocol.js" \
-    "$STATUS_EXTENSION_DIR/lib/cockpitProtocol.js" "$STATUS_EXTENSION_DIR/lib/sessions.js" \
+    "$STATUS_EXTENSION_DIR/lib/cockpitProtocol.js" "$STATUS_EXTENSION_DIR/lib/network.js" \
     "$STATUS_EXTENSION_DIR/service/fileIo.js" \
     || fatal "touch -d failed"
   touch -d "@$1" "$STATUS_EXTENSION_DIR/card.js" || fatal "touch -d @$1 failed"
@@ -768,7 +768,7 @@ check "the status script: an extension also in disabled-extensions gets a load h
 older_code_summary=""
 # The sampler started at .7 of the second the suite started.
 STATUS_SERVICE_STARTED_AT="STATUS_REPORT_SERVICE_STARTED_AT=$(unit_timestamp_us_utc "$SUITE_STARTED_AT_EPOCH" "$UNIT_START_MICROSECONDS")"
-for changed_module in lib/protocol.js lib/visibility.js lib/format.js card.js service/cockpit.js lib/sessions.js \
+for changed_module in lib/protocol.js lib/visibility.js lib/format.js card.js service/cockpit.js lib/network.js \
   service/fileIo.js lib/cockpitProtocol.js; do
   status_extension_with_change "$changed_module"
   status_report_run "$ASKED_FOR_SETTING" true "HOME=$STATUS_REPORT_LINKED_HOME" "$STATUS_SERVICE_STARTED_AT"
@@ -779,7 +779,7 @@ status_report_run "$ASKED_FOR_SETTING" true "HOME=$STATUS_REPORT_LINKED_HOME" "$
 older_code_summary+="unchanged=$(status_warnings_naming 'resource-pulse.service runs older')"
 check "the status script: no module of the extension (the shell's, the cockpit's, or one both run) changed after the sampler started is a ⚠ about it: the sampler is a program" \
   "$older_code_summary" \
-  "lib/protocol.js=0/0 lib/visibility.js=0/0 lib/format.js=0/0 card.js=0/0 service/cockpit.js=0/0 lib/sessions.js=0/0 service/fileIo.js=0/0 lib/cockpitProtocol.js=0/0 unchanged=0"
+  "lib/protocol.js=0/0 lib/visibility.js=0/0 lib/format.js=0/0 card.js=0/0 service/cockpit.js=0/0 lib/network.js=0/0 service/fileIo.js=0/0 lib/cockpitProtocol.js=0/0 unchanged=0"
 
 # The sampler's program. A home with the extension linked and
 # the installed program at the path its --installed-path prints: a stand-in
@@ -1319,13 +1319,13 @@ check "the status script: drawing code (*.js, lib/) newer than the desktop's gno
 # The shell side is extension.js and what it imports: a module only
 # the cockpit service runs never makes the desktop's copy older.
 older_copy_by_side_summary=""
-for changed_module in lib/sessions.js lib/visibility.js lib/cockpitProtocol.js; do
+for changed_module in lib/network.js lib/visibility.js lib/cockpitProtocol.js; do
   status_extension_with_change "$changed_module"
   status_report_run "$ASKED_FOR_SETTING" true "HOME=$STATUS_REPORT_LINKED_HOME"
   older_copy_by_side_summary+="$changed_module=$(status_warnings_naming "$OLDER_COPY_NEEDLE ($changed_module changed")/$(status_warnings_naming "$OLDER_COPY_NEEDLE") "
 done
-check "the status script: the older copy follows extension.js's imports: a cockpit-only module (lib/sessions.js) is none, a shell-only (lib/visibility.js) or shared one (lib/cockpitProtocol.js) is one" \
-  "$older_copy_by_side_summary" "lib/sessions.js=0/0 lib/visibility.js=1/1 lib/cockpitProtocol.js=1/1 "
+check "the status script: the older copy follows extension.js's imports: a cockpit-only module (lib/network.js) is none, a shell-only (lib/visibility.js) or shared one (lib/cockpitProtocol.js) is one" \
+  "$older_copy_by_side_summary" "lib/network.js=0/0 lib/visibility.js=1/1 lib/cockpitProtocol.js=1/1 "
 # A closure it cannot work out (a shape the helper refuses, or no helper at all)
 # must say so on each side that has one, the shell's and the cockpit's: silence
 # would read as "the code is current". The sampler has none (it is a program),
@@ -1507,13 +1507,13 @@ check "the status script: a failed, restarting or silent cockpit is a ⚠ naming
   "failed=[failed (not running)]/1/0 restarting=[activating (auto-restart: restarting after a failure)]/1/0 no-answer=[active, no answer]/1/1"
 
 # The cockpit's side is service/cockpit.js and what it imports:
-# its own lib/sessions.js and service/fileIo.js count, and so does
+# its own lib/network.js and service/fileIo.js count, and so does
 # lib/cockpitProtocol.js, which the shell runs too; lib/protocol.js, which only
 # the shell runs, does not. The sampler's count beside each is zero throughout:
 # it is a program, not these modules.
 cockpit_older_code_summary=""
 COCKPIT_STARTED_AT="STATUS_REPORT_COCKPIT_STARTED_AT=$(unit_timestamp_us_utc "$SUITE_STARTED_AT_EPOCH" "$UNIT_START_MICROSECONDS")"
-for changed_module in service/cockpit.js lib/sessions.js service/fileIo.js lib/cockpitProtocol.js lib/protocol.js; do
+for changed_module in service/cockpit.js lib/network.js service/fileIo.js lib/cockpitProtocol.js lib/protocol.js; do
   status_extension_with_change "$changed_module"
   status_report_run "$ASKED_FOR_SETTING" true "HOME=$STATUS_REPORT_LINKED_HOME" "$STATUS_SERVICE_STARTED_AT" \
     STATUS_REPORT_COCKPIT_ACTIVE_STATE=active "$COCKPIT_STARTED_AT"
@@ -1523,9 +1523,9 @@ reset_status_extension "$BEFORE_SHELL_START_EPOCH" "$BEFORE_SHELL_START_EPOCH" "
 status_report_run "$ASKED_FOR_SETTING" true "HOME=$STATUS_REPORT_LINKED_HOME" "$STATUS_SERVICE_STARTED_AT" \
   STATUS_REPORT_COCKPIT_ACTIVE_STATE=active "$COCKPIT_STARTED_AT"
 cockpit_older_code_summary+="unchanged=$(status_warnings_naming 'runs older code')"
-check "the status script: a module service/cockpit.js runs (itself, lib/sessions.js, service/fileIo.js, or lib/cockpitProtocol.js, which the shell runs too) changed after the cockpit started is a ⚠ that it runs older code; a shell-only module (lib/protocol.js) is not" \
+check "the status script: a module service/cockpit.js runs (itself, lib/network.js, service/fileIo.js, or lib/cockpitProtocol.js, which the shell runs too) changed after the cockpit started is a ⚠ that it runs older code; a shell-only module (lib/protocol.js) is not" \
   "$cockpit_older_code_summary" \
-  "service/cockpit.js=1/1/sampler:0 lib/sessions.js=1/1/sampler:0 service/fileIo.js=1/1/sampler:0 lib/cockpitProtocol.js=1/1/sampler:0 lib/protocol.js=0/0/sampler:0 unchanged=0"
+  "service/cockpit.js=1/1/sampler:0 lib/network.js=1/1/sampler:0 service/fileIo.js=1/1/sampler:0 lib/cockpitProtocol.js=1/1/sampler:0 lib/protocol.js=0/0/sampler:0 unchanged=0"
 # An active cockpit whose start cannot be read (empty, n/a, or whole seconds as --timestamp=unix printed them) is a
 # cannot-tell ⚠ naming the call that reads it, in the sampler's words, never silence. service/cockpit.js
 # is newer than any start, so a start read some other way would show as an older-code ⚠.
