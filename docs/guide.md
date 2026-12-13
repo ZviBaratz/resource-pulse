@@ -906,6 +906,18 @@ height the monitor stands in its small form over Heaviest with six rows and Conn
 next, Connections in one line, and Heaviest gains a row every 24 px up to ten at 887. The Sessions tile is as tall
 as the group beside it.
 
+The checks queue's tile, `checks`, has one height in every state, 72 px, and no width of its own
+(`lib/cockpitCompositionChecks.js`). Named in the group with the monitor, it stands under Connections across the
+group, 16 px under it, so each form needs 88 px more: with the template side by side, from 807 px of height the
+monitor is wide over Heaviest with six rows and Connections as a list beside it, the tile under both; from 903 the
+three bands stand, Heaviest with seven rows, which it keeps up to 974 while the room left goes below the composition;
+from 975 it has ten. On the 1536 × 928 work area that leaves 24 px above the composition and 54 below, so its foot
+stays clear of a dock that reserves no room. The monitor's form never steps down for the tile: under 807 px, as on a
+1366 × 768 screen, it is left out and the composition is the one without it, so it needs no more room. Named in the
+group with Sessions, it stands at the foot of Sessions' column and Sessions is 88 px shorter; it is drawn wherever the
+cockpit is, and stacked that needs 88 px more height. In one row it stands under Heaviest, which then shows eight
+rows. A group that names it alone draws nothing.
+
 - **A group's `columns` arranges nothing.** The config's reader still takes it, so every `cockpit.json` that loaded
   before loads now. Every known card a layout names is drawn, once, at the first place the layout names it.
 - **A card id this release does not know takes no room,** and a group of such cards alone has no plate. Such an
@@ -2523,7 +2535,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1983 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (2007 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (69 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

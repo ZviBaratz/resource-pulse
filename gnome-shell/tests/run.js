@@ -49,6 +49,7 @@ import './cockpitCompositionThresholds.test.js';
 import './cockpitCompositionReadings.test.js';
 import './cockpitCompositionInputs.test.js';
 import './cockpitCompositionWalks.test.js';
+import './cockpitCompositionChecks.test.js';
 import './cockpitHeldBackLine.test.js';
 import './keptCockpitComposition.test.js';
 import './sessionsFlow.test.js';

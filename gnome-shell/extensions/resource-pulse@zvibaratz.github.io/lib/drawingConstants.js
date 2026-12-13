@@ -261,6 +261,18 @@ export const CONNECTIONS_RULE_HEIGHT_PX = 1;
 export const CONNECTIONS_RULE_GAP_PX = 8;
 
 /**
+ * The checks queue's tile: two lines in the rows' size, its label line (what runs, beside the hour strip) over its
+ * waiting line, with the same height in every state. Its padding inside its border above the label line and below
+ * the waiting line, and the gap between the two lines.
+ */
+export const CHECKS_TILE_PADDING_TOP_PX = 13;
+export const CHECKS_TILE_PADDING_BOTTOM_PX = 13;
+export const CHECKS_TILE_LINE_GAP_PX = 8;
+/** The checks queue's tile less its two lines: 36, so 72 with two 18 px row lines at the default text size. */
+export const CHECKS_TILE_FIXED_HEIGHT_PX = 2 * TILE_BORDER_WIDTH_PX + CHECKS_TILE_PADDING_TOP_PX +
+    CHECKS_TILE_LINE_GAP_PX + CHECKS_TILE_PADDING_BOTTOM_PX;
+
+/**
  * The Sessions tile above its columns of groups, less its title line and its strips' scale line: the room above and
  * below its content and the gap under its title. The tile draws each with these constants.
  */

@@ -141,8 +141,10 @@ function firstArrangementThatFits(room, onlyArrangement) {
  *     than its group, and otherwise as wide as its group. `isLegendShort` is true where the legend is wider: whoever
  *     draws the plate then shows the group's caption and its lit annunciators only, clipped at the plate's width. A
  *     tile is `{cardId, groupIndex, groupId, x, y, width, height}` with its form: `monitorForm`, `rankingRowCount`,
- *     `connectionsForm` or `columnCount`. `groupIndex` is the group's place in `groups`, and `groupId` its `id` as
- *     given: undefined for a group with none. Tiles come column by column from the left, each column from the top.
+ *     `connectionsForm` or `columnCount`; the checks queue's tile, `checks`, has no form, one height in every state,
+ *     and its width to choose what it names by (lib/cockpitCompositionChecks.js says where it stands, and when it is
+ *     left out). `groupIndex` is the group's place in `groups`, and `groupId` its `id` as given: undefined for a group
+ *     with none. Tiles come column by column from the left, each column from the top.
  *     `sessions` is `{columnCount, mostColumnCount, tileHeightPx}`, or null without Sessions.
  */
 export function cockpitComposition(inputs) {
@@ -165,7 +167,7 @@ export function cockpitComposition(inputs) {
         availableWidthPx: wholeWorkArea.width - 2 * marginPx,
         availableHeightPx: wholeWorkArea.height - 2 * marginPx,
         layout,
-        compositionFacts: {...sizesFacts, columnPlansByColumn: new Map()},
+        compositionFacts: {...sizesFacts, columnPlansByColumn: new Map(), columnsWithoutTheChecksTile: new Map()},
         legendWidthsPx: legendWidthsOfDrawnGroups(plateLegendWidthsPx, layout.drawnGroups),
         heldColumnCount: heldColumnCountOf(sessionsColumnCount),
     };

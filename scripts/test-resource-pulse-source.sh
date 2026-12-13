@@ -905,7 +905,7 @@ sorted_closure() {
 # handed. A click's destination is lib/clickDestinations.js's, found on the
 # monitor by lib/monitorLanes.js and for a Heaviest row by groupWindows.js, with
 # activatableWindows.js and lib/appGroups.js. The extension brings what composes the cockpit: lib/cockpitComposition.js
-# with its arrangements and column modules, lib/keptCockpitComposition.js with
+# with its arrangements, column and checks tile modules, lib/keptCockpitComposition.js with
 # lib/sessionsColumnCount.js, and lib/cockpitHeldBackLine.js with
 # lib/cockpitLeastWorkAreas.js; and lib/captionTooltipReadings.js, what a caption's
 # tooltip reads from the two clients.
@@ -919,7 +919,7 @@ EXPECTED_SHELL_CLOSURE+='indicator.js '
 EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/appGroups.js lib/captionTooltipReadings.js lib/cardRepaint.js '
 EXPECTED_SHELL_CLOSURE+='lib/chipMarkup.js lib/clickDestinations.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCaptions.js '
-EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js '
+EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js lib/cockpitCompositionChecks.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionColumn.js lib/cockpitCompositionGroups.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCompositionSizes.js lib/cockpitFormat.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitHeldBackLine.js lib/cockpitInteraction.js lib/cockpitLayerParts.js '

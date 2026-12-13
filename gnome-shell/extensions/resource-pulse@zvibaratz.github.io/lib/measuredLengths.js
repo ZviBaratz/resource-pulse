@@ -18,8 +18,9 @@
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {
-    ANNUNCIATOR_CELL_FIXED_HEIGHT_PX, ANNUNCIATOR_CELL_PADDING_PX, SESSION_GROUP_HEADING_FIXED_HEIGHT_PX,
-    CONNECTIONS_LINE_FIXED_HEIGHT_PX, HEAVIEST_FIXED_HEIGHT_PX, MONITOR_DETAIL_SLOT_COUNT_BY_FORM,
+    ANNUNCIATOR_CELL_FIXED_HEIGHT_PX, ANNUNCIATOR_CELL_PADDING_PX, CHECKS_TILE_FIXED_HEIGHT_PX,
+    SESSION_GROUP_HEADING_FIXED_HEIGHT_PX, CONNECTIONS_LINE_FIXED_HEIGHT_PX, HEAVIEST_FIXED_HEIGHT_PX,
+    MONITOR_DETAIL_SLOT_COUNT_BY_FORM,
     MONITOR_DETAIL_SLOT_FIXED_HEIGHT_PX, MONITOR_FIXED_HEIGHT_PX_BY_FORM, MONITOR_TRACK_LABEL_COUNT,
     MONITOR_TRACK_LABEL_SLOT_FIXED_HEIGHT_PX, MORE_LINE_FIXED_HEIGHT_PX, PLATE_BORDER_WIDTH_PX, PLATE_FIXED_HEIGHT_PX,
     PLATE_GROUP_CAPTION_GAP_PX, PLATE_ITEM_GAP_PX, PLATE_PADDING_END_PX, PLATE_PADDING_START_PX,
@@ -148,6 +149,12 @@ const SHEET_LENGTHS = Object.freeze([
         lineKinds: [LineKind.ROW],
         lengthOf: ([rowPx]) => CONNECTIONS_LINE_FIXED_HEIGHT_PX + rowPx,
     },
+    {
+        // The checks queue's tile: its label line over its waiting line, both in the rows' size.
+        path: ['checks', 'heightPx'],
+        lineKinds: [LineKind.ROW, LineKind.ROW],
+        lengthOf: ([labelLinePx, waitingLinePx]) => CHECKS_TILE_FIXED_HEIGHT_PX + labelLinePx + waitingLinePx,
+    },
 ]);
 
 /** The Sessions tile's lengths, as SHEET_LENGTHS, with their paths in its lengths. */
@@ -228,7 +235,8 @@ function filledLengths(defaults, lineBoxesPx, lengthRules) {
 
 /**
  * The layout's sheet with each length that holds text measured: the plate, the monitor's three forms, Heaviest above
- * its rows and a ranking's row, and Connections in one line. Every other length is the default sheet's.
+ * its rows and a ranking's row, Connections in one line, and the checks queue's tile. Every other length is the
+ * default sheet's.
  *
  * @param {object} defaultSheet - The layout's default sheet. It is not changed.
  * @param {*} lineBoxesPx - The measured line boxes, keyed by LineKind value.
