@@ -589,12 +589,14 @@ rp_warn_when_sampler_runs_older_program() {
 # rp_call_service_method <bus name> <object path> <interface> <method>: a
 # service's reply to a method that takes no argument and answers one string,
 # its GVariant string escapes undone, so the JSON in it reads as JSON. gdbus
-# prints the reply alone on one line, opening with a parenthesis (GVariant
-# escapes a newline in a string), so the last such line is read, and a line
-# gdbus or GLib wrote on stderr, before it or after it, never is. Fails when the call fails or does not answer within
-# rp_call_limit_seconds, printing what gdbus said (its error line, or nothing
-# when the call was ended), so a caller can tell a method the service does not
-# know from one it did not answer.
+# prints that reply alone on one line, opening with (' or (" (GVariant
+# escapes a newline in a string), so the last such line is read; a line gdbus
+# or GLib wrote on stderr, before it or after it, opens otherwise (GLib's own
+# with "(gdbus:<pid>)") and is never read. Fails when the call fails or does
+# not answer within rp_call_limit_seconds, printing what gdbus said (its error
+# line, or nothing when the call was ended), so a caller can tell a method the
+# service does not know from one it did not answer; and fails printing nothing,
+# as a call with no answer, when gdbus succeeded without a reply line.
 rp_call_service_method() {
   local bus_name="$1" object_path="$2" interface_name="$3" method_name="$4" call_output output_line
   local reply_line=""
@@ -605,7 +607,7 @@ rp_call_service_method() {
     return 1
   fi
   while IFS= read -r output_line; do
-    [[ "$output_line" == "("* ]] && reply_line="$output_line"
+    [[ "$output_line" == "('"* || "$output_line" == '("'* ]] && reply_line="$output_line"
   done <<<"$call_output"
   [[ -n "$reply_line" ]] || return 1
   rp_unescaped_gvariant_string "$reply_line"
