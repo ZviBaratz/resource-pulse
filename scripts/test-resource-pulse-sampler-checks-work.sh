@@ -10,18 +10,20 @@
 # line, waits for the probe's, changes the gate, and writes the next.
 #
 # The ticks, in order:
-#   1. the first read: one check runs (its process alive under the root's /proc) and three wait;
+#   1. the first read: one check runs (its process alive under the root's /proc, its scope folder there) and three
+#      wait; the run's folder also holds the gate's note beside its record, which is not read;
 #   2. a tick with nothing changed;
-#   3. a tick after a heartbeat, the touch by which a waiting call says it is still there;
-#   4. a tick after the check ended: its record removed and its end journaled, as the gate does both;
+#   3. a tick after a heartbeat of the first ticket, the touch by which a waiting call says it is still there;
+#   4. a tick after the check ended: its record and note removed and its end journaled, as the gate does;
 #   5. a tick with nothing changed and nothing running.
 #
 # Every call that names a path is held exactly: the files a tick opens, the folders it lists (an open of a directory),
 # and its other looks at a path by name, each list sorted, as a folder lists its names in an order of its own. A tick with
-# nothing changed is held to its system calls too: one look at each of the two folders, and one more, at the running
-# check's scope or the first ticket. The calls of the allocator (MEMORY_CALLS), which come when its heap happens to
-# grow, are left out, and so is the fcntl(F_GETFD) by which Rust's standard library checks a file before closing it, in
-# a debug build alone.
+# nothing changed is held to its system calls too: one look at each of the two folders, and one at the running check's
+# scope folder while one runs. A ticket touched within the last minute is fresh still, so its time is not looked at
+# (a `cargo test` row holds the look once it may have gone stale). The calls of the allocator (MEMORY_CALLS), which come
+# when its heap happens to grow, are left out, and so is the fcntl(F_GETFD) by which Rust's standard library checks a
+# file before closing it, in a debug build alone.
 #
 # Each change sets both folders' times to a second of its own, a few seconds before the tick, as a change by the gate
 # would leave them; were they within a clock step of the tick, the reader would read the gate again at the next tick
@@ -59,8 +61,9 @@ MEMORY_CALLS='^(brk|mmap|munmap|mremap|madvise|mprotect)$'
 # The calls that name a path, as an awk pattern.
 PATH_CALLS='^(open|openat|openat2|creat|stat|lstat|newfstatat|statx|statfs|access|faccessat|faccessat2|readlink|readlinkat'
 PATH_CALLS+='|mkdir|mkdirat|rename|renameat|renameat2|unlink|unlinkat|chdir|inotify_add_watch|connect)$'
-# A tick with nothing changed: its looks at a path, and its calls in all.
-NO_CHANGE_CALLS=3
+# A tick with nothing changed: its calls in all, with a check running and with none.
+NO_CHANGE_RUNNING_CALLS=3
+NO_CHANGE_IDLE_CALLS=2
 # The bound on a tick that reads: so many calls a file it opens, a folder it lists and a path it looks at. A Rust
 # toolchain's standard library chooses how many it spends on reading a file (open, a stat of the open file, a seek for
 # the journal, its reads and the close) and on listing a folder (open, its reads of the entries and the close): the
@@ -81,6 +84,7 @@ CHILD_PID=4200
 CHILD_START=912400
 SCOPE_RELATIVE="sys/fs/cgroup/checks.slice/checks-$RUN_PID-$RUN_START.scope"
 RUN_RELATIVE="$RUNS_RELATIVE/$RUN_PID-$RUN_START"
+RUN_NOTE_RELATIVE="$RUN_RELATIVE.inner"
 PROCESS_STAT_RELATIVE="proc/$CHILD_PID/stat"
 # The waiting calls' pids, the first in the gate's order first: they arrived in this order.
 TICKET_PIDS=(5001 5002 5003)
@@ -132,6 +136,7 @@ printf 'format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\nouter_pid=%s\nouter
 printf '%s (npm) S 1 %s %s 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$CHILD_PID" "$CHILD_PID" "$CHILD_PID" \
   "$CHILD_START" >"$ROOT/$PROCESS_STAT_RELATIVE" || fatal "cannot write the run's process"
 printf 'populated 1\nfrozen 0\n' >"$ROOT/$SCOPE_RELATIVE/cgroup.events" || fatal "cannot write the run's scope"
+printf 'started=1\ncontained=yes\n' >"$ROOT/$RUN_NOTE_RELATIVE" || fatal "cannot write the run's note"
 {
   journal_line "$((NOW_SECONDS - 1800))" started 'release build' 3001 ''
   journal_line "$((NOW_SECONDS - 1500))" ended 'release build' 3001 300.000
@@ -162,9 +167,9 @@ tick() {
 
 tick 1
 tick 2
-touch "$ROOT/${TICKET_RELATIVES[1]}" || fatal "cannot touch a ticket"
+touch "$ROOT/$FIRST_TICKET_RELATIVE" || fatal "cannot touch the first ticket"
 tick 3
-rm "$ROOT/$RUN_RELATIVE" "$ROOT/$PROCESS_STAT_RELATIVE" || fatal "cannot end the run"
+rm "$ROOT/$RUN_RELATIVE" "$ROOT/$RUN_NOTE_RELATIVE" "$ROOT/$PROCESS_STAT_RELATIVE" || fatal "cannot end the run"
 printf 'populated 0\nfrozen 0\n' >"$ROOT/$SCOPE_RELATIVE/cgroup.events" || fatal "cannot empty the run's scope"
 journal_line "$((NOW_SECONDS + 1))" ended 'npm test' "$RUN_PID" 301.000 >>"$ROOT/$JOURNAL_RELATIVE" \
   || fatal "cannot journal the run's end"
@@ -252,18 +257,20 @@ echo "The first read: three tickets, one run and its process, and the journal"
 check "it lists the two folders" "$(tick_field 1 listed)" "$FOLDERS"
 check "it opens each ticket, the run's record, its process's stat line and the journal" "$(tick_field 1 opened)" \
   "$(joined "${TICKET_RELATIVES[@]}" "$RUN_RELATIVE" "$PROCESS_STAT_RELATIVE" "$JOURNAL_RELATIVE")"
-check "it looks at the two folders, the runtime folder and each ticket's time" "$(tick_field 1 looked-at)" \
-  "$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$RUNTIME_RELATIVE" "${TICKET_RELATIVES[@]}")"
+check "it looks at the two folders, the runtime folder, each ticket's time and the run's scope folder" \
+  "$(tick_field 1 looked-at)" \
+  "$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$RUNTIME_RELATIVE" "${TICKET_RELATIVES[@]}" "$SCOPE_RELATIVE")"
 check "its calls are within the bound of what it reads" \
   "$(within_bound "$(tick_field 1 calls)" "$(most_calls_of_tick 1)")" within
 check "it reads one check running and three waiting" "$(answer 1)" "read running=1 waiting=3 held=false latest=release build"
 
-echo "A tick with nothing changed, and one after a heartbeat"
+echo "A tick with nothing changed, and one after the first ticket's heartbeat"
 for tick_number in 2 3; do
   check "tick $tick_number opens and lists nothing" "$(tick_field "$tick_number" opened)|$(tick_field "$tick_number" listed)" "|"
   check "tick $tick_number looks at the two folders and the running check's scope" \
     "$(tick_field "$tick_number" looked-at)" "$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$SCOPE_RELATIVE")"
-  check "tick $tick_number makes $NO_CHANGE_CALLS calls" "$(tick_field "$tick_number" calls)" "$NO_CHANGE_CALLS"
+  check "tick $tick_number makes $NO_CHANGE_RUNNING_CALLS calls" "$(tick_field "$tick_number" calls)" \
+    "$NO_CHANGE_RUNNING_CALLS"
   check "tick $tick_number reads nothing again" "$(answer "$tick_number")" \
     "unchanged running=1 waiting=3 held=false latest=release build"
 done
@@ -281,9 +288,9 @@ check "it reads nothing running, the queue held and the check's end" "$(answer 4
 
 echo "A tick with nothing changed and nothing running"
 check "it opens and lists nothing" "$(tick_field 5 opened)|$(tick_field 5 listed)" "|"
-check "it looks at the two folders and the first ticket's time" "$(tick_field 5 looked-at)" \
-  "$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$FIRST_TICKET_RELATIVE")"
-check "it makes $NO_CHANGE_CALLS calls" "$(tick_field 5 calls)" "$NO_CHANGE_CALLS"
+check "it looks at the two folders alone: every ticket was touched within the minute" "$(tick_field 5 looked-at)" \
+  "$FOLDERS"
+check "it makes $NO_CHANGE_IDLE_CALLS calls" "$(tick_field 5 calls)" "$NO_CHANGE_IDLE_CALLS"
 
 echo "The whole run"
 check "the trace holds five ticks" "$(awk '/^tick=/ { count++ } END { print count + 0 }' "$WORK_DIR/ticks.read")" 5

@@ -546,7 +546,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (769 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (775 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (54 checks): the constants against the extension's
@@ -571,7 +571,7 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
 - `scripts/test-resource-pulse-sampler-checks-work.sh` (23 checks): what the reader of
   [checks-gate](https://github.com/ZviBaratz/checks-gate)'s files does on one tick, counted under `strace`: the files it
   opens, the folders it lists, its other looks at a path and its system calls, at the first read, with nothing changed,
-  after a heartbeat and after a check ended ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
+  after a ticket's heartbeat and after a check ended ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
 - `scripts/test-resource-pulse-sampler-memory.sh` (4 checks): the program's anonymous memory over 1900 sessions samples
   of the cockpit memory table's desk, with its unit's allocator settings and with glibc's defaults
   ([The sampler's memory](#the-samplers-memory)). It needs `gjs`, and runs for about five minutes.
@@ -2453,26 +2453,31 @@ program calls it yet, so the table runs it through the crate's probe, `examples/
 
 | The tick | Files opened | Folders listed | Other looks at a path | System calls |
 |---|---|---|---|---|
-| the first read | 6 | 2 | 6 | 50 (the bound is 60) |
+| the first read | 6 | 2 | 7 | 51 (the bound is 61) |
 | nothing changed, a check running | 0 | 0 | 3 | 3 |
-| after a heartbeat | 0 | 0 | 3 | 3 |
+| after the first ticket's heartbeat | 0 | 0 | 3 | 3 |
 | after the check ended | 2 | 2 | 6 | 29 (the bound is 32) |
-| nothing changed, nothing running | 0 | 0 | 3 | 3 |
+| nothing changed, nothing running | 0 | 0 | 2 | 2 |
 
 - **A tick looks at the gate's two folders, `queue/` and `runs/`, and reads nothing unless one changed.** A folder's
   time changes when the gate makes, replaces or removes a file in it, and not when a waiting call touches its ticket,
-  about every 10 s, to say it is still there: that touch costs nothing. The third look is at the running check's scope
-  folder, which goes when its last process does, or, with nothing running, at the first ticket's time, as the queue
-  passes over a ticket untouched for 60 s. Those are the two changes that leave both folders as they were.
+  about every 10 s, to say it is still there: that touch costs nothing.
+- **Two changes leave both folders as they were,** so a tick with no folder changed looks a little further. A check
+  whose `checks` was killed ends with no change: each running check's scope folder is looked at, which goes when its
+  last process does, or, for a run without one, its process's `stat` line is read. And a ticket goes stale, or fresh
+  again, by its time alone, as the queue passes over a ticket untouched for 60 s: a ticket's time is looked at again
+  once it is a minute old as last seen, and at every tick while it is stale. A ticket touched every 10 s is looked at
+  about once in 50 s.
 - **A read** lists both folders, looks at each ticket's time, reads a ticket the first time its name is seen and the
-  first one's again, for its reason, reads each run's record and its process's `stat` line, and what the journal gained
-  since the last read. The first read takes the journal's last 64 KiB, or up to 512 KiB when those hold less than the
-  hour or no check's end.
+  first one's again, for its reason, reads each file whose name is a run record's (a record can outlive its run, and the
+  gate's notes beside them are not read) with its process's `stat` line, looks at each running check's scope folder,
+  and reads what the journal gained since the last read. The first read takes the journal's last 64 KiB, or up to
+  512 KiB when those hold less than the hour or no check's end.
 - **A folder changed twice within one step of the kernel's coarse clock** keeps the time of the first change, so a
-  folder whose time is within 20 ms of the tick is read again at the next one. Such a change is read one tick late,
+  folder whose time is within 20 ms before the tick is read again at the next one. Such a change is read one tick late,
   never missed.
-- It starts no thread and no process, and names no path outside the gate's files, `/proc` and the running check's
-  cgroup.
+- It starts no thread and no process, and names no path outside the gate's files, `/proc` and the running checks'
+  cgroups.
 
 ### Following it over days
 

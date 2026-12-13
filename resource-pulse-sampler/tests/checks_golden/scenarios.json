@@ -371,8 +371,8 @@
         "waitingCount": 0,
         "hold": null,
         "latest": null,
-        "hour": "",
-        "hourLastMinuteUsec": 0
+        "hour": null,
+        "hourLastMinuteUsec": null
       },
       "processes": []
     }

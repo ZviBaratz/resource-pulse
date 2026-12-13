@@ -7,16 +7,19 @@
 //! - **A folder changed again within the same clock step** keeps the time it had, as file times
 //!   step with the kernel's coarse clock. A folder whose time is within [`FOLDER_TIME_STEP_USEC`]
 //!   of the tick is read again at the next tick, so such a change is read late, never missed.
-//! - **A gate that was killed** changes no folder. So with nothing changed, one more look: each
-//!   running check's scope folder, which goes when its last process does (for a run in place, or
-//!   one still starting, its process), or, when nothing runs, the first ticket's age, as the queue
-//!   passes over a ticket untouched for [`STALE_TICKET_AGE_USEC`].
+//! - **Two changes leave both folders as they were,** so with no folder changed there are more
+//!   looks. A running check ends with no change when its `checks` was killed: each running check's
+//!   scope folder is looked at, which goes when its last process does, or, for a run without one
+//!   or still starting, its process. And a ticket goes stale, or fresh again, by its time alone:
+//!   the queue passes over a ticket untouched for [`STALE_TICKET_AGE_USEC`]. So a ticket's time is
+//!   looked at again once it is old enough to have gone stale, and at every tick while it is
+//!   stale; a fresh one touched every 10 s is looked at about once in 50 s.
 //! - **The read.** Both folders are listed; a ticket is read when its name is new, and so is the
-//!   first one's, whose reason is shown; every run's record is read, there being at most two; and
-//!   the journal's new lines. Each ticket's time is looked at, for the order passes over a stale
-//!   one.
+//!   first one's, whose reason is shown; each record whose name is a run's, as a record can
+//!   outlive its run; and the journal's new lines. Each ticket's time is looked at, for the order
+//!   passes over a stale one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::checks_hour::{checks_hour, RunSpan};
@@ -25,7 +28,9 @@ use super::checks_state::{
 };
 use super::gate_files::GateFiles;
 use super::gate_paths::GatePaths;
-use super::gate_run::{is_process_alive, parse_run, run_liveness, GateRun, RunLiveness};
+use super::gate_run::{
+    is_process_alive, parse_run, run_liveness, run_name_parts, GateRun, ProcessStart, RunLiveness,
+};
 use super::gate_ticket::{admission_order, parse_ticket, ticket_name_parts, GateTicket};
 use super::journal_tail::JournalTail;
 use crate::ports::ReadFailure;
@@ -48,11 +53,32 @@ pub enum TickOutcome {
     Read,
 }
 
-/// A running check, and what is looked at on a tick with nothing changed to tell it still runs.
+/// What is looked at, on a tick with no folder changed, to tell that a check still runs: what
+/// showed it alive at the read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RunGuard {
+    /// Its scope folder, under the root, which goes when its last process does.
+    ScopeFolder(PathBuf),
+    /// A process: the run's own, for a run without a scope folder; its `checks`, for one starting.
+    Process(ProcessStart),
+}
+
+/// A running check, and its guard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LiveRun {
     run: GateRun,
-    liveness: RunLiveness,
+    guard: RunGuard,
+}
+
+/// A ticket read, and what its time said when it was last looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeptTicket {
+    /// What it says; `None` for one of a format this reader leaves alone.
+    ticket: Option<GateTicket>,
+    /// Its modification time when last looked at; `None` when it could not be.
+    modified_usec: Option<u64>,
+    /// Whether it was fresh at the last read: whether the checks as read count it.
+    was_fresh_at_read: bool,
 }
 
 /// The reader, and what it keeps between ticks.
@@ -61,10 +87,8 @@ pub struct ChecksGateReader<Files: GateFiles> {
     files: Files,
     /// The two folders' times as last read, when neither was within a clock step of its read.
     seen_folder_times: Option<(Option<u64>, Option<u64>)>,
-    /// Each ticket read, by its file's name; `None` for one of a format this reader leaves alone.
-    tickets: HashMap<String, Option<GateTicket>>,
-    /// The name of the first ticket in the order, as last read.
-    first_ticket_name: Option<String>,
+    /// Each ticket listed and read, by its file's name.
+    tickets: HashMap<String, KeptTicket>,
     /// The checks running, as last read.
     live_runs: Vec<LiveRun>,
     journal: JournalTail,
@@ -79,7 +103,6 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             files,
             seen_folder_times: None,
             tickets: HashMap::new(),
-            first_ticket_name: None,
             live_runs: Vec::new(),
             journal: JournalTail::new(),
             checks: Checks::without_gate(),
@@ -95,69 +118,67 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
     /// something may have changed.
     pub fn tick(&mut self, now_usec: u64) -> TickOutcome {
         let folder_times = (
-            self.folder_time_usec(&self.paths.queue_folder),
-            self.folder_time_usec(&self.paths.runs_folder),
+            modified_usec_of(&self.files, &self.paths.queue_folder),
+            modified_usec_of(&self.files, &self.paths.runs_folder),
         );
         let has_folder_changed = self.seen_folder_times != Some(folder_times);
-        if !has_folder_changed && !self.has_gone_stale(now_usec) {
+        if !has_folder_changed && !self.has_changed_unseen(now_usec) {
             return TickOutcome::Unchanged;
         }
         self.read(now_usec);
+        // A folder's time ahead of the tick, as after the wall clock was set back, is no sign of a
+        // change in this clock step.
         let is_within_clock_step = |time_usec: Option<u64>| {
-            time_usec.is_some_and(|time_usec| time_usec + FOLDER_TIME_STEP_USEC > now_usec)
+            time_usec.is_some_and(|time_usec| {
+                now_usec >= time_usec && now_usec - time_usec < FOLDER_TIME_STEP_USEC
+            })
         };
         let is_racy = is_within_clock_step(folder_times.0) || is_within_clock_step(folder_times.1);
         self.seen_folder_times = (!is_racy).then_some(folder_times);
         TickOutcome::Read
     }
 
-    /// A folder's modification time in microseconds; `None` when it cannot be looked at.
-    fn folder_time_usec(&self, folder_path: &Path) -> Option<u64> {
-        let modified_nsec = self.files.modified_nsec(folder_path).ok()?;
-        Some(modified_nsec / NANOSECONDS_PER_MICROSECOND)
+    /// The looks of a tick with no folder changed: whether a running check has ended, or a
+    /// ticket has gone stale or fresh again.
+    fn has_changed_unseen(&mut self, now_usec: u64) -> bool {
+        let has_run_ended = self
+            .live_runs
+            .iter()
+            .any(|live_run| self.has_run_ended(live_run));
+        has_run_ended || self.has_ticket_freshness_changed(now_usec)
     }
 
-    /// The look of a tick with no folder changed: whether a running check has gone, or, when
-    /// nothing runs, whether the first ticket has gone stale.
-    fn has_gone_stale(&self, now_usec: u64) -> bool {
-        if !self.live_runs.is_empty() {
-            return self
-                .live_runs
-                .iter()
-                .any(|live_run| self.has_run_ended(live_run));
-        }
-        let Some(first_ticket_name) = &self.first_ticket_name else {
-            return false;
-        };
-        let ticket_path = self.paths.queue_folder.join(first_ticket_name);
-        !self.is_ticket_fresh(&ticket_path, now_usec)
-    }
-
-    /// Whether a run read as running has ended: its scope folder is gone, or, for a run without
-    /// one or still starting, its process.
+    /// Whether a run read as running has ended, by its guard.
     fn has_run_ended(&self, live_run: &LiveRun) -> bool {
-        let run = &live_run.run;
-        match (live_run.liveness, &run.scope_folder, run.child) {
-            (RunLiveness::Alive, Some(scope_folder), _) => {
-                let scope_path = self.paths.under_fs_root(scope_folder);
-                self.files.modified_nsec(&scope_path) == Err(ReadFailure::NotFound)
+        match &live_run.guard {
+            RunGuard::ScopeFolder(scope_path) => {
+                self.files.modified_nsec(scope_path) == Err(ReadFailure::NotFound)
             }
-            (RunLiveness::Alive, None, Some(child)) => {
-                !is_process_alive(&self.files, &self.paths, child)
-            }
-            _ => !is_process_alive(&self.files, &self.paths, run.outer),
+            RunGuard::Process(process) => !is_process_alive(&self.files, &self.paths, *process),
         }
     }
 
-    /// Whether the ticket at `ticket_path` was touched within [`STALE_TICKET_AGE_USEC`] of
-    /// `now_usec`. One that cannot be looked at is not.
-    fn is_ticket_fresh(&self, ticket_path: &Path, now_usec: u64) -> bool {
-        self.files
-            .modified_nsec(ticket_path)
-            .is_ok_and(|modified_nsec| {
-                let modified_usec = modified_nsec / NANOSECONDS_PER_MICROSECOND;
-                now_usec.saturating_sub(modified_usec) < STALE_TICKET_AGE_USEC
-            })
+    /// Whether a ticket has gone stale, or fresh again, since the last read. A ticket fresh at the
+    /// read whose time then was within [`STALE_TICKET_AGE_USEC`] of `now_usec` is fresh still, as a
+    /// touch only moves its time on, so its time is not looked at again; any other's is, and kept.
+    fn has_ticket_freshness_changed(&mut self, now_usec: u64) -> bool {
+        let files = &self.files;
+        let queue_folder = &self.paths.queue_folder;
+        for (name, kept) in &mut self.tickets {
+            if kept.ticket.is_none() {
+                continue;
+            }
+            let is_surely_fresh =
+                kept.was_fresh_at_read && is_fresh_at(kept.modified_usec, now_usec);
+            if is_surely_fresh {
+                continue;
+            }
+            kept.modified_usec = modified_usec_of(files, &queue_folder.join(name));
+            if is_fresh_at(kept.modified_usec, now_usec) != kept.was_fresh_at_read {
+                return true;
+            }
+        }
+        false
     }
 
     /// Reads the gate again, at `now_usec`.
@@ -180,7 +201,6 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
     /// Forgets all that was read: there is no gate.
     fn forget_gate(&mut self) {
         self.tickets.clear();
-        self.first_ticket_name = None;
         self.live_runs.clear();
         self.journal = JournalTail::new();
         self.checks = Checks::without_gate();
@@ -188,10 +208,10 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
 
     /// The tickets of the calls that wait, in the gate's order, each touched within
     /// [`STALE_TICKET_AGE_USEC`]. A ticket is read when its name is new; the first one's is read
-    /// again, as its reason may have changed.
+    /// again, as its reason may have changed. Every ticket's time is looked at and kept.
     fn read_waiting_tickets(&mut self, now_usec: u64) -> Vec<GateTicket> {
         let queue_folder = self.paths.queue_folder.clone();
-        let ticket_names: Vec<String> = self
+        let ticket_names: HashSet<String> = self
             .files
             .entry_names(&queue_folder)
             .unwrap_or_default()
@@ -200,31 +220,40 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             .collect();
         self.tickets.retain(|name, _| ticket_names.contains(name));
         let mut waiting: Vec<(String, GateTicket)> = Vec::new();
-        let mut newly_read_names: Vec<String> = Vec::new();
+        let mut newly_read_names: HashSet<String> = HashSet::new();
         for name in ticket_names {
             let ticket_path = queue_folder.join(&name);
-            if !self.is_ticket_fresh(&ticket_path, now_usec) {
-                continue;
-            }
+            let modified_usec = modified_usec_of(&self.files, &ticket_path);
             if !self.tickets.contains_key(&name) {
                 let Some(ticket) = self.read_ticket(&name, &ticket_path) else {
                     continue;
                 };
-                self.tickets.insert(name.clone(), ticket);
-                newly_read_names.push(name.clone());
+                newly_read_names.insert(name.clone());
+                let kept = KeptTicket {
+                    ticket,
+                    modified_usec,
+                    was_fresh_at_read: false,
+                };
+                self.tickets.insert(name.clone(), kept);
             }
-            if let Some(Some(ticket)) = self.tickets.get(&name) {
+            let Some(kept) = self.tickets.get_mut(&name) else {
+                continue;
+            };
+            kept.modified_usec = modified_usec;
+            kept.was_fresh_at_read = is_fresh_at(modified_usec, now_usec);
+            if let (true, Some(ticket)) = (kept.was_fresh_at_read, &kept.ticket) {
                 waiting.push((name, ticket.clone()));
             }
         }
         waiting.sort_by(|(_, first), (_, second)| admission_order(first, second));
-        self.first_ticket_name = waiting.first().map(|(name, _)| name.clone());
         if let Some((first_name, first_ticket)) = waiting.first_mut() {
-            if !newly_read_names.contains(first_name) {
+            if !newly_read_names.contains(first_name.as_str()) {
                 let first_path = queue_folder.join(&*first_name);
                 if let Some(Some(reread_ticket)) = self.read_ticket(first_name, &first_path) {
                     *first_ticket = reread_ticket.clone();
-                    self.tickets.insert(first_name.clone(), Some(reread_ticket));
+                    if let Some(kept) = self.tickets.get_mut(first_name.as_str()) {
+                        kept.ticket = Some(reread_ticket);
+                    }
                 }
             }
         }
@@ -238,7 +267,8 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
         Some(parse_ticket(name, &text))
     }
 
-    /// The runs alive or starting, the one that started first first.
+    /// The runs alive or starting, the one that started first first, and one whose record does not
+    /// say when it started last. Only a file whose name is a run's is read.
     fn read_live_runs(&self) -> Vec<LiveRun> {
         let runs_folder: PathBuf = self.paths.runs_folder.clone();
         let mut live_runs: Vec<LiveRun> = self
@@ -246,15 +276,44 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             .entry_names(&runs_folder)
             .unwrap_or_default()
             .iter()
+            .filter(|name| run_name_parts(name).is_some())
             .filter_map(|name| {
                 let text = self.files.read_to_text(&runs_folder.join(name)).ok()?;
                 let run = parse_run(name, &text)?;
-                let liveness = run_liveness(&self.files, &self.paths, &run);
-                (liveness != RunLiveness::Gone).then_some(LiveRun { run, liveness })
+                let guard = self.guard_of(&run, run_liveness(&self.files, &self.paths, &run))?;
+                Some(LiveRun { run, guard })
             })
             .collect();
-        live_runs.sort_by_key(|live_run| (live_run.run.started_at_usec, live_run.run.outer.pid));
+        live_runs.sort_by_key(|live_run| {
+            let started_at_usec = live_run.run.started_at_usec;
+            (
+                started_at_usec.is_none(),
+                started_at_usec,
+                live_run.run.outer.pid,
+            )
+        });
         live_runs
+    }
+
+    /// What tells, with no folder changed, that `run` still runs: its scope folder when it is
+    /// there, else its own process; for a run starting, its `checks`. `None` for a run gone.
+    fn guard_of(&self, run: &GateRun, liveness: RunLiveness) -> Option<RunGuard> {
+        match liveness {
+            RunLiveness::Gone => None,
+            RunLiveness::Starting => Some(RunGuard::Process(run.outer)),
+            RunLiveness::Alive => {
+                let scope_path = run
+                    .scope_folder
+                    .as_deref()
+                    .map(|scope_folder| self.paths.under_fs_root(scope_folder))
+                    .filter(|scope_path| self.files.modified_nsec(scope_path).is_ok());
+                match (scope_path, run.child) {
+                    (Some(scope_path), _) => Some(RunGuard::ScopeFolder(scope_path)),
+                    (None, Some(child)) => Some(RunGuard::Process(child)),
+                    (None, None) => Some(RunGuard::Process(run.outer)),
+                }
+            }
+        }
     }
 
     /// The checks of these waiting tickets and the runs and journal as read, at `now_usec`.
@@ -305,6 +364,7 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             .chain(live_spans)
             .collect();
         let (hour, hour_last_minute_usec) = checks_hour(now_usec, &run_spans);
+        let (hour, hour_last_minute_usec) = (Some(hour), Some(hour_last_minute_usec));
         Checks {
             is_gate_installed: true,
             running,
@@ -316,6 +376,20 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             hour_last_minute_usec,
         }
     }
+}
+
+/// The modification time of the file at `path`, in microseconds; `None` when it cannot be looked
+/// at.
+fn modified_usec_of(files: &impl GateFiles, path: &Path) -> Option<u64> {
+    let modified_nsec = files.modified_nsec(path).ok()?;
+    Some(modified_nsec / NANOSECONDS_PER_MICROSECOND)
+}
+
+/// Whether a ticket last touched at `modified_usec` is fresh at `now_usec`: touched within
+/// [`STALE_TICKET_AGE_USEC`]. One whose time is not known is not.
+fn is_fresh_at(modified_usec: Option<u64>, now_usec: u64) -> bool {
+    modified_usec
+        .is_some_and(|modified_usec| now_usec.saturating_sub(modified_usec) < STALE_TICKET_AGE_USEC)
 }
 
 /// What holds a queue in which nothing runs: since the later of the last run's end and the

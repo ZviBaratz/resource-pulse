@@ -113,10 +113,11 @@ pub struct Checks {
     pub hold: Option<ChecksHold>,
     /// The check that ended last.
     pub latest: Option<LatestCheck>,
-    /// The last hour, a letter a minute, the oldest first ([`super::checks_hour`]).
-    pub hour: String,
-    /// When the last letter's minute starts.
-    pub hour_last_minute_usec: u64,
+    /// The last hour, a letter a minute, the oldest first ([`super::checks_hour`]); `None` with
+    /// no gate.
+    pub hour: Option<String>,
+    /// When the last letter's minute starts; `None` with no gate.
+    pub hour_last_minute_usec: Option<u64>,
 }
 
 impl Checks {
@@ -129,8 +130,8 @@ impl Checks {
             waiting_count: 0,
             hold: None,
             latest: None,
-            hour: String::new(),
-            hour_last_minute_usec: 0,
+            hour: None,
+            hour_last_minute_usec: None,
         }
     }
 }

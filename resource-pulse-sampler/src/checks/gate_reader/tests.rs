@@ -23,6 +23,9 @@ struct LoggedFiles {
 
 impl GateFiles for LoggedFiles {
     fn modified_nsec(&self, path: &Path) -> Result<u64, ReadFailure> {
+        self.log
+            .borrow_mut()
+            .push(format!("time {}", file_name(path)));
         RealGateFiles.modified_nsec(path)
     }
     fn entry_names(&self, folder_path: &Path) -> Result<Vec<String>, ReadFailure> {
@@ -132,9 +135,10 @@ fn a_heartbeat_touch_costs_no_read() {
         &gate.root.path.join(format!("run/checks/queue/{name}")),
         NOW_USEC + 1,
     );
-    let (outcome, reads) = gate.tick(NOW_USEC + TICK_USEC);
+    let (outcome, looks) = gate.tick(NOW_USEC + TICK_USEC);
     assert_eq!(outcome, TickOutcome::Unchanged);
-    assert!(reads.is_empty(), "{reads:?}");
+    // The two folders' times, and not the ticket's: touched 32 s before, it is fresh still.
+    assert_eq!(looks, ["time queue", "time runs"]);
 }
 
 #[test]
@@ -162,20 +166,134 @@ fn a_folder_that_changed_earlier_than_a_clock_step_is_not_read_again() {
     assert_eq!(gate.tick(NOW_USEC + TICK_USEC).0, TickOutcome::Unchanged);
 }
 
+/// The looks of a tick that are reads: listings, files and spans, and no times.
+fn reads_of(looks: &[String]) -> Vec<&String> {
+    looks
+        .iter()
+        .filter(|look| !look.starts_with("time "))
+        .collect()
+}
+
 #[test]
-fn a_run_whose_scope_went_with_no_folder_changed_is_read_as_ended() {
+fn a_running_check_is_told_alive_by_its_scope_folder_alone_while_it_is_there() {
     let mut gate = Gate::new();
     gate.write_running_check();
     gate.date_folders(EARLIER_USEC);
     assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
     assert_eq!(gate.reader.checks().running.len(), 1);
-    let (outcome, reads) = gate.tick(NOW_USEC + TICK_USEC);
-    assert_eq!((outcome, reads.len()), (TickOutcome::Unchanged, 0));
-    // Its checks was killed: the record stays, the process and the scope go.
+    let (outcome, looks) = gate.tick(NOW_USEC + TICK_USEC);
+    assert_eq!(outcome, TickOutcome::Unchanged);
+    let scope_name = file_name(Path::new(SCOPE_DIR));
+    assert_eq!(
+        looks,
+        ["time queue", "time runs", &format!("time {scope_name}")]
+    );
+    // The scope goes and the process lives on: read again, and the run still runs.
     fs::remove_dir_all(gate.root.path.join("sys")).unwrap();
+    assert_eq!(gate.tick(NOW_USEC + 2 * TICK_USEC).0, TickOutcome::Read);
+    assert_eq!(gate.reader.checks().running.len(), 1);
+}
+
+#[test]
+fn a_running_check_with_no_scope_folder_is_told_alive_by_its_process() {
+    let mut gate = Gate::new();
+    gate.write_running_check();
+    fs::remove_dir_all(gate.root.path.join("sys")).unwrap();
+    gate.date_folders(EARLIER_USEC);
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    assert_eq!(gate.reader.checks().running.len(), 1);
+    let (outcome, looks) = gate.tick(NOW_USEC + TICK_USEC);
+    assert_eq!(outcome, TickOutcome::Unchanged);
+    assert_eq!(reads_of(&looks), ["read stat"]);
+    // Its checks was killed: the record stays, and the process goes with no folder changed.
     fs::remove_dir_all(gate.root.path.join("proc")).unwrap();
     assert_eq!(gate.tick(NOW_USEC + 2 * TICK_USEC).0, TickOutcome::Read);
     assert!(gate.reader.checks().running.is_empty());
+}
+
+#[test]
+fn a_ticket_gone_stale_while_a_check_runs_is_passed_over() {
+    let mut gate = Gate::new();
+    gate.write_running_check();
+    gate.write_ticket(
+        EARLIER_USEC,
+        11,
+        "",
+        NOW_USEC - STALE_TICKET_AGE_USEC + TICK_USEC / 2,
+    );
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    assert_eq!(gate.reader.checks().waiting_count, 1);
+    assert_eq!(gate.tick(NOW_USEC + TICK_USEC).0, TickOutcome::Read);
+    assert_eq!(gate.reader.checks().waiting_count, 0);
+}
+
+#[test]
+fn a_stale_ticket_touched_again_waits_again() {
+    let mut gate = Gate::new();
+    let name = gate.write_ticket(EARLIER_USEC, 11, "", NOW_USEC - STALE_TICKET_AGE_USEC - 1);
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    assert_eq!(gate.reader.checks().waiting_count, 0);
+    assert_eq!(gate.reader.checks().hold, None);
+    assert_eq!(gate.tick(NOW_USEC + TICK_USEC).0, TickOutcome::Unchanged);
+    // Its call was stopped, or the machine slept; it touches its ticket again.
+    set_modified_usec(
+        &gate.root.path.join(format!("run/checks/queue/{name}")),
+        NOW_USEC + TICK_USEC,
+    );
+    assert_eq!(gate.tick(NOW_USEC + 2 * TICK_USEC).0, TickOutcome::Read);
+    assert_eq!(gate.reader.checks().waiting_count, 1);
+    assert!(gate.reader.checks().hold.is_some());
+}
+
+#[test]
+fn a_folder_time_ahead_of_the_tick_is_not_read_again_at_every_tick() {
+    let mut gate = Gate::new();
+    gate.date_folders(NOW_USEC + 3_600_000_000);
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    assert_eq!(gate.tick(NOW_USEC + TICK_USEC).0, TickOutcome::Unchanged);
+}
+
+#[test]
+fn only_files_named_as_runs_are_read() {
+    let mut gate = Gate::new();
+    gate.write_running_check();
+    gate.root
+        .write("run/checks/runs/4100-912345.inner", "started=1\n");
+    gate.root.write("run/checks/runs/.tmp-4100", "format=1\n");
+    gate.date_folders(EARLIER_USEC);
+    let (_, looks) = gate.tick(NOW_USEC);
+    let run_reads: Vec<&String> = looks
+        .iter()
+        .filter(|look| look.starts_with("read 4100"))
+        .collect();
+    assert_eq!(run_reads, ["read 4100-912345"]);
+    assert!(
+        !looks.iter().any(|look| look.contains(".tmp-")),
+        "{looks:?}"
+    );
+}
+
+#[test]
+fn a_run_that_does_not_say_when_it_started_is_listed_last() {
+    let mut gate = Gate::new();
+    gate.write_running_check();
+    gate.root.write(
+        "run/checks/runs/4300-912500",
+        "format=1\nkind=heavy\nlabel=no start\nouter_pid=4300\nchild_pid=4310\nchild_start=912510\n",
+    );
+    gate.root.write_process(4310, 912_510);
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    let pids: Vec<u32> = gate
+        .reader
+        .checks()
+        .running
+        .iter()
+        .map(|check| check.pid)
+        .collect();
+    assert_eq!(pids, [4100, 4300]);
 }
 
 #[test]
