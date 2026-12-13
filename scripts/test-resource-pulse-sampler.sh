@@ -124,7 +124,7 @@ env -u DBUS_SESSION_BUS_ADDRESS GSETTINGS_BACKEND=memory "XDG_RUNTIME_DIR=$BARRI
 check "no bus to reach, at an address or in the runtime directory: no line on stderr holds either path" \
   "$(rg -c -F -e "$BARRIER_BUS_ADDRESS" -e "$WORK_DIR" "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | wc -l | tr -d ' '):$(cat "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | rg -c -F "$CANNOT_OWN_LINE")" "0:2"
 
-# 755 cargo tests (4 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
+# 756 cargo tests (4 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
 # insertion-ordered map, 67 of app naming and ranking, 37 of the scan cadence, 33 of app names from `.desktop` files, 11
 # of the real reader and lister, 6 of the real clocks, 2 of the rate-limited log, 7 of the panic hook and the catch (3
 # of them a panic nothing caught, in a child process: under the journal, its backtrace there, and outside it), 61 of the
@@ -138,9 +138,10 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # JavaScript's number text, 57 of the sessions model (10 of its JSON readers, 5 of the session files, 5 of the state
 # history, 2 of herdr's snapshot, 5 of the name guard, 13 of the rows, their waits, ages, order and JSON, 2 of a
 # process's memory, 2 of a transcript's places, 5 of herdr's requests and replies, 4 of the process files, 4 of the
-# paths never opened), 76 of the sampling of the sessions (4 of which process is Claude, 12 of the session files as kept
+# paths never opened), 77 of the sampling of the sessions (4 of which process is Claude, 12 of the session files as kept
 # between samples, 11 of a whole sample, 8 of the processes remembered, 23 of the sessions with a file, 9 of the ticks,
-# 6 of the histories, 1 of the work a desk of 42 sessions costs, 2 of the golden cases sampled), 28 of the herdr client
+# 6 of the histories, 1 of the work a desk of 42 sessions costs, 1 of
+# the size of the SessionsChanged that carries it, 2 of the golden cases sampled), 28 of the herdr client
 # against a fake herdr, 6 of the sessions' file reader, 14 of the model's golden files, 1 of the control-group names the
 # extension shares, 26 of the sessions sampled beside the Samples (8 of the pace of the turns, 7 of the turns
 # themselves, 2 of the ages against the tick, 3 of the worker thread, 6 of the program's part), 14 of the sessions on
@@ -153,11 +154,11 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # + 10 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
 #   answers and of which files are hashed; 1 of the print-and-exit precedence; 1 of the sessions fixture's flag)
 # + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a line's journal priority under JOURNAL_STREAM
-# = 776: 765 cargo tests (755 + 10) + 11. Of the six rows a mutation sweep added, five are cargo tests here
+# = 777: 766 cargo tests (756 + 10) + 11. Of the six rows a mutation sweep added, five are cargo tests here
 # (the listing's UTF-16 order, the probe cap, the name cache's bound, a refused reply's log line, a call with arguments
 # and no interface); the sixth, the reply methods' "no reply expected", is a bus_link test of
 # scripts/test-resource-pulse-sampler-bus.sh.
-EXPECTED_ROWS=776
+EXPECTED_ROWS=777
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

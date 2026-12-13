@@ -1,7 +1,8 @@
 //! The sampler on made-up desks: every row of the extension's
 //! `gnome-shell/tests/cockpitSources.test.js` on its sessions source, but those of GJS's garbage
 //! collection, which a compiled program has none of; then the work one sample does on a desk of 42
-//! sessions, and the golden cases one sample can give.
+//! sessions, the golden cases one sample can give, and the size of the `SessionsChanged` a desk of 42
+//! sessions sends.
 
 use std::cell::{Cell, RefCell};
 
@@ -16,6 +17,7 @@ use crate::sessions::test_fakes::{
 };
 use crate::test_support::SettableClock;
 
+mod changed_size;
 mod desk_work;
 mod golden_cases;
 mod remembered_processes;

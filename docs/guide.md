@@ -613,7 +613,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (776 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (777 checks): each `cargo test` as a row (the golden files' among them),
   the program's build,
   and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (54 checks): the constants against the extension's
@@ -2466,9 +2466,10 @@ busy. The table takes both off by what its desk did, so that its rows are the sa
   directory of SSH's control sockets and, where the kernel calls the root file system's device `/dev/root`, the links by
   which libmount finds its name.
 
-**What it sends.** A `Changed` that carries those 42 sessions, each with a full hour of states, is 14781 bytes of JSON,
-about 350 for each session, 78 of them its hour. Every full sample sends one, and GNOME Shell parses it. A row of the
-gjs table holds the size (`gnome-shell/tests/cockpitChangedSize.test.js`).
+**What it sends.** A `SessionsChanged` that carries those 42 sessions, each with a full hour of states, is 14769 bytes
+of JSON, about 350 for each session, 78 of them its hour. Every sample that changes something drawn sends one, and GNOME
+Shell parses it. A cargo test holds the size
+(`resource-pulse-sampler/src/sessions/sessions_sampler/tests/changed_size.rs`).
 
 **A Sample of the sampler** (`scripts/test-resource-pulse-sampler-work.sh`), over a fixture root with six apps'
 cgroups:
