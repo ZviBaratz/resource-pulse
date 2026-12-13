@@ -909,8 +909,8 @@ not drawn.
 The composition is centred across the work area, and stands up to 24 px above its middle, as far as the margin above
 allows. A dock at the bottom that reserves no room, as one that hides itself does, so covers up to 24 px less of it:
 on a 1920 × 1200 screen at 125 %, a work area of 1536 × 928 under the top bar, the template at GNOME's default text
-size has 24 px above it and 65 below. How high it stands follows from the work area and its own height alone, in every arrangement, never from its
-width.
+size has 24 px above it and 65 below. How high it stands follows from the work area and its own height alone, in
+every arrangement, never from its width.
 
 Nothing scales. A work area larger than the composition needs adds margin: with the template side by side the
 composition is at most 1551 × 839 with one column of sessions held, 2046 × 839 with two and 2561 × 839 with three.

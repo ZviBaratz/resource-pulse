@@ -479,8 +479,10 @@ class ChecksTile extends CockpitTileBase {
         this._leadInkClass = swapStyleClass(this._leadLabel, this._leadInkClass, leadInkClass);
         setLabelText(this._detailLabel, words.detailText ?? '');
         setActorStyle(this._detailLabel, words.detailText === null ? NO_GAP_STYLE : ITEM_GAP_STYLE);
-        setHoverTracked(this._leadRow.actor, pointerWords.leadTooltipLines.length > 0);
+        // Hover is tracked only after the row has its new lines: turning tracking off clears St's `hover`, and a
+        // shown tooltip is hidden only while `hover` still says the pointer is on the row.
         this._showHoverRow(this._leadRow, pointerWords.leadTooltipLines, pointerWords.leadSessionId);
+        setHoverTracked(this._leadRow.actor, pointerWords.leadTooltipLines.length > 0);
     }
 
     /**
