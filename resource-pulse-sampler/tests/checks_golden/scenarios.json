@@ -1,0 +1,380 @@
+{
+  "nowUsec": 1765650030000000,
+  "scenarios": [
+    {
+      "name": "two checks run and four wait in the gate's order",
+      "files": [
+        {
+          "path": "run/checks/runs/4100-912345",
+          "text": "format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\nouter_pid=4100\nouter_start=912345\nstarted_at=1765649430\nscope_dir=/sys/fs/cgroup/checks.slice/checks-4100-912345.scope\nchild_pid=4200\nchild_start=912400\n"
+        },
+        {
+          "path": "run/checks/runs/4300-912500",
+          "text": "format=1\nkind=heavy\nlabel=cargo test\nneed_mib=3000\nouter_pid=4300\nouter_start=912500\nstarted_at=1765649910\nscope_dir=/sys/fs/cgroup/checks.slice/checks-4300-912500.scope\nchild_pid=4310\nchild_start=912510\n"
+        },
+        {
+          "path": "sys/fs/cgroup/checks.slice/checks-4300-912500.scope/cgroup.events",
+          "text": "populated 1\nfrozen 0\n"
+        },
+        {
+          "path": "run/checks/runs/4100-912345.inner",
+          "text": "started=1\n"
+        },
+        {
+          "path": "run/checks/queue/1765648530000000-5001",
+          "text": "format=1\npid=5001\nstart_time=1\nkind=heavy\nlabel=pre-commit\nneed_mib=1536\nreason=run: two live runs\nwaits_on=run\nsince=1765648530\nhead_waits_since=\n",
+          "touchedSecondsAgo": 5
+        },
+        {
+          "path": "run/checks/queue/1765648590000000-5002",
+          "text": "format=1\npid=5002\nstart_time=1\nkind=exclusive\nlabel=perf pair\nneed_mib=2048\nreason=run: two live runs\nwaits_on=run\nsince=1765648590\nhead_waits_since=\n",
+          "touchedSecondsAgo": 3
+        },
+        {
+          "path": "run/checks/queue/1765648590000000-4999",
+          "text": "format=1\npid=4999\nstart_time=1\nkind=heavy\nlabel=just check\nneed_mib=1536\nreason=turn: behind heavy pre-commit\nwaits_on=turn\nsince=1765648590\nhead_waits_since=\n",
+          "touchedSecondsAgo": 8
+        },
+        {
+          "path": "run/checks/queue/1765649970000000-5003",
+          "text": "pid=5003\nstart_time=1\nkind=heavy\nlabel=e2e smoke\nneed_mib=1536\nreason=\nsince=1765649970\n",
+          "touchedSecondsAgo": 2
+        },
+        {
+          "path": "run/checks/queue/.tmp-5004",
+          "text": "format=1\nkind=heavy\nlabel=half written\n",
+          "touchedSecondsAgo": 1
+        },
+        {
+          "path": "run/checks/queue/1765648800000000-5005",
+          "text": "format=2\nkind=heavy\nlabel=a later format\n",
+          "touchedSecondsAgo": 1
+        }
+      ],
+      "processes": [
+        [
+          4200,
+          912400
+        ]
+      ],
+      "journal": "2025-12-13T18:05:10+0000\tstarted\theavy\trelease build\tweb\t3001\t1536\t2.000\t\t\tyes\t\t\t\t\n2025-12-13T18:09:40+0000\tended\theavy\trelease build\tweb\t3001\t1536\t2.000\t\t0\tyes\t270.000\t800\t0\t\n2025-12-13T18:10:30+0000\tstarted\theavy\tnpm test\tweb\t4100\t1536\t2.000\t\t\tyes\t\t\t\t\n2025-12-13T18:18:30+0000\tstarted\theavy\tcargo test\tweb\t4300\t1536\t2.000\t\t\tyes\t\t\t\t\n",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1765649430000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 4100
+          },
+          {
+            "label": "cargo test",
+            "isExclusive": false,
+            "startedAtUsec": 1765649910000000,
+            "neededMemoryBytes": 3145728000,
+            "pid": 4300
+          }
+        ],
+        "waiting": [
+          {
+            "label": "perf pair",
+            "isExclusive": true,
+            "arrivedAtUsec": 1765648590000000,
+            "neededMemoryBytes": 2147483648,
+            "pid": 5002
+          },
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765648530000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 5001
+          },
+          {
+            "label": "just check",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765648590000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 4999
+          },
+          {
+            "label": "e2e smoke",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765649970000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 5003
+          }
+        ],
+        "waitingCount": 4,
+        "hold": null,
+        "latest": {
+          "label": "release build",
+          "endedAtUsec": 1765649380000000
+        },
+        "hour": "............................................rrrrerrrrrrrrrrr",
+        "hourLastMinuteUsec": 1765650000000000
+      },
+      "runtimeFolder": true
+    },
+    {
+      "name": "an earlier gate's tickets, with nothing running",
+      "files": [
+        {
+          "path": "run/checks/queue/1765649640000000-6001",
+          "text": "pid=6001\nstart_time=1\nkind=heavy\nlabel=cargo test\nneed_mib=3000\nreason=memory: needs 3000 MiB available\nsince=1765649640\n",
+          "touchedSecondsAgo": 4
+        },
+        {
+          "path": "run/checks/queue/1765649760000000-6002",
+          "text": "pid=6002\nstart_time=1\nkind=heavy\nlabel=pre-commit\nneed_mib=1536\nreason=turn: behind cargo test\nsince=1765649760\n",
+          "touchedSecondsAgo": 6
+        }
+      ],
+      "journal": "2025-12-13T18:11:00+0000\tstarted\theavy\tnpm test\tweb\t3002\t1536\t2.000\t\t\tyes\t\t\t\t\n2025-12-13T18:13:30+0000\tended\theavy\tnpm test\tweb\t3002\t1536\t2.000\t\t0\tyes\t150.000\t800\t0\t\n",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "cargo test",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765649640000000,
+            "neededMemoryBytes": 3145728000,
+            "pid": 6001
+          },
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765649760000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 6002
+          }
+        ],
+        "waitingCount": 2,
+        "hold": {
+          "sinceUsec": 1765649640000000,
+          "waitsOn": null,
+          "reason": "memory: needs 3000 MiB available"
+        },
+        "latest": {
+          "label": "npm test",
+          "endedAtUsec": 1765649610000000
+        },
+        "hour": "..................................................rre.......",
+        "hourLastMinuteUsec": 1765650000000000
+      },
+      "processes": [],
+      "runtimeFolder": true
+    },
+    {
+      "name": "an earlier gate's run, starting while its checks lives",
+      "files": [
+        {
+          "path": "run/checks/runs/4100-912345",
+          "text": "format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\nouter_pid=4100\nstarted_at=1765649940\n"
+        },
+        {
+          "path": "run/checks/queue/1765649950000000-6001",
+          "text": "pid=6001\nstart_time=1\nkind=heavy\nlabel=cargo test\nneed_mib=3000\nreason=run: heavy npm test\nsince=1765649950\n",
+          "touchedSecondsAgo": 4
+        }
+      ],
+      "processes": [
+        [
+          4100,
+          912345
+        ]
+      ],
+      "journal": null,
+      "expected": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1765649940000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 4100
+          }
+        ],
+        "waiting": [
+          {
+            "label": "cargo test",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765649950000000,
+            "neededMemoryBytes": 3145728000,
+            "pid": 6001
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "..........................................................rr",
+        "hourLastMinuteUsec": 1765650000000000
+      },
+      "runtimeFolder": true
+    },
+    {
+      "name": "held for memory since the last check ended",
+      "files": [
+        {
+          "path": "run/checks/queue/1765649700000000-7001",
+          "text": "format=1\npid=7001\nstart_time=1\nkind=heavy\nlabel=billing tables\nneed_mib=10240\nreason=memory: needs 10240 MiB available, 6200 MiB are\nwaits_on=memory\nsince=1765649700\nhead_waits_since=\n",
+          "touchedSecondsAgo": 7
+        },
+        {
+          "path": "run/checks/queue/1765649940000000-7002",
+          "text": "format=1\npid=7002\nstart_time=1\nkind=heavy\nlabel=pre-commit\nneed_mib=1536\nreason=turn: behind heavy billing tables\nwaits_on=turn\nsince=1765649940\nhead_waits_since=\n",
+          "touchedSecondsAgo": 2
+        }
+      ],
+      "journal": "2025-12-13T20:12:00+0200\tstarted\theavy\tcargo test\tweb\t3003\t1536\t2.000\t\t\tyes\t\t\t\t\n2025-12-13T20:17:00+0200\tended\theavy\tcargo test\tweb\t3003\t1536\t2.000\t\t0\tyes\t300.000\t800\t0\t\n",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "billing tables",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765649700000000,
+            "neededMemoryBytes": 10737418240,
+            "pid": 7001
+          },
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765649940000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 7002
+          }
+        ],
+        "waitingCount": 2,
+        "hold": {
+          "sinceUsec": 1765649820000000,
+          "waitsOn": "memory",
+          "reason": "memory: needs 10240 MiB available, 6200 MiB are"
+        },
+        "latest": {
+          "label": "cargo test",
+          "endedAtUsec": 1765649820000000
+        },
+        "hour": "...................................................rrrrre...",
+        "hourLastMinuteUsec": 1765650000000000
+      },
+      "processes": [],
+      "runtimeFolder": true
+    },
+    {
+      "name": "a stalled first ticket is passed over",
+      "files": [
+        {
+          "path": "run/checks/queue/1765648800000000-8001",
+          "text": "format=1\npid=8001\nstart_time=1\nkind=heavy\nlabel=stopped call\nneed_mib=1536\nreason=turn: behind nothing\nwaits_on=turn\nsince=1765648800\nhead_waits_since=\n",
+          "touchedSecondsAgo": 61
+        },
+        {
+          "path": "run/checks/queue/1765649400000000-8002",
+          "text": "format=1\npid=8002\nstart_time=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\nreason=window: /home/me/work/window.lock, open 12m\nwaits_on=window\nsince=1765649400\nhead_waits_since=\n",
+          "touchedSecondsAgo": 4
+        }
+      ],
+      "journal": null,
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "arrivedAtUsec": 1765649400000000,
+            "neededMemoryBytes": 1610612736,
+            "pid": 8002
+          }
+        ],
+        "waitingCount": 1,
+        "hold": {
+          "sinceUsec": 1765649400000000,
+          "waitsOn": "window",
+          "reason": "window: /home/me/work/window.lock, open 12m"
+        },
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000
+      },
+      "processes": [],
+      "runtimeFolder": true
+    },
+    {
+      "name": "idle, a record outliving its run",
+      "files": [
+        {
+          "path": "run/checks/runs/4100-912345",
+          "text": "format=1\nkind=heavy\nlabel=killed run\nneed_mib=1536\nouter_pid=4100\nouter_start=912345\nstarted_at=1765647600\nscope_dir=/sys/fs/cgroup/checks.slice/checks-4100-912345.scope\nchild_pid=4200\nchild_start=912400\n"
+        },
+        {
+          "path": "sys/fs/cgroup/checks.slice/checks-4100-912345.scope/cgroup.events",
+          "text": "populated 0\nfrozen 0\n"
+        }
+      ],
+      "processes": [
+        [
+          4200,
+          999999
+        ]
+      ],
+      "journal": "2025-12-13T17:45:00+0000\tstarted\theavy\trelease build\tweb\t3004\t1536\t2.000\t\t\tyes\t\t\t\t\n2025-12-13T17:50:00+0000\tended\theavy\trelease build\tweb\t3004\t1536\t2.000\t\t0\tyes\t300.000\t800\t0\t\n2025-12-13T18:02:00+0000\tgave-up\theavy\tnpm test\tweb\t3005\t1536\t2.000\t\t\tyes\t\t\t\t\n2025-12-13T18:03:00+0000\tinterrupted\theavy\tnpm test\tweb\t3006\t1536\t2.000\t\t\tyes\t\t\t\t\n",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": {
+          "label": "release build",
+          "endedAtUsec": 1765648200000000
+        },
+        "hour": "........................rrrrre..............................",
+        "hourLastMinuteUsec": 1765650000000000
+      },
+      "runtimeFolder": true
+    },
+    {
+      "name": "runs on another machine are left out",
+      "files": [],
+      "journal": "2025-12-13T17:58:00+0000\tstarted\theavy\tnpm test\tweb\t3007\t1536\t2.000\t\t\tyes\t\t\t\t\t\t\t\n2025-12-13T18:00:00+0000\tended\theavy\tnpm test\tweb\t3007\t1536\t2.000\t\t0\tyes\t120.000\t800\t0\t\t\t\t\n2025-12-13T18:04:00+0000\tstarted\theavy\tcargo test\tweb\t3008\t1536\t2.000\t\t\tyes\t\t\t\t\tbuild-box\t3.000\tr-9\n2025-12-13T18:10:00+0000\tended\theavy\tcargo test\tweb\t3008\t1536\t2.000\t\t0\tyes\t360.000\t800\t0\t\tbuild-box\t3.000\tr-9\n",
+      "runtimeFolder": true,
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": {
+          "label": "npm test",
+          "endedAtUsec": 1765648800000000
+        },
+        "hour": ".....................................rre....................",
+        "hourLastMinuteUsec": 1765650000000000
+      },
+      "processes": []
+    },
+    {
+      "name": "no gate",
+      "files": [],
+      "journal": null,
+      "runtimeFolder": false,
+      "expected": {
+        "isGateInstalled": false,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "",
+        "hourLastMinuteUsec": 0
+      },
+      "processes": []
+    }
+  ]
+}
