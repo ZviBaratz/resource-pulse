@@ -235,6 +235,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-sampler-work.sh
 
+      - name: Run the Resource Pulse sampler checks reader's work state table
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-resource-pulse-sampler-checks-work.sh
+
       - name: Run the Resource Pulse sampler memory state table
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-sampler-memory.sh

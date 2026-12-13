@@ -546,7 +546,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (715 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (777 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (54 checks): the constants against the extension's
@@ -568,6 +568,10 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   stats and herdr requests, its system calls, which of its two threads makes them, and the processes and threads it
   starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace`, `gjs` (the fake herdr) and util-linux's
   `script`.
+- `scripts/test-resource-pulse-sampler-checks-work.sh` (23 checks): what the reader of
+  [checks-gate](https://github.com/ZviBaratz/checks-gate)'s files does on one tick, counted under `strace`: the files it
+  opens, the folders it lists, its other looks at a path and its system calls, at the first read, with nothing changed,
+  after a ticket's heartbeat and after a check ended ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
 - `scripts/test-resource-pulse-sampler-memory.sh` (4 checks): the program's anonymous memory over 1900 sessions samples
   of the cockpit memory table's desk, with its unit's allocator settings and with glibc's defaults
   ([The sampler's memory](#the-samplers-memory)). It needs `gjs`, and runs for about five minutes.
@@ -2441,6 +2445,39 @@ reads the facts, and a search stats the transcript in each project directory in 
   transcripts' directories under the home, two files of each session's process, and herdr's socket. A `FocusSession`
   (the table makes none) sends herdr two requests, then lists `/proc` and reads each process's `stat`, to name the
   windows that may show herdr.
+
+**A tick of the checks queue's reader** (`scripts/test-resource-pulse-sampler-checks-work.sh`), over a gate laid out
+under a fixture root, one check running and three waiting. The reader of
+[checks-gate](https://github.com/ZviBaratz/checks-gate)'s files is part of the sampler's crate, but nothing in the
+program calls it yet, so the table runs it through the crate's probe, `examples/checks_gate_ticks.rs`:
+
+| The tick | Files opened | Folders listed | Other looks at a path | System calls |
+|---|---|---|---|---|
+| the first read | 6 | 2 | 7 | 51 (the bound is 61) |
+| nothing changed, a check running | 0 | 0 | 3 | 3 |
+| after the first ticket's heartbeat | 0 | 0 | 3 | 3 |
+| after the check ended | 2 | 2 | 6 | 29 (the bound is 32) |
+| nothing changed, nothing running | 0 | 0 | 2 | 2 |
+
+- **A tick looks at the gate's two folders, `queue/` and `runs/`, and reads nothing unless one changed.** A folder's
+  time changes when the gate makes, replaces or removes a file in it, and not when a waiting call touches its ticket,
+  about every 10 s, to say it is still there: that touch costs nothing.
+- **Two changes leave both folders as they were,** so a tick with no folder changed looks a little further. A check
+  whose `checks` was killed ends with no change: each running check's scope folder is looked at, which goes when its
+  last process does, or, for a run without one, its process's `stat` line is read. And a ticket goes stale, or fresh
+  again, by its time alone, as the queue passes over a ticket untouched for 60 s: a ticket's time is looked at again
+  once it is a minute old as last seen, and at every tick while it is stale. A ticket touched every 10 s is looked at
+  about once in 50 s.
+- **A read** lists both folders, looks at each ticket's time, reads a ticket the first time its name is seen and the
+  first one's again, for its reason, reads each file whose name is a run record's (a record can outlive its run, and the
+  gate's notes beside them are not read) with its process's `stat` line, looks at each running check's scope folder,
+  and reads what the journal gained since the last read. The first read takes the journal's last 64 KiB, or up to
+  512 KiB when those hold less than the hour or no check's end.
+- **A folder changed twice within one step of the kernel's coarse clock** keeps the time of the first change, so a
+  folder whose time is within 20 ms before the tick is read again at the next one. Such a change is read one tick late,
+  never missed.
+- It starts no thread and no process, and names no path outside the gate's files, `/proc` and the running checks'
+  cgroups.
 
 ### Following it over days
 
