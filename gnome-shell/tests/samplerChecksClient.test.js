@@ -179,7 +179,7 @@ test('sampler checks client: covered before the read is answered, the answer hol
 });
 
 test('sampler checks client: a read is pending from coming into view until it is answered, whatever the answer; not ' +
-    'while covered, and not for a read made with checks held', () => {
+    'while covered, and not once a change has brought the checks before it', () => {
     const {client, link} = makeFixture();
     const pending = [client.isReadPending];
     link.answerChecks(CHECKS);
@@ -190,9 +190,14 @@ test('sampler checks client: a read is pending from coming into view until it is
     pending.push(client.isReadPending);
     link.refuse(GET, NO_REPLY);
     pending.push(client.isReadPending);
+    const {client: changedClient, link: changedLink} = makeAnsweredFixture();
+    changedClient.setWatchWanted(false);
+    changedClient.setWatchWanted(true);
+    changedLink.emitChecks(CHANGED_CHECKS);
+    pending.push(changedClient.isReadPending);
     const {client: coveredClient} = makeFixture({isWatchWanted: false});
     pending.push(coveredClient.isReadPending);
-    assertEqual(pending, [true, false, false, true, false, false]);
+    assertEqual(pending, [true, false, false, true, false, false, false]);
 });
 
 test('sampler checks client: at a Sample, a read that failed is asked again, once at a time, until one is answered; ' +
