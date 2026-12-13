@@ -88,6 +88,7 @@ fn a_real_1_s_timer_sends_samples_and_none_for_1_5_s_after_it_is_stopped() {
             Box::new(|_| {}),
         );
         let mut outlet = PrintOutlet {
+            sessions_outcomes: None,
             output: loop_output,
         };
         service.initialize();

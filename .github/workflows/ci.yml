@@ -179,7 +179,9 @@ jobs:
       # dbus-daemon ships /usr/bin/dbus-run-session, which the bus table runs the program under, on a
       # private bus of its own, never on a session bus the runner may have; libglib2.0-bin brings gdbus.
       # cargo, rustfmt, clippy and rustdoc come with ubuntu-latest; the first build downloads the crates from crates.io.
-      # ripgrep: every table but the release and work tables searches with rg and exits 2 without it.
+      # gjs also runs the fake herdr of the work and memory tables, and util-linux's script, already on the runner image,
+      # gives the work table's stand-in for a pane's claude its terminal.
+      # ripgrep: every table but the release, work and memory tables searches with rg and exits 2 without it.
       # strace: the work table counts the program's system calls with it, and exits 2 without it.
       # tzdata: the clock-label row runs the program under TZ=Asia/Tokyo and needs that zone's file.
       # zsh: the build step runs the --build-limits-module module under it for its job cap, so every build row links
@@ -232,6 +234,10 @@ jobs:
       - name: Run the Resource Pulse sampler work state table
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-sampler-work.sh
+
+      - name: Run the Resource Pulse sampler memory state table
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-resource-pulse-sampler-memory.sh
 
   repo-checks-test:
     name: Repository Checks State Table

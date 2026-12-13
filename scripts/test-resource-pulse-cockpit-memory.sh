@@ -167,7 +167,7 @@ memory_run_driver() {
   local count_path="$run_dir/snapshot-count" attempt desk_pid watch_pid
   local snapshots=0 process_infos=0 churns=0 anon_kib outside_js_heap_kib js_heap_in_use_kib started_at=$SECONDS
   local unnamed_anon_kib="" named_js_heap_mappings=""
-  start_fake_desk "$run_dir"
+  start_fake_desk "$run_dir" "$((RUN_LIMIT_SECONDS * 2))"
   local -a allocator_environment=(-u GLIBC_TUNABLES)
   local legacy_malloc_variable
   for legacy_malloc_variable in $LEGACY_MALLOC_VARIABLE_NAMES; do
@@ -331,7 +331,7 @@ copy_summary="$(make_fast_copy "$FAST_COPY_DIR" "${SESSIONS_SOURCE_AGE_NAMES[@]}
 check "the copy's scheduler takes its whole-second timeouts as ${MILLISECONDS_PER_COPY_SECOND} ms ones, and its sessions source's four ages are divided by $SPEED_FACTOR, each found once" \
   "$copy_summary" "$(fast_copy_summary_as_intended "${SESSIONS_SOURCE_AGE_NAMES[@]}")"
 
-UNIT_ALLOCATOR_SETTINGS="$(unit_allocator_settings)"
+UNIT_ALLOCATOR_SETTINGS="$(unit_allocator_settings "$COCKPIT_UNIT")"
 start_memory_run unit "$FAST_COPY_DIR" "$UNIT_ALLOCATOR_SETTINGS"
 unit_run_pid=$cockpit_run_pid
 start_memory_run defaults "$FAST_COPY_DIR" ""

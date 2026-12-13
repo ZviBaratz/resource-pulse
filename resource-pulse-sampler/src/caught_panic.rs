@@ -10,7 +10,8 @@
 //!   the message alone says less.
 //! - **Outside a catch it writes the panic, never silently.** A panic nothing caught (on the
 //!   receiving thread, or in `main` before the loop) ends the program with a failure: 101 from
-//!   `main`, and the receiving thread's death exits 1. So when stderr is the journal its text is an
+//!   `main`, and the receiving thread's death exits 1. One on a worker thread ends that thread, which
+//!   the loop starts again ([`crate::sessions::sessions_turns`]), at most once a turn. So when stderr is the journal its text is an
 //!   error, `<3>` on every physical line (`log_line.rs`): the thread, the place and the message, and
 //!   the backtrace `RUST_BACKTRACE` asks for, in the shape of std's own line but without its thread
 //!   id and its `RUST_BACKTRACE` note; a backtrace starts with the hook's own frames. Anywhere else
@@ -95,7 +96,7 @@ fn quiet_inside_catch(previous_hook: PanicHook) -> PanicHook {
 }
 
 /// Writes a panic nothing caught: when stderr is the journal, as an error, `<3>` on each of its
-/// physical lines, since it ends the program with a failure; anywhere else through `previous_hook`
+/// physical lines, since it ends the program with a failure, or a thread; anywhere else through `previous_hook`
 /// (std's default line, in the program), exactly as it was written before.
 fn write_uncaught_panic(panic_info: &PanicHookInfo<'_>, previous_hook: &PanicHook) {
     if is_stderr_the_journal() {

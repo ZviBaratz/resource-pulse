@@ -13,7 +13,7 @@ use resource_pulse_sampler::caught_panic::install_panic_hook;
 use resource_pulse_sampler::constants::SAMPLE_INTERVAL_SECONDS;
 use resource_pulse_sampler::log_line::{detect_journal_stream, write_log_line, LinePriority};
 use resource_pulse_sampler::program::{
-    print_constants, print_samples, print_source_hash, serve, SamplerSettings,
+    print_constants, print_samples, print_source_hash, serve, SamplerSettings, SessionsSettings,
 };
 
 /// Prints the constants and exits.
@@ -26,9 +26,16 @@ const PRINT_FLAG: &str = "--print";
 const FS_ROOT_FLAG: &str = "--fs-root";
 /// Sets the interval between ticks, in milliseconds (the rows tick fast).
 const TICK_INTERVAL_FLAG: &str = "--tick-interval-ms";
+/// With `--print`, samples the sessions too, as while a client watches them.
+const WITH_SESSIONS_FLAG: &str = "--with-sessions";
+/// The home whose Claude Code sessions are sampled, in place of the user's (the rows make one up).
+const SESSIONS_HOME_FLAG: &str = "--sessions-home";
+/// herdr's API socket, in place of the user's (the rows run a fake herdr).
+const HERDR_SOCKET_FLAG: &str = "--herdr-socket";
 /// What the program says to stderr when it is called with anything else.
 const USAGE_LINE: &str = "usage: resource-pulse-sampler [--print-constants | --source-hash] \
-    [--print] [--fs-root <path>] [--tick-interval-ms <milliseconds>]";
+    [--print [--with-sessions [--sessions-home <path>] [--herdr-socket <path>]]] \
+    [--fs-root <path>] [--tick-interval-ms <milliseconds>]";
 /// The root read without `--fs-root`: the machine's own.
 const DEFAULT_FS_ROOT: &str = "/";
 /// Exit status for a call the program does not understand.
@@ -44,7 +51,8 @@ const DEFAULT_TICK_INTERVAL_USEC: u64 = SAMPLE_INTERVAL_SECONDS * USEC_PER_SECON
 enum ProgramMode {
     PrintConstants,
     PrintSourceHash,
-    PrintSamples(SamplerSettings),
+    /// With the sessions, when there are settings for them.
+    PrintSamples(SamplerSettings, Option<SessionsSettings>),
     Serve(SamplerSettings),
 }
 
@@ -66,7 +74,9 @@ fn main() -> ExitCode {
     match parse_arguments(&arguments) {
         Some(ProgramMode::PrintConstants) => print_constants(),
         Some(ProgramMode::PrintSourceHash) => print_source_hash(),
-        Some(ProgramMode::PrintSamples(settings)) => print_samples(&settings),
+        Some(ProgramMode::PrintSamples(settings, sessions)) => {
+            print_samples(&settings, sessions.as_ref())
+        }
         Some(ProgramMode::Serve(settings)) => serve(&settings),
         None => {
             // A usage error exits with a failure, so its line is an error.
@@ -78,7 +88,8 @@ fn main() -> ExitCode {
 
 /// Reads the flags: `--print-constants`, `--source-hash`, `--print`, `--fs-root <path>` (a path that
 /// is not empty) and `--tick-interval-ms <n>` (a whole number of at least 1), each optional, a later
-/// one winning. Anything else, a flag without its value, or a flag that is not valid text, is None.
+/// one winning; and with `--print` alone, `--with-sessions`, and with that alone, `--sessions-home
+/// <path>` and `--herdr-socket <path>`. Anything else, a flag without its value, or a flag that is not valid text, is None.
 ///
 /// The print-and-exit flags give one answer per run: a call with two different ones is None, and
 /// the same one twice is that one. `--print-constants` wins over the run flags, as it opens nothing.
@@ -89,6 +100,8 @@ fn parse_arguments(arguments: &[OsString]) -> Option<ProgramMode> {
     let mut should_print_samples = false;
     let mut has_fs_root_flag = false;
     let mut has_tick_interval_flag = false;
+    let mut should_sample_sessions = false;
+    let mut sessions_settings = SessionsSettings::default();
     let mut settings = SamplerSettings {
         fs_root: PathBuf::from(DEFAULT_FS_ROOT),
         tick_interval_usec: DEFAULT_TICK_INTERVAL_USEC,
@@ -103,7 +116,7 @@ fn parse_arguments(arguments: &[OsString]) -> Option<ProgramMode> {
             }
             PRINT_FLAG => should_print_samples = true,
             FS_ROOT_FLAG => {
-                settings.fs_root = parse_fs_root(remaining_arguments.next()?)?;
+                settings.fs_root = parse_path(remaining_arguments.next()?)?;
                 has_fs_root_flag = true;
             }
             TICK_INTERVAL_FLAG => {
@@ -111,14 +124,32 @@ fn parse_arguments(arguments: &[OsString]) -> Option<ProgramMode> {
                     parse_tick_interval_usec(remaining_arguments.next()?.to_str()?)?;
                 has_tick_interval_flag = true;
             }
+            WITH_SESSIONS_FLAG => should_sample_sessions = true,
+            SESSIONS_HOME_FLAG => {
+                let home_directory = parse_path(remaining_arguments.next()?)?;
+                sessions_settings.home_directory = Some(home_directory.to_str()?.to_owned());
+            }
+            HERDR_SOCKET_FLAG => {
+                sessions_settings.herdr_socket_path =
+                    Some(parse_path(remaining_arguments.next()?)?);
+            }
             _ => return None,
         }
+    }
+    let has_sessions_places = sessions_settings != SessionsSettings::default();
+    if (has_sessions_places && !should_sample_sessions)
+        || (should_sample_sessions && !should_print_samples)
+    {
+        return None;
     }
     let has_run_flag = should_print_samples || has_fs_root_flag || has_tick_interval_flag;
     match print_and_exit {
         Some(PrintAndExit::Constants) => Some(ProgramMode::PrintConstants),
         Some(PrintAndExit::SourceHash) => (!has_run_flag).then_some(ProgramMode::PrintSourceHash),
-        None if should_print_samples => Some(ProgramMode::PrintSamples(settings)),
+        None if should_print_samples => {
+            let sessions = should_sample_sessions.then_some(sessions_settings);
+            Some(ProgramMode::PrintSamples(settings, sessions))
+        }
         None => Some(ProgramMode::Serve(settings)),
     }
 }
@@ -134,9 +165,9 @@ fn choose_print_and_exit(chosen: &mut Option<PrintAndExit>, requested: PrintAndE
     }
 }
 
-/// The root to read under; an empty path is refused, as it would read relative to wherever the
-/// program was started.
-fn parse_fs_root(path_argument: &OsString) -> Option<PathBuf> {
+/// A path to read at; an empty one is refused, as it would read relative to wherever the program
+/// was started.
+fn parse_path(path_argument: &OsString) -> Option<PathBuf> {
     (!path_argument.is_empty()).then(|| PathBuf::from(path_argument))
 }
 

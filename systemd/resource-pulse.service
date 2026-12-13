@@ -139,6 +139,12 @@ NotifyAccess=main
 # 120 s and why SIGKILL.
 WatchdogSec=120
 WatchdogSignal=SIGKILL
+# glibc's allocator, for the thread that samples the agent sessions: one arena for
+# every thread, so what that thread frees is used again and not kept apart, and
+# blocks of 64 KiB and more (herdr's snapshot of a full desk) mapped apart when the
+# heap has no room for them, so freed memory goes back to the system. The cockpit
+# service has the same two.
+Environment=GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536
 # Every end that no stop asked for restarts it: a failure (exit 1, a watchdog
 # kill, a crash) and a clean end (exit 0, or systemd's own stop when the bus
 # name is lost) alike. A stop that was asked for (a logout, systemctl --user

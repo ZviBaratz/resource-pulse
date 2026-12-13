@@ -22,6 +22,8 @@ const START_TICKS: u64 = 4000;
 const LATER_START_TICKS: u64 = 9000;
 const FIRST_MODIFIED_USEC: u64 = 1_796_200_000_000_000;
 const START_MONOTONIC_USEC: u64 = 5_000_000;
+/// [`PROCESS_CONFIRMATION_MAX_AGE_SECONDS`] in microseconds.
+const PROCESS_CONFIRMATION_MAX_AGE_USEC: u64 = PROCESS_CONFIRMATION_MAX_AGE_SECONDS * 1_000_000;
 
 /// The kept files of a home, over files a row changes, with the lines the journal gets of them.
 struct KeptFolder {
@@ -41,7 +43,7 @@ impl KeptFolder {
         let journal = Rc::clone(&logged_lines);
         let folder = Self {
             files: Rc::default(),
-            kept: KeptSessionFiles::new(FAKE_HOME),
+            kept: KeptSessionFiles::new(FAKE_HOME, PROCESS_CONFIRMATION_MAX_AGE_USEC),
             clock: SettableClock::with_fixed_label(Rc::clone(&monotonic_usec)),
             monotonic_usec,
             error_log: RateLimitedLog::new(Box::new(move |line| {

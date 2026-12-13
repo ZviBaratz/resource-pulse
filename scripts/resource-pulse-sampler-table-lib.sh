@@ -27,7 +27,8 @@
 # file; without them this file stops the table with exit 2.
 #
 # The sampler's tables use this library's conventions (WORK_DIR, its trap, off_bus), not
-# the gjs side's (scripts/resource-pulse-table-lib.sh): the two libraries are separate on purpose.
+# the gjs side's (scripts/resource-pulse-table-lib.sh): the two libraries are separate on purpose. What the two sides'
+# tables over a fake herdr's desk share is a third, scripts/resource-pulse-desk-lib.sh, which uses either's fatal alone.
 #
 # Usage, in a table:
 #   HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -109,7 +110,8 @@ BUS_BARRIER=(GSETTINGS_BACKEND=memory "DBUS_SESSION_BUS_ADDRESS=unix:path=$SAMPL
 off_bus() { env "${BUS_BARRIER[@]}" "$@"; }
 
 # install_sampler_table_exit_trap: on every exit, the run's directory is removed. The table's only trap:
-# start_sampler_table installs it.
+# start_sampler_table installs it, and a table that starts a fake herdr's desk replaces it with one that ends the desk
+# first.
 install_sampler_table_exit_trap() {
   trap 'rm -rf "$WORK_DIR"' EXIT
 }

@@ -35,15 +35,15 @@ fn the_flags_choose_the_mode_and_anything_else_is_refused() {
                 b"/",
                 DEFAULT_TICK_INTERVAL_USEC
             ))),
-            Some(ProgramMode::PrintSamples(settings(
-                b"/",
-                DEFAULT_TICK_INTERVAL_USEC
-            ))),
+            Some(ProgramMode::PrintSamples(
+                settings(b"/", DEFAULT_TICK_INTERVAL_USEC),
+                None
+            )),
             Some(ProgramMode::Serve(settings(b"/fixture", 50_000))),
-            Some(ProgramMode::PrintSamples(settings(
-                b"/b\xff",
-                DEFAULT_TICK_INTERVAL_USEC
-            ))),
+            Some(ProgramMode::PrintSamples(
+                settings(b"/b\xff", DEFAULT_TICK_INTERVAL_USEC),
+                None
+            )),
             Some(ProgramMode::PrintConstants),
             Some(ProgramMode::PrintSourceHash),
             Some(ProgramMode::PrintSourceHash),
@@ -82,6 +82,50 @@ fn two_print_and_exit_flags_are_refused_and_so_is_source_hash_beside_a_run_flag(
         &["--fs-root", "/fixture", "--source-hash"],
         &["--source-hash", "--tick-interval-ms", "50"],
         &["--source-hash", "--print-constants", "--source-hash"],
+    ];
+    for refused_call in refused_calls {
+        assert_eq!(parse(refused_call), None, "{refused_call:?}");
+    }
+}
+
+/// `--with-sessions` turns the sessions on for `--print` alone, and the flags that say where they
+/// are read mean nothing without it.
+#[test]
+fn the_sessions_are_sampled_only_with_print_and_read_where_the_flags_say() {
+    let parse = |arguments: &[&str]| {
+        let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
+        parse_arguments(&arguments)
+    };
+    let sessions_of = |arguments: &[&str]| match parse(arguments) {
+        Some(ProgramMode::PrintSamples(_, sessions)) => sessions,
+        mode => panic!("{arguments:?} gave {mode:?}"),
+    };
+    assert_eq!(
+        sessions_of(&["--with-sessions", "--print"]),
+        Some(SessionsSettings::default())
+    );
+    let made_up_places = [
+        "--print",
+        "--with-sessions",
+        "--sessions-home",
+        "/home/made-up",
+        "--herdr-socket",
+        "/run/fake-herdr.sock",
+    ];
+    assert_eq!(
+        sessions_of(&made_up_places),
+        Some(SessionsSettings {
+            home_directory: Some("/home/made-up".to_string()),
+            herdr_socket_path: Some(PathBuf::from("/run/fake-herdr.sock")),
+        })
+    );
+    let refused_calls: [&[&str]; 6] = [
+        &["--with-sessions"],
+        &["--print", "--sessions-home", "/home/made-up"],
+        &["--print", "--herdr-socket", "/run/fake-herdr.sock"],
+        &["--print", "--with-sessions", "--sessions-home", ""],
+        &["--print", "--with-sessions", "--herdr-socket"],
+        &["--source-hash", "--with-sessions"],
     ];
     for refused_call in refused_calls {
         assert_eq!(parse(refused_call), None, "{refused_call:?}");

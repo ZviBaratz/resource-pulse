@@ -50,6 +50,7 @@ use resource_pulse_sampler::bus::{BusEvent, BusLink, IncomingCall, NameOutcome};
 use resource_pulse_sampler::constants::{
     RESOURCE_PULSE_BUS_NAME, RESOURCE_PULSE_INTERFACE_NAME, RESOURCE_PULSE_OBJECT_PATH,
 };
+use resource_pulse_sampler::sessions::sessions_worker::SessionsOutcome;
 use zbus::connection::Builder;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Flags;
@@ -69,6 +70,8 @@ const ADDRESS_ESCAPE_MARKERS: [&str; 3] = [";", "/../", "%"];
 const QUEUED_EVENT_WAIT: Duration = Duration::from_secs(2);
 /// How long a second report of the same departure is waited for, to be sure there is none.
 const NO_SECOND_REPORT_WAIT: Duration = Duration::from_millis(500);
+/// How long the stand-in for the sessions worker lets the link wait before its outcome.
+const WORKER_HEAD_START: Duration = Duration::from_millis(50);
 /// How long the bus may take to drop a name whose connection closed.
 const NAME_RELEASED_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a started program may take to own the name.
@@ -313,6 +316,7 @@ fn describe(event: Option<BusEvent>) -> String {
     match event {
         Some(BusEvent::Call(call)) => format!("Call({})", call.member),
         Some(BusEvent::NameVanished(name)) => format!("NameVanished({name})"),
+        Some(BusEvent::SessionsOutcome(outcome)) => format!("SessionsOutcome({outcome:?})"),
         Some(BusEvent::MessageFailed(failure)) => format!("MessageFailed({})", failure.panic_text),
         Some(BusEvent::Disconnected(_)) => "Disconnected".to_owned(),
         Some(BusEvent::ReceivingThreadEnded) => "ReceivingThreadEnded".to_owned(),
@@ -410,6 +414,28 @@ fn second_bus_config(directory: &Path) -> String {
 }
 
 // Every reason below is a literal, as `#[ignore]` requires; all give the same one.
+
+/// A sessions sample's outcome, sent from another thread, comes out of the wait on the bus, so the
+/// loop wakes for it and needs no second wait.
+#[test]
+#[ignore = "private bus only: scripts/test-resource-pulse-sampler-bus.sh runs it"]
+fn a_sessions_outcome_wakes_the_loop_that_waits_for_the_bus() {
+    require_private_bus_address();
+    let mut bus_link = connect_link();
+    let send_outcome = bus_link.sessions_outcome_sender();
+    let worker = thread::spawn(move || {
+        thread::sleep(WORKER_HEAD_START);
+        send_outcome(SessionsOutcome::Panicked("from the worker".to_owned()));
+    });
+    let waited_from = Instant::now();
+    let event = describe(bus_link.next_event(QUEUED_EVENT_WAIT).unwrap());
+    worker.join().unwrap();
+    assert_eq!(event, "SessionsOutcome(Panicked(\"from the worker\"))");
+    assert!(
+        waited_from.elapsed() < QUEUED_EVENT_WAIT,
+        "the wait ran out first"
+    );
+}
 
 #[test]
 #[ignore = "private bus only: scripts/test-resource-pulse-sampler-bus.sh runs it"]

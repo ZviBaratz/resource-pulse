@@ -23,14 +23,12 @@ use super::process_reader::ProcessReader;
 use super::session_files::{
     is_session_file_name, parse_session_file, ClaudeSessionFile, CLAUDE_SESSIONS_RELATIVE_PATH,
 };
-use super::session_times::USEC_PER_SECOND;
 
-/// How long a process stays confirmed as its file's after the last read that found it: longer than
+/// How long, at the shipped pace, a process stays confirmed as its file's after the last read that
+/// found it: longer than
 /// the slowest pace's interval (60 s, tripled on battery), so only a pause in the sampling has it
 /// checked again.
 pub(super) const PROCESS_CONFIRMATION_MAX_AGE_SECONDS: u64 = 600;
-const PROCESS_CONFIRMATION_MAX_AGE_USEC: u64 =
-    PROCESS_CONFIRMATION_MAX_AGE_SECONDS * USEC_PER_SECOND;
 /// The template key of the line for a file that says nothing: a changed format logs one line, not
 /// one for each file.
 const UNREADABLE_FILE_LOG_KEY: &str = "sessions: unreadable session file";
@@ -64,14 +62,15 @@ struct ConfirmedProcess {
 }
 
 /// The processes found to be their file's, by pid.
-#[derive(Default)]
 struct ConfirmedProcesses {
+    /// How long each stays confirmed: [`PROCESS_CONFIRMATION_MAX_AGE_SECONDS`] at the shipped pace.
+    max_age_usec: u64,
     by_pid: HashMap<u32, ConfirmedProcess>,
 }
 
 impl ConfirmedProcesses {
     /// Whether a reading's pid names the process that wrote it (`_isProcessLive`): confirmed within
-    /// [`PROCESS_CONFIRMATION_MAX_AGE_SECONDS`], or found so now, which confirms it.
+    /// `max_age_usec`, or found so now, which confirms it.
     fn is_process_live(
         &mut self,
         reading: &mut Reading,
@@ -85,8 +84,7 @@ impl ConfirmedProcesses {
         let start_time_ticks = reading.session_file.start_time_ticks;
         let is_confirmed = self.by_pid.get(&pid).is_some_and(|confirmed| {
             confirmed.start_time_ticks == start_time_ticks
-                && now_usec.saturating_sub(confirmed.confirmed_at_usec)
-                    < PROCESS_CONFIRMATION_MAX_AGE_USEC
+                && now_usec.saturating_sub(confirmed.confirmed_at_usec) < self.max_age_usec
         });
         if is_confirmed {
             return true;
@@ -146,13 +144,17 @@ pub(super) struct KeptSessionFiles {
 }
 
 impl KeptSessionFiles {
-    /// The files of the home `home_directory`, none read yet.
-    pub fn new(home_directory: &str) -> Self {
+    /// The files of the home `home_directory`, none read yet, whose processes will stay confirmed
+    /// for `confirmation_max_age_usec`.
+    pub fn new(home_directory: &str, confirmation_max_age_usec: u64) -> Self {
         Self {
             folder_path: Path::new(home_directory).join(CLAUDE_SESSIONS_RELATIVE_PATH),
             did_last_listing_fail: false,
             kept_file_by_name: BTreeMap::new(),
-            confirmed_processes: ConfirmedProcesses::default(),
+            confirmed_processes: ConfirmedProcesses {
+                max_age_usec: confirmation_max_age_usec,
+                by_pid: HashMap::new(),
+            },
         }
     }
 
