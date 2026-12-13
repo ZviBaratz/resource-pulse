@@ -1061,7 +1061,10 @@ card. In its wide, medium and small forms:
   the first pointer over the plot, step only when the moment or the plot area pointed at changes, read one Sample of
   each history where it stands (no history is copied), take a Sample's words in that Sample's own draw, and have no
   timer, animation or fade of their own. Where the rows' words stand, between which the chips are kept, is measured at
-  the first step after the tile is laid out again, so with nobody pointing nothing is measured. They hide as the
+  the first step after the tile is laid out again, so with nobody pointing nothing is measured. The slot under the
+  pointer is read from where the tile is placed and where its layout puts the plot, not from where the tile was last
+  drawn, so the first step after a layout of another width, before the tile is drawn there, already reads the new
+  plot, and a pointer the new plot no longer reaches shows nothing. They hide as the
   pointer leaves the plot's area, and wherever the tile hides its tooltip: a cover, the overview, a new layout, ding's
   window; a pointer still at the reveal shows them again at its next move.
 - **What is kept across a lock.** The extension is disabled while the screen is locked. It keeps the agents track's
@@ -2444,7 +2447,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1982 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1983 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (69 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
