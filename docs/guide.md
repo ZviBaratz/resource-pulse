@@ -2464,13 +2464,14 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 - **"Flat over 24 h"** is read from the lines, not judged by one: compare `sampler_rss_kib`, `cockpit_anon_kib` and
   `shell_rss_kib` a day apart, each with the same `since`.
 - **GNOME Shell's resident memory can fall without anything being freed.** Under memory pressure the kernel swaps
-  part of the shell out, and `shell_rss_kib` drops by what went to swap. `shell_anon_kib` plus `shell_swap_kib` is
-  the shell's anonymous memory wherever it is, so read a fall in `shell_rss_kib` against it.
+  part of the shell out, and `shell_rss_kib` drops by what went to swap, as it does by the file pages the kernel
+  reclaims. `shell_anon_kib` plus `shell_swap_kib` is the shell's anonymous memory wherever it is, so read a fall in
+  `shell_rss_kib` against it.
 - **The log stays small.** A line is about 250 bytes. Past 9000 lines, a little over a year of hours, the oldest are
   dropped, down to 8760.
-- **Updating keeps the log.** `shell_anon_kib` and `shell_swap_kib` were added after the other columns, and after
-  `breaches`, so that a log from before them reads as it did: its first line is widened to name them, and its earlier
-  lines stay as they were, without them. Read the log by its column names, and take a line with fewer fields than the
+- **Updating keeps the log.** Columns added since the first version, `shell_anon_kib` and `shell_swap_kib` so far, come
+  after `breaches`, so that a log from before them reads as it did: its first line is widened to name them, and its
+  earlier lines stay as they were, without them. Read the log by its column names, and take a line with fewer fields than the
   first line as one written before the last columns. A log whose first line names any other columns is set aside as
   `footprint.old.tsv` (replacing an earlier one), and a new log starts.
 - **What it reads:** one `systemctl --user show` of the three units, the boot id, `/proc/uptime`, each unit's main
