@@ -1,9 +1,19 @@
 //! `checksHourAt` and `isSameChecks`, ported: the cases of `gnome-shell/tests/checksHour.test.js`
-//! and the ones the program meets, each an answer the gjs functions give.
+//! and the ones the program meets, each an answer the gjs functions give; and the cases both
+//! languages read from one file, `gnome-shell/tests/fixtures/checks/same-checks-cases.json`.
+
+use serde_json::Value;
 
 use super::*;
 use crate::checks::checks_state::ChecksWait;
 use crate::checks::published_checks::{PublishedCheck, PublishedHold};
+use crate::checks::published_checks_reading::published_checks_of_value;
+
+/// The cases of `isSameChecks` the gjs rows of `checksHour.test.js` read too.
+const SAME_CHECKS_CASES_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../gnome-shell/tests/fixtures/checks/same-checks-cases.json"
+);
 
 /// A whole minute of the wall clock, the minute the checks below were read in.
 const READ_MINUTE_USEC: f64 = 29_900_000.0 * MICROSECONDS_PER_MINUTE_AS_DOUBLE;
@@ -120,8 +130,7 @@ fn checks_that_only_aged_are_the_same() {
 }
 
 /// What a drawing shows changed: a minute in which a check ended, a count, the head's reason, or a
-/// label; a rewrite that leaves every published field as it was (a later check's reason, which
-/// is never published) is the same.
+/// label. (Readings that differ only in a field the reader drops are a shared case below.)
 #[test]
 fn checks_that_differ_in_anything_drawn_are_not_the_same() {
     let checks = PublishedChecks {
@@ -148,15 +157,39 @@ fn checks_that_differ_in_anything_drawn_are_not_the_same() {
         waiting: vec![check("pre-commit"), check("cargo test --all")],
         ..checks.clone()
     };
-    let non_head_rewritten = checks.clone();
     assert_eq!(
         [
             is_same_checks(Some(&checks), Some(&ended_since)),
             is_same_checks(Some(&checks), Some(&counted_again)),
             is_same_checks(Some(&checks), Some(&head_reason_changed)),
             is_same_checks(Some(&checks), Some(&relabelled)),
-            is_same_checks(Some(&checks), Some(&non_head_rewritten)),
         ],
-        [false, false, false, false, true]
+        [false; 4]
     );
+}
+
+/// Every shared case, each side read as the fixture reader reads a checks object (`parseChecks`),
+/// gives the `isSame` the gjs `isSameChecks` gives for it: the later minute not said, more than an
+/// hour gone by, the wall clock set back, an hour on one side only, a short hour, the carry letter
+/// of a running check or of none, and a field the reader drops.
+#[test]
+fn every_shared_case_gives_the_javascripts_answer() {
+    let cases_text = std::fs::read_to_string(SAME_CHECKS_CASES_PATH).unwrap();
+    let document: Value = serde_json::from_str(&cases_text).unwrap();
+    let cases = document["cases"].as_array().unwrap();
+    let answer_of = |case: &Value| {
+        let earlier = published_checks_of_value(&case["earlier"]);
+        let later = published_checks_of_value(&case["later"]);
+        is_same_checks(earlier.as_ref(), later.as_ref())
+    };
+    let name_of = |case: &Value| case["name"].as_str().unwrap().to_string();
+    let answers: Vec<(String, bool)> = cases
+        .iter()
+        .map(|case| (name_of(case), answer_of(case)))
+        .collect();
+    let expected: Vec<(String, bool)> = cases
+        .iter()
+        .map(|case| (name_of(case), case["isSame"].as_bool().unwrap()))
+        .collect();
+    assert_eq!((answers.len(), answers), (18, expected));
 }
