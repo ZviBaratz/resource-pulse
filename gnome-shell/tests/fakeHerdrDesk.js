@@ -1,8 +1,7 @@
 // A fake herdr serving a changing desk of Claude Code sessions (herdrDesk.js) to the compiled sampler's sessions
 // worker, for the table that reads its memory meanwhile (scripts/test-resource-pulse-sampler-memory.sh) and the one
 // that counts what it does for each sample (scripts/test-resource-pulse-sampler-work.sh), each running the worker many
-// times faster than its watched pace. The cockpit service's memory and work tables start it too: they date from when that service
-// sampled the sessions. scripts/resource-pulse-desk-lib.sh starts it.
+// times faster than its watched pace. scripts/resource-pulse-desk-lib.sh starts it.
 //
 // Usage: gjs -m gnome-shell/tests/fakeHerdrDesk.js <socket path> <home directory> <snapshot count file> \
 //          [<claude pid> <session pids>]

@@ -5,17 +5,18 @@
 # scripts/resource-pulse-cockpit-run-lib.sh
 # =========================================
 #
-# What the two tables that run service/cockpit.js over a changing desk share: the cockpit memory table
+# What the two tables that run service/cockpit.js for a while share: the cockpit memory table
 # (scripts/test-resource-pulse-cockpit-memory.sh) and the cockpit work table
 # (scripts/test-resource-pulse-cockpit-work.sh).
 # - The fast copy: a copy of the extension whose scheduler runs SPEED_FACTOR times faster. Its whole-second timeouts
-#   become timeouts of MILLISECONDS_PER_COPY_SECOND ms, and the ages of the sessions source the table names are divided
-#   by SPEED_FACTOR, so every ratio between them is the shipped one. Nothing else of the copy differs.
+#   become timeouts of MILLISECONDS_PER_COPY_SECOND ms, and the scheduler's two collection intervals
+#   (COLLECTION_INTERVAL_NAMES) are divided by SPEED_FACTOR, so every ratio between them is the shipped one. Nothing
+#   else of the copy differs.
 # - A run: the service on a private bus of its own (dbus-run-session, a bus config of this run, no service directory),
 #   under a HOME and XDG directories of its run and a system bus address that names nothing, behind the live-settings
-#   barrier. A fake herdr (gnome-shell/tests/fakeHerdrDesk.js) serves it the desk, and a watch is held, so the sessions
-#   source runs at its watched pace: a sample every 100 ms, where the shipped service takes one every 10 s. The desk
-#   and what stands in for its sessions' processes are scripts/resource-pulse-desk-lib.sh's, which this file sources.
+#   barrier. Its home holds SSH_SOCKET_STAND_IN_COUNT names in the SSH control sockets' directory, which the network
+#   source counts. A watch is held, so the network source runs at its watched pace: a sample every
+#   NETWORK_SAMPLE_INTERVAL_MS ms, where the shipped service takes one every NETWORK_WATCHED_INTERVAL_SECONDS s.
 # - The end of a run: a table that is stopped ends its runs before it removes their directories. After a KILL of the
 #   table alone, which runs no trap, a run's driver must see by itself that the table (TABLE_PID) is gone.
 #
@@ -25,10 +26,6 @@
 
 [[ -n "${WIRING_TMP:-}" ]] || fatal "start_table runs before scripts/resource-pulse-cockpit-run-lib.sh is sourced"
 
-DESK_LIB="$HERE/resource-pulse-desk-lib.sh"
-# shellcheck source=SCRIPTDIR/resource-pulse-desk-lib.sh
-source "$DESK_LIB" || fatal "cannot source $DESK_LIB"
-
 COCKPIT_UNIT="$REPO_ROOT/systemd/resource-pulse-cockpit.service"
 # The table's own process, which each run's driver watches for.
 TABLE_PID=$$
@@ -36,10 +33,16 @@ TABLE_PID=$$
 SPEED_FACTOR=100
 MILLISECONDS_PER_COPY_SECOND=10
 # The scheduler's timeouts (service/cockpitSources.js's GLIB_TIMEOUTS.addSeconds), as shipped and in the copy.
+SCHEDULER_RELATIVE_PATH='service/cockpitSources.js'
 SCHEDULER_TIMEOUT_SHIPPED='GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, intervalSeconds, callback)'
 SCHEDULER_TIMEOUT_COPY="GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(1, Math.round(intervalSeconds * $MILLISECONDS_PER_COPY_SECOND)), callback)"
 # Any whole-second timeout left in that file would run at the shipped pace.
 WHOLE_SECOND_TIMEOUT_CALL='GLib.timeout_add_seconds('
+# The scheduler's collection intervals (exported whole numbers of seconds in that file), each divided by SPEED_FACTOR in
+# the copy: the least time between two of its garbage collections, and between two that also drop compiled code.
+COLLECTION_INTERVAL_NAMES=(GARBAGE_COLLECTION_INTERVAL_SECONDS COMPILED_CODE_DROP_INTERVAL_SECONDS)
+# The network source's watched interval, and so how often the copy samples the network while a watch is held.
+CONSTANTS_MODULE="$EXT_DIR/lib/constants.js"
 # The bus's own limit around a run, beyond the run's: its start, its stop, and the KILL after a TERM.
 RUN_TEARDOWN_SECONDS=60
 RUN_KILL_AFTER_SECONDS=10
@@ -47,6 +50,28 @@ RUN_KILL_AFTER_SECONDS=10
 RUN_END_WAIT_TENTHS=50
 BUS_NAME_WAIT_SECONDS=15
 WATCH_CALL_TIMEOUT_MS=5000
+# The names in the run's SSH control sockets' directory (under its home, where the network source looks): never opened,
+# only counted, so plain files stand in for the sockets.
+SSH_SOCKETS_RELATIVE_PATH='home/.ssh/sockets'
+SSH_SOCKET_STAND_IN_COUNT=2
+
+# extension_number <module> <constant>: the whole number the module exports as the constant; "could not run" without
+# one, so a renamed constant never reads as zero. It runs in a command substitution, so its caller passes its exit
+# status on.
+extension_number() {
+  local constant_value
+  constant_value="$(sed -n -E "s/^export const $2 = ([0-9]+);$/\\1/p" "$1")"
+  [[ "$constant_value" =~ ^[0-9]+$ ]] || fatal "$1 exports $2 as no whole number"
+  printf '%s\n' "$constant_value"
+}
+NETWORK_WATCHED_INTERVAL_SECONDS="$(extension_number "$CONSTANTS_MODULE" NETWORK_WATCHED_INTERVAL_SECONDS)" || exit 2
+NETWORK_SAMPLE_INTERVAL_MS=$((NETWORK_WATCHED_INTERVAL_SECONDS * MILLISECONDS_PER_COPY_SECOND))
+
+# unit_allocator_settings <unit file>: the GLIBC_TUNABLES the unit gives its service; empty when it gives none. The
+# sampler's tables read their unit the same way (scripts/resource-pulse-desk-lib.sh).
+unit_allocator_settings() {
+  sed -n 's/^Environment=GLIBC_TUNABLES=//p' "$1" | head -n 1
+}
 
 # The watch the shell's client holds while the cockpit is in view: one WatchCockpit, then the connection held, as long
 # as the process lives. The service drops the watch when the caller leaves the bus.
@@ -77,44 +102,43 @@ end_cockpit_runs() {
 # start_table's exit trap, with the runs ended first.
 trap 'end_cockpit_runs; end_table_stand_ins; restore_unsearchable_fixtures; rm -rf "$WIRING_TMP"' EXIT
 
-# make_fast_copy <copy dir> <age name>…: copies the extension, speeds its scheduler up and divides each named age of
-# the sessions source (an exported whole number of seconds in service/sources/sessions.js) by SPEED_FACTOR. Prints, for
-# the table's row, what the copy holds once rewritten, as `shipped-timeouts=<n> fast-timeouts=<n> <age name>=<n> ...`:
-# how many lines still have the scheduler's shipped timeouts, how many have the fast ones, and how many set each age to
-# its divided value. fast_copy_summary_as_intended prints what that must be. It runs in a command substitution, so its
-# caller passes its exit status on.
+# make_fast_copy <copy dir>: copies the extension, speeds its scheduler up and divides each of its collection intervals
+# (COLLECTION_INTERVAL_NAMES) by SPEED_FACTOR. Prints, for the table's row, what the copy holds once rewritten, as
+# `shipped-timeouts=<n> fast-timeouts=<n> <interval name>=<n> ...`: how many lines still have the scheduler's shipped
+# timeouts, how many have the fast ones, and how many set each interval to its divided value.
+# fast_copy_summary_as_intended prints what that must be. It runs in a command substitution, so its caller passes its
+# exit status on.
 make_fast_copy() {
-  local copy_dir="$1" scheduler_path sessions_path age_name age_line age_value divided_value
+  local copy_dir="$1" scheduler_path interval_name interval_line interval_value divided_value
   local shipped_timeout_lines fast_timeout_lines replacement_summary
-  shift
   cp -R -L -- "$EXT_DIR" "$copy_dir" || fatal "cannot copy $EXT_DIR to $copy_dir"
-  scheduler_path="$copy_dir/service/cockpitSources.js"
-  sessions_path="$copy_dir/service/sources/sessions.js"
+  scheduler_path="$copy_dir/$SCHEDULER_RELATIVE_PATH"
   sed -i "s|${SCHEDULER_TIMEOUT_SHIPPED//./\\.}|$SCHEDULER_TIMEOUT_COPY|" "$scheduler_path" \
     || fatal "cannot rewrite $scheduler_path"
   shipped_timeout_lines="$(grep -c -F -- "$WHOLE_SECOND_TIMEOUT_CALL" "$scheduler_path")"
   fast_timeout_lines="$(grep -c -F -- "$SCHEDULER_TIMEOUT_COPY" "$scheduler_path")"
   replacement_summary="shipped-timeouts=$shipped_timeout_lines fast-timeouts=$fast_timeout_lines"
-  for age_name in "$@"; do
-    age_line="$(grep -E "^export const $age_name = [0-9]+;$" "$sessions_path")"
-    if [[ "$age_line" =~ ^export\ const\ $age_name\ =\ ([0-9]+)\;$ ]]; then
-      age_value="${BASH_REMATCH[1]}"
-      divided_value="$(awk -v value="$age_value" -v factor="$SPEED_FACTOR" 'BEGIN { printf "%g", value / factor }')"
-      sed -i "s|^export const $age_name = $age_value;$|export const $age_name = $divided_value;|" "$sessions_path" \
-        || fatal "cannot rewrite $sessions_path"
-      replacement_summary+=" $age_name=$(grep -c -E "^export const $age_name = $divided_value;$" "$sessions_path")"
+  for interval_name in "${COLLECTION_INTERVAL_NAMES[@]}"; do
+    interval_line="$(grep -E "^export const $interval_name = [0-9]+;$" "$scheduler_path")"
+    if [[ "$interval_line" =~ ^export\ const\ $interval_name\ =\ ([0-9]+)\;$ ]]; then
+      interval_value="${BASH_REMATCH[1]}"
+      divided_value="$(awk -v value="$interval_value" -v factor="$SPEED_FACTOR" 'BEGIN { printf "%g", value / factor }')"
+      sed -i "s|^export const $interval_name = $interval_value;$|export const $interval_name = $divided_value;|" \
+        "$scheduler_path" || fatal "cannot rewrite $scheduler_path"
+      replacement_summary+=" $interval_name=$(grep -c -E "^export const $interval_name = $divided_value;$" \
+        "$scheduler_path")"
     else
-      replacement_summary+=" $age_name=0"
+      replacement_summary+=" $interval_name=0"
     fi
   done
   printf '%s\n' "$replacement_summary"
 }
 
-# fast_copy_summary_as_intended <age name>…: make_fast_copy's summary of a copy rewritten as intended: no shipped
-# timeout left, one fast one, and each age divided once.
+# fast_copy_summary_as_intended: make_fast_copy's summary of a copy rewritten as intended: no shipped timeout left, one
+# fast one, and each collection interval divided once.
 fast_copy_summary_as_intended() {
-  local age_name intended_summary="shipped-timeouts=0 fast-timeouts=1"
-  for age_name in "$@"; do intended_summary+=" $age_name=1"; done
+  local interval_name intended_summary="shipped-timeouts=0 fast-timeouts=1"
+  for interval_name in "${COLLECTION_INTERVAL_NAMES[@]}"; do intended_summary+=" $interval_name=1"; done
   printf '%s\n' "$intended_summary"
 }
 
@@ -141,19 +165,27 @@ set_cockpit_service_environment() {
 }
 
 # hold_cockpit_watch <run dir>: waits for the service's bus name, then holds a watch on the cockpit, cut off from the
-# system bus, where GJS would look for a memory monitor. Sets watch_pid.
+# system bus, where GJS would look for a memory monitor. Makes <run dir>/service-is-up once the name is there, by which
+# the table knows that the service started; without the name it holds no watch. Sets watch_pid, empty without a watch.
 hold_cockpit_watch() {
-  timeout "$BUS_NAME_WAIT_SECONDS" gdbus wait --session "$COCKPIT_BUS_NAME" >>"$1/service.log" 2>&1
+  watch_pid=""
+  timeout "$BUS_NAME_WAIT_SECONDS" gdbus wait --session "$COCKPIT_BUS_NAME" >>"$1/service.log" 2>&1 || return 0
+  : >"$1/service-is-up"
   env DBUS_SYSTEM_BUS_ADDRESS="unix:path=$1/no-system-bus" GIO_USE_MEMORY_MONITOR=psi \
     gjs -c "$WATCH_HOLDER_JS" "$COCKPIT_BUS_NAME" "$COCKPIT_OBJECT_PATH" "$WATCH_CALL_TIMEOUT_MS" >>"$1/watch.log" 2>&1 &
   watch_pid=$!
 }
 
-# lay_out_cockpit_run <run dir>: the run's directories, its cockpit config (the shipped template) and its bus's config.
+# lay_out_cockpit_run <run dir>: the run's directories, its SSH socket stand-ins, its cockpit config (the shipped
+# template) and its bus's config.
 lay_out_cockpit_run() {
-  local run_dir="$1" run_subdir
-  for run_subdir in home config/herdr config/resource-pulse state cache bus; do
+  local run_dir="$1" run_subdir socket_number
+  for run_subdir in home "$SSH_SOCKETS_RELATIVE_PATH" config/resource-pulse state cache bus; do
     mkdir -p "$run_dir/$run_subdir" || fatal "cannot create $run_dir/$run_subdir"
+  done
+  for (( socket_number = 1; socket_number <= SSH_SOCKET_STAND_IN_COUNT; socket_number++ )); do
+    : >"$run_dir/$SSH_SOCKETS_RELATIVE_PATH/control-master-$socket_number" \
+      || fatal "cannot create the SSH socket stand-ins in $run_dir/$SSH_SOCKETS_RELATIVE_PATH"
   done
   chmod 700 "$run_dir/bus" || fatal "cannot make $run_dir/bus private"
   cp -- "$COCKPIT_CONFIG_TEMPLATE" "$run_dir/config/$COCKPIT_CONFIG_RELATIVE_PATH" \
@@ -185,18 +217,24 @@ start_cockpit_run() {
   while [[ "$1" != -- ]]; do driver_environment+=("$1"); shift; done
   shift
   lay_out_cockpit_run "$run_dir"
-  driver_source="$(declare -f require_own_private_bus stand_in_state start_desk_processes start_fake_desk \
-    set_cockpit_service_environment hold_cockpit_watch "$driver_function"); $driver_function \"\$@\""
-  env "${LIVE_SETTINGS_BARRIER[@]}" GIO_USE_VFS=local TABLE_PID="$TABLE_PID" FAKE_DESK_MODULE="$FAKE_DESK_MODULE" \
-    DESK_SOCKET_RELATIVE_PATH="$DESK_SOCKET_RELATIVE_PATH" DESK_SOCKET_WAIT_TENTHS="$DESK_SOCKET_WAIT_TENTHS" \
-    STAND_IN_WAIT_TENTHS="$STAND_IN_WAIT_TENTHS" BUS_NAME_WAIT_SECONDS="$BUS_NAME_WAIT_SECONDS" \
-    COCKPIT_BUS_NAME="$COCKPIT_BUS_NAME" COCKPIT_OBJECT_PATH="$COCKPIT_OBJECT_PATH" \
-    WATCH_CALL_TIMEOUT_MS="$WATCH_CALL_TIMEOUT_MS" WATCH_HOLDER_JS="$WATCH_HOLDER_JS" \
-    RUN_LIMIT_SECONDS="$run_limit_seconds" "${driver_environment[@]}" \
+  driver_source="$(declare -f require_own_private_bus set_cockpit_service_environment hold_cockpit_watch \
+    "$driver_function"); $driver_function \"\$@\""
+  env "${LIVE_SETTINGS_BARRIER[@]}" GIO_USE_VFS=local TABLE_PID="$TABLE_PID" \
+    BUS_NAME_WAIT_SECONDS="$BUS_NAME_WAIT_SECONDS" COCKPIT_BUS_NAME="$COCKPIT_BUS_NAME" \
+    COCKPIT_OBJECT_PATH="$COCKPIT_OBJECT_PATH" WATCH_CALL_TIMEOUT_MS="$WATCH_CALL_TIMEOUT_MS" \
+    WATCH_HOLDER_JS="$WATCH_HOLDER_JS" RUN_LIMIT_SECONDS="$run_limit_seconds" "${driver_environment[@]}" \
     setsid --wait timeout --kill-after="$RUN_KILL_AFTER_SECONDS" "$((run_limit_seconds + RUN_TEARDOWN_SECONDS))" \
     dbus-run-session --config-file="$run_dir/bus.conf" -- \
     bash -c "$driver_source" "$driver_function" "$@" >>"$run_dir/bus.log" 2>&1 &
   cockpit_run_pid=$!
   # setsid, a background job's own process, starts its session in place: the run's process group has its pid.
   cockpit_run_groups+=("$cockpit_run_pid")
+}
+
+# require_run_started <run dir> <run name>: "could not run" (exit 2) unless the run had its private bus and its service
+# took its bus name: a start that failed is never a failed row.
+require_run_started() {
+  [[ -e "$1/bus-is-up" ]] || fatal "the $2 run had no private bus: $(cat "$1/bus.log" 2>/dev/null)"
+  [[ -e "$1/service-is-up" ]] \
+    || fatal "the $2 run's service never took its bus name: $(cat "$1/service.log" "$1/bus.log" 2>/dev/null)"
 }

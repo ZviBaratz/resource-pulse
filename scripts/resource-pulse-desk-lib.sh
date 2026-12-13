@@ -5,9 +5,8 @@
 # scripts/resource-pulse-desk-lib.sh
 # ==================================
 #
-# What the tables share that run a program over a changing desk of Claude Code sessions: the cockpit service's memory
-# and work tables (scripts/test-resource-pulse-cockpit-*.sh) and the compiled sampler's
-# (scripts/test-resource-pulse-sampler-memory.sh, scripts/test-resource-pulse-sampler-work.sh).
+# What the tables share that run a program over a changing desk of Claude Code sessions: the compiled sampler's memory
+# and work tables (scripts/test-resource-pulse-sampler-memory.sh, scripts/test-resource-pulse-sampler-work.sh).
 # - The desk: the fake herdr that serves it (gnome-shell/tests/fakeHerdrDesk.js), on a socket of the run, with a home of
 #   the run; and the processes that stand in for its sessions' claude processes.
 # - A run's work, read from its trace: each sessions sample's herdr requests, files, listings, tests and stats.
@@ -15,7 +14,7 @@
 #
 # Sourced, never run, after either of the two table libraries (scripts/resource-pulse-table-lib.sh,
 # scripts/resource-pulse-sampler-table-lib.sh), whose fatal it uses. It owns no row, no total and no trap: what it
-# starts, its caller ends (end_run_processes, or the cockpit's runs by their process group). Each thing it starts also
+# starts, its caller ends (end_run_processes, or by the process group of a run it started in). Each thing it starts also
 # ends by itself, past the lifetime its caller gives, so a table that was killed with no time for its trap leaves
 # nothing for good.
 
@@ -106,7 +105,7 @@ start_desk_processes() {
 start_fake_desk() {
   local run_dir="$1" lifetime_seconds="$2" desk_socket="$1/$DESK_SOCKET_RELATIVE_PATH" attempt
   shift 2
-  # --foreground: the desk stays in its starter's process group, which the cockpit's runs are ended by.
+  # --foreground: the desk stays in its starter's process group, so a run ended by its process group ends the desk too.
   timeout --foreground "$lifetime_seconds" \
     env GSETTINGS_BACKEND=memory GIO_USE_VFS=local GIO_USE_MEMORY_MONITOR=psi \
     DBUS_SESSION_BUS_ADDRESS="unix:path=$run_dir/no-session-bus" \

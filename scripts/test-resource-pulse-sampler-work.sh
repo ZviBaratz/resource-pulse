@@ -22,12 +22,11 @@
 # Sample's line, which only --print makes; the allocator's (MEMORY_CALLS), which come when its heap happens to grow; and
 # the fcntl(F_GETFD) by which Rust's standard library checks a file before closing it, in a debug build alone.
 #
-# The run with the sessions samples the same changing desk of 42 Claude Code sessions as the cockpit work table, served
-# by the same fake herdr (scripts/resource-pulse-desk-lib.sh, whose header says what the kinds of sessions sample are,
-# and what of their work follows the desk and is taken off the counts): every session but one has a session file and a
-# live process of its own, the one without is read through herdr, and the transcript of one at work is not in its own
-# project's directory. So its rows are that table's, with one difference: the program dates a transcript by one stat,
-# which also finds it missing, where the service tests for it and then stats it.
+# The run with the sessions samples a changing desk of 42 Claude Code sessions, served by a fake herdr
+# (scripts/resource-pulse-desk-lib.sh, whose header says what the kinds of sessions sample are, and what of their work
+# follows the desk and is taken off the counts): every session but one has a session file and a live process of its
+# own, the one without is read through herdr, and the transcript of one at work is not in its own project's directory.
+# The program dates a transcript by one stat, which also finds it missing.
 #   - The program samples the sessions on every fifth tick, as while a client watches them, and its ages of what it
 #     remembers keep their ratios to the tick (see sessions_ages.rs), so every third sample is a full one, as shipped. A
 #     process answer is asked for again after 60 turns, skipped ones among them. The run has half as many samples, and
@@ -350,7 +349,7 @@ sed -n 's/ turn=\([a-z]*\) .*/ turn=\1/p' "$SESSIONS_WORK_LINES" | sort | uniq -
 grep ' requests=' "$WORKER_WORK_LINES" | sort | uniq -c | sed 's/^ */  sessions samples: /'
 grep '^turns=' "$SESSIONS_WORK_LINES" | sed 's/^/  sessions /'
 
-# The figures the rows share, as in the cockpit work table. The sessions with a file; the reads of a full sample, each
+# The figures the rows share. The sessions with a file; the reads of a full sample, each
 # session's /proc status and, for the session without a file, its process's stat; and the stats beside those for the
 # sessions at work: each session file's, the second look for the moved transcript, where it was found, and the one for
 # the session without a file.
