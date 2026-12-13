@@ -64,7 +64,7 @@ export const CHECKS_LABEL_MAX_CHARS = COCKPIT_NAME_MAX_CHARS;
 /** The most characters of the gate's own sentence; a longer one is cut the same way. */
 export const CHECKS_REASON_MAX_CHARS = 300;
 /** What a text that was cut ends with. */
-const CUT_MARK = '…';
+export const CUT_MARK = '…';
 /** What the first waiting check waits on while nothing runs, as the gate tells it. */
 export const ChecksWait = Object.freeze({
     TURN: 'turn', RUN: 'run', MEMORY: 'memory', WINDOW: 'window', UNKNOWN: 'unknown',

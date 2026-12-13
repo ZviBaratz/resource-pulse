@@ -6,14 +6,14 @@ use crate::checks::checks_state::ChecksWait;
 use crate::checks::published_checks::{PublishedCheck, PublishedHold};
 
 /// A whole minute of the wall clock, the minute the checks below were read in.
-const READ_MINUTE_USEC: f64 = 29_900_000.0 * MICROSECONDS_PER_MINUTE;
+const READ_MINUTE_USEC: f64 = 29_900_000.0 * MICROSECONDS_PER_MINUTE_AS_DOUBLE;
 
 /// A check, running or waiting, of this label.
 fn check(label: &str) -> PublishedCheck {
     PublishedCheck {
         label: label.to_string(),
         is_exclusive: false,
-        time_usec: Some(READ_MINUTE_USEC - MICROSECONDS_PER_MINUTE),
+        time_usec: Some(READ_MINUTE_USEC - MICROSECONDS_PER_MINUTE_AS_DOUBLE),
         needed_memory_bytes: None,
         session_id: None,
         session_name: None,
@@ -49,7 +49,9 @@ fn read_later(checks: &PublishedChecks, minutes: usize, letter: char) -> Publish
         .collect();
     PublishedChecks {
         hour: Some(moved_hour),
-        hour_last_minute_usec: Some(READ_MINUTE_USEC + minutes as f64 * MICROSECONDS_PER_MINUTE),
+        hour_last_minute_usec: Some(
+            READ_MINUTE_USEC + minutes as f64 * MICROSECONDS_PER_MINUTE_AS_DOUBLE,
+        ),
         ..checks.clone()
     }
 }
@@ -61,7 +63,7 @@ fn the_hour_is_carried_on_to_a_later_minute() {
     let hour = format!("{}e", ".".repeat(59));
     let running = checks_with(&hour, true);
     let idle = checks_with(&hour, false);
-    let two_minutes_later = READ_MINUTE_USEC + 2.5 * MICROSECONDS_PER_MINUTE;
+    let two_minutes_later = READ_MINUTE_USEC + 2.5 * MICROSECONDS_PER_MINUTE_AS_DOUBLE;
     let short = PublishedChecks {
         hour: Some("re".to_string()),
         ..idle.clone()
@@ -70,8 +72,14 @@ fn the_hour_is_carried_on_to_a_later_minute() {
         [
             checks_hour_at(&running, two_minutes_later),
             checks_hour_at(&idle, two_minutes_later),
-            checks_hour_at(&running, READ_MINUTE_USEC + 90.0 * MICROSECONDS_PER_MINUTE),
-            checks_hour_at(&running, READ_MINUTE_USEC - MICROSECONDS_PER_MINUTE),
+            checks_hour_at(
+                &running,
+                READ_MINUTE_USEC + 90.0 * MICROSECONDS_PER_MINUTE_AS_DOUBLE
+            ),
+            checks_hour_at(
+                &running,
+                READ_MINUTE_USEC - MICROSECONDS_PER_MINUTE_AS_DOUBLE
+            ),
             checks_hour_at(&short, READ_MINUTE_USEC),
             checks_hour_at(
                 &PublishedChecks {

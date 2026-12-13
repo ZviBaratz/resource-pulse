@@ -4,15 +4,15 @@
 //! nothing changes, so a reader carries the hour on to the present minute itself: each minute gone
 //! by since is one in which a check ran where one is running, and a quiet one where none is.
 
-use super::checks_hour::{QUIET_LETTER, RAN_LETTER};
+use super::checks_hour::{MICROSECONDS_PER_MINUTE, QUIET_LETTER, RAN_LETTER};
 use super::published_checks::{PublishedChecks, HOUR_CELLS};
 
 /// Microseconds in a minute, as a double: the reader's minutes are worked out in doubles.
-const MICROSECONDS_PER_MINUTE: f64 = 60_000_000.0;
+const MICROSECONDS_PER_MINUTE_AS_DOUBLE: f64 = MICROSECONDS_PER_MINUTE as f64;
 
 /// The minute a wall-clock time falls in, counted from 1970 (`minuteIndexOfUsec`).
 fn minute_index_of_usec(usec: f64) -> f64 {
-    (usec / MICROSECONDS_PER_MINUTE).floor()
+    (usec / MICROSECONDS_PER_MINUTE_AS_DOUBLE).floor()
 }
 
 /// The hour as it stands at `at_usec` (`checksHourAt`): the one published, carried on to that

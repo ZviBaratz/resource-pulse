@@ -14,24 +14,20 @@
 
 use std::collections::HashMap;
 
-use super::checks_hour::{ENDED_LETTER, QUIET_LETTER, RAN_LETTER};
+use super::checks_hour::{CHECKS_HOUR_CELLS, ENDED_LETTER, QUIET_LETTER, RAN_LETTER};
 use super::checks_state::{
     Checks, ChecksHold, ChecksWait, LatestCheck, CHECKS_WAITING_MOST_LISTED,
 };
 use crate::constants::{
     CHECKS_LABEL_MAX_CHARS, CHECKS_REASON_MAX_CHARS, COCKPIT_REDACTED_NAME,
-    COCKPIT_SESSION_ID_MAX_CHARS,
+    COCKPIT_SESSION_ID_MAX_CHARS, CUT_MARK,
 };
+use crate::js_number::MAX_SAFE_INTEGER;
 use crate::js_string::has_at_most_chars;
 use crate::sessions::name_guard::{guard_display_name, guard_free_text};
 
-/// What a text that was cut ends with (`CUT_MARK`).
-const CUT_MARK: char = '…';
-/// How many minutes the hour holds at most (`CHECKS_HOUR_CELLS`).
-pub const HOUR_CELLS: usize = 60;
-/// The largest whole number a double holds with every smaller one (`Number.MAX_SAFE_INTEGER`): the
-/// reader takes no larger count.
-pub const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+/// How many minutes the hour holds at most (`CHECKS_HOUR_CELLS`), as a count of letters.
+pub const HOUR_CELLS: usize = CHECKS_HOUR_CELLS as usize;
 
 /// The Claude Code session a check was started from, as its row in the sessions names it.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -598,7 +598,7 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
 - `scripts/test-resource-pulse-sampler.sh` (807 checks): each `cargo test` as a row (the golden files' among them),
   the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
   and its flags and exit statuses.
-- `scripts/test-resource-pulse-sampler-constants.sh` (62 checks): the constants against the extension's
+- `scripts/test-resource-pulse-sampler-constants.sh` (66 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,
   `lib/checksProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply

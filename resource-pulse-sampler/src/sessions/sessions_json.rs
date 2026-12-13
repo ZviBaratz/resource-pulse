@@ -8,16 +8,12 @@ use super::session_row::SessionRow;
 use super::sessions_source::SessionsSource;
 use super::state_history::SessionState;
 use crate::constants::{COCKPIT_ID_MAX_CHARS, COCKPIT_SESSION_ID_MAX_CHARS};
-use crate::js_number::js_json_number_text;
+use crate::js_number::{js_json_number_text, MAX_SAFE_INTEGER};
 use crate::js_string::has_at_most_chars;
 use crate::json_text::{
     push_array, push_boolean, push_integer, push_null, push_optional_string, push_string,
     ObjectWriter,
 };
-
-/// The largest whole number a double holds with every smaller one (`Number.MAX_SAFE_INTEGER`): the
-/// reader takes no larger count.
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 /// The separator after the source's first field, its sample time, a whole number, which holds none.
 const FIELD_SEPARATOR: char = ',';
