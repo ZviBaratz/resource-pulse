@@ -13,9 +13,11 @@
 # network sample, and once in 360 network samples one that also drops SpiderMonkey's compiled code). Nothing else of the
 # copy differs. A watch is held, so the network source runs at its watched pace: a sample every 100 ms, where the shipped
 # service takes one every 10 s, and the mounts source one every 300 ms. A network sample is so little work that the
-# copy keeps that pace, so the run counts its network samples by the clock, from the moment the watch is held; the row
-# on the service's own collections holds that count to what the service did. Its home holds the SSH control sockets'
-# directory with a few names in it, which the network source counts.
+# copy keeps that pace, so the run counts its network samples by the clock, from the moment the watch holder starts
+# (its WatchCockpit lands a little later, and the service's own collections count from its start, unwatched moments
+# included: both drifts are a few samples, far inside the tolerance); the row on the service's own collections holds
+# that count to what the service did. Its home holds the SSH control sockets' directory with a few names in it, which
+# the network source counts.
 #
 # The copy runs three times at once, each on a private bus of its own (dbus-run-session, a bus config of this run, no
 # service directory), under a HOME and XDG directories of its run and a system bus address that names nothing, as the
@@ -384,11 +386,11 @@ check "with resource-pulse-cockpit.service's allocator settings ($UNIT_ALLOCATOR
 check "with them, the service's own garbage collections by then number one per $NETWORK_SAMPLES_PER_COLLECTION network samples, within $OWN_COLLECTIONS_TOLERANCE_PERCENT %: the scheduler collects at its pace, and the service samples at the pace the run counts" \
   "$(own_collections_verdict unit)" "on pace"
 check "with them, the service's unnamed anonymous mappings (its other threads' arenas and stacks, and large blocks) hold at most $UNNAMED_ANON_MAX_KIB KiB after $END_SAMPLES samples" \
-  "$unit_unnamed_verdict" within
+  "$(reached_verdict unit) unnamed=$unit_unnamed_verdict" "reached unnamed=within"
 check "with them, its whole anonymous memory is at most $ANON_MAX_KIB KiB over the last $MEASURE_WINDOW_SAMPLES samples" \
-  "$unit_level_verdict" within
+  "$(reached_verdict unit) level=$unit_level_verdict" "reached level=within"
 check "with them, at least $CODE_DROPS_MIN of its own garbage collections leave no compiled code (at most $CODELESS_NATIVE_MAX_KIB KiB of native memory), and most of them leave some" \
-  "$(code_drop_verdict unit)" dropped
+  "$(reached_verdict unit) $(code_drop_verdict unit)" "reached dropped"
 check "with them and without SpiderMonkey's compilers, its memory in use grows by at most $IN_USE_GROWTH_MAX_KIB KiB from the $MEASURE_WINDOW_SAMPLES samples after the first $WARM_UP_SAMPLES to the last $MEASURE_WINDOW_SAMPLES" \
   "$(reached_verdict uncompiled) growth=$uncompiled_growth_verdict" "reached growth=within"
 defaults_unnamed_verdict="$(bound_verdict "$(result_field defaults unnamed-anon-kib)" \

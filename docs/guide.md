@@ -2282,9 +2282,8 @@ was the sessions source. On 2026-11-26, with a watch held for 17 minutes and 38 
 - the service around them (D-Bus, the scheduler, JIT compilation, the main loop): about 0.023%.
 
 The sessions are the sampler's now, so the cockpit service's share is the network and mounts sources, the collection
-after them and the service around them. Over the budget, the levers are the sampler's full sample age
-(`SESSION_FACTS_MAX_AGE_SECONDS`) and the network's watched interval (`NETWORK_WATCHED_INTERVAL_SECONDS`). A longer one
-makes its figures that much staler while the cockpit is in view.
+after them and the service around them. Over the budget, the lever is the network's watched interval
+(`NETWORK_WATCHED_INTERVAL_SECONDS`): a longer one makes its figures that much staler while the cockpit is in view.
 
 `scripts/resource-pulse-cost.sh` measures them, and is what `perf` reads the nested shell with. On the
 live desktop it reads gnome-shell as a whole, so take a reading with the extension off and one with it on;
@@ -2318,9 +2317,10 @@ read with `scripts/resource-pulse-cost.sh --service`.
 ### The cockpit service's memory
 
 The cockpit service samples the network and the mounts, so it holds little: its anonymous memory is the main malloc
-heap, the JS heap, and the other threads' malloc arenas and stacks. Up to 0.3.6, when it also sampled the sessions, that
-part climbed: from 11.6 MiB a few minutes after a start to 29.5 MiB under seven hours later, on a desk of about 40
-sessions. The JS heap was not what grew. Three things were, and what was done about each holds for the service as it is:
+heap, the JS heap, and the other threads' malloc arenas and stacks. Up to 0.3.6 that part climbed, while the service
+also sampled the sessions: from 11.6 MiB a few minutes after a start to 29.5 MiB under seven hours later, on a desk of
+about 40 sessions. The JS heap was not what grew. Three things were, and what was done about each holds for the
+service as it is:
 
 - **Freed memory that glibc kept,** in two places. Each thread that allocates (D-Bus's worker, GJS's and GIO's helper
   threads) gets a malloc arena of its own, and those arenas held on to what was freed in them. And blocks of 64 KiB that

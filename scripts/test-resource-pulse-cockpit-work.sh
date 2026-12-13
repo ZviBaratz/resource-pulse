@@ -18,11 +18,11 @@
 # of it: a sample is every counted call from one such open to the next. The samples judged are the second to the one
 # before the END_SAMPLES-th. The first is the service's start: it says on stderr that it serves the cockpit then, and
 # GLib's log writer has glibc read the local time zone for the line's time. And the service takes another sample or two
-# before the driver's stop reaches it, and the last is cut short. What the mounts
-# source does falls into some network sample or other by its own timer, so it is not counted, but held, with whatever
-# else the service names during the judged samples, to OTHER_SOURCES_PATH_PATTERN, whatever the call: an open, a stat or
-# an existence test. A statfs alone is left out: the mounts source makes one for each of the host's mounts. A call that
-# names no path (an fstat of an open file, a read, a close) is not counted: the open it follows is.
+# before the driver's stop reaches it, and the last is cut short. What the mounts source does falls into some network
+# sample or other by its own timer, so it is not counted, but held, with whatever else the service names during the
+# judged samples, to OTHER_SOURCES_PATH_PATTERN, whatever the call: an open, a stat or an existence test. A statfs alone
+# is left out: the mounts source makes one for each of the host's mounts. A call that names no path (an fstat of an open
+# file, a read, a close) is not counted: the open it follows is.
 #
 # "Could not run" is exit 2, never a pass: a missing tool, no extension to copy, a copy that cannot be made, a strace
 # that cannot trace a child here (a kernel.yama.ptrace_scope of 2 or more, a container without ptrace), a private bus
@@ -109,9 +109,9 @@ work_run_driver() {
 # listings of the SSH sockets' directory, and sockets-other every other call that names a path under that directory.
 # Then `spawned <call>` for each process the service started, in its whole life, and `elsewhere <path>` for each other
 # path that a call but a statfs named during the judged samples. The judged samples start at the second open of the
-# routes and end at the open of number <end_samples>. A call strace saw interrupted has two lines, `... <unfinished ...>` and `<... resumed>`: the
-# first names the call and its path, so it is the one counted. The trace starts with the service's own execve, by its
-# pid.
+# routes and end at the open of number <end_samples>. A call strace saw interrupted has two lines,
+# `... <unfinished ...>` and `<... resumed>`: the first names the call and its path, so it is the one counted. The
+# trace starts with the service's own execve, by its pid.
 # shellcheck disable=SC2016  # awk's own fields and variables.
 NETWORK_TRACE_READER='
 function end_sample() {
@@ -200,11 +200,12 @@ check "the run reaches $END_SAMPLES network samples within $RUN_LIMIT_SECONDS s,
 check "a network sample opens the routes once and lists the SSH sockets' directory once, by name: nothing in it is opened or looked at" \
   "$(sample_work_of "$WORK_LINES_PATH" "$LEAST_SAMPLES")" "routes-other=0 sockets-listed=1 sockets-other=0"
 check "the service starts no process, from its start to its end" \
-  "$(sed -n 's/^spawned //p' "$WORK_LINES_PATH" | sort | uniq -c | tr -s ' \n' ' ')" ""
+  "$run_length $trace_ended; $(sed -n 's/^spawned //p' "$WORK_LINES_PATH" | sort | uniq -c | tr -s ' \n' ' ')" \
+  "reached trace-ended=yes; "
 unexpected_paths="$(sed -n 's/^elsewhere //p' "$WORK_LINES_PATH" | grep -v -E -- "$OTHER_SOURCES_PATH_PATTERN" | sort \
   | tr '\n' ' ')"
 check "it opens, tests and stats nothing else while it samples but what the network and mounts sources read: the routes, the mounts and the SSH sockets' directory" \
-  "$unexpected_paths" ""
+  "$run_length $trace_ended; $unexpected_paths" "reached trace-ended=yes; "
 
 if (( FAIL > 0 )); then
   for run_log in service watch bus; do
