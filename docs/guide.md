@@ -58,6 +58,13 @@ from the cockpit service, as before. The program can sample them already, on a w
 not answer holds up no Sample, but nothing on the bus asks for them yet, so as a service it starts no such thread. Only
 `--print --with-sessions` does ([The compiled sampler](#the-compiled-sampler)).
 
+**The checks queue, not drawn yet.** The extension holds a client (`samplerChecksClient.js`) and the words
+(`lib/checksTileWords.js`) for a machine whose heavy checks run one after another under
+[checks-gate](https://github.com/ZviBaratz/checks-gate): what runs, what waits, and whether the queue has stopped.
+The sampler is to read the gate's files, only while something that draws the queue is seen, and to serve it as
+`io.github.zvibaratz.ResourcePulse.Checks1` (`lib/checksProtocol.js`). It does not yet, and nothing in the extension
+draws the queue or asks for it, so a desktop is as it was.
+
 **Updates.** After you pull a change, two steps bring the services up to date
 ([Updating](#updating)): `scripts/resource-pulse-sampler-build.sh` rebuilds and installs the sampler program when
 its sources changed, and `scripts/resource-pulse-service-refresh.sh` runs `systemctl --user daemon-reload` and
@@ -2437,16 +2444,16 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1932 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1976 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (69 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (28 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
-- `scripts/test-resource-pulse-bus.sh` (81 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
-  sessions' among them), the cockpit's D-Bus face and entry point, the clients of both, and where the extension takes
-  the sessions from.
+- `scripts/test-resource-pulse-bus.sh` (87 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
+  sessions' and its checks queue's among them), the cockpit's D-Bus face and entry point, the clients of both, and
+  where the extension takes the sessions from.
 - `scripts/test-resource-pulse-cockpit-memory.sh` (7 checks): the cockpit service's memory over 1900 sessions
   samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
   with its unit's allocator settings, with those and without the JS engine's compilers, where growth is judged, and

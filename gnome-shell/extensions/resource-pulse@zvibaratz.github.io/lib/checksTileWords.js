@@ -1,0 +1,231 @@
+// What the Checks tile says: two lines, decided here as finished words from the checks (lib/checksProtocol.js), so the
+// St glue only assigns them. Pure: no Gio, no GLib and no Shell import, so it runs under plain gjs with the clock given
+// by hand.
+//
+// - The first line is about now: the checks running and for how long; or, with none running while checks wait, the next
+//   one, then "held" and why once that has lasted HELD_FROM_SECONDS; or that none runs, and the last one that did.
+// - The second line is about what waits: how many, the next ones with their waits, and how many more.
+// - Amber is for a queue that has stopped: nothing running for AMBER_FROM_SECONDS with checks waiting. A long queue
+//   that moves is a normal evening, and is never amber, however long its first check has waited.
+// - Nothing here asks for a message or a timer: the ages come from the times the checks carry and the clock handed in,
+//   so a tile that calls this at each Sample it draws anyway is always right, and its texts change at most once a
+//   minute each (checkAgeText writes no seconds).
+import {checksHourAt} from './checksHour.js';
+import {ChecksWait} from './checksProtocol.js';
+import {idleText, noDataText} from './cockpitFormat.js';
+import {MICROSECONDS_PER_SECOND, SECONDS_PER_MINUTE} from './constants.js';
+
+/** What the tile's first line is about. */
+export const ChecksTileState = Object.freeze({
+    RUNNING: 'running', BETWEEN: 'between', HELD: 'held', IDLE: 'idle', NO_DATA: 'no-data',
+});
+/** How long nothing has run, with checks waiting, before the tile says "held": the gate takes seconds between two. */
+const HELD_FROM_SECONDS = 60;
+/** How long nothing has run, with checks waiting, before that turns amber. */
+const AMBER_FROM_SECONDS = 5 * SECONDS_PER_MINUTE;
+/** The most running checks the first line names, where it has room for them. */
+const MOST_RUNNING_NAMED = 2;
+/** The most waiting checks the second line names, where it has room for them. */
+const MOST_WAITING_NAMED = 4;
+
+/** The tile's name, which only a tile with nothing to say draws. */
+const TILE_NAME_TEXT = 'Checks';
+/** What follows the label of a check that nothing may run beside: a measurement. */
+const ALONE_TEXT = 'alone';
+const NONE_RUNNING_TEXT = 'no checks running';
+const NONE_WAITING_TEXT = 'none waiting';
+const ONE_WAITING_TEXT = 'check waiting';
+const SEVERAL_WAITING_TEXT = 'checks waiting';
+/** An age under a minute: in whole minutes it changes once, not at every Sample. */
+const UNDER_A_MINUTE_TEXT = '<1m';
+/** Why nothing runs, by what the first check waits on; what is not here has no words of its own. */
+const HOLD_TEXT_BY_WAIT = Object.freeze({
+    [ChecksWait.MEMORY]: 'waiting for memory',
+    [ChecksWait.WINDOW]: 'a window is open',
+});
+
+/**
+ * @typedef {object} ChecksFirstLine
+ * @property {string} state - A ChecksTileState.
+ * @property {boolean} isAmber - Whether the line is drawn in amber, and the plate's "Checks held" lit.
+ * @property {Array<{label: string, aloneText: string|null, ageText: string}>} running - The running checks it names.
+ * @property {string|null} moreRunningText - "+1" for those it does not; null for none.
+ * @property {string|null} leadText - What it says where no check runs; null where one does.
+ * @property {string|null} detailText - What follows that, quieter; null for nothing.
+ */
+
+/**
+ * @typedef {object} ChecksSecondLine
+ * @property {string|null} waitingNumberText - How many wait; null for none.
+ * @property {string|null} waitingText - What follows the number, or stands alone; null where nothing is known.
+ * @property {Array<{label: string, ageText: string}>} waiting - The waiting checks it names, the next one first.
+ * @property {string|null} moreWaitingText - "+14 more" for those it does not; null for none.
+ */
+
+/**
+ * The tile's words.
+ *
+ * @param {import('./checksProtocol.js').Checks|null} checks - The latest checks; null before the sampler answered any.
+ * @param {object} reading - When and how the checks are read.
+ * @param {number} reading.nowUsec - The wall clock, in microseconds.
+ * @param {boolean} reading.isSamplerSilent - Whether the sampler has stopped sending Samples.
+ * @param {number|null} reading.samplerHeardAtUsec - Wall-clock time of its last Sample, in microseconds; null for none.
+ * @param {(usec: number) => string} reading.formatClock - Writes a wall-clock time as a time of day.
+ * @param {number} [reading.mostRunningNamed] - The most running checks the first line has room to name.
+ * @param {number} [reading.mostWaitingNamed] - The most waiting checks the second line has room to name.
+ * @returns {(ChecksFirstLine & ChecksSecondLine & {hour: string|null})|null} The words, and the hour to draw the strip
+ *     of (lib/checksHour.js); null where the machine has no checks gate, so there is no tile.
+ */
+export function checksTileWords(checks, {
+    nowUsec, isSamplerSilent, samplerHeardAtUsec, formatClock,
+    mostRunningNamed = MOST_RUNNING_NAMED, mostWaitingNamed = MOST_WAITING_NAMED,
+}) {
+    if (checks?.isGateInstalled === false)
+        return null;
+    if (checks === null || isSamplerSilent) {
+        const lastHeardAtUsec = checks === null ? null : samplerHeardAtUsec;
+        return noDataWords(noDataText(lastHeardAtUsec, formatClock));
+    }
+    const waitingCount = Math.max(checks.waitingCount ?? 0, checks.waiting.length);
+    return {
+        ...firstLineWords(checks, waitingCount, nowUsec, mostRunningNamed),
+        hour: checksHourAt(checks, nowUsec),
+        ...secondLineWords(checks.waiting, waitingCount, nowUsec, mostWaitingNamed),
+    };
+}
+
+/**
+ * A check's age, or its wait: in whole minutes, then hours, then days, rounded down, so it changes at most once a
+ * minute.
+ *
+ * @param {number|null} sinceUsec - When it started, arrived or ended: wall-clock time, in microseconds.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @returns {string} "<1m", "17m", "3h" or "2d"; "<1m" for a time still to come; a dash for one that is not known.
+ */
+export function checkAgeText(sinceUsec, nowUsec) {
+    const ageSeconds = secondsSince(sinceUsec, nowUsec);
+    const isUnderAMinute = ageSeconds !== null && ageSeconds < SECONDS_PER_MINUTE;
+    return isUnderAMinute ? UNDER_A_MINUTE_TEXT : idleText(ageSeconds, false);
+}
+
+/**
+ * @param {number|null} sinceUsec - A wall-clock time, in microseconds; null for one not known.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @returns {number|null} The seconds since; null for a time not known.
+ */
+function secondsSince(sinceUsec, nowUsec) {
+    return sinceUsec === null ? null : (nowUsec - sinceUsec) / MICROSECONDS_PER_SECOND;
+}
+
+/**
+ * The words of a tile with no checks to speak of: its name and what is missing.
+ *
+ * @param {string} missingText - "no data", or "no data since 13:41".
+ * @returns {ChecksFirstLine & ChecksSecondLine & {hour: null}} The words, with no second line and no hour.
+ */
+function noDataWords(missingText) {
+    return {
+        ...firstLine(ChecksTileState.NO_DATA, {leadText: TILE_NAME_TEXT, detailText: missingText}),
+        hour: null,
+        waitingNumberText: null, waitingText: null, waiting: [], moreWaitingText: null,
+    };
+}
+
+/**
+ * A first line, empty but for what is given.
+ *
+ * @param {string} state - A ChecksTileState.
+ * @param {Partial<ChecksFirstLine>} words - What it says.
+ * @returns {ChecksFirstLine} The line.
+ */
+function firstLine(state, words) {
+    return {state, isAmber: false, running: [], moreRunningText: null, leadText: null, detailText: null, ...words};
+}
+
+/**
+ * The first line: what runs, what is next or what holds the queue, or that nothing does.
+ *
+ * @param {import('./checksProtocol.js').Checks} checks - The checks.
+ * @param {number} waitingCount - How many wait.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @param {number} mostRunningNamed - The most running checks to name.
+ * @returns {ChecksFirstLine} The line.
+ */
+function firstLineWords({running, waiting, hold, latest}, waitingCount, nowUsec, mostRunningNamed) {
+    if (running.length > 0)
+        return runningWords(running, nowUsec, mostRunningNamed);
+    if (waitingCount === 0)
+        return firstLine(ChecksTileState.IDLE, {
+            leadText: NONE_RUNNING_TEXT, detailText: latestCheckText(latest, nowUsec),
+        });
+    const heldSeconds = secondsSince(hold?.sinceUsec ?? null, nowUsec);
+    if (heldSeconds === null || heldSeconds < HELD_FROM_SECONDS)
+        return firstLine(ChecksTileState.BETWEEN, {leadText: nextCheckText(waiting)});
+    return firstLine(ChecksTileState.HELD, {
+        isAmber: heldSeconds >= AMBER_FROM_SECONDS,
+        leadText: `held ${checkAgeText(hold.sinceUsec, nowUsec)}`,
+        detailText: HOLD_TEXT_BY_WAIT[hold.waitsOn] ?? null,
+    });
+}
+
+/**
+ * The first line while checks run: each named, with its age, as many as there is room for.
+ *
+ * @param {Array<import('./checksProtocol.js').RunningCheck>} running - The running checks, at least one.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @param {number} mostRunningNamed - The most to name.
+ * @returns {ChecksFirstLine} The line.
+ */
+function runningWords(running, nowUsec, mostRunningNamed) {
+    const namedChecks = running.slice(0, mostRunningNamed);
+    const moreCount = running.length - namedChecks.length;
+    return firstLine(ChecksTileState.RUNNING, {
+        running: namedChecks.map(({label, isExclusive, startedAtUsec}) => ({
+            label, aloneText: isExclusive ? ALONE_TEXT : null, ageText: checkAgeText(startedAtUsec, nowUsec),
+        })),
+        moreRunningText: moreCount > 0 ? `+${moreCount}` : null,
+    });
+}
+
+/**
+ * @param {Array<import('./checksProtocol.js').WaitingCheck>} waiting - The waiting checks listed.
+ * @returns {string} "next: " and the first one's label; that none runs, where the sampler counts some and lists none.
+ */
+function nextCheckText(waiting) {
+    const [nextCheck] = waiting;
+    return nextCheck === undefined ? NONE_RUNNING_TEXT : `next: ${nextCheck.label}`;
+}
+
+/**
+ * @param {import('./checksProtocol.js').Checks['latest']} latest - The check that ended last.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @returns {string|null} "last just check, 7m ago"; null for none, or for one whose end is not known.
+ */
+function latestCheckText(latest, nowUsec) {
+    if (latest === null || latest.endedAtUsec === null)
+        return null;
+    const ageText = checkAgeText(latest.endedAtUsec, nowUsec);
+    return `last ${latest.label}, ${ageText} ago`;
+}
+
+/**
+ * The second line: how many wait, the next ones with their waits, and how many more.
+ *
+ * @param {Array<import('./checksProtocol.js').WaitingCheck>} waiting - The waiting checks listed.
+ * @param {number} waitingCount - How many wait in all.
+ * @param {number} nowUsec - The wall clock, in microseconds.
+ * @param {number} mostWaitingNamed - The most to name.
+ * @returns {ChecksSecondLine} The line.
+ */
+function secondLineWords(waiting, waitingCount, nowUsec, mostWaitingNamed) {
+    if (waitingCount === 0)
+        return {waitingNumberText: null, waitingText: NONE_WAITING_TEXT, waiting: [], moreWaitingText: null};
+    const namedChecks = waiting.slice(0, mostWaitingNamed);
+    const moreCount = waitingCount - namedChecks.length;
+    return {
+        waitingNumberText: String(waitingCount),
+        waitingText: waitingCount === 1 ? ONE_WAITING_TEXT : SEVERAL_WAITING_TEXT,
+        waiting: namedChecks.map(({label, arrivedAtUsec}) => ({label, ageText: checkAgeText(arrivedAtUsec, nowUsec)})),
+        moreWaitingText: moreCount > 0 ? `+${moreCount} more` : null,
+    };
+}
