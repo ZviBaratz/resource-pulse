@@ -90,6 +90,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {isCancelledError, stringOfVariant} from './busReplies.js';
 import {
     COCKPIT_SESSION_ID_MAX_CHARS, CockpitClientEventType, CockpitClientState, CockpitSourcesCause,
     DBUS_CALL_TIMEOUT_MS, LOG_PREFIX, START_CONFIRMATION_TIMEOUT_SECONDS,
@@ -394,30 +395,6 @@ async function readCockpitUnitCondition(connection, cancellable) {
 function isSkippedByCondition({conditionResult, conditionTimestampMonotonic}) {
     const wasConditionChecked = typeof conditionTimestampMonotonic === 'number' && conditionTimestampMonotonic > 0;
     return conditionResult === false && wasConditionChecked;
-}
-
-/**
- * The one string a reply or a signal carries, when it is of the signature expected.
- *
- * @param {*} variant - A GLib.Variant, or anything else.
- * @param {string} signature - The signature expected: '(s)'.
- * @returns {string|null} The string; null for anything else.
- */
-function stringOfVariant(variant, signature) {
-    if (!(variant instanceof GLib.Variant) || variant.get_type_string() !== signature)
-        return null;
-    const [text] = variant.deepUnpack();
-    return text;
-}
-
-/**
- * Says whether a call failed only because the client cancelled it (destroy()).
- *
- * @param {*} error - The failure.
- * @returns {boolean} True for Gio's CANCELLED.
- */
-function isCancelledError(error) {
-    return error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
 }
 
 /**

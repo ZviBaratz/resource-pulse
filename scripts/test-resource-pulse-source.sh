@@ -197,16 +197,17 @@ shell_side_files_matching() {
 }
 
 # lib/, pulseClient.js, pulseServiceStart.js, serviceLink.js, cockpitClient.js,
-# samplerSessionsClient.js, displayConfig.js, cockpitSourceDrawing.js, graph.js
-# and traceGraph.js run under plain gjs in
+# samplerSessionsClient.js, samplerChecksClient.js, busReplies.js,
+# displayConfig.js, cockpitSourceDrawing.js, graph.js and traceGraph.js run under plain gjs in
 # the JS rows above, which only works while they import nothing from the Shell.
 # A listed file that is missing fails the row: an absent file contains nothing,
 # which is not a pass.
 PURE_MODULE_PATHS=("$EXT_DIR/pulseClient.js" "$EXT_DIR/pulseServiceStart.js" "$EXT_DIR/serviceLink.js"
-  "$EXT_DIR/cockpitClient.js" "$EXT_DIR/samplerSessionsClient.js" "$EXT_DIR/displayConfig.js"
+  "$EXT_DIR/cockpitClient.js" "$EXT_DIR/samplerSessionsClient.js"
+  "$EXT_DIR/samplerChecksClient.js" "$EXT_DIR/busReplies.js" "$EXT_DIR/displayConfig.js"
   "$EXT_DIR/cockpitSourceDrawing.js" "$EXT_DIR/graph.js" "$EXT_DIR/traceGraph.js")
 row_name="lib/, pulseClient.js, pulseServiceStart.js, serviceLink.js, cockpitClient.js, samplerSessionsClient.js,"
-row_name+=" displayConfig.js, cockpitSourceDrawing.js, graph.js and traceGraph.js import nothing from resource:///"
+row_name+=" samplerChecksClient.js, busReplies.js, displayConfig.js, cockpitSourceDrawing.js, graph.js and traceGraph.js import nothing from resource:///"
 if ! list_files_under "$EXT_DIR/lib" LIB_MODULE_PATHS -type f -name '*.js'; then
   bad "$row_name — cannot list the JavaScript under $EXT_DIR/lib"
 elif (( ${#LIB_MODULE_PATHS[@]} == 0 )); then
@@ -863,11 +864,13 @@ sorted_closure() {
   printf '%sexit=%s' "$(LC_ALL=C sort <<<"$closure_output" | tr '\n' ' ')" "$closure_exit"
 }
 # Read from the import lines of today's tree, by hand: the shell side's
-# one hundred modules and the cockpit service's twenty-one (below), five of them
+# hundred and one modules and the cockpit service's twenty-one (below), five
+# of them
 # (cockpitProtocol, constants, errorLog, jsonFields, teardown) on both.
 # The shell's eight cockpit modules are its client
 # (cockpitClient.js, which brings the client of the sampler's sessions,
-# samplerSessionsClient.js, and lib/sessionsProtocol.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
+# samplerSessionsClient.js, lib/sessionsProtocol.js and, as pulseClient.js does,
+# busReplies.js), its layer (cockpitLayer.js), cockpitTooltip.js, the pacing
 # and data-card drawing (cockpitSourceDrawing.js), the DisplayConfig reader
 # (displayConfig.js), and lib/'s cockpitInteraction, cockpitMonitor
 # and cockpitWiring. extension.js reaches all eight; the dropdown's cockpit part
@@ -908,7 +911,7 @@ sorted_closure() {
 # tooltip reads from the two clients.
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
-EXPECTED_SHELL_CLOSURE='activatableWindows.js card.js cockpitCaptionPlate.js cockpitClient.js cockpitLayer.js '
+EXPECTED_SHELL_CLOSURE='activatableWindows.js busReplies.js card.js cockpitCaptionPlate.js cockpitClient.js cockpitLayer.js '
 EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
 EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
 EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js groupWindows.js heaviestTile.js '

@@ -42,6 +42,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {isCancelledError, isRemoteErrorNamed, stringOfVariant} from './busReplies.js';
 import {CockpitSourcesCause} from './lib/constants.js';
 import {describeError} from './lib/errorLog.js';
 import {
@@ -94,43 +95,6 @@ const DESTROYED_CLIENT_MESSAGE = 'the sampler sessions client is destroyed';
  */
 export function createSamplerSessionsLink(connection, {onOwnerChanged, onSignal}) {
     return createServiceLink(connection, SAMPLER_SESSIONS_LINK_DESCRIPTOR, {onOwnerChanged, onSignal});
-}
-
-/**
- * The one string a reply or a signal carries, when it is of the signature expected.
- *
- * @param {*} variant - A GLib.Variant, or anything else.
- * @param {string} signature - The signature expected: '(s)'.
- * @returns {string|null} The string; null for anything else.
- */
-function stringOfVariant(variant, signature) {
-    if (!(variant instanceof GLib.Variant) || variant.get_type_string() !== signature)
-        return null;
-    const [text] = variant.deepUnpack();
-    return text;
-}
-
-/**
- * Says whether a call failed only because it was cancelled (destroy()).
- *
- * @param {*} error - The failure.
- * @returns {boolean} True for Gio's CANCELLED.
- */
-function isCancelledError(error) {
-    return error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
-}
-
-/**
- * Says whether a call failed because the sampler serves no Sessions1: a remote D-Bus error whose name is one of
- * SESSIONS_REFUSAL_ERROR_NAMES, read from the error's name, never from its text.
- *
- * @param {*} error - The failure.
- * @returns {boolean} True for a refusal.
- */
-function isSessionsRefusal(error) {
-    if (!(error instanceof GLib.Error) || !Gio.DBusError.is_remote_error(error))
-        return false;
-    return SESSIONS_REFUSAL_ERROR_NAMES.includes(Gio.DBusError.get_remote_error(error));
 }
 
 /** Follows the sessions the sampler serves, for the cockpit client. */
@@ -444,7 +408,7 @@ export class SamplerSessionsClient {
      * @returns {void}
      */
     _onSessionsReadFailed(error) {
-        if (isSessionsRefusal(error)) {
+        if (isRemoteErrorNamed(error, SESSIONS_REFUSAL_ERROR_NAMES)) {
             this._setServing(false);
             return;
         }

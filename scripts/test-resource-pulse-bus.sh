@@ -5,9 +5,9 @@
 #
 # State table for the Resource Pulse rows that need a message bus: the D-Bus
 # rows of gnome-shell/tests/run-private-bus.js (the sampler's test doubles,
-# gnome-shell/tests/serviceDouble.js and, for its sessions,
-# gnome-shell/tests/sessionsDouble.js, the cockpit's D-Bus face, and the clients
-# of both), and the cockpit's entry point (service/cockpit.js), run through the
+# gnome-shell/tests/serviceDouble.js and, for its sessions and its checks queue,
+# gnome-shell/tests/sessionsDouble.js and gnome-shell/tests/checksDouble.js, the
+# cockpit's D-Bus face, and the clients of them all), and the cockpit's entry point (service/cockpit.js), run through the
 # real gdbus. Every one runs inside `dbus-run-session`, on a private bus of this
 # run, and refuses to run on any other: never on the live session bus. The
 # program the double stands in for is held to it by the sampler's bus table
@@ -943,7 +943,7 @@ if (( FAIL > cockpit_fail_count_before )); then
 fi
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=81
+EXPECTED_ROWS=88
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

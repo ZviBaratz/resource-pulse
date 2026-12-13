@@ -20,6 +20,7 @@ const GLUE_FILE_NAMES = [
 /** The modules outside lib/ that plain gjs can load (lib/ is listed from the disk). */
 const PURE_TOP_LEVEL_FILE_NAMES = [
     'pulseClient.js', 'pulseServiceStart.js', 'serviceLink.js', 'cockpitClient.js', 'samplerSessionsClient.js',
+    'samplerChecksClient.js', 'busReplies.js',
     'displayConfig.js',
     'cockpitSourceDrawing.js', 'graph.js', 'traceGraph.js', 'monitorGraph.js',
 ];

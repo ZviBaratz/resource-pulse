@@ -58,6 +58,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {isCancelledError, stringOfVariant} from './busReplies.js';
 import {CARD_HISTORY_SAMPLES, SAMPLE_STALL_MS} from './lib/constants.js';
 import {RateLimitedLogger, describeError} from './lib/errorLog.js';
 import {RingBuffer} from './lib/history.js';
@@ -110,30 +111,6 @@ const GLIB_TIMEOUTS = Object.freeze({
     addMilliseconds: (intervalMs, callback) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, intervalMs, callback),
     remove: sourceId => GLib.source_remove(sourceId),
 });
-
-/**
- * The one string a reply or a signal carries, when it is of the signature expected.
- *
- * @param {*} variant - A GLib.Variant, or anything else.
- * @param {string} signature - The signature expected: '(s)'.
- * @returns {string|null} The string; null for anything else.
- */
-function stringOfVariant(variant, signature) {
-    if (!(variant instanceof GLib.Variant) || variant.get_type_string() !== signature)
-        return null;
-    const [text] = variant.deepUnpack();
-    return text;
-}
-
-/**
- * Says whether a call failed only because the client cancelled it (destroy()).
- *
- * @param {*} error - The failure.
- * @returns {boolean} True for Gio's CANCELLED.
- */
-function isCancelledError(error) {
-    return error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
-}
 
 /** Follows the sampler service on the bus, and keeps what the card and the indicator draw. */
 export class PulseClient {
