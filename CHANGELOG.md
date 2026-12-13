@@ -19,6 +19,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `shell_swap_kib`, so a fall in the shell's resident memory that is only memory swapped out no longer reads as memory
   freed. They are the log's last two columns: an existing log is kept, its first line widened to name them, and its
   earlier lines stay as they were.
+- A layout can name the checks queue's tile, `checks`, after `connections` in the machine group or in the agents
+  group, for a machine whose heavy checks run under checks-gate. It says what runs and for how long, what waits next
+  and how many, and for how long the queue has been held and why, over the gate's last hour; a check's click goes to
+  the session that queued it. The plate of its group gains "Checks held", lit once nothing has run for five minutes
+  with checks waiting. The tile needs a sampler that serves the queue, which none does yet: until one does, a layout
+  that names `checks` draws as if it did not. The template does not name it.
 
 ### Changed
 
