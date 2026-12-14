@@ -33,6 +33,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   from a Claude Code session in herdr names that session. The status report gains a `checks:` line: what runs and what
   waits, and for how long the queue has been held, or that the machine has no checks-gate, or that the sampler is too
   old to serve the queue.
+- The checks the sampler serves name the other machines checks-gate sends checks to, read from the gate's own files, so
+  the cockpit can show what a build server runs: whether it answers, and since when it has not, whether it would take a
+  check and why not, its load against its limit, its free memory and its slots, and each job on it, with the session of
+  a check sent there and where that check has got to. A machine's link rewrites its file about every 10 s; the sampler
+  tells the extension only of a change the cockpit would draw, so a heartbeat, or a load that moves less than a whole
+  number, sends nothing. A machine checks-gate has not set up costs two looks a watched tick, and nothing is read while
+  no watch is held.
 - The update restarts the cockpit service once, since its layout reader in `lib/constants.js` now takes `checks`.
 
 ### Changed
