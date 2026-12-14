@@ -51,8 +51,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves the
   sessions tile empty, and says to rebuild and restart it.
 
+- The tooltips on the monitor's now column spell out the short forms shown there before its five-minute peak: "37%
+  busy" and "performance cores 58%, efficiency cores 12%" for CPU's "P 58 · E 12"; "24.1 GiB used of 30.3" and "1.6 GiB
+  swapped, held in 0.4 GiB of memory" for memory's "swap 1.6 · 0.4 in RAM"; "stalled 12% of the last 10 s waiting for
+  the CPU" for a meter's "cpu 12%".
+
 ### Fixed
 
+- The guide names the template's least work area as the cockpit computes it, 1280 × 662 side by side or 648 × 982
+  stacked at the default text size, where it said 1229 × 664 and 619 × 984, and the monitor's small form from 662 px of
+  height, where it said 664.
 - After the cockpit is laid out again at another width, the first move of the pointer over the monitor's plots reads
   the moment under it on the new plot, where it read the slot as if the plot still stood where it was drawn last.
 

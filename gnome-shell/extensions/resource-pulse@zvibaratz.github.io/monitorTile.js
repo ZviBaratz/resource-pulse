@@ -524,8 +524,9 @@ class MonitorTile extends CockpitTileBase {
     }
 
     /**
-     * A lane's tooltip now: its five-minute peak, or while the client is not live since when it has had no data, as
-     * the tile says (lib/cockpitTooltipLines.js laneTooltipLines), and where a click goes on a tile that takes one.
+     * A lane's tooltip now: its part's short forms in full from the client's latest snapshot, then its five-minute
+     * peak, or while the client is not live since when it has had no data, as the tile says
+     * (lib/cockpitTooltipLines.js laneTooltipLines), and where a click goes on a tile that takes one.
      * Called only while the lane is hovered (the base's builder).
      *
      * @param {string} lane - A MonitorLane value.
@@ -535,9 +536,11 @@ class MonitorTile extends CockpitTileBase {
         const laneHistory = this._laneHistory(lane);
         if (laneHistory === null)
             return [];
-        const {isLive, lastGoodClockLabel} = this._client;
+        const {isLive, lastGoodClockLabel, latestSnapshot} = this._client;
         const isActivatable = this._onActivated !== null;
-        return laneTooltipLines(lane, {...laneHistory, isLive, lastGoodClockLabel, isActivatable}) ?? [];
+        return laneTooltipLines(lane, {
+            ...laneHistory, isLive, lastGoodClockLabel, isActivatable, snapshot: latestSnapshot,
+        }) ?? [];
     }
 
     /**

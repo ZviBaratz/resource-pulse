@@ -413,9 +413,10 @@ function historyStandIn(values) {
     return {values: () => [...values]};
 }
 
-test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU and memory histories, memory\'s ' +
-    'installed size, each pressure history, and the agents strip\'s cells as last drawn; with the client not live, ' +
-    'since when it has had no data, the tile\'s own clock; on a tile that takes a click, then where it goes', () => {
+test('monitorTile.js: each lane\'s tooltip reads what that lane draws: its part\'s short forms in full from the ' +
+    'latest snapshot, then the CPU and memory histories, memory\'s installed size, each pressure history, and the ' +
+    'agents strip\'s cells as last drawn; with the client not live, since when it has had no data, the tile\'s own ' +
+    'clock and no short forms; on a tile that takes a click, then where it goes', () => {
     const scope = {MonitorLane, laneTooltipLines};
     const monitorStandIn = {
         _onActivated: null,
@@ -423,7 +424,12 @@ test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU a
             isLive: true, lastGoodClockLabel: '14:02',
             cpuHistory: historyStandIn([0.2, 0.61]),
             memoryHistory: historyStandIn([0.25, 0.5]),
-            latestSnapshot: {memory: {usedBytes: 1, totalBytes: 8 * 1024 ** 3}},
+            latestSnapshot: {
+                cpuBusyPercent: 37, cpuClusters: {performancePercent: 58, efficiencyPercent: 12},
+                memory: {usedBytes: 2 * 1024 ** 3, totalBytes: 8 * 1024 ** 3},
+                swap: {zramUsedBytes: 1.6 * 1024 ** 3, zramRamBytes: 0.4 * 1024 ** 3, diskBytes: 0},
+                pressureAvg10: {cpu: 12, memory: 0, io: 3},
+            },
             pressureHistories: {
                 cpu: historyStandIn([30, 0]), memory: historyStandIn([0, 12]), io: historyStandIn([0, 0]),
             },
@@ -440,13 +446,13 @@ test('monitorTile.js: each lane\'s tooltip reads what that lane draws: the CPU a
     monitorStandIn._client.isLive = false;
     const silent = linesOfEveryLane();
     monitorStandIn._onActivated = () => {};
-    assertEqual({live, silent, clickable: linesOfEveryLane().map(lines => lines.slice(1))}, {
+    assertEqual({live, silent, clickable: linesOfEveryLane().map(lines => lines.slice(-1))}, {
         live: [
-            ['CPU: peak 61%, now'],
-            ['Memory: peak 4.0 GiB, now'],
-            ['CPU wait: peak 30%, 2s ago'],
-            ['Mem wait: peak 12%, now'],
-            ['IO wait: no stall in the last 5 min'],
+            ['37% busy', 'performance cores 58%, efficiency cores 12%', 'CPU: peak 61%, now'],
+            ['2.0 GiB used of 8.0', '1.6 GiB swapped, held in 0.4 GiB of memory', 'Memory: peak 4.0 GiB, now'],
+            ['stalled 12% of the last 10 s waiting for the CPU', 'CPU wait: peak 30%, 2s ago'],
+            ['stalled 0% of the last 10 s waiting for memory', 'Mem wait: peak 12%, now'],
+            ['stalled 3% of the last 10 s waiting for I/O, such as the disk', 'IO wait: no stall in the last 5 min'],
             ['Agents: most working 3, 10s ago'],
             [],
         ],

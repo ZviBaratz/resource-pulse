@@ -320,6 +320,31 @@ test('cockpitTooltipLines: each pressure strip says its peak by its caption\'s n
     ]);
 });
 
+test('cockpitTooltipLines: on its part of the now column a lane\'s short forms in full lead, from the snapshot the ' +
+    'part is drawn from, then its peak, then where a click goes; while the sampler is silent there are none', () => {
+    const snapshot = {
+        cpuBusyPercent: 37, cpuClusters: {performancePercent: 58, efficiencyPercent: 12},
+        memory: {usedBytes: 24.1 * GIB, totalBytes: 30.3 * GIB},
+        swap: {zramUsedBytes: 1.6 * GIB, zramRamBytes: 0.4 * GIB, diskBytes: 0},
+    };
+    const memoryWords = isLive => tooltipLines.laneTooltipLines(MonitorLane.MEMORY, {
+        values: historyOf(FULL_HISTORY_SAMPLES, {147: 24.1 / 30.3}), memoryTotalBytes: 30.3 * GIB, isLive,
+        lastGoodClockLabel: '14:02', isActivatable: true, snapshot,
+    });
+    assertEqual({
+        live: memoryWords(true),
+        silent: memoryWords(false),
+        cpuWithNoClick: tooltipLines.laneTooltipLines(MonitorLane.CPU, {values: [0.37], snapshot}),
+    }, {
+        live: [
+            '24.1 GiB used of 30.3', '1.6 GiB swapped, held in 0.4 GiB of memory', 'Memory: peak 24.1 GiB, 4s ago',
+            RESOURCES_CLICK_LINE,
+        ],
+        silent: ['Memory: no data since 14:02', RESOURCES_CLICK_LINE],
+        cpuWithNoClick: ['37% busy', 'performance cores 58%, efficiency cores 12%', 'CPU: peak 37%, now'],
+    });
+});
+
 test('cockpitTooltipLines: a lane id it does not know has no tooltip', () =>
     assertEqual(tooltipLines.laneTooltipLines('swap', {values: [1]}), null));
 

@@ -899,7 +899,8 @@ sorted_closure() {
 # cockpitCompositionSizes, measuredLengths, plateCaptions, sessionsFlow,
 # sessionsTileContent, sessionsTileGeometry, sessionsTileSlots, tileLineBoxes,
 # tileRenderGate), with lib/dropdownSessionsLayout.js, and through
-# sessionsTileContent lib/cockpitTooltipLines.js, the words of every tooltip;
+# sessionsTileContent lib/cockpitTooltipLines.js, the words of every tooltip,
+# with lib/nowColumnLines.js, the monitor's now column in full words;
 # the extension's
 # cockpitLengthsMeasurer.js brings five more of lib/ (connectionsFit,
 # heaviestRankings, measuredMonitorHeights, measuredTextWidths and
@@ -952,7 +953,7 @@ EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machine
 EXPECTED_SHELL_CLOSURE+='lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
 EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '
 EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/monitorLanes.js lib/monitorPresentBoxes.js lib/monitorText.js '
-EXPECTED_SHELL_CLOSURE+='lib/mountFaults.js lib/nameGuard.js '
+EXPECTED_SHELL_CLOSURE+='lib/mountFaults.js lib/nameGuard.js lib/nowColumnLines.js '
 EXPECTED_SHELL_CLOSURE+='lib/plateCaptions.js lib/plateCells.js lib/plotMoment.js lib/plotMomentPlaces.js '
 EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
 EXPECTED_SHELL_CLOSURE+='lib/protocol.js lib/pulseSnapshots.js lib/sessionOrder.js '
