@@ -323,6 +323,37 @@ fn a_gate_installed_later_is_read_once_its_folders_appear() {
     assert!(reader.checks().is_gate_installed);
 }
 
+/// A machine's link makes `machines/`, and the runtime folder with it, before any `checks` call
+/// has made the queue's folders: the machine is listed at the next tick, and the gate read as
+/// there.
+#[test]
+fn a_machine_whose_folder_comes_before_the_queues_is_listed_and_the_gate_is_there() {
+    let root = TestRoot::new();
+    let mut reader = ChecksGateReader::new(root.gate_paths(), RealGateFiles);
+    assert_eq!(reader.tick(NOW_USEC), TickOutcome::Read);
+    assert!(!reader.checks().is_gate_installed);
+    root.write(
+        "run/checks/machines/build-box",
+        r#"{"format":1,"checked_at":1765650020,"reachable":true,"jobs":[]}"#,
+    );
+    set_modified_usec(&root.gate_paths().machines_folder, EARLIER_USEC);
+    assert_eq!(reader.tick(NOW_USEC + TICK_USEC), TickOutcome::Read);
+    let machine_names: Vec<&str> = reader
+        .checks()
+        .machines
+        .iter()
+        .map(|machine| machine.name.as_str())
+        .collect();
+    assert_eq!(
+        (reader.checks().is_gate_installed, machine_names),
+        (true, vec!["build-box"])
+    );
+    assert_eq!(
+        reader.tick(NOW_USEC + 2 * TICK_USEC),
+        TickOutcome::Unchanged
+    );
+}
+
 #[test]
 fn the_first_forty_waiting_are_listed_and_all_are_counted() {
     let mut gate = Gate::new();

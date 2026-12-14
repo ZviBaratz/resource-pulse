@@ -136,9 +136,12 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             if !have_machines_changed {
                 return TickOutcome::Unchanged;
             }
-            // No gate, no machines: its folders are under the gate's runtime folder.
             if self.checks.is_gate_installed {
                 self.checks.machines = self.machines.machines().to_vec();
+            } else {
+                // A machine's link makes `machines/`, and the runtime folder with it, before any
+                // `checks` call makes the queue's folders: the gate may be there now.
+                self.read(now_usec);
             }
             return TickOutcome::Read;
         }
