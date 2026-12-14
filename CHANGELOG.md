@@ -50,7 +50,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The status report judges whether the Claude Code sessions are stale from the sampler while it serves them, and its
   cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves the
   sessions tile empty, and says to rebuild and restart it.
-
 - The tooltips on the monitor's now column spell out the short forms shown there before its five-minute peak: "37%
   busy" and "performance cores 58%, efficiency cores 12%" for CPU's "P 58 · E 12"; "24.1 GiB used of 30.3" and "1.6 GiB
   swapped, held in 0.4 GiB of memory" for memory's "swap 1.6 · 0.4 in RAM"; "stalled 12% of the last 10 s waiting for

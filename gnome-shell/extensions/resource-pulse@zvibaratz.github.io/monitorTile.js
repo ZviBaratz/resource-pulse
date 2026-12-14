@@ -37,9 +37,10 @@
 //     (lib/plotMoment.js DrawnTraceLag).
 //   - Each lane (the two traces, the three pressure strips, the agents strip) has a present area in the now column
 //     (lib/monitorPresentBoxes.js: the figure and its lines, the meter's row, the agents present line; none for a
-//     strip without a pressure history), given a builder, which shows the lane's five-minute peak
-//     (lib/cockpitTooltipLines.js), or while the sampler is silent since when it has had no data, built from what
-//     the lane draws at the enter and at each render while it stays hovered, never for a lane nobody hovers.
+//     strip without a pressure history), given a builder, which shows the part's short forms in full
+//     (lib/nowColumnLines.js) and the lane's five-minute peak (lib/cockpitTooltipLines.js), or while the sampler is
+//     silent since when it has had no data, built from the latest snapshot and what the lane draws at the enter and
+//     at each render while it stays hovered, never for a lane nobody hovers.
 // - Each drawing paints through paintDrawing, which frees its context whatever happens. A frozen tile is dimmed by the
 //   base, by its content's opacity, so no painter reads a frozen colour.
 import Clutter from 'gi://Clutter';

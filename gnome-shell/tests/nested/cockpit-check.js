@@ -624,7 +624,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
     /**
      * The extension's own words for the part pointed at, for what the clients hold now: a caption's as the plate and
      * the dropdown read them (a plate's caption other than its Stale says what the dropdown's does), the CPU lane's
-     * from the pulse client's latest snapshot and history, and a "+N more" line's for the sessions of its group the tile does not list.
+     * from the pulse client's latest snapshot and history, and a "+N more" line's for the sessions of its group the
+     * tile does not list.
      *
      * @param {object} stateObj - The extension's object.
      * @param {object} pointedPart - checkState.pointedPart.

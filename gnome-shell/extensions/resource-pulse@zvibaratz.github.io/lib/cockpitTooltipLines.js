@@ -25,7 +25,7 @@ import {PRESSURE_WAIT_BAND, SWAP_GROWTH_SPAN_SAMPLES, SWAP_GROWTH_THRESHOLD_BYTE
     from './machineConditions.js';
 import {MonitorLane} from './monitorLanes.js';
 import {isMountSizeFault} from './mountFaults.js';
-import {nowColumnLines} from './nowColumnLines.js';
+import {PRESSURE_AVERAGE_SPAN_SECONDS, nowColumnLines} from './nowColumnLines.js';
 import {PlateCaption} from './plateCaptions.js';
 import {
     WAITING_GROUP_KEY, isWaitingOnYou, sessionGroupKeyOf, sessionsByUrgency, waitAgeOf,
@@ -51,8 +51,6 @@ const CAPTION_REST_PREFIX = '+';
 /** Before the count of "+N more"'s unnamed rest: 'and 3 more'. */
 const MORE_LINE_REST_PREFIX = 'and ';
 
-/** The span PSI's `avg10` averages over, in seconds: its own name's 10. */
-const PRESSURE_AVERAGE_SPAN_SECONDS = 10;
 /** The lowest `avg10` that is a wait, in percent: the first threshold of PRESSURE_WAIT_BAND. */
 const PRESSURE_WAIT_FROM_PERCENT = PRESSURE_BAND_THRESHOLDS_PERCENT[PRESSURE_WAIT_BAND - 1];
 /** The most a wait's words say for a reading under the threshold, in whole percent: one under it, never at it. */

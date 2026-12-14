@@ -7,8 +7,9 @@
 // - Memory: its use against the memory installed, then swap: what zram holds and the memory that costs, what is on
 //   disk, that none is in use, or that swap has no reading.
 // - A meter's row: the share of the last 10 s in which some task stalled waiting for that resource (PSI `some
-//   avg10`), the percentage the row shows, in the words of its wait caption's tooltip ("stalled 12% of the last
-//   10 s").
+//   avg10`), in the words of its wait caption's tooltip ("stalled 12% of the last 10 s") but at the percentage the
+//   row shows: 24.6 says 25%, as the meter does, where the caption's tooltip, which names the 25% it lights from,
+//   says 24%.
 // - The agents line says itself in full already, so it adds nothing.
 //
 // A part with no reading now (a dash for a figure or a meter) adds nothing: the lane's own line says it has none.
@@ -19,8 +20,8 @@ import {MonitorLane} from './monitorLanes.js';
 
 const MEMORY_UNIT = 'GiB';
 const CLUSTER_SEPARATOR = ', ';
-/** The span of PSI's `avg10`, in seconds. */
-const PRESSURE_AVERAGE_SPAN_SECONDS = 10;
+/** The span PSI's `avg10` averages over, in seconds: its own name's 10. Every tooltip that names it reads it here. */
+export const PRESSURE_AVERAGE_SPAN_SECONDS = 10;
 const NOTHING_SWAPPED_LINE = 'nothing swapped';
 const SWAP_NO_READING_LINE = 'swap: no reading';
 

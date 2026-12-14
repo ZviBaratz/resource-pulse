@@ -8,13 +8,16 @@ import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/
 
 const GIB = 1024 ** 3;
 
-/** A snapshot with every reading the now column draws: 37% busy, 24.1 GiB of 30.3 in use, zram swap in use. */
+/**
+ * A snapshot with every reading the now column draws: 38% busy, 24.1 GiB of 30.3 in use, zram swap in use. Its
+ * fractions round up as well as down, so a word that floored a number the column rounds would fail.
+ */
 const SNAPSHOT = Object.freeze({
-    cpuBusyPercent: 37.4,
-    cpuClusters: {performancePercent: 58, efficiencyPercent: 12.2},
+    cpuBusyPercent: 37.6,
+    cpuClusters: {performancePercent: 57.6, efficiencyPercent: 12.2},
     memory: {usedBytes: 24.1 * GIB, totalBytes: 30.3 * GIB},
     swap: {zramUsedBytes: 1.6 * GIB, zramRamBytes: 0.4 * GIB, diskBytes: 0},
-    pressureAvg10: {cpu: 12.4, memory: 0, io: 31},
+    pressureAvg10: {cpu: 12.4, memory: 24.6, io: 30.5},
 });
 
 /**
@@ -42,9 +45,9 @@ test('nowColumnLines: CPU\'s figure spells out its busy share and its line each 
         cpuLines(snapshotWith({cpuClusters: null})),
         cpuLines(snapshotWith({cpuBusyPercent: null})),
     ], [
-        ['37% busy', 'performance cores 58%, efficiency cores 12%'],
-        ['37% busy', 'performance cores 58%'],
-        ['37% busy'],
+        ['38% busy', 'performance cores 58%, efficiency cores 12%'],
+        ['38% busy', 'performance cores 58%'],
+        ['38% busy'],
         [],
     ]);
 });
@@ -71,7 +74,8 @@ test('nowColumnLines: memory\'s figure spells out its use of the memory installe
 });
 
 test('nowColumnLines: each meter\'s row spells out its percentage as the share of the last 10 s some task stalled ' +
-    'waiting for its resource; with no reading nothing', () => {
+    'waiting for its resource, at the percentage the meter shows (24.6 says 25%, where the wait caption\'s tooltip ' +
+    'says 24%); with no reading nothing', () => {
     const meterLanes = [MonitorLane.CPU_WAIT, MonitorLane.MEM_WAIT, MonitorLane.IO_WAIT];
     assertEqual({
         read: meterLanes.map(lane => nowColumn.nowColumnLines(lane, SNAPSHOT)),
@@ -81,7 +85,7 @@ test('nowColumnLines: each meter\'s row spells out its percentage as the share o
     }, {
         read: [
             ['stalled 12% of the last 10 s waiting for the CPU'],
-            ['stalled 0% of the last 10 s waiting for memory'],
+            ['stalled 25% of the last 10 s waiting for memory'],
             ['stalled 31% of the last 10 s waiting for I/O, such as the disk'],
         ],
         oneMissing: [],
