@@ -1168,6 +1168,9 @@ CHECK_FIXTURE_NOT_RESTORED_NOTE=""
 CHECK_LAYER_NOT_BACK_NOTE=""
 # check cockpit's perf pass while it runs in the background (end_check_perf ends it on a signal).
 CHECK_PERF_PID=""
+# The exit status of the first TERM (143) or INT (130) that reached check cockpit while it held them, between perf's
+# fork and the recording of perf's pid; empty when none did.
+CHECK_HELD_SIGNAL_STATUS=""
 # The window perf opened over the card, by pid and start time (end_perf_window ends only that process, and only
 # while it is still perf's own child); the start time stays empty when it could not be read.
 PERF_WINDOW_PID=""
@@ -7634,7 +7637,8 @@ end_check_perf() {
 # timer armed while Samples flow, at most one frame a tick, and no more major
 # collections than the disabled shell's; perf's lines pass through. perf runs
 # in the background and the check waits for it, so that a signal to the check
-# is taken at once (end_check_perf ends perf from the check's exit).
+# is taken at once (end_check_perf ends perf from the check's exit); one that
+# lands between perf's fork and the recording of its pid is held until then.
 #######################################
 check_cockpit_count_budgets_step() {
     local perf_output_path="$CHECK_RUN_DIR/$CHECK_PERF_OUTPUT_RELATIVE_PATH" perf_output perf_status verdict_lines
@@ -7651,8 +7655,19 @@ check_cockpit_count_budgets_step() {
         end_check_step count-budgets ''
         return 0
     fi
+    # A TERM or INT taken between the fork and the assignment would begin the check's exit with no pid to end: perf
+    # left running, unwaited, beneath a check that puts the run back. So across those two they are held, and taken
+    # once the pid is set. Held, not ignored: an ignored signal would be lost, and a background job keeps a signal
+    # its parent ignores, which perf could then never trap.
+    CHECK_HELD_SIGNAL_STATUS=""
+    trap '[[ -n "$CHECK_HELD_SIGNAL_STATUS" ]] || CHECK_HELD_SIGNAL_STATUS=143' TERM
+    trap '[[ -n "$CHECK_HELD_SIGNAL_STATUS" ]] || CHECK_HELD_SIGNAL_STATUS=130' INT
     run_perf_for_check_cockpit >"$perf_output_path" &
     CHECK_PERF_PID=$!
+    install_check_cockpit_signal_traps
+    if [[ -n "$CHECK_HELD_SIGNAL_STATUS" ]]; then
+        exit_with_signals_ignored "$CHECK_HELD_SIGNAL_STATUS" note_check_cockpit_stopping
+    fi
     wait "$CHECK_PERF_PID"
     perf_status=$?
     CHECK_PERF_PID=""
@@ -7686,6 +7701,15 @@ note_check_cockpit_stopping() {
         "seconds while the nested shell answers, up to about a minute when it does not; until then it ignores" \
         "TERM and INT (a HUP or a QUIT still ends it, so start it under nohup), and a KILL would leave the run" \
         "changed"
+}
+
+#######################################
+# Set check cockpit's handlers for TERM and INT: say what its exit puts back,
+# then exit with both ignored (143 and 130), so that its exit runs whole.
+#######################################
+install_check_cockpit_signal_traps() {
+    trap 'exit_with_signals_ignored 143 note_check_cockpit_stopping' TERM
+    trap 'exit_with_signals_ignored 130 note_check_cockpit_stopping' INT
 }
 
 #######################################
@@ -7744,8 +7768,7 @@ check_cockpit_subcommand() {
     (( window_count == 0 )) \
         || die "refusing: the nested session has $window_count window(s) already; the check opens its own"
     trap end_check_cockpit EXIT
-    trap 'exit_with_signals_ignored 143 note_check_cockpit_stopping' TERM
-    trap 'exit_with_signals_ignored 130 note_check_cockpit_stopping' INT
+    install_check_cockpit_signal_traps
     begin_check_pass
     check_cockpit_layout_steps
     check_cockpit_hover_steps
