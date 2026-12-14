@@ -57,6 +57,22 @@ fn a_panes_process_is_asked_for_once_while_it_lives() {
     );
 }
 
+/// Each row carries its pane's Claude process, from herdr's answer at the first sample and from the
+/// remembered one after it: what a check's chain of parents is matched against.
+#[test]
+fn each_row_carries_its_claude_process_asked_for_or_remembered() {
+    let desk = Desk::of_panes(&["p1", "p2"]);
+    let mut sampler = desk.sampler();
+    let first_source = sample_of(&mut sampler);
+    assert_eq!(desk.panes_asked(), ["p1", "p2"]);
+    let (later_source, panes_asked) = next_full_sample(&desk, &mut sampler);
+    assert!(panes_asked.is_empty(), "{panes_asked:?}");
+    for source in [&first_source, &later_source] {
+        let process_ids = ["p1", "p2"].map(|pane_id| row_of(source, pane_id).process_id);
+        assert_eq!(process_ids, [Some(FIRST_PID), Some(FIRST_PID + 1)]);
+    }
+}
+
 /// A Claude suspended to its shell lives on, out of its terminal's foreground: herdr is asked again.
 #[test]
 fn a_pane_whose_process_left_the_foreground_is_asked_about_again() {
@@ -106,6 +122,7 @@ fn a_pane_with_only_its_shell_is_asked_about_at_each_full_sample() {
     let (source, panes_asked) = next_full_sample(&desk, &mut sampler);
     assert_eq!(panes_asked, ["p1"]);
     assert_eq!(row_of(&source, "p1").memory_bytes, None);
+    assert_eq!(row_of(&source, "p1").process_id, None);
 }
 
 /// An answer stands for a second short of its longest age, and not at it.

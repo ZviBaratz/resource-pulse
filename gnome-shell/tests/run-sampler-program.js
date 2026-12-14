@@ -11,6 +11,7 @@ import {runAll} from './harness.js';
 import {requirePrivateBusAddress} from './privateBus.js';
 import {setSamplerProgramPath} from './samplerProgramLauncher.js';
 import './sampler-sessions-dbus.test.js';
+import './sampler-checks-dbus.test.js';
 import './sampler-program-dbus.test.js';
 
 const EXIT_CODE_TEST_FAILURE = 1;

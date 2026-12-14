@@ -2,9 +2,9 @@
 //! the gate's own words for what holds a call. Times are wall-clock microseconds since 1970: a
 //! message carries when each check arrived or started, never an age.
 
-/// The most waiting checks listed, the first in the gate's order (`CHECKS_WAITING_MOST_LISTED`);
-/// [`Checks::waiting_count`] counts them all.
-pub const CHECKS_WAITING_MOST_LISTED: usize = 40;
+/// The most waiting checks listed, the first in the gate's order; [`Checks::waiting_count`] counts
+/// them all. Defined with the constants both languages hold.
+pub use crate::constants::CHECKS_WAITING_MOST_LISTED;
 
 /// What a waiting call waits on, as the gate's ticket says it in `waits_on`: the first thing in
 /// the way, in this order.

@@ -10,6 +10,9 @@ const LARGEST_PLAIN_POINT_POSITION: i32 = 21;
 /// The smallest point position JavaScript writes as a plain fraction. 1e-6 has `n` -5 and is
 /// `0.000001`; 1e-7 has `n` -6 and is `1e-7`.
 const SMALLEST_PLAIN_POINT_POSITION: i32 = -5;
+/// The largest whole number a double holds with every smaller one (`Number.MAX_SAFE_INTEGER`): the
+/// JavaScript readers take no larger count.
+pub const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 /// `JSON.stringify(value)` for a number: `null` when it is not finite, and otherwise
 /// `String(value)`, with a negative zero written `0`.

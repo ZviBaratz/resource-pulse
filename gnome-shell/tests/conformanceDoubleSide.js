@@ -1,8 +1,9 @@
 // The test double's side of the conformance exchange (conformanceExchange.js, whose header says what the exchange is
 // and what is compared): the double (serviceDouble.js), exported on a connection of its own, serves a fake sampler that
 // publishes the program's own Samples in the order the program sent them, and the exchange is put to it as it was to
-// the program. The sessions' double (sessionsDouble.js) is exported beside it, with no sessions, since the program's
-// object has both interfaces and the exchange introspects it; sessionsConformance.js holds that double to the program.
+// the program. The sessions' double (sessionsDouble.js) and the checks' (checksDouble.js) are exported beside it, with
+// no sessions and a gate that is not there, since the program's object has all three interfaces and the exchange
+// introspects it; sessionsConformance.js and checksConformance.js hold those doubles to the program.
 // This module registers no rows.
 import {openPrivateBusConnection} from './privateBus.js';
 import {closeConnection} from './busCalls.js';
@@ -13,6 +14,7 @@ import {
 import {FakeSampler} from './fakeSampler.js';
 import {ResourcePulseServiceDouble} from './serviceDouble.js';
 import {FakeSessionsSampler, SessionsServiceDouble} from './sessionsDouble.js';
+import {ChecksServiceDouble, FakeChecksGate} from './checksDouble.js';
 import {GET_STATE_METHOD_NAME, parseSamplePayload} from '../extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js';
 
 /** What a failing step of the exchange names the double's side as. */
@@ -134,6 +136,7 @@ export async function runExchangeAgainstDouble(programResult) {
     const clientConnection = openPrivateBusConnection();
     let double = null;
     let sessionsDouble = null;
+    let checksDouble = null;
     let recording = null;
     try {
         double = new ResourcePulseServiceDouble(sampler, serviceConnection, {
@@ -143,6 +146,10 @@ export async function runExchangeAgainstDouble(programResult) {
         });
         sessionsDouble = new SessionsServiceDouble(new FakeSessionsSampler(), serviceConnection, {
             logWriter: line => logLines.push(line),
+        });
+        checksDouble = new ChecksServiceDouble(new FakeChecksGate(null), serviceConnection, {
+            serviceStartedAtUsec: firstStateOf(programResult.entries).serviceStartedAtUsec,
+            nowRealUsec: () => sampler.sampledAtUsecInFlight(),
         });
         const doubleName = serviceConnection.get_unique_name();
         recording = await startTranscript(clientConnection, doubleName);
@@ -161,6 +168,7 @@ export async function runExchangeAgainstDouble(programResult) {
         return {...result, logLines};
     } finally {
         recording?.stop();
+        checksDouble?.destroy();
         sessionsDouble?.destroy();
         double?.destroy();
         for (const connection of [clientConnection, serviceConnection])

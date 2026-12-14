@@ -14,6 +14,7 @@
 //! they use.
 
 mod bus_loop;
+mod checks_on_the_bus;
 mod endings;
 mod faults;
 mod log_priority;
@@ -266,6 +267,20 @@ impl WatchBus for FakeWatchBus {
         self.events
             .borrow_mut()
             .push(format!("SessionsChanged at {published_at_usec}"));
+        Ok(())
+    }
+
+    /// Records the checks sent, by their waiting count (`null` for checks that could not be read),
+    /// or fails when made to.
+    fn send_checks_changed_text(&self, changed_text: &str) -> Result<(), String> {
+        if self.is_send_failing.get() {
+            return Err(SEND_FAILURE_TEXT.to_string());
+        }
+        let changed = parse_json(changed_text);
+        let waiting_count = changed["checks"]["waitingCount"].clone();
+        self.events
+            .borrow_mut()
+            .push(format!("ChecksChanged waiting {waiting_count}"));
         Ok(())
     }
 }

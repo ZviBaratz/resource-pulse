@@ -9,8 +9,9 @@
 // that row would pass whatever was left running. The row before it holds the Set it reads to this module's own.
 //
 // No copy reads the host's .desktop files: spawnProgram gives every copy the program's real inputs for app names,
-// XDG_DATA_HOME, XDG_DATA_DIRS, XDG_CONFIG_HOME and HOME, pointing into
-// resource-pulse-sampler/tests/fixtures/bus-desktop, with the language variables fixed (PROGRAM_DATA_ENVIRONMENT),
+// XDG_DATA_HOME, XDG_DATA_DIRS, XDG_CONFIG_HOME and HOME, and the state directory checks-gate's journal is under
+// (XDG_STATE_HOME), pointing into resource-pulse-sampler/tests/fixtures/bus-desktop, with the language variables fixed
+// (PROGRAM_DATA_ENVIRONMENT),
 // overwriting whatever the runner's own environment holds. The fixture paths are resolved from this module's own place
 // (import.meta.url), so it lives in gnome-shell/tests/.
 import Gio from 'gi://Gio';
@@ -46,6 +47,7 @@ const PROGRAM_DATA_ENVIRONMENT = {
     XDG_DATA_DIRS: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'system']),
     HOME: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'home-dir']),
     XDG_CONFIG_HOME: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'home-dir', '.config']),
+    XDG_STATE_HOME: GLib.build_filenamev([DESKTOP_FIXTURES_PATH, 'home-dir', '.local', 'state']),
     LANGUAGE: 'en',
     LC_ALL: FIXED_LANGUAGE,
     LC_MESSAGES: FIXED_LANGUAGE,

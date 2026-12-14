@@ -1,9 +1,9 @@
 //! The sampler's constants, in two groups.
 //!
 //! The first group is what both languages hold: each is named as `lib/constants.js`,
-//! `lib/protocol.js`, `lib/cockpitProtocol.js` or `lib/sessionsProtocol.js` names it,
-//! `--print-constants` prints it, and the state table's `sampler-constants.js` rows compare each
-//! one with the JavaScript, so neither side can change one alone. One of them,
+//! `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js` or `lib/checksProtocol.js`
+//! names it, `--print-constants` prints it, and the state table's `sampler-constants.js` rows compare
+//! each one with the JavaScript, so neither side can change one alone. One of them,
 //! `HERDR_REPLY_MAX_BYTES`, has a value of its own in each language, and its row holds both. The
 //! second group is the sampler's own: no JavaScript reads them, so they are neither printed nor
 //! compared, and this module is their only definition.
@@ -54,6 +54,37 @@ pub const UNWATCH_SESSIONS_METHOD_NAME: &str = "UnwatchSessions";
 pub const SESSIONS_FOCUS_SESSION_METHOD_NAME: &str = "FocusSession";
 /// Signal that carries the sessions when they changed.
 pub const SESSIONS_CHANGED_SIGNAL_NAME: &str = "SessionsChanged";
+/// Version of the JSON the checks interface's payloads follow (`lib/checksProtocol.js`, as the seven
+/// after it).
+pub const CHECKS_PROTOCOL_VERSION: u64 = 1;
+/// The interface the machine's checks queue is served on, beside the program's own, on the same
+/// object.
+pub const CHECKS_INTERFACE_NAME: &str = "io.github.zvibaratz.ResourcePulse.Checks1";
+/// Method that returns the checks as they are now.
+pub const GET_CHECKS_METHOD_NAME: &str = "GetChecks";
+/// Method that starts a checks watch.
+pub const WATCH_CHECKS_METHOD_NAME: &str = "WatchChecks";
+/// Method that ends a checks watch.
+pub const UNWATCH_CHECKS_METHOD_NAME: &str = "UnwatchChecks";
+/// Signal that carries the checks when they changed.
+pub const CHECKS_CHANGED_SIGNAL_NAME: &str = "ChecksChanged";
+/// The most characters (code points) of a check's label; a longer one is cut, its last character
+/// the cut mark.
+pub const CHECKS_LABEL_MAX_CHARS: usize = COCKPIT_NAME_MAX_CHARS;
+/// The most characters (code points) of the gate's own sentence for what holds the queue.
+pub const CHECKS_REASON_MAX_CHARS: usize = 300;
+/// What a check's label or the gate's reason that was cut ends with.
+pub const CUT_MARK: char = '…';
+/// The most waiting checks listed, the first in the gate's order; the waiting count counts them all.
+pub const CHECKS_WAITING_MOST_LISTED: usize = 40;
+/// How many minutes the queue's last hour holds, a letter a minute.
+pub const CHECKS_HOUR_CELLS: u64 = 60;
+/// The hour's letters, one a minute.
+pub const CHECKS_HOUR_LETTERS: ChecksHourLetters = ChecksHourLetters {
+    quiet: '.',
+    ran: 'r',
+    ended: 'e',
+};
 /// How many minutes a session row's state history holds at most: an hour
 /// (`lib/cockpitProtocol.js`).
 pub const SESSION_STATE_HISTORY_CELLS: usize = 60;
@@ -159,6 +190,28 @@ fn json_text_list(texts: &[&str]) -> String {
     format!("[{}]", rendered.join(","))
 }
 
+/// The letters of the queue's last hour, one a minute (`CHECKS_HOUR_LETTERS`'s keys).
+pub struct ChecksHourLetters {
+    /// A minute in which nothing ran.
+    pub quiet: char,
+    /// A minute in which a check ran and none ended.
+    pub ran: char,
+    /// A minute in which a check ended.
+    pub ended: char,
+}
+
+/// The hour's letters as `CHECKS_HOUR_LETTERS` is written in compact JSON: an object of the three,
+/// in the JavaScript's key order.
+fn checks_hour_letters_json() -> String {
+    let letter_entries = [
+        ("quiet", CHECKS_HOUR_LETTERS.quiet),
+        ("ran", CHECKS_HOUR_LETTERS.ran),
+        ("ended", CHECKS_HOUR_LETTERS.ended),
+    ]
+    .map(|(key, letter)| format!("\"{key}\":\"{letter}\""));
+    format!("{{{}}}", letter_entries.join(","))
+}
+
 /// One `NAME=value` line per constant both languages hold, for `--print-constants`: a scalar and a
 /// string as they are, a list as compact JSON.
 pub fn constant_lines() -> Vec<String> {
@@ -187,6 +240,18 @@ pub fn constant_lines() -> Vec<String> {
         format!("UNWATCH_SESSIONS_METHOD_NAME={UNWATCH_SESSIONS_METHOD_NAME}"),
         format!("SESSIONS_FOCUS_SESSION_METHOD_NAME={SESSIONS_FOCUS_SESSION_METHOD_NAME}"),
         format!("SESSIONS_CHANGED_SIGNAL_NAME={SESSIONS_CHANGED_SIGNAL_NAME}"),
+        format!("CHECKS_PROTOCOL_VERSION={CHECKS_PROTOCOL_VERSION}"),
+        format!("CHECKS_INTERFACE_NAME={CHECKS_INTERFACE_NAME}"),
+        format!("GET_CHECKS_METHOD_NAME={GET_CHECKS_METHOD_NAME}"),
+        format!("WATCH_CHECKS_METHOD_NAME={WATCH_CHECKS_METHOD_NAME}"),
+        format!("UNWATCH_CHECKS_METHOD_NAME={UNWATCH_CHECKS_METHOD_NAME}"),
+        format!("CHECKS_CHANGED_SIGNAL_NAME={CHECKS_CHANGED_SIGNAL_NAME}"),
+        format!("CHECKS_LABEL_MAX_CHARS={CHECKS_LABEL_MAX_CHARS}"),
+        format!("CHECKS_REASON_MAX_CHARS={CHECKS_REASON_MAX_CHARS}"),
+        format!("CUT_MARK={CUT_MARK}"),
+        format!("CHECKS_WAITING_MOST_LISTED={CHECKS_WAITING_MOST_LISTED}"),
+        format!("CHECKS_HOUR_CELLS={CHECKS_HOUR_CELLS}"),
+        format!("CHECKS_HOUR_LETTERS={}", checks_hour_letters_json()),
         format!("SESSION_STATE_HISTORY_CELLS={SESSION_STATE_HISTORY_CELLS}"),
         format!("COCKPIT_NAME_MAX_CHARS={COCKPIT_NAME_MAX_CHARS}"),
         format!("COCKPIT_REDACTED_NAME={COCKPIT_REDACTED_NAME}"),

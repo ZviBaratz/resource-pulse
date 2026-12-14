@@ -138,13 +138,13 @@ env -u DBUS_SESSION_BUS_ADDRESS GSETTINGS_BACKEND=memory "XDG_RUNTIME_DIR=$BARRI
 check "no bus to reach, at an address or in the runtime directory: no line on stderr holds either path" \
   "$(rg -c -F -e "$BARRIER_BUS_ADDRESS" -e "$WORK_DIR" "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | wc -l | tr -d ' '):$(cat "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | rg -c -F "$CANNOT_OWN_LINE")" "0:2"
 
-# 755 cargo tests (4 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
+# 787 cargo tests (4 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
 # insertion-ordered map, 67 of app naming and ranking, 37 of the scan cadence, 33 of app names from `.desktop` files, 11
 # of the real reader and lister, 6 of the real clocks, 2 of the rate-limited log, 7 of the panic hook and the catch (3
 # of them a panic nothing caught, in a child process: under the journal, its backtrace there, and outside it), 61 of the
 # sampler (2 of them its pressure history's ticks, 4 its gaps for missed ticks), 2 of the pressure history's ring
 # buffers, 12 of the missed-tick counter, 14 of the payload writer (2 of them its text against an older sampler's), 1 of
-# the JSON text it writes by hand, 12 of the service face, 4 of the tick schedule, 3 of the watchdog, 13 of the call
+# the JSON text it writes by hand, 12 of the service face, 4 of the tick schedule, 3 of the watchdog, 14 of the call
 # routing, 9 of the bus link without a bus (its receiving thread, the kind of its failures, the stream's three ends, an
 # end given again, and one told while the sessions worker can still send), 36 of the program's tick loop (3 of them its
 # missed ticks), calls, flags, endings, bus outlet and the priority of its lines, 4 of the journal's line priority
@@ -152,8 +152,8 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # JavaScript's number text, 57 of the sessions model (10 of its JSON readers, 5 of the session files, 5 of the state
 # history, 2 of herdr's snapshot, 5 of the name guard, 13 of the rows, their waits, ages, order and JSON, 2 of a
 # process's memory, 2 of a transcript's places, 5 of herdr's requests and replies, 4 of the process files, 4 of the
-# paths never opened), 76 of the sampling of the sessions (4 of which process is Claude, 12 of the session files as kept
-# between samples, 11 of a whole sample, 8 of the processes remembered, 23 of the sessions with a file, 9 of the ticks,
+# paths never opened), 77 of the sampling of the sessions (4 of which process is Claude, 12 of the session files as kept
+# between samples, 11 of a whole sample, 9 of the processes remembered, 23 of the sessions with a file, 9 of the ticks,
 # 6 of the histories, 1 of the work a desk of 42 sessions costs, 2 of the golden cases sampled), 28 of the herdr client
 # against a fake herdr, 6 of the sessions' file reader, 14 of the model's golden files, 1 of the control-group names the
 # extension shares, 26 of the sessions sampled beside the Samples (8 of the pace of the turns, 7 of the turns
@@ -163,16 +163,20 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # front (8 of what is asked of herdr and answered, 9 of the windows that may show it, 3 of the threads that do it), 4
 # of the mains supply and 62 of the checks queue's reader (6 of the files' keys and names, 5 of the gate's paths, 5 of a
 # ticket and the order, 7 of a run and whether it is alive, 9 of a journal line, 6 of the journal's tail, 6 of the hour,
-# 17 of the reader's ticks and reads, and 1 of the golden scenarios))
-# + 10 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
-#   answers and of which files are hashed; 1 of the print-and-exit precedence; 1 of the sessions fixture's flag)
+# 17 of the reader's ticks and reads, and 1 of the golden scenarios), 20 of the checks as the bus serves them (6 of the
+# published checks, their guard and their text both ways, 4 of whether two readings are the same checks, 5 of the
+# session each check came from, 2 of the checks fixture, 3 of where the checks come from) and 10 of the checks on the bus
+# (2 of their face, 8 of the program's part))
+# + 11 cargo tests of the source hash and the flags' one answer per run (8 of the hand-written SHA-256 against known
+#   answers and of which files are hashed; 1 of the print-and-exit precedence; 1 of the sessions fixture's flag; 1 of
+#   the checks fixture's flag)
 # + 1 row of the sessions goldens written again + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a
 #   line's journal priority under JOURNAL_STREAM
-# = 777: 765 cargo tests (755 + 10) + 12. Of the six rows a mutation sweep added, five are cargo tests here
+# = 810: 798 cargo tests (787 + 11) + 12. Of the six rows a mutation sweep added, five are cargo tests here
 # (the listing's UTF-16 order, the probe cap, the name cache's bound, a refused reply's log line, a call with arguments
 # and no interface); the sixth, the reply methods' "no reply expected", is a bus_link test of
 # scripts/test-resource-pulse-sampler-bus.sh.
-EXPECTED_ROWS=777
+EXPECTED_ROWS=810
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

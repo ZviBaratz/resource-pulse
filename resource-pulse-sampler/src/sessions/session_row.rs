@@ -51,6 +51,9 @@ pub struct SessionRow {
     /// What its session file says it waits for, guarded and cut. Few rows wait at once, so a row
     /// without it leaves the field out of the JSON.
     pub waiting_for: Option<String>,
+    /// Its Claude process, when known: what names the session of a check that it started. Never
+    /// written into the JSON.
+    pub process_id: Option<u32>,
 }
 
 impl SessionRow {
@@ -94,6 +97,7 @@ impl SessionRow {
                 .flatten(),
             ask: published_ask(&agent.tokens),
             waiting_for: waiting_for_of(session_file),
+            process_id: inputs.facts.process_id_of(agent),
         }
     }
 }

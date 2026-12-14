@@ -11,8 +11,10 @@
 # the program's own Samples, must give a client what the program gave, and the rule of the comparison that row rests on
 # (a value that differs where every key matches is named); the Claude Code sessions it serves, asked of a fake herdr of
 # the row's own, and the conformance of their double (gnome-shell/tests/sessionsDouble.js), and the same served from a
-# fixture file (--sessions-fixture) with that herdr asked nothing; and rows proving that runner
-# refuses any other bus or a missing program. Then:
+# fixture file (--sessions-fixture) with that herdr asked nothing; the checks queue it serves from a checks-gate of the
+# row's own (its runtime and state directories temporary ones, never the user's), the conformance of their double
+# (gnome-shell/tests/checksDouble.js) through the extension's own client, and the same served from a fixture file
+# (--checks-fixture); and rows proving that runner refuses any other bus or a missing program. Then:
 #   - the bus link's rules, deterministically: the #[ignore]d tests of resource-pulse-sampler/tests/bus_link.rs, each
 #     run with --ignored in a process and on a private bus of its own (one row per test, as cargo's others), and a row
 #     proving they refuse off it;
@@ -59,6 +61,7 @@ BUS_ROWS_FIXED_LANGUAGE=C.UTF-8
 BUS_ROWS_DATA_ENVIRONMENT=(
   "XDG_DATA_HOME=$BUS_DESKTOP_FIXTURES/home" "XDG_DATA_DIRS=$BUS_DESKTOP_FIXTURES/system"
   "HOME=$BUS_DESKTOP_FIXTURES/home-dir" "XDG_CONFIG_HOME=$BUS_DESKTOP_FIXTURES/home-dir/.config"
+  "XDG_STATE_HOME=$BUS_DESKTOP_FIXTURES/home-dir/.local/state"
   LANGUAGE=en "LC_ALL=$BUS_ROWS_FIXED_LANGUAGE"
   "LC_MESSAGES=$BUS_ROWS_FIXED_LANGUAGE" "LANG=$BUS_ROWS_FIXED_LANGUAGE"
 )
@@ -352,14 +355,16 @@ check "the status script, with a stub systemctl saying the unit is active, reads
 # 2 runner guards + 1 bus_link guard + 13 bus_link tests
 # + 9 rows of the sessions the program serves, on a private bus beside a fake herdr (one the sessions double's
 #   conformance row; one waits for the next minute to start, up to a minute; two serve them from a fixture file)
+# + 8 rows of the checks queue the program serves, on a private bus over a checks-gate of the row's own (one the checks
+#   double's conformance row, one counting its threads; two serve them from a fixture file)
 # + 19 rows of the program on a private bus (one the test double's conformance row; two need no program: the rule of
 #   the comparison that row rests on, and that the Set the last row reads is the one the launcher exports)
 # + 4 rows of the program on a private bus under JOURNAL_STREAM: a warning carries <4> (it took stderr for the journal),
 #   the serving line bare, the clean ending bare with exit 0, and the session's child refusing any bus but its private one
 # + 1 row of the status script asked about the program: the real script and gdbus, a stub systemctl saying the unit is
 #   active, on the private bus beside the real program: its service line and no ⚠
-# = 49.
-EXPECTED_ROWS=49
+# = 57.
+EXPECTED_ROWS=57
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

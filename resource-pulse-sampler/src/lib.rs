@@ -20,6 +20,7 @@ pub mod cadence;
 pub mod call_routing;
 pub mod caught_panic;
 pub mod checks;
+pub mod checks_face;
 pub mod constants;
 pub mod cpu;
 pub mod desktop_names;

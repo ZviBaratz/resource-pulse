@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::bus::IncomingCall;
 use crate::caught_panic::catching_panic;
+use crate::checks::checks_origin::ChecksOrigin;
+use crate::checks_face::ChecksFace;
 use crate::desktop_names::DesktopNameLookup;
 use crate::log_line::write_log_line;
 use crate::missed_ticks::MissedTickCounter;
@@ -38,11 +40,14 @@ pub(super) enum WatchKind {
     Detail,
     /// The Claude Code sessions (`WatchSessions`).
     Sessions,
+    /// The machine's checks queue (`WatchChecks`).
+    Checks,
 }
 
 impl WatchKind {
     /// Every kind.
-    pub(super) const ALL: [WatchKind; 2] = [WatchKind::Detail, WatchKind::Sessions];
+    pub(super) const ALL: [WatchKind; 3] =
+        [WatchKind::Detail, WatchKind::Sessions, WatchKind::Checks];
 }
 
 /// Makes the sessions' turns, at the first ask for the sessions.
@@ -56,6 +61,14 @@ pub(super) struct SamplerService {
     pub(super) face: ServiceFace,
     /// The sessions, as the bus serves them.
     pub(super) sessions_face: SessionsFace,
+    /// The checks queue, as the bus serves it.
+    pub(super) checks_face: ChecksFace,
+    /// Where the checks are read from; `None` where nobody can ask for them (`--print`, and a row
+    /// that gives none).
+    pub(super) checks_origin: Option<ChecksOrigin>,
+    /// Whether any checks watch was held when the watches last changed: the first watch of all
+    /// reads the checks.
+    pub(super) were_checks_watched: bool,
     /// Monotonic time, for the tick schedule and the log's rate limit.
     clock: Box<dyn Clock>,
     /// The boot clock, for the time suspended between two ticks.
@@ -72,7 +85,7 @@ pub(super) struct SamplerService {
     /// recorded only once `set_detail_watched` returned.
     is_detail_watched_for_sampler: bool,
     /// The sessions' turns; `None` while nobody has asked for the sessions, which then cost nothing.
-    sessions_turns: Option<SessionsTurns>,
+    pub(super) sessions_turns: Option<SessionsTurns>,
     /// What the first ask on the bus makes the turns with; `None` once it has, and where nobody can
     /// ask.
     start_sessions: Option<StartSessions>,
@@ -107,6 +120,9 @@ impl SamplerService {
             sampler,
             face: ServiceFace::new(service_started_at_usec),
             sessions_face: SessionsFace::new(service_started_at_usec),
+            checks_face: ChecksFace::new(service_started_at_usec),
+            checks_origin: None,
+            were_checks_watched: false,
             clock,
             suspend_clock,
             missed_tick_counter: MissedTickCounter::without_grid(),
@@ -150,6 +166,11 @@ impl SamplerService {
             Box::new(SystemWallClock),
             failure_log_writer(write_line),
         )
+    }
+
+    /// Real microseconds now, on the wall clock.
+    pub(super) fn real_usec(&self) -> u64 {
+        self.wall_clock.real_usec()
     }
 
     /// Monotonic microseconds now.
@@ -291,13 +312,15 @@ impl SamplerService {
         match kind {
             WatchKind::Detail => &mut self.face.detail_watches,
             WatchKind::Sessions => &mut self.sessions_face.watches,
+            WatchKind::Checks => &mut self.checks_face.watches,
         }
     }
 
-    /// Whether a sender holds a watch of either kind, which is while the bus is to say when it
-    /// leaves.
+    /// Whether a sender holds a watch of any kind, which is while the bus is to say when it leaves.
     pub(super) fn is_any_watch_held_by(&self, sender: &str) -> bool {
-        self.face.detail_watches.is_held_by(sender) || self.sessions_face.watches.is_held_by(sender)
+        self.face.detail_watches.is_held_by(sender)
+            || self.sessions_face.watches.is_held_by(sender)
+            || self.checks_face.watches.is_held_by(sender)
     }
 
     /// Gives the sessions their turn when this tick is one, inside a catch: a panic is logged, and

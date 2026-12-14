@@ -1,4 +1,4 @@
-//! Which answer a call gets: the methods of the program's two interfaces, which the program
+//! Which answer a call gets: the methods of the program's three interfaces, which the program
 //! answers, and everything else as GDBus answers it on every object. The gjs service got the rest
 //! from GDBus for free; with no object server, the program writes it out, so `gdbus introspect`, a
 //! `Peer.Ping` or a mistyped call is answered, never left to time out.
@@ -14,10 +14,12 @@ use std::fs;
 use std::path::Path;
 
 use crate::constants::{
+    CHECKS_CHANGED_SIGNAL_NAME, CHECKS_INTERFACE_NAME, GET_CHECKS_METHOD_NAME,
     GET_SESSIONS_METHOD_NAME, GET_STATE_METHOD_NAME, RESOURCE_PULSE_INTERFACE_NAME,
     RESOURCE_PULSE_OBJECT_PATH, SAMPLE_SIGNAL_NAME, SESSIONS_CHANGED_SIGNAL_NAME,
-    SESSIONS_FOCUS_SESSION_METHOD_NAME, SESSIONS_INTERFACE_NAME, UNWATCH_DETAIL_METHOD_NAME,
-    UNWATCH_SESSIONS_METHOD_NAME, WATCH_DETAIL_METHOD_NAME, WATCH_SESSIONS_METHOD_NAME,
+    SESSIONS_FOCUS_SESSION_METHOD_NAME, SESSIONS_INTERFACE_NAME, UNWATCH_CHECKS_METHOD_NAME,
+    UNWATCH_DETAIL_METHOD_NAME, UNWATCH_SESSIONS_METHOD_NAME, WATCH_CHECKS_METHOD_NAME,
+    WATCH_DETAIL_METHOD_NAME, WATCH_SESSIONS_METHOD_NAME,
 };
 
 /// The standard error for a call to a method, interface or object that does not exist.
@@ -108,11 +110,14 @@ pub enum ProgramMethod {
     WatchSessions,
     UnwatchSessions,
     FocusSession,
+    GetChecks,
+    WatchChecks,
+    UnwatchChecks,
 }
 
 impl ProgramMethod {
     /// Every method the program serves.
-    const ALL: [ProgramMethod; 7] = [
+    const ALL: [ProgramMethod; 10] = [
         ProgramMethod::GetState,
         ProgramMethod::WatchDetail,
         ProgramMethod::UnwatchDetail,
@@ -120,6 +125,9 @@ impl ProgramMethod {
         ProgramMethod::WatchSessions,
         ProgramMethod::UnwatchSessions,
         ProgramMethod::FocusSession,
+        ProgramMethod::GetChecks,
+        ProgramMethod::WatchChecks,
+        ProgramMethod::UnwatchChecks,
     ];
 
     /// The method's name on the bus.
@@ -132,6 +140,9 @@ impl ProgramMethod {
             ProgramMethod::WatchSessions => WATCH_SESSIONS_METHOD_NAME,
             ProgramMethod::UnwatchSessions => UNWATCH_SESSIONS_METHOD_NAME,
             ProgramMethod::FocusSession => SESSIONS_FOCUS_SESSION_METHOD_NAME,
+            ProgramMethod::GetChecks => GET_CHECKS_METHOD_NAME,
+            ProgramMethod::WatchChecks => WATCH_CHECKS_METHOD_NAME,
+            ProgramMethod::UnwatchChecks => UNWATCH_CHECKS_METHOD_NAME,
         }
     }
 
@@ -145,6 +156,9 @@ impl ProgramMethod {
             | ProgramMethod::WatchSessions
             | ProgramMethod::UnwatchSessions
             | ProgramMethod::FocusSession => SESSIONS_INTERFACE_NAME,
+            ProgramMethod::GetChecks
+            | ProgramMethod::WatchChecks
+            | ProgramMethod::UnwatchChecks => CHECKS_INTERFACE_NAME,
         }
     }
 
@@ -165,7 +179,11 @@ impl ProgramMethod {
 }
 
 /// The program's own interfaces, none of which has a property.
-const PROGRAM_INTERFACE_NAMES: [&str; 2] = [RESOURCE_PULSE_INTERFACE_NAME, SESSIONS_INTERFACE_NAME];
+const PROGRAM_INTERFACE_NAMES: [&str; 3] = [
+    RESOURCE_PULSE_INTERFACE_NAME,
+    SESSIONS_INTERFACE_NAME,
+    CHECKS_INTERFACE_NAME,
+];
 
 /// What a call is answered with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,9 +392,10 @@ fn machine_id_from(paths: &[&Path]) -> Result<String, String> {
     Err(format!("Unable to load {path_list}: {reason}"))
 }
 
-/// The object's five interfaces: the three standard ones, then its own
-/// (`RESOURCE_PULSE_INTERFACE_XML` in `lib/protocol.js`, and the sessions' of
-/// `SESSIONS_INTERFACE_XML` in `lib/sessionsProtocol.js`).
+/// The object's six interfaces: the three standard ones, then its own
+/// (`RESOURCE_PULSE_INTERFACE_XML` in `lib/protocol.js`, the sessions' of `SESSIONS_INTERFACE_XML`
+/// in `lib/sessionsProtocol.js`, and the checks' of `CHECKS_INTERFACE_XML` in
+/// `lib/checksProtocol.js`).
 fn object_interfaces_xml() -> String {
     format!(
         r#"{STANDARD_INTERFACES_XML}  <interface name="{RESOURCE_PULSE_INTERFACE_NAME}">
@@ -400,6 +419,16 @@ fn object_interfaces_xml() -> String {
       <arg type="s" name="reply" direction="out"/>
     </method>
     <signal name="{SESSIONS_CHANGED_SIGNAL_NAME}">
+      <arg type="s" name="changed"/>
+    </signal>
+  </interface>
+  <interface name="{CHECKS_INTERFACE_NAME}">
+    <method name="{GET_CHECKS_METHOD_NAME}">
+      <arg type="s" name="checks" direction="out"/>
+    </method>
+    <method name="{WATCH_CHECKS_METHOD_NAME}"/>
+    <method name="{UNWATCH_CHECKS_METHOD_NAME}"/>
+    <signal name="{CHECKS_CHANGED_SIGNAL_NAME}">
       <arg type="s" name="changed"/>
     </signal>
   </interface>

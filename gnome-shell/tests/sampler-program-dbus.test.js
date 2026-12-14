@@ -45,6 +45,9 @@ import {
     SESSIONS_INTERFACE_NAME, SESSIONS_INTERFACE_XML,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsProtocol.js';
 import {
+    CHECKS_INTERFACE_NAME, CHECKS_INTERFACE_XML,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/checksProtocol.js';
+import {
     FIXTURE_ROOT_PATH, NAME_OWNED_TIMEOUT_MS, PROGRAM_EXIT_TIMEOUT_MS, TICK_INTERVAL_FLAG, runningPrograms, spawnProgram,
     stopProgram, waitForFreeName, watchBusName, withServingProgram,
 } from './samplerProgramLauncher.js';
@@ -338,10 +341,13 @@ test('program: Introspect returns each interface with its methods and its signal
             Gio.DBusNodeInfo.new_for_xml(RESOURCE_PULSE_INTERFACE_XML).lookup_interface(RESOURCE_PULSE_INTERFACE_NAME));
         const sessionsInterface = describeInterface(
             Gio.DBusNodeInfo.new_for_xml(SESSIONS_INTERFACE_XML).lookup_interface(SESSIONS_INTERFACE_NAME));
+        const checksInterface = describeInterface(
+            Gio.DBusNodeInfo.new_for_xml(CHECKS_INTERFACE_XML).lookup_interface(CHECKS_INTERFACE_NAME));
         assertEqual({
             node: describeNode(programNode),
             programInterface: describeInterface(programNode.lookup_interface(RESOURCE_PULSE_INTERFACE_NAME)),
             sessionsInterface: describeInterface(programNode.lookup_interface(SESSIONS_INTERFACE_NAME)),
+            checksInterface: describeInterface(programNode.lookup_interface(CHECKS_INTERFACE_NAME)),
             protocolMethodCount: protocolInterface.methods.length,
             protocolSignalCount: protocolInterface.signals.length,
             introspectable: describeInterface(programNode.lookup_interface(INTROSPECTABLE_INTERFACE_NAME)),
@@ -350,11 +356,12 @@ test('program: Introspect returns each interface with its methods and its signal
         }, {
             node: {
                 interfaceNames: [PROPERTIES_INTERFACE_NAME, INTROSPECTABLE_INTERFACE_NAME, PEER_INTERFACE_NAME,
-                    RESOURCE_PULSE_INTERFACE_NAME, SESSIONS_INTERFACE_NAME],
+                    RESOURCE_PULSE_INTERFACE_NAME, SESSIONS_INTERFACE_NAME, CHECKS_INTERFACE_NAME],
                 childNames: [],
             },
             programInterface: protocolInterface,
             sessionsInterface,
+            checksInterface,
             protocolMethodCount: 3,
             protocolSignalCount: 1,
             introspectable: {
