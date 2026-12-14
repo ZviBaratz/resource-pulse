@@ -34,6 +34,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   waits, and for how long the queue has been held, or that the machine has no checks-gate, or that the sampler is too
   old to serve the queue.
 - The update restarts the cockpit service once, since its layout reader in `lib/constants.js` now takes `checks`.
+- The nested-shell harness draws the checks queue's tile: `start --checks fixture` serves the queue from a file of the
+  run's own, which `checks <state>` rewrites with one of nine states (running, held, idle, no checks-gate and more),
+  through the sampler or, with `--replay`, through the replay service; `start --checks gate` has the sampler read
+  checks-gate's folders inside the run, made empty for tickets to be copied in. `perf` and `check cockpit` judge the
+  tiles the run's fixture lays out, the checks queue's among them.
 
 ### Changed
 

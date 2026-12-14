@@ -38,11 +38,13 @@
 #                private session bus before the shell, with the same allowlist and nothing
 #                more, given --sessions-fixture and the run's cockpit fixture (below), so it
 #                serves the run's sessions from that file and never asks herdr (with
-#                --no-cockpit, no argument at all); the extension's StartUnit finds no systemd
+#                --no-cockpit, no argument at all; with --checks fixture, --checks-fixture and
+#                the run's checks fixture too); the extension's StartUnit finds no systemd
 #                there (with --no-cockpit, systemd's stand-in answers it), and it draws from the
 #                service's Samples whatever StartUnit answered. With --replay
 #                the run's copy of tests/nested/replay-service.js starts in its place, given
-#                the run's copy of the extension: the same bus name and protocol, synthetic
+#                the run's copy of the extension (and with --checks fixture the run's checks
+#                fixture, which it serves as Checks1): the same bus name and protocol, synthetic
 #                Samples from a fixed seed, and it refuses any bus but the run's private one
 #   gc log       with --gc-log, gnome-shell alone gets JS_GC_PROFILE=0 and
 #                JS_GC_PROFILE_NURSERY=0 on top of the allowlist (set after both services
@@ -64,10 +66,11 @@
 #   identity     a run's launcher, supervisor, services and gnome-shell are recorded by pid AND start
 #                time (stat field 22), and count only while both match: a pid alone can be
 #                reused once its process ends
-#   requests     eval, screenshot, scenario, perf, window, pointer and check go only to a live
-#                run: its supervisor running, and its recorded gnome-shell running, as
+#   requests     eval, screenshot, scenario, checks, perf, window, pointer and check go only to a
+#                live run: its supervisor running, and its recorded gnome-shell running, as
 #                gnome-shell, in the run's own session; scenario and perf also need the run
-#                started with --replay, and its replay service running; perf also needs
+#                started with --replay, and its replay service running; checks needs the run
+#                started with --checks fixture, and its service running; perf also needs
 #                --gc-log; window, a click and check also need the cockpit in fixture mode,
 #                where a session row's click can reach no herdr; check also needs --gc-log
 #                --replay, for the perf pass that ends it
@@ -96,7 +99,7 @@
 #
 # Usage:
 #   scripts/resource-pulse-nested.sh start [--gc-log] [--replay] [--monitor-size <width>x<height>]
-#           [--monitor-scale <scale>] [--no-cockpit]
+#           [--monitor-scale <scale>] [--no-cockpit] [--checks <fixture|gate>]
 #       start a nested shell with the checkout's Resource Pulse enabled, and its
 #       sampler and cockpit services (with --no-cockpit, the sampler and a stand-in
 #       for systemd) on the same private bus; print that bus's
@@ -108,7 +111,8 @@
 #       trap: stopped while it waits for the shell, it leaves running a run that
 #       was never confirmed or announced, and stop still finds it. Each option
 #       at most once, in any order, recorded in state/run.values (gc-log=1,
-#       replay=1, no-cockpit=1, monitor-size=<size>, monitor-scale=<scale>):
+#       replay=1, no-cockpit=1, monitor-size=<size>, monitor-scale=<scale>,
+#       checks=<mode>):
 #         --gc-log  SpiderMonkey logs every collection to log/shell.log
 #         --replay  the replay service publishes fixed, synthetic input in place of
 #                   the sampler's (busy until a scenario is asked for)
@@ -136,6 +140,26 @@
 #                   answers, and refuses the run naming the scales it takes. The
 #                   stage is the size over the scale, in logical pixels, and so is
 #                   every point and area eval, pointer and screenshot take or give
+#         --checks <fixture|gate>
+#                   the cockpit's checks tile: the run's fixture lays out the
+#                   checks card right after sessions in the agents group, so perf
+#                   and check cockpit judge it with the rest. fixture: start writes
+#                   state/checks-fixture.json from the state running of
+#                   tests/fixtures/checks/nested-states.json, stamped now, and the
+#                   sampler is given --checks-fixture <that file> (with --replay the
+#                   replay service serves Checks1 from it, by the rules of the
+#                   tests' double); `checks <state>` rewrites it. gate: the sampler
+#                   is given no checks fixture and reads checks-gate's folders as it
+#                   would, in the run: <run>/run/checks (the run's
+#                   XDG_RUNTIME_DIR) and <run>/home/.local/state/checks (the run
+#                   sets no XDG_STATE_HOME, so the state home is HOME/.local/state),
+#                   which start makes empty and private, names on stderr and
+#                   records as checks-runtime-dir= and checks-state-dir=, for a
+#                   caller to copy a gate's files into or make unreadable; refused
+#                   with --replay, whose service reads no gate. Refused with
+#                   --no-cockpit, and any other mode is a usage error. Without it,
+#                   the run's fixture, the sampler's arguments and what perf and
+#                   check cockpit judge are as they were before the option
 #   scripts/resource-pulse-nested.sh eval <javascript>|-
 #       run JavaScript in the nested shell (org.gnome.Shell.Eval) and print the
 #       JSON result; '-' reads the code from stdin
@@ -149,6 +173,18 @@
 #       idle CPU 0.2-1.5%, light 2-14%, busy a walk between 15% and 90%; strained busy's
 #       walk under a 150 s cycle in which cpu and io pressure pass 25% and then 50%
 #       and come back, while swap on disk grows by 1 MiB a tick and then stops
+#   scripts/resource-pulse-nested.sh checks <state>
+#       rewrite <run dir>/state/checks-fixture.json of a live run started with
+#       --checks fixture, in one rename, from the named state of
+#       tests/fixtures/checks/nested-states.json (running, running-long-label,
+#       two-running, between, held, held-long, idle, no-gate or unreadable),
+#       its times stamped now (each <name>SecondsAgo of the state becomes
+#       <name>Usec, now less that many seconds), and print what it wrote; a name
+#       the file does not hold is a usage error, before a run is looked for, and
+#       any other run is refused before it acts. Like scenario, it takes effect
+#       at the service's next tick: while the tile is seen, the sampler (or the
+#       replay service) looks at the file's time after each Sample and sends one
+#       ChecksChanged when the checks differ
 #   scripts/resource-pulse-nested.sh perf [--pointer]
 #       measure a live run started with --gc-log --replay against the count budgets,
 #       in about nine minutes: open one gnome-calculator window, then for each state
@@ -182,7 +218,10 @@
 #       not find set
 #       up as it is named (the card covered in the covered states and visible in
 #       visible-busy; a tile drawn for every card of the run's fixture that this
-#       release draws, in every enabled state; none of them visible in the
+#       release draws, the checks card among them where the fixture lays it out,
+#       read from the run's fixture as it is when the pass starts, so a fixture
+#       edited between two passes has the second judged by its layout, in every
+#       enabled state, each through its own texture; none of them visible in the
 #       covered states and all of them in visible-busy; the top bar hidden only
 #       in topbar-hidden-covered)
 #       stops it there, with exit 2.
@@ -251,7 +290,11 @@
 #       cockpit-layout-check.js, each sent after cockpit-check-tools.js:
 #       the extension ACTIVE, and the log so far free of its errors; the layer, and
 #       every tile and caption plate at its rectangle of the composition the
-#       extension keeps, each tile in the form it gives and, the sessions known, a
+#       extension keeps (the composition judged by the layout of the run's
+#       fixture when the check starts, the checks card among the cards it draws
+#       where the fixture lays it out; a fixture whose layout is not the one
+#       start wrote, which the check puts back at every step, is refused),
+#       each tile in the form it gives and, the sessions known, a
 #       count of the Sessions tile's columns held; Heaviest's rows against the
 #       replay's rankings; that composition kept, the layer placed by it, and no
 #       count decided, across a session renamed in the fixture (a Changed, which
@@ -366,7 +409,9 @@ readonly REPLAY_RELATIVE_DIR='replay'
 readonly REPLAY_MAIN_FILE_NAME='replay-service.js'
 # The guard both of the run's own gjs services (the replay's and systemd's stand-in) serve behind: the run's bus alone.
 readonly PRIVATE_SESSION_BUS_MODULE_FILE_NAME='privateSessionBus.js'
-readonly -a REPLAY_FILE_NAMES=("$REPLAY_MAIN_FILE_NAME" replayGenerator.js "$PRIVATE_SESSION_BUS_MODULE_FILE_NAME")
+# checksServer.js and checksFileGate.js serve the checks queue from the run's checks fixture (`start --checks fixture`).
+readonly -a REPLAY_FILE_NAMES=("$REPLAY_MAIN_FILE_NAME" replayGenerator.js "$PRIVATE_SESSION_BUS_MODULE_FILE_NAME"
+    checksServer.js checksFileGate.js)
 # systemd's user manager as a default install with no cockpit answers the extension (--no-cockpit): the checkout's
 # files copied into this directory of the run, its entry module, the name it owns on the private session bus, and
 # the name it is recorded under.
@@ -503,8 +548,10 @@ readonly PERF_COCKPIT_WORDS_JQ='
 # The cards the run's fixture lays out that this release draws (its layout's ids among COCKPIT_KNOWN_CARD_IDS_JSON),
 # as read-cockpit's sorted words. Every nested run serves that fixture, so in every enabled state of a run whose
 # monitor holds the cockpit the layer draws exactly these: no layer (a monitor too small, too), or another set, is a
-# state not set up as it is named, never a cockpit budget passed on a shell that drew no layer.
-readonly PERF_FIXTURE_DRAWN_CARD_IDS_WORD='apps,connections,sessions,system'
+# state not set up as it is named, never a cockpit budget passed on a shell that drew no layer. Not readonly: each perf
+# pass sets it from the run's fixture as it is when the pass starts (load_perf_fixture_cards), with the tile and plate
+# lists below; these are the values of a run started with no --checks, which a row holds equal to that pass's.
+PERF_FIXTURE_DRAWN_CARD_IDS_WORD='apps,connections,sessions,system'
 # The layer draws through no texture of its own; each tile draws through its own (the monitor's, the system card's
 # tile, among them: the v2 card is drawn nowhere while a layer is shown, and the cardRedirect budget checks its own),
 # and so does each group's caption plate.
@@ -512,14 +559,26 @@ readonly PERF_LAYER_REDIRECT_PART='layer'
 readonly PERF_WANTED_LAYER_REDIRECT='NONE'
 readonly PERF_WANTED_TILE_REDIRECT='ALWAYS'
 readonly PERF_WANTED_PLATE_REDIRECT='ALWAYS'
-readonly -a PERF_TILE_CARD_IDS=(system apps connections sessions)
+# The tiles of the run's fixture: its drawn cards, in COCKPIT_KNOWN_CARD_IDS_JSON's order (set with the word above).
+PERF_TILE_CARD_IDS=(system apps connections sessions)
 # A caption plate as read-cockpit names it, "plate-<its group's index>", and the plates of the run's fixture: one for
-# each of its groups that draws a card.
+# each of its groups that draws a card (set with the word above).
 readonly PERF_PLATE_PART_PATTERN='^plate-(0|[1-9][0-9]*)$'
-readonly -a PERF_FIXTURE_PLATE_PART_NAMES=(plate-0 plate-1)
-# Every part the redirect rule covers: a cockpit record must read the redirect of each, or it cannot be judged.
-readonly -a PERF_REDIRECT_PART_NAMES=("$PERF_LAYER_REDIRECT_PART" "${PERF_TILE_CARD_IDS[@]}"
-    "${PERF_FIXTURE_PLATE_PART_NAMES[@]}")
+readonly PERF_PLATE_PART_PREFIX='plate-'
+PERF_FIXTURE_PLATE_PART_NAMES=(plate-0 plate-1)
+# Every part the redirect rule covers: a cockpit record must read the redirect of each, or it cannot be judged (set
+# with the word above).
+PERF_REDIRECT_PART_NAMES=("$PERF_LAYER_REDIRECT_PART" "${PERF_TILE_CARD_IDS[@]}" "${PERF_FIXTURE_PLATE_PART_NAMES[@]}")
+# What load_perf_fixture_cards reads of a fixture, as three lines: the drawn ids sorted and joined with commas, the
+# tiles in the known ids' order and the plates' part names, each list joined with spaces. Nothing (a jq error) for a
+# fixture with no layout, or one that draws no card.
+# shellcheck disable=SC2016  # A jq program: jq binds $known and $plate_prefix.
+readonly PERF_FIXTURE_CARDS_JQ='[.state.layout.groups[].cards[] | select(IN($known[]))] as $drawn
+    | if ($drawn | length) == 0 then error("the layout draws no card") else . end
+    | ($drawn | unique | join(",")),
+      ([$known[] | select(IN($drawn[]))] | join(" ")),
+      ([.state.layout.groups | to_entries[] | select([.value.cards[] | select(IN($known[]))] | length > 0)
+        | "\($plate_prefix)\(.key)"] | join(" "))'
 readonly PERF_REDIRECT_PAIR_PATTERN='^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$'
 # SpiderMonkey's collection lines in the shell's log (`start --gc-log`): the line's first column, then its pid.
 readonly MAJOR_COLLECTION_LINE_PREFIX='MajorGC:'
@@ -657,6 +716,18 @@ readonly REPLAY_RUN_VALUE_NAME='replay'
 # cockpit: what perf measures as the card alone.
 readonly NO_COCKPIT_RUN_VALUE_NAME='no-cockpit'
 readonly REQUESTED_RUN_VALUE='1'
+# start's --checks <fixture|gate>: the cockpit's checks tile in the run, recorded as checks=<mode> in state/run.values.
+# Both modes lay the tile out in the run's cockpit fixture (CHECKS_CARD_LAYOUT_JQ). fixture: the run's checks are
+# CHECKS_FIXTURE_RELATIVE_PATH, written from a state of CHECKS_STATES_PATH (start's: CHECKS_FIXTURE_START_STATE), which
+# the sampler serves (SAMPLER_CHECKS_FIXTURE_OPTION) or, with --replay, the replay service (its second argument); the
+# `checks <state>` request rewrites it. gate: the sampler reads checks-gate's folders as it would, in the run's own
+# runtime dir and state home, which start makes empty; refused with --replay, whose service reads no gate. Refused with
+# --no-cockpit, which draws no tile.
+readonly CHECKS_OPTION='--checks'
+readonly CHECKS_RUN_VALUE_NAME='checks'
+readonly CHECKS_FIXTURE_MODE='fixture'
+readonly CHECKS_GATE_MODE='gate'
+readonly CHECKS_MODE_SYNTAX="<$CHECKS_FIXTURE_MODE|$CHECKS_GATE_MODE>"
 # start's --monitor-size: the nested monitor's size, <width>x<height> in the mode's device pixels (the stage is the
 # size over the scale: 3840x2160 at scale 2 is a 1920 x 1080 stage), recorded as monitor-size=<size> in
 # state/run.values. Without it the run's monitor is DEFAULT_NESTED_MONITOR_SIZE. Each length
@@ -723,6 +794,42 @@ readonly COCKPIT_FIXTURE_FRESH_JQ='
     | .focusReply.windowPidCandidates = []'
 # The wall clock in microseconds, as current_time_usec prints it: sixteen digits until the year 2286.
 readonly TIME_USEC_PATTERN='^[1-9][0-9]{15}$'
+# --checks: the tile's card id, and where the run's fixture lays it out: right after the sessions card, in the group
+# that holds it (the template's agents group). A layout with no such group, or one that has the tile already, is left
+# as it is only in the second case; the first fails (jq's error), so start refuses the run.
+readonly COCKPIT_CHECKS_CARD_ID='checks'
+readonly COCKPIT_AGENTS_GROUP_ID='agents'
+readonly COCKPIT_SESSIONS_CARD_ID='sessions'
+# shellcheck disable=SC2016  # A jq program: jq binds the $ names.
+readonly CHECKS_CARD_LAYOUT_JQ='if ([.state.layout.groups[] | select(.id == $group_id and IN(.cards[]; $after_id))]
+        | length) != 1 then error("no single group \($group_id) holding \($after_id)") else . end
+    | (.state.layout.groups[] | select(.id == $group_id) | .cards) |= (if IN(.[]; $card_id) then .
+        else (index($after_id) + 1) as $after_index | .[:$after_index] + [$card_id] + .[$after_index:] end)'
+# --checks fixture: the states (each a checks object as lib/checksProtocol.js reads it, or null, its times offsets in
+# seconds before now, in fields named <name>SecondsAgo), the run's file the service serves, and the state start writes.
+# A state is named by a word of CHECKS_STATE_NAME_PATTERN that the states file holds. CHECKS_FIXTURE_STAMP_JQ writes a
+# state's times from now: each <name>SecondsAgo becomes <name>Usec, now less that many seconds (a null stays null).
+readonly CHECKS_STATES_PATH="$REPO_ROOT/gnome-shell/tests/fixtures/checks/nested-states.json"
+readonly CHECKS_FIXTURE_RELATIVE_PATH='state/checks-fixture.json'
+readonly CHECKS_FIXTURE_START_STATE='running'
+readonly CHECKS_STATE_NAME_PATTERN='^[a-z][a-z0-9-]*$'
+readonly SAMPLER_CHECKS_FIXTURE_OPTION='--checks-fixture'
+readonly SECONDS_AGO_KEY_SUFFIX='SecondsAgo'
+readonly USEC_KEY_SUFFIX='Usec'
+# shellcheck disable=SC2016  # A jq program: jq binds the $ names.
+readonly CHECKS_FIXTURE_STAMP_JQ='.[$state] | walk(if type == "object" then with_entries(
+        if (.key | endswith($ago_suffix)) then
+            .key |= (.[:-($ago_suffix | length)] + $usec_suffix)
+            | .value |= (if type == "number" then $now_usec - (. * 1000000 | floor) else . end)
+        else . end) else . end)'
+# --checks gate: checks-gate's two folders in the run, relative to the run directory: $XDG_RUNTIME_DIR/checks (the
+# run's runtime dir is <run>/run), and the state home's checks folder, which the sampler finds under HOME/.local/state
+# since the run's environment sets no XDG_STATE_HOME (as checks-gate finds it). Recorded in state/run.values under
+# these names.
+readonly CHECKS_GATE_RUNTIME_RELATIVE_DIR='run/checks'
+readonly CHECKS_GATE_STATE_RELATIVE_DIR='home/.local/state/checks'
+readonly CHECKS_GATE_RUNTIME_DIR_RUN_VALUE_NAME='checks-runtime-dir'
+readonly CHECKS_GATE_STATE_DIR_RUN_VALUE_NAME='checks-state-dir'
 
 # The in-shell halves of window, pointer and check cockpit, each a file the harness sends through Eval followed by one
 # call of the function it declares (gnome-shell/tests/cockpitCheck.test.js runs the same texts under plain gjs against
@@ -922,10 +1029,11 @@ readonly VISIBLE_NAME_SUFFIX='-visible'
 readonly DROPDOWN_NAME_SUFFIX='-dropdown'
 readonly LAYER_SURFACE='layer'
 readonly DROPDOWN_SURFACE='dropdown'
-# lib/constants.js COCKPIT_DRAWN_CARD_IDS: the card ids this release draws; the fixture names others too.
-readonly COCKPIT_KNOWN_CARD_IDS_JSON='["system","apps","connections","sessions"]'
-# composition-geometry's options, from the run's fixture: its groups' captions, and its cards this release draws and
-# does not. What the composition is computed from, the check reads in the shell itself.
+# lib/constants.js COCKPIT_DRAWN_CARD_IDS: the card ids this release draws, in its order; the fixture names others too.
+readonly COCKPIT_KNOWN_CARD_IDS_JSON='["system","apps","connections","sessions","checks"]'
+# composition-geometry's options, from the run's fixture as it was when the check started: its groups' captions, and
+# its cards this release draws and does not. What the composition is computed from, the check reads in the shell
+# itself.
 # shellcheck disable=SC2016  # jq programs: jq binds the $ names.
 readonly COMPOSITION_OPTIONS_JQ='{expectedCaptions: [.state.layout.groups[].caption],
     expectedCardIds: ([.state.layout.groups[].cards[] | select(IN($known[]))] | unique),
@@ -1119,6 +1227,8 @@ REQUESTED_START_RUN_VALUE_NAMES=()
 REQUESTED_START_MONITOR_SIZE=""
 # The monitor scale start's --monitor-scale asks for, checked; empty when the option was not given.
 REQUESTED_START_MONITOR_SCALE=""
+# The checks mode start's --checks asks for (CHECKS_FIXTURE_MODE or CHECKS_GATE_MODE); empty when not given.
+REQUESTED_START_CHECKS_MODE=""
 # What start_nested_service adds to the environment of the one service it starts next (NAME=value words), set and
 # cleared by start_nested_cockpit around its call: the fixture's variable reaches the cockpit service alone.
 NEXT_SERVICE_ENVIRONMENT_ASSIGNMENTS=()
@@ -1128,6 +1238,8 @@ NEXT_SERVICE_ENVIRONMENT_ASSIGNMENTS=()
 CHECK_ADDRESS=""
 CHECK_RUN_DIR=""
 CHECK_GJS_PATH=""
+# composition-geometry's options from the run's fixture as check cockpit found it (read_check_composition_options).
+CHECK_COMPOSITION_BASE_OPTIONS=""
 CHECK_ANSWER=""
 CHECK_VERDICT=""
 CHECK_DETAIL=""
@@ -1270,10 +1382,11 @@ exit_with_signals_ignored() {
 print_usage() {
     cat <<'USAGE'
 usage: scripts/resource-pulse-nested.sh start [--gc-log] [--replay] [--monitor-size <width>x<height>]
-           [--monitor-scale <scale>] [--no-cockpit]
+           [--monitor-scale <scale>] [--no-cockpit] [--checks <fixture|gate>]
        scripts/resource-pulse-nested.sh eval <javascript>|-
        scripts/resource-pulse-nested.sh screenshot <name.png> [x y width height]
        scripts/resource-pulse-nested.sh scenario <idle|light|busy|strained>
+       scripts/resource-pulse-nested.sh checks <state>
        scripts/resource-pulse-nested.sh perf [--pointer]
        scripts/resource-pulse-nested.sh window <title>
        scripts/resource-pulse-nested.sh pointer <x> <y> [click]
@@ -1294,12 +1407,15 @@ usage_error() {
 }
 
 #######################################
-# Fill REQUESTED_START_RUN_VALUE_NAMES, REQUESTED_START_MONITOR_SIZE and
-# REQUESTED_START_MONITOR_SCALE from start's options: --gc-log, --replay,
-# --no-cockpit, --monitor-size <width>x<height> and --monitor-scale <scale>, in any order,
-# each at most once. The word after --monitor-size or --monitor-scale is its
-# value, whatever it is. Anything else, and a size or scale that is not one, is
-# a usage error (exit 2), before anything is looked at or made.
+# Fill REQUESTED_START_RUN_VALUE_NAMES, REQUESTED_START_MONITOR_SIZE,
+# REQUESTED_START_MONITOR_SCALE and REQUESTED_START_CHECKS_MODE from start's
+# options: --gc-log, --replay, --no-cockpit, --monitor-size <width>x<height>,
+# --monitor-scale <scale> and --checks <fixture|gate>, in any order, each at
+# most once. The word after --monitor-size, --monitor-scale or --checks is its
+# value, whatever it is. Anything else, a size or scale that is not one, a
+# checks mode that is neither, --checks with --no-cockpit, and --checks gate
+# with --replay, is a usage error (exit 2), before anything is looked at or
+# made.
 # Arguments:
 #   $@ - the arguments after `start`
 #######################################
@@ -1307,11 +1423,12 @@ parse_start_options() {
     local -a start_options=("$@")
     local option_index=0 start_option
     local start_options_taken="$GC_LOG_OPTION, $REPLAY_OPTION, $NO_COCKPIT_OPTION, $MONITOR_SIZE_OPTION"
-    start_options_taken+=" $MONITOR_SIZE_SYNTAX"
-    start_options_taken+=" and $MONITOR_SCALE_OPTION $MONITOR_SCALE_SYNTAX"
+    start_options_taken+=" $MONITOR_SIZE_SYNTAX, $MONITOR_SCALE_OPTION $MONITOR_SCALE_SYNTAX"
+    start_options_taken+=" and $CHECKS_OPTION $CHECKS_MODE_SYNTAX"
     REQUESTED_START_RUN_VALUE_NAMES=()
     REQUESTED_START_MONITOR_SIZE=""
     REQUESTED_START_MONITOR_SCALE=""
+    REQUESTED_START_CHECKS_MODE=""
     while (( option_index < ${#start_options[@]} )); do
         start_option="${start_options[option_index]}"
         case "$start_option" in
@@ -1333,10 +1450,49 @@ parse_start_options() {
                 option_index=$((option_index + 1))
                 require_monitor_scale_option_value "${start_options[option_index]}"
                 REQUESTED_START_MONITOR_SCALE="${start_options[option_index]}" ;;
+            "$CHECKS_OPTION")
+                [[ -z "$REQUESTED_START_CHECKS_MODE" ]] || usage_error "start takes $CHECKS_OPTION at most once"
+                (( option_index + 1 < ${#start_options[@]} )) \
+                    || usage_error "$CHECKS_OPTION takes $CHECKS_MODE_SYNTAX, got nothing"
+                option_index=$((option_index + 1))
+                is_checks_mode "${start_options[option_index]}" \
+                    || usage_error "$CHECKS_OPTION takes $CHECKS_MODE_SYNTAX, got: '${start_options[option_index]}'"
+                REQUESTED_START_CHECKS_MODE="${start_options[option_index]}" ;;
             *) usage_error "start takes only $start_options_taken, got: '$start_option'" ;;
         esac
         option_index=$((option_index + 1))
     done
+    require_start_checks_combination
+}
+
+#######################################
+# Succeed when a word is one of --checks's modes (CHECKS_FIXTURE_MODE,
+# CHECKS_GATE_MODE).
+# Arguments:
+#   $1 - word
+#######################################
+is_checks_mode() {
+    [[ "$1" == "$CHECKS_FIXTURE_MODE" || "$1" == "$CHECKS_GATE_MODE" ]]
+}
+
+#######################################
+# A usage error (exit 2) when start's parsed options ask for --checks with
+# --no-cockpit (no cockpit draws no tile), or for --checks gate with --replay
+# (the replay service reads no gate: its checks come from the run's fixture).
+#######################################
+require_start_checks_combination() {
+    [[ -n "$REQUESTED_START_CHECKS_MODE" ]] || return 0
+    local requested_name
+    for requested_name in "${REQUESTED_START_RUN_VALUE_NAMES[@]}"; do
+        [[ "$requested_name" == "$NO_COCKPIT_RUN_VALUE_NAME" ]] \
+            && usage_error "start takes $CHECKS_OPTION only with a cockpit, not with $NO_COCKPIT_OPTION"
+        if [[ "$requested_name" == "$REPLAY_RUN_VALUE_NAME" && "$REQUESTED_START_CHECKS_MODE" == "$CHECKS_GATE_MODE" ]]
+        then
+            usage_error "start takes $CHECKS_OPTION $CHECKS_GATE_MODE only without $REPLAY_OPTION, whose service" \
+                "reads no gate: use $CHECKS_OPTION $CHECKS_FIXTURE_MODE"
+        fi
+    done
+    return 0
 }
 
 #######################################
@@ -1410,11 +1566,11 @@ add_requested_start_run_value() {
 
 #######################################
 # Record each run value start's options asked for as name=1 in the run's
-# state/run.values, then the monitor size as monitor-size=<size> and the scale
-# as monitor-scale=<scale> when each was asked for, where the in-bus stage and
-# `scenario` read them: an option
-# crosses the `env -i` launch only through the run directory, so the isolated
-# environment never grows for it.
+# state/run.values, then the monitor size as monitor-size=<size>, the scale
+# as monitor-scale=<scale> and the checks mode as checks=<mode> when each was
+# asked for, where the in-bus stage, `scenario` and `checks` read them: an
+# option crosses the `env -i` launch only through the run directory, so the
+# isolated environment never grows for it.
 # Arguments:
 #   $1 - run directory
 #######################################
@@ -1426,8 +1582,11 @@ record_requested_start_options() {
     if [[ -n "$REQUESTED_START_MONITOR_SIZE" ]]; then
         record_run_value "$1" "$MONITOR_SIZE_RUN_VALUE_NAME" "$REQUESTED_START_MONITOR_SIZE" || return 1
     fi
-    [[ -z "$REQUESTED_START_MONITOR_SCALE" ]] \
-        || record_run_value "$1" "$MONITOR_SCALE_RUN_VALUE_NAME" "$REQUESTED_START_MONITOR_SCALE"
+    if [[ -n "$REQUESTED_START_MONITOR_SCALE" ]]; then
+        record_run_value "$1" "$MONITOR_SCALE_RUN_VALUE_NAME" "$REQUESTED_START_MONITOR_SCALE" || return 1
+    fi
+    [[ -z "$REQUESTED_START_CHECKS_MODE" ]] \
+        || record_run_value "$1" "$CHECKS_RUN_VALUE_NAME" "$REQUESTED_START_CHECKS_MODE"
 }
 
 #######################################
@@ -1968,6 +2127,159 @@ write_run_cockpit_fixture() {
 }
 
 #######################################
+# Replace a file of the run with a command's output, in one rename, so a
+# reader never finds it half written; a command that fails leaves it as it
+# was, with no staging file left. The file is private to the user.
+# Arguments:
+#   $1 - the file's path
+#   $@ - the command whose output it gets
+#######################################
+replace_run_file_with_output() {
+    local file_path="$1" staging_path
+    shift
+    staging_path="$(mktemp "$file_path.XXXXXX")" || return 1
+    if ! "$@" >"$staging_path" || ! mv -f -- "$staging_path" "$file_path"; then
+        rm -f -- "$staging_path"
+        return 1
+    fi
+}
+
+#######################################
+# Print the run's checks mode, as start recorded it (checks=<mode>), or
+# nothing for a run started with no --checks. Fail, printing nothing, when the
+# recorded text is not a mode (is_checks_mode).
+# Arguments:
+#   $1 - run directory
+#######################################
+run_checks_mode() {
+    local recorded_mode
+    recorded_mode="$(recorded_run_value "$1" "$CHECKS_RUN_VALUE_NAME")"
+    [[ -z "$recorded_mode" ]] && return 0
+    is_checks_mode "$recorded_mode" || return 1
+    printf '%s' "$recorded_mode"
+}
+
+#######################################
+# Succeed when a word names a state of the checks states file
+# (CHECKS_STATES_PATH): a plain word (CHECKS_STATE_NAME_PATTERN) the file
+# holds as a key.
+# Arguments:
+#   $1 - word
+#######################################
+is_checks_state_name() {
+    [[ "$1" =~ $CHECKS_STATE_NAME_PATTERN ]] || return 1
+    jq -e --arg state "$1" 'has($state)' "$CHECKS_STATES_PATH" >/dev/null 2>&1
+}
+
+#######################################
+# Print the checks states file's state names, in its order, joined with
+# spaces.
+#######################################
+checks_state_names() {
+    jq -r 'keys_unsorted | join(" ")' "$CHECKS_STATES_PATH"
+}
+
+#######################################
+# Print one state of the checks states file with its times stamped from a
+# time (CHECKS_FIXTURE_STAMP_JQ): a checks object as lib/checksProtocol.js
+# reads it, or null.
+# Arguments:
+#   $1 - state name
+#   $2 - now, in microseconds since the epoch
+#######################################
+stamped_checks_state() {
+    jq --arg state "$1" --argjson now_usec "$2" --arg ago_suffix "$SECONDS_AGO_KEY_SUFFIX" \
+        --arg usec_suffix "$USEC_KEY_SUFFIX" "$CHECKS_FIXTURE_STAMP_JQ" "$CHECKS_STATES_PATH"
+}
+
+#######################################
+# Write the run's checks fixture (CHECKS_FIXTURE_RELATIVE_PATH) from a state of
+# the checks states file stamped from a time, in one rename, so neither the
+# sampler nor the replay service ever reads it half written. Fails, leaving it
+# as it was, for a name the file does not hold.
+# Arguments:
+#   $1 - run directory
+#   $2 - state name
+#   $3 - now, in microseconds since the epoch
+#######################################
+write_run_checks_fixture() {
+    local run_dir="$1" state_name="$2" now_usec="$3"
+    is_checks_state_name "$state_name" || return 1
+    replace_run_file_with_output "$run_dir/$CHECKS_FIXTURE_RELATIVE_PATH" stamped_checks_state "$state_name" "$now_usec"
+}
+
+#######################################
+# Lay the checks tile out in the run's cockpit fixture, both the copy start
+# keeps and the one the services serve (CHECKS_CARD_LAYOUT_JQ: right after the
+# sessions card, in its group). Called by start before either service starts,
+# while the two copies are the same. Fails when the layout has no single such
+# group.
+# Arguments:
+#   $1 - run directory
+#######################################
+add_checks_card_to_run_cockpit_fixture() {
+    local run_dir="$1"
+    local start_copy_path="$run_dir/$COCKPIT_FIXTURE_START_RELATIVE_PATH"
+    replace_run_file_with_output "$start_copy_path" jq --arg group_id "$COCKPIT_AGENTS_GROUP_ID" \
+        --arg after_id "$COCKPIT_SESSIONS_CARD_ID" --arg card_id "$COCKPIT_CHECKS_CARD_ID" "$CHECKS_CARD_LAYOUT_JQ" \
+        "$start_copy_path" || return 1
+    replace_run_file_with_output "$run_dir/$COCKPIT_FIXTURE_RELATIVE_PATH" cat -- "$start_copy_path"
+}
+
+#######################################
+# Make checks-gate's two folders in the run, empty and private (0700): the
+# runtime one and the state home's (CHECKS_GATE_RUNTIME_RELATIVE_DIR,
+# CHECKS_GATE_STATE_RELATIVE_DIR), recorded in state/run.values, where a
+# caller may copy a gate's files, or make a folder unreadable; and name them
+# on stderr. The sampler finds them as checks-gate's own, from the run's
+# environment.
+# Arguments:
+#   $1 - run directory
+#######################################
+make_run_checks_gate_dirs() {
+    local run_dir="$1"
+    local runtime_dir="$run_dir/$CHECKS_GATE_RUNTIME_RELATIVE_DIR" state_dir="$run_dir/$CHECKS_GATE_STATE_RELATIVE_DIR"
+    (umask "$PRIVATE_UMASK" && mkdir -p -- "$runtime_dir" "$state_dir") || return 1
+    chmod 700 -- "$runtime_dir" "$state_dir" || return 1
+    record_run_value "$run_dir" "$CHECKS_GATE_RUNTIME_DIR_RUN_VALUE_NAME" "$runtime_dir" || return 1
+    record_run_value "$run_dir" "$CHECKS_GATE_STATE_DIR_RUN_VALUE_NAME" "$state_dir" || return 1
+    note "checks-gate's folders for the sampler to read, empty: $runtime_dir and $state_dir"
+}
+
+#######################################
+# Prepare the run's checks tile for the checks mode start recorded (nothing
+# for a run started with no --checks): the tile laid out in the cockpit
+# fixture (add_checks_card_to_run_cockpit_fixture), then with fixture the
+# run's checks fixture written from CHECKS_FIXTURE_START_STATE, stamped now,
+# or with gate checks-gate's folders made (make_run_checks_gate_dirs). Called
+# by start after it records the options, before any service starts.
+# Arguments:
+#   $1 - run directory
+#######################################
+prepare_run_checks() {
+    local run_dir="$1" checks_mode now_usec
+    checks_mode="$(run_checks_mode "$run_dir")" || return 1
+    [[ -n "$checks_mode" ]] || return 0
+    add_checks_card_to_run_cockpit_fixture "$run_dir" || return 1
+    if [[ "$checks_mode" == "$CHECKS_FIXTURE_MODE" ]]; then
+        now_usec="$(current_time_usec)" || return 1
+        write_run_checks_fixture "$run_dir" "$CHECKS_FIXTURE_START_STATE" "$now_usec"
+    else
+        make_run_checks_gate_dirs "$run_dir"
+    fi
+}
+
+#######################################
+# Succeed when the run's checks are served from the run's checks fixture: the
+# run started with --checks fixture, and the file is there.
+# Arguments:
+#   $1 - run directory
+#######################################
+is_checks_fixture_run() {
+    [[ "$(run_checks_mode "$1")" == "$CHECKS_FIXTURE_MODE" && -f "$1/$CHECKS_FIXTURE_RELATIVE_PATH" ]]
+}
+
+#######################################
 # Succeed when the run's cockpit service serves the run's own fixture: the
 # fixture recorded is the run's, and it exists. In fixture mode the service
 # never asks herdr (service/cockpit.js _startFixture builds no herdr client),
@@ -2496,25 +2808,40 @@ start_nested_gjs_service() {
 # SAMPLER_SESSIONS_FIXTURE_OPTION and the run's cockpit fixture, which start
 # wrote while laying out the run, before any service starts, so that it serves
 # the fixture's sessions and never asks herdr; with no-cockpit recorded, no
-# argument (no cockpit is drawn, so no sessions are). Refuses the run when the
-# fixture is not the run's own (is_cockpit_fixture_run), before the sampler
-# starts. With --replay (replay=1 recorded) the run's copy of the replay
+# argument (no cockpit is drawn, so no sessions are). With checks=fixture
+# recorded it is given SAMPLER_CHECKS_FIXTURE_OPTION and the run's checks
+# fixture too; with checks=gate nothing more, so it reads checks-gate's
+# folders in the run. Refuses the run when the fixture is not the run's own
+# (is_cockpit_fixture_run), or a checks fixture recorded is not there
+# (is_checks_fixture_run), or the recorded checks mode is not one, before the
+# sampler starts. With --replay (replay=1 recorded) the run's copy of the replay
 # service starts in its place, given the run's copy of the extension, whose
-# protocol it speaks, and no fixture (it serves no sessions).
+# protocol it speaks, and no fixture (it serves no sessions), and with
+# checks=fixture the run's checks fixture, which it serves as Checks1.
 # Arguments:
 #   $1 - run directory
 #######################################
 start_nested_sampler() {
-    local run_dir="$1"
-    local -a sampler_arguments=()
+    local run_dir="$1" checks_mode
+    local -a sampler_arguments=() checks_fixture_arguments=()
+    checks_mode="$(run_checks_mode "$run_dir")" \
+        || refuse_run "$run_dir" "the run's recorded checks mode is not one: '$(recorded_run_value "$run_dir" \
+            "$CHECKS_RUN_VALUE_NAME")'"
+    if [[ "$checks_mode" == "$CHECKS_FIXTURE_MODE" ]]; then
+        is_checks_fixture_run "$run_dir" || refuse_run "$run_dir" "no checks fixture was written for the run"
+        checks_fixture_arguments=("$run_dir/$CHECKS_FIXTURE_RELATIVE_PATH")
+    fi
     if is_requested_in_run "$run_dir" "$REPLAY_RUN_VALUE_NAME"; then
         start_nested_gjs_service "$run_dir" service "$REPLAY_MAIN_RELATIVE_PATH" "$SERVICE_BUS_NAME" \
-            "$run_dir/$RUN_EXTENSION_RELATIVE_PATH"
+            "$run_dir/$RUN_EXTENSION_RELATIVE_PATH" "${checks_fixture_arguments[@]}"
         return
     fi
     if ! is_requested_in_run "$run_dir" "$NO_COCKPIT_RUN_VALUE_NAME"; then
         is_cockpit_fixture_run "$run_dir" || refuse_run "$run_dir" "no cockpit fixture was written for the run"
         sampler_arguments=("$SAMPLER_SESSIONS_FIXTURE_OPTION" "$run_dir/$COCKPIT_FIXTURE_RELATIVE_PATH")
+    fi
+    if (( ${#checks_fixture_arguments[@]} > 0 )); then
+        sampler_arguments+=("$SAMPLER_CHECKS_FIXTURE_OPTION" "${checks_fixture_arguments[@]}")
     fi
     start_nested_service "$run_dir" service "$RUN_SAMPLER_PROGRAM_RELATIVE_PATH" "$SERVICE_BUS_NAME" \
         "$run_dir/$RUN_SAMPLER_PROGRAM_RELATIVE_PATH" "${sampler_arguments[@]}"
@@ -2885,6 +3212,10 @@ start_subcommand() {
         rm -rf -- "$run_dir"
         die "could not record start's options in $run_dir/state/run.values"
     fi
+    if ! prepare_run_checks "$run_dir"; then
+        rm -rf -- "$run_dir"
+        die "could not lay out the run's checks tile ($CHECKS_OPTION): its layout, checks fixture or gate folders"
+    fi
     # Before any bus or shell starts; a refusal here keeps the run directory, for the build's log.
     # No time limit: run by hand, in start's foreground so Ctrl-C reaches cargo; a bound would kill a slow build.
     is_replay_requested_at_start || build_run_sampler_program "$run_dir"
@@ -3108,6 +3439,39 @@ scenario_subcommand() {
     write_scenario_word "$run_dir" "$scenario_name" \
         || die "could not write $run_dir/$REPLAY_SCENARIO_RELATIVE_PATH"
     note "scenario $scenario_name: the replay service takes it at its next tick, from the start of its sequence"
+}
+
+#######################################
+# `checks <state>`: rewrite the run's checks fixture
+# (CHECKS_FIXTURE_RELATIVE_PATH) of a live run started with --checks fixture,
+# in one rename, from the named state of the checks states file, its times
+# stamped now, and print what it wrote. Like `scenario`, it takes effect at the
+# service's next tick: while a watch is held, the sampler (or the replay
+# service) looks at the file's time after each Sample and sends one
+# ChecksChanged when the checks differ. A word the states file does not name is
+# a usage error, refused before a run is looked for; a run not started with
+# --checks fixture, not live, or whose service is not running is refused (exit
+# 2), and nothing is written.
+# Arguments:
+#   $1 - state name
+#######################################
+checks_subcommand() {
+    local state_name="$1" run_dir now_usec
+    require_tools jq stat mktemp mv
+    is_checks_state_name "$state_name" \
+        || usage_error "not a checks state: '$state_name' (one of: $(checks_state_names))"
+    run_dir="$(resolve_run_directory)" || exit "$EXIT_REFUSED"
+    verified_run_suffix "$run_dir" >/dev/null || die "not a run directory of this script: $run_dir"
+    [[ "$(run_checks_mode "$run_dir")" == "$CHECKS_FIXTURE_MODE" ]] \
+        || die "refusing: the run in $run_dir was not started with $CHECKS_OPTION $CHECKS_FIXTURE_MODE"
+    is_nested_shell_live "$run_dir" || die "refusing: the run in $run_dir is not live"
+    is_recorded_process_running "$run_dir" service \
+        || die "refusing: the run's service is not running (see $run_dir/log/service.log)"
+    now_usec="$(current_time_usec)" || die "cannot read the clock"
+    write_run_checks_fixture "$run_dir" "$state_name" "$now_usec" \
+        || die "could not write $run_dir/$CHECKS_FIXTURE_RELATIVE_PATH"
+    cat -- "$run_dir/$CHECKS_FIXTURE_RELATIVE_PATH"
+    note "checks $state_name: written to $run_dir/$CHECKS_FIXTURE_RELATIVE_PATH; the service takes it at its next tick"
 }
 
 #######################################
@@ -3910,6 +4274,34 @@ record_perf_state() {
     printf "$state_line_format" "$state_name" "$cpu_report" "$PERF_WINDOW_TICK_MEDIAN_MS" \
         "$PERF_WINDOW_MAJOR_COLLECTIONS" "$frames" "$samples" "$topbar_paints" "$card_redirect" "$mark_face" \
         "${fade_words[@]}"
+}
+
+#######################################
+# Set what this perf pass expects the layer to draw from the run's cockpit
+# fixture as it is now (PERF_FIXTURE_CARDS_JQ over COCKPIT_FIXTURE_RELATIVE_PATH,
+# the copy the services serve): PERF_FIXTURE_DRAWN_CARD_IDS_WORD, the tiles
+# (PERF_TILE_CARD_IDS), the plates (PERF_FIXTURE_PLATE_PART_NAMES) and every
+# part the redirect rule covers (PERF_REDIRECT_PART_NAMES). So a caller that
+# edits the run's fixture between two passes, to drop the checks tile say, has
+# the second pass judged by the layout it then serves. Fails, leaving them as
+# they were, when the fixture cannot be read, has no layout, or draws no card.
+# Arguments:
+#   $1 - run directory
+#######################################
+load_perf_fixture_cards() {
+    local fixture_path="$1/$COCKPIT_FIXTURE_RELATIVE_PATH" cards_text drawn_word tiles_line plates_line
+    local -a tile_card_ids plate_part_names
+    cards_text="$(jq -r --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" --arg plate_prefix "$PERF_PLATE_PART_PREFIX" \
+        "$PERF_FIXTURE_CARDS_JQ" "$fixture_path" 2>/dev/null)" || return 1
+    { IFS= read -r drawn_word && IFS= read -r tiles_line && IFS= read -r plates_line; } <<<"$cards_text" || return 1
+    read -r -a tile_card_ids <<<"$tiles_line"
+    read -r -a plate_part_names <<<"$plates_line"
+    (( ${#tile_card_ids[@]} > 0 && ${#plate_part_names[@]} > 0 )) || return 1
+    PERF_FIXTURE_DRAWN_CARD_IDS_WORD="$drawn_word"
+    PERF_TILE_CARD_IDS=("${tile_card_ids[@]}")
+    PERF_FIXTURE_PLATE_PART_NAMES=("${plate_part_names[@]}")
+    PERF_REDIRECT_PART_NAMES=("$PERF_LAYER_REDIRECT_PART" "${PERF_TILE_CARD_IDS[@]}"
+        "${PERF_FIXTURE_PLATE_PART_NAMES[@]}")
 }
 
 #######################################
@@ -5312,6 +5704,15 @@ perf_animations_clause() {
 }
 
 #######################################
+# Print the header's clause naming the cards this pass expects the layer to
+# draw (load_perf_fixture_cards). Pure.
+#######################################
+perf_fixture_cards_clause() {
+    printf "; the cockpit is judged by the cards the run's fixture lays out as this pass starts: %s" \
+        "$PERF_FIXTURE_DRAWN_CARD_IDS_WORD"
+}
+
+#######################################
 # `perf`: measure a live run started with --gc-log --replay against the count
 # budgets (see the header). Refuses (exit 2) before anything runs in the nested
 # shell unless the run is a verified, live run of this script started with
@@ -5354,6 +5755,11 @@ perf_subcommand() {
     header_line="$(perf_header_line "$run_dir" "$shell_pid")" \
         || die "refusing: the run's recorded monitor size or scale is not one (see $run_dir/state/run.values)"
     is_requested_in_run "$run_dir" "$NO_COCKPIT_RUN_VALUE_NAME" && PERF_IS_CARD_ALONE=true
+    if [[ "$PERF_IS_CARD_ALONE" != true ]]; then
+        load_perf_fixture_cards "$run_dir" \
+            || die "refusing: cannot read the cards the run's fixture lays out ($run_dir/$COCKPIT_FIXTURE_RELATIVE_PATH)"
+        header_line+="$(perf_fixture_cards_clause)"
+    fi
     if [[ "$PERF_IS_POINTER_RUN" == true ]]; then
         [[ "$PERF_IS_CARD_ALONE" != true ]] \
             || die "refusing: perf $PERF_POINTER_OPTION points at the cockpit's monitor tile, and the run started no" \
@@ -6230,18 +6636,48 @@ record_limited_line_time() {
 }
 
 #######################################
-# Print composition-geometry's options for the run's fixture
-# (COMPOSITION_OPTIONS_JQ over the fixture as start wrote it), with more
-# options added when given. Fails when the fixture's layout cannot be read.
+# Print composition-geometry's options for a fixture's layout
+# (COMPOSITION_OPTIONS_JQ: its captions, and its cards among
+# COCKPIT_KNOWN_CARD_IDS_JSON and not), as one JSON object. Fails when the
+# layout cannot be read.
+# Arguments:
+#   $1 - fixture path
+#######################################
+fixture_composition_options() {
+    jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" "$COMPOSITION_OPTIONS_JQ" "$1" 2>/dev/null
+}
+
+#######################################
+# Read the composition options this pass of check cockpit judges by
+# (CHECK_COMPOSITION_BASE_OPTIONS) from the run's fixture as the services serve
+# it when the check starts, before any step rewrites it; and succeed only when
+# its layout is the one start wrote, which every step puts back. Fails, leaving
+# the options empty, when the fixture's layout cannot be read or is another.
+#######################################
+read_check_composition_options() {
+    local fixture_path="$CHECK_RUN_DIR/$COCKPIT_FIXTURE_RELATIVE_PATH"
+    local start_copy_path="$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" read_options
+    CHECK_COMPOSITION_BASE_OPTIONS=""
+    read_options="$(fixture_composition_options "$fixture_path")" || return 1
+    [[ -n "$read_options" ]] || return 1
+    jq -e -n --slurpfile served "$fixture_path" --slurpfile start "$start_copy_path" \
+        '$served[0].state.layout == $start[0].state.layout' >/dev/null 2>&1 || return 1
+    CHECK_COMPOSITION_BASE_OPTIONS="$read_options"
+}
+
+#######################################
+# Print composition-geometry's options for the run's fixture as the check
+# found it (CHECK_COMPOSITION_BASE_OPTIONS, read_check_composition_options),
+# with more options added when given. Fails when they were not read.
 # Arguments:
 #   $1 - options to add, as one JSON object (default {})
 #######################################
 composition_options_of_run() {
     local added_options="${1:-}"
     [[ -n "$added_options" ]] || added_options='{}'
-    # shellcheck disable=SC2016  # A jq program: jq binds $added.
-    jq -c --argjson known "$COCKPIT_KNOWN_CARD_IDS_JSON" --argjson added "$added_options" \
-        "$COMPOSITION_OPTIONS_JQ"' + $added' "$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH"
+    [[ -n "$CHECK_COMPOSITION_BASE_OPTIONS" ]] || return 1
+    # shellcheck disable=SC2016  # A jq program: jq binds $base and $added.
+    jq -c -n --argjson base "$CHECK_COMPOSITION_BASE_OPTIONS" --argjson added "$added_options" '$base + $added'
 }
 
 #######################################
@@ -7022,7 +7458,8 @@ check_cockpit_layer_readd_step() {
 # Print composition-geometry's options for the run's fixture with its layout
 # edited (EDITED_LAYOUT_JQ): the edited captions, and the layer to be the one
 # layer-note noted. Fails when the fixture's layout cannot be read or has no
-# caption to shorten (EDITABLE_LAYOUT_JQ).
+# caption to shorten (EDITABLE_LAYOUT_JQ). The fixture start wrote, which the
+# check found served (read_check_composition_options) and puts back.
 #######################################
 edited_composition_options() {
     local start_fixture_path="$CHECK_RUN_DIR/$COCKPIT_FIXTURE_START_RELATIVE_PATH" edited_captions
@@ -7757,6 +8194,9 @@ check_cockpit_subcommand() {
         || die "refusing: the run in $run_dir was not started with $REPLAY_OPTION, which the count budgets' perf needs"
     require_tools busctl jq gjs setsid mktemp mv awk tail
     CHECK_RUN_DIR="$run_dir"
+    read_check_composition_options \
+        || die "refusing: the run's fixture ($run_dir/$COCKPIT_FIXTURE_RELATIVE_PATH) has no layout to read, or not" \
+            "the one start wrote, which the check puts back at every step"
     CHECK_ADDRESS="$address"
     CHECK_GJS_PATH="$(command -v gjs)"
     # screenshot and perf act on this run too, from their own subshell and child.
@@ -7864,6 +8304,9 @@ main() {
         scenario)
             (( $# == 2 )) || usage_error "scenario takes one word: ${REPLAY_SCENARIO_NAMES[*]}"
             scenario_subcommand "$2" ;;
+        checks)
+            (( $# == 2 )) || usage_error "checks takes one word: a state of $CHECKS_STATES_PATH"
+            checks_subcommand "$2" ;;
         perf)
             if (( $# == 2 )) && [[ "$2" == "$PERF_POINTER_OPTION" ]]; then
                 PERF_IS_POINTER_RUN=true

@@ -276,8 +276,8 @@ start_options_summary+=" reversed=$(start_options_verdict 'usage:' --replay --gc
 start_options_summary+=" gc-log=$(start_options_verdict 'usage:' --gc-log)"
 start_options_summary+=" replay=$(start_options_verdict 'usage:' --replay)"
 start_options_summary+=" twice=$(start_options_verdict 'start takes --gc-log at most once' --gc-log --replay --gc-log)"
-start_options_summary+=" unknown=$(start_options_verdict "start takes only --gc-log, --replay, --no-cockpit, --monitor-size <width>x<height> and --monitor-scale <scale>, got: '--verbose'" --verbose)"
-start_options_summary+=" extra=$(start_options_verdict "start takes only --gc-log, --replay, --no-cockpit, --monitor-size <width>x<height> and --monitor-scale <scale>, got: 'now'" --replay now)"
+start_options_summary+=" unknown=$(start_options_verdict "start takes only --gc-log, --replay, --no-cockpit, --monitor-size <width>x<height>, --monitor-scale <scale> and --checks <fixture|gate>, got: '--verbose'" --verbose)"
+start_options_summary+=" extra=$(start_options_verdict "start takes only --gc-log, --replay, --no-cockpit, --monitor-size <width>x<height>, --monitor-scale <scale> and --checks <fixture|gate>, got: 'now'" --replay now)"
 start_options_summary+=" size=$(start_options_verdict 'usage:' --monitor-size 1536x960)"
 start_options_summary+=" size-among=$(start_options_verdict 'usage:' --replay --monitor-size 1536x960 --gc-log)"
 start_options_summary+=" scale=$(start_options_verdict 'usage:' --monitor-scale 2)"
@@ -285,9 +285,31 @@ start_options_summary+=" scale-among=$(start_options_verdict 'usage:' --monitor-
 start_options_summary+=" no-cockpit=$(start_options_verdict 'usage:' --replay --no-cockpit --gc-log)"
 start_options_summary+=" no-cockpit-twice=$(start_options_verdict 'start takes --no-cockpit at most once' --no-cockpit --no-cockpit)"
 start_options_summary+=" created=$(find "$PUBLIC_BASE" -mindepth 1 | wc -l) stub-calls=$(nested_stub_call_count)"
-check "nested: start takes --gc-log, --replay, --no-cockpit, --monitor-size <width>x<height> and --monitor-scale <scale> in any order, each once; anything else is a usage error (exit 2) before anything runs" \
+check "nested: start takes --gc-log, --replay, --no-cockpit, --monitor-size <width>x<height>, --monitor-scale <scale> and --checks <fixture|gate> in any order, each once; anything else is a usage error (exit 2) before anything runs" \
   "$start_options_summary" \
   "both=2/0/1 reversed=2/0/1 gc-log=2/0/1 replay=2/0/1 twice=2/1/0 unknown=2/1/0 extra=2/1/0 size=2/0/1 size-among=2/0/1 scale=2/0/1 scale-among=2/0/1 no-cockpit=2/0/1 no-cockpit-twice=2/1/0 created=0 stub-calls=0"
+
+# --checks's refusals: each a usage error naming the value, before the base is looked at; both modes taken, fixture
+# with --replay too; gate only without --replay (whose service reads no gate), and neither without a cockpit.
+CHECKS_MODE_RULE="--checks takes <fixture|gate>, got:"
+: >"$NESTED_STUB_CALLS"
+checks_option_summary="fixture=$(start_options_verdict 'usage:' --checks fixture)"
+checks_option_summary+=" gate=$(start_options_verdict 'usage:' --checks gate)"
+checks_option_summary+=" fixture-replay=$(start_options_verdict 'usage:' --replay --checks fixture --gc-log)"
+checks_option_summary+=" gate-among=$(start_options_verdict 'usage:' --monitor-scale 2 --checks gate --gc-log)"
+checks_option_summary+=" missing=$(start_options_verdict '--checks takes <fixture|gate>, got nothing' --checks)"
+checks_option_summary+=" twice=$(start_options_verdict 'start takes --checks at most once' --checks fixture --checks gate)"
+checks_option_summary+=" option-as-value=$(start_options_verdict "$CHECKS_MODE_RULE '--replay'" --checks --replay)"
+checks_option_summary+=" upper-case=$(start_options_verdict "$CHECKS_MODE_RULE 'FIXTURE'" --checks FIXTURE)"
+checks_option_summary+=" other=$(start_options_verdict "$CHECKS_MODE_RULE 'file'" --checks file)"
+checks_option_summary+=" gate-replay=$(start_options_verdict 'start takes --checks gate only without --replay' --checks gate --replay)"
+checks_option_summary+=" replay-gate=$(start_options_verdict 'start takes --checks gate only without --replay' --replay --checks gate)"
+checks_option_summary+=" no-cockpit-fixture=$(start_options_verdict 'start takes --checks only with a cockpit, not with --no-cockpit' --checks fixture --no-cockpit)"
+checks_option_summary+=" no-cockpit-gate=$(start_options_verdict 'start takes --checks only with a cockpit, not with --no-cockpit' --no-cockpit --checks gate)"
+checks_option_summary+=" created=$(find "$PUBLIC_BASE" -mindepth 1 | wc -l) stub-calls=$(nested_stub_call_count)"
+check "nested: start takes --checks fixture or gate (fixture with --replay too), once; a missing or other mode, gate with --replay, and either with --no-cockpit are usage errors (exit 2) before anything runs" \
+  "$checks_option_summary" \
+  "fixture=2/0/1 gate=2/0/1 fixture-replay=2/0/1 gate-among=2/0/1 missing=2/1/0 twice=2/1/0 option-as-value=2/1/0 upper-case=2/1/0 other=2/1/0 gate-replay=2/1/0 replay-gate=2/1/0 no-cockpit-fixture=2/1/0 no-cockpit-gate=2/1/0 created=0 stub-calls=0"
 
 # --monitor-size's refusals: each a usage error naming the value, before the base is looked at; both bounds taken.
 NOT_WHOLE_PIXELS="--monitor-size takes <width>x<height> in whole pixels, got:"
@@ -348,9 +370,9 @@ recorded_start_values() {
     start-values "$NESTED_SCRIPT" "$START_VALUES_RUN" "$@" || printf 'exit-%s ' "$?"
   tr '\n' ' ' <"$START_VALUES_RUN/state/run.values"
 }
-check "nested: start records gc-log=1, replay=1, no-cockpit=1, monitor-size=<size> and monitor-scale=<scale> in state/run.values for the options given, and nothing for the others" \
-  "both=[$(recorded_start_values --replay --gc-log)] gc-log=[$(recorded_start_values --gc-log)] replay=[$(recorded_start_values --replay)] no-cockpit=[$(recorded_start_values --no-cockpit --replay)] size=[$(recorded_start_values --monitor-size 1536x960)] scale=[$(recorded_start_values --monitor-scale 2)] all=[$(recorded_start_values --monitor-scale 1.5 --replay --monitor-size 1536x960 --gc-log)] none=[$(recorded_start_values)]" \
-  "both=[replay=1 gc-log=1 ] gc-log=[gc-log=1 ] replay=[replay=1 ] no-cockpit=[no-cockpit=1 replay=1 ] size=[monitor-size=1536x960 ] scale=[monitor-scale=2 ] all=[replay=1 gc-log=1 monitor-size=1536x960 monitor-scale=1.5 ] none=[]"
+check "nested: start records gc-log=1, replay=1, no-cockpit=1, monitor-size=<size>, monitor-scale=<scale> and checks=<mode> in state/run.values for the options given, and nothing for the others" \
+  "both=[$(recorded_start_values --replay --gc-log)] gc-log=[$(recorded_start_values --gc-log)] replay=[$(recorded_start_values --replay)] no-cockpit=[$(recorded_start_values --no-cockpit --replay)] size=[$(recorded_start_values --monitor-size 1536x960)] scale=[$(recorded_start_values --monitor-scale 2)] checks-fixture=[$(recorded_start_values --checks fixture --replay)] checks-gate=[$(recorded_start_values --checks gate)] all=[$(recorded_start_values --monitor-scale 1.5 --replay --checks fixture --monitor-size 1536x960 --gc-log)] none=[$(recorded_start_values)]" \
+  "both=[replay=1 gc-log=1 ] gc-log=[gc-log=1 ] replay=[replay=1 ] no-cockpit=[no-cockpit=1 replay=1 ] size=[monitor-size=1536x960 ] scale=[monitor-scale=2 ] checks-fixture=[replay=1 checks=fixture ] checks-gate=[checks=gate ] all=[replay=1 gc-log=1 monitor-size=1536x960 monitor-scale=1.5 checks=fixture ] none=[]"
 
 # `start` writes the run's cockpit fixture, which the cockpit service serves in
 # fixture mode (it never asks herdr): the checkout's nested-state.json with
@@ -392,6 +414,75 @@ fixture_write_summary+=" laid-out=$(grep -c -x -F '    write_run_cockpit_fixture
 check "nested: start writes the run's cockpit fixture from nested-state.json: every source stamped now, its interval the run's lifetime, no window candidates, a copy kept as written, the path recorded; the checkout's file untouched (needs jq)" \
   "$fixture_write_summary" \
   "exit=0 stamps=[1800000000123456] intervals=[3600] sources=[\"mounts\",\"network\",\"sessions\"] candidates=[] rest-kept=true start-copy=same recorded=1 template=unchanged private=600 now=1 laid-out=1/1"
+
+# What start lays out for --checks, after it records the options (prepare_run_checks), on scratch runs whose fixture
+# write_run_cockpit_fixture wrote: with no --checks nothing changes, byte for byte; with either mode the checks tile
+# sits right after the sessions card in both copies of the fixture, nothing else in the layout moved; fixture writes
+# the run's checks fixture from the running state, stamped now, private, and makes no gate folders; gate makes
+# checks-gate's two folders empty and 0700 where the sampler looks (the run's XDG_RUNTIME_DIR and its HOME's state
+# home), records them and names them on stderr, and writes no checks fixture. This row runs the real jq.
+CHECKS_PREPARE_RUN="$WIRING_TMP/checks-prepare-run"
+CHECKS_PREPARE_NOW_USEC=1800000000000000
+# checks_prepare_verdict <checks mode, or none> prepares a scratch run and prints what start laid out for it.
+checks_prepare_verdict() {
+  local checks_mode="$1" prepare_output prepare_exit start_sum_before served_sum_before layout_cards
+  local clock_before_prepare_usec clock_after_prepare_usec
+  rm -rf "$CHECKS_PREPARE_RUN"
+  if ! mkdir -p "$CHECKS_PREPARE_RUN/state" "$CHECKS_PREPARE_RUN/run" "$CHECKS_PREPARE_RUN/home" ||
+    ! : >"$CHECKS_PREPARE_RUN/state/run.values"; then
+    fatal "cannot lay out $CHECKS_PREPARE_RUN"
+  fi
+  nested_call write_run_cockpit_fixture "$CHECKS_PREPARE_RUN" 3600 "$CHECKS_PREPARE_NOW_USEC" \
+    || fatal "cannot write $CHECKS_PREPARE_RUN's fixture"
+  [[ "$checks_mode" == none ]] || printf 'checks=%s\n' "$checks_mode" >>"$CHECKS_PREPARE_RUN/state/run.values"
+  start_sum_before="$(sha256sum <"$CHECKS_PREPARE_RUN/state/cockpit-fixture.start.json")"
+  served_sum_before="$(sha256sum <"$CHECKS_PREPARE_RUN/state/cockpit-fixture.json")"
+  clock_before_prepare_usec="$(nested_call current_time_usec)"
+  prepare_output="$(nested_call prepare_run_checks "$CHECKS_PREPARE_RUN" 2>&1)"
+  prepare_exit=$?
+  clock_after_prepare_usec="$(nested_call current_time_usec)"
+  layout_cards="$(jq -c '[.state.layout.groups[] | "\(.id):\(.cards | join(","))"]' \
+    "$CHECKS_PREPARE_RUN/state/cockpit-fixture.json" 2>&1)"
+  printf 'exit=%s cards=%s' "$prepare_exit" "$layout_cards"
+  printf ' copies=%s' "$(cmp -s "$CHECKS_PREPARE_RUN/state/cockpit-fixture.json" \
+    "$CHECKS_PREPARE_RUN/state/cockpit-fixture.start.json" && printf same || printf differ)"
+  if [[ "$checks_mode" == none ]]; then
+    printf ' unchanged=%s' "$([[ "$(sha256sum <"$CHECKS_PREPARE_RUN/state/cockpit-fixture.start.json")" == "$start_sum_before" &&
+      "$(sha256sum <"$CHECKS_PREPARE_RUN/state/cockpit-fixture.json")" == "$served_sum_before" ]] && printf yes || printf no)"
+  else
+    printf ' rest-of-layout=%s' "$(jq -n --slurpfile now "$CHECKS_PREPARE_RUN/state/cockpit-fixture.json" \
+      --slurpfile template "$COCKPIT_NESTED_FIXTURE" '($now[0].state.layout | .groups |= map(.cards -= ["checks"])) == $template[0].state.layout' 2>&1)"
+  fi
+  printf ' checks-fixture=%s' "$( [[ -e "$CHECKS_PREPARE_RUN/state/checks-fixture.json" ]] \
+    && jq -c --argjson before "$clock_before_prepare_usec" --argjson after "$clock_after_prepare_usec" \
+      '[.running[0].label, .waitingCount, (.running[0].startedAtUsec >= $before - 95000000
+        and .running[0].startedAtUsec <= $after - 95000000)]' \
+      "$CHECKS_PREPARE_RUN/state/checks-fixture.json" 2>&1 || printf none)"
+  [[ -e "$CHECKS_PREPARE_RUN/state/checks-fixture.json" ]] \
+    && printf '/%s' "$(stat -c %a "$CHECKS_PREPARE_RUN/state/checks-fixture.json")"
+  # shellcheck disable=SC2016  # Expanded by the sh that find starts.
+  printf ' gate-dirs=%s' "$(cd "$CHECKS_PREPARE_RUN" && find run home -name checks -type d \
+    -printf '%p:%m:' -exec sh -c 'find "$1" -mindepth 1 | wc -l' sh {} \; | tr '\n' ' ')"
+  printf 'recorded=%s/%s' \
+    "$(grep -c -x -F "checks-runtime-dir=$CHECKS_PREPARE_RUN/run/checks" "$CHECKS_PREPARE_RUN/state/run.values")" \
+    "$(grep -c -x -F "checks-state-dir=$CHECKS_PREPARE_RUN/home/.local/state/checks" "$CHECKS_PREPARE_RUN/state/run.values")"
+  printf ' named=%s' "$(grep -c -F "checks-gate's folders for the sampler to read, empty: $CHECKS_PREPARE_RUN/run/checks and $CHECKS_PREPARE_RUN/home/.local/state/checks" <<<"$prepare_output")"
+}
+checks_prepare_summary="none: $(checks_prepare_verdict none)"
+checks_prepare_summary+=" fixture: $(checks_prepare_verdict fixture)"
+checks_prepare_summary+=" gate: $(checks_prepare_verdict gate)"
+# start prepares them once it has recorded the options and before either service starts, and a failure to lay them
+# out ends the start (read from its definition, whole lines).
+start_definition="$(nested_call declare -f start_subcommand)"
+# shellcheck disable=SC2016  # Needles: the script's own lines, read as text.
+record_line="$(grep -n -x -F '    if ! record_requested_start_options "$run_dir"; then' <<<"$start_definition" | cut -d: -f1)"
+# shellcheck disable=SC2016  # Needles: the script's own lines, read as text.
+prepare_line="$(grep -n -x -F '    if ! prepare_run_checks "$run_dir"; then' <<<"$start_definition" | cut -d: -f1)"
+checks_prepare_summary+=" after-record=$([[ -n "$record_line" && -n "$prepare_line" ]] && (( record_line < prepare_line )) && printf yes || printf no)"
+rm -rf "$CHECKS_PREPARE_RUN"
+check "nested: start lays the checks tile out after the sessions card in both copies of the fixture for --checks fixture or gate and changes nothing without it; fixture writes the running state stamped now; gate makes checks-gate's two folders empty and private, records and names them (needs jq)" \
+  "$checks_prepare_summary" \
+  "none: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions\"] copies=same unchanged=yes checks-fixture=none gate-dirs=recorded=0/0 named=0 fixture: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions,checks\"] copies=same rest-of-layout=true checks-fixture=[\"npm run lint\",18,true]/600 gate-dirs=recorded=0/0 named=0 gate: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions,checks\"] copies=same rest-of-layout=true checks-fixture=none gate-dirs=run/checks:700:0 home/.local/state/checks:700:0 recorded=1/1 named=1 after-record=yes"
 
 # The sampler program's file name, and the run's copy of it, which start copies the built program to and the in-bus
 # stage starts: pinned here, not read from the script.
@@ -459,6 +550,58 @@ service_start_summary+=" stage-starts-it=$(grep -c -x -F \
 check "nested: the run's fixture reaches the cockpit service alone by RESOURCE_PULSE_COCKPIT_FIXTURE, not the sampler (given it by its option) nor the stage that becomes gnome-shell; a run with no fixture recorded is refused before either service starts" \
   "$service_start_summary" \
   "fixture=0/[cockpit.js:$SERVICE_START_RUN/state/cockpit-fixture.json $SAMPLER_ENTRY_FILE_NAME:unset ]/stage:unset/none no-fixture=2/[]//1 stage-starts-it=1"
+
+# The sampler's arguments in each checks mode, as the in-bus stage starts it (start_nested_sampler): with no --checks
+# the run's sessions fixture alone, as always; with --checks fixture the run's checks fixture too; with gate nothing
+# more (the sampler finds the gate's folders from the run's environment); with --replay --checks fixture the replay
+# service gets the extension and the checks fixture. A fixture run whose checks fixture is missing is refused before
+# the service starts. The stand-ins record their arguments, the run directory written as RUN.
+SAMPLER_ARGUMENTS_RUN="$WIRING_TMP/sampler-arguments-run"
+SAMPLER_ARGUMENTS_STUB_BIN="$WIRING_TMP/sampler-arguments-bin"
+SAMPLER_ARGUMENTS_RECORDS="$WIRING_TMP/sampler-arguments-records"
+# shellcheck disable=SC2016  # The stand-in's own source: its arguments expand when it runs.
+SAMPLER_ARGUMENTS_RECORDER_SOURCE="$(printf '#!/bin/bash\nprintf "%%s %%s\\n" "${0##*/}" "$*" >>%q' \
+  "$SAMPLER_ARGUMENTS_RECORDS")"
+install_stub "$SAMPLER_ARGUMENTS_STUB_BIN" gjs "$SAMPLER_ARGUMENTS_RECORDER_SOURCE"
+# sampler_arguments_verdict <run values...> prints exit/what the stand-in was started with/refused.
+sampler_arguments_verdict() {
+  local sampler_arguments_exit program_path="$SAMPLER_ARGUMENTS_RUN/$NESTED_SAMPLER_PROGRAM_RELATIVE_PATH"
+  if ! rm -rf "$SAMPLER_ARGUMENTS_RUN" || ! mkdir -p "$SAMPLER_ARGUMENTS_RUN/state" "$SAMPLER_ARGUMENTS_RUN/log" \
+    "${program_path%/*}" || ! printf '%s\n' "$SAMPLER_ARGUMENTS_RECORDER_SOURCE" >"$program_path" ||
+    ! chmod 700 "$program_path"; then
+    fatal "cannot lay out $SAMPLER_ARGUMENTS_RUN"
+  fi
+  : >"$SAMPLER_ARGUMENTS_RECORDS"
+  : >"$SAMPLER_ARGUMENTS_RUN/state/cockpit-fixture.json"
+  printf 'cockpit-fixture=%s\n' "$SAMPLER_ARGUMENTS_RUN/state/cockpit-fixture.json" >"$SAMPLER_ARGUMENTS_RUN/state/run.values"
+  if (( $# > 0 )); then printf '%s\n' "$@" >>"$SAMPLER_ARGUMENTS_RUN/state/run.values"; fi
+  if [[ " $* " == *" checks=fixture "* && " $* " != *" no-checks-file "* ]]; then
+    : >"$SAMPLER_ARGUMENTS_RUN/state/checks-fixture.json"
+  fi
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  env PATH="$SAMPLER_ARGUMENTS_STUB_BIN:$PATH" bash -c '
+    source "$1" || exit 99
+    wait_for_nested_service() { return 0; }
+    trap wait EXIT
+    start_nested_sampler "$2"
+    wait
+  ' sampler-arguments "$NESTED_SCRIPT" "$SAMPLER_ARGUMENTS_RUN" >/dev/null 2>&1
+  sampler_arguments_exit=$?
+  printf '%s/[%s]/%s' "$sampler_arguments_exit" \
+    "$(sed "s|$SAMPLER_ARGUMENTS_RUN|RUN|g" "$SAMPLER_ARGUMENTS_RECORDS" | tr '\n' ' ')" \
+    "$( [[ -e "$SAMPLER_ARGUMENTS_RUN/state/refused" ]] \
+      && grep -c -F 'no checks fixture was written for the run' "$SAMPLER_ARGUMENTS_RUN/state/refused" || printf none)"
+}
+sampler_arguments_summary="none=$(sampler_arguments_verdict)"
+sampler_arguments_summary+=" fixture=$(sampler_arguments_verdict checks=fixture)"
+sampler_arguments_summary+=" gate=$(sampler_arguments_verdict checks=gate)"
+sampler_arguments_summary+=" replay-fixture=$(sampler_arguments_verdict replay=1 checks=fixture)"
+sampler_arguments_summary+=" replay=$(sampler_arguments_verdict replay=1)"
+sampler_arguments_summary+=" fixture-missing=$(sampler_arguments_verdict checks=fixture no-checks-file)"
+rm -rf "$SAMPLER_ARGUMENTS_RUN"
+check "nested: the in-bus stage gives the sampler its sessions fixture alone with no --checks, the checks fixture too with --checks fixture, nothing more with gate; the replay service gets the checks fixture after the extension with --replay --checks fixture; a fixture run with no checks fixture is refused before the service starts" \
+  "$sampler_arguments_summary" \
+  "none=0/[$SAMPLER_ENTRY_FILE_NAME --sessions-fixture RUN/state/cockpit-fixture.json ]/none fixture=0/[$SAMPLER_ENTRY_FILE_NAME --sessions-fixture RUN/state/cockpit-fixture.json --checks-fixture RUN/state/checks-fixture.json ]/none gate=0/[$SAMPLER_ENTRY_FILE_NAME --sessions-fixture RUN/state/cockpit-fixture.json ]/none replay-fixture=0/[gjs -m RUN/replay/replay-service.js RUN/data/gnome-shell/extensions/resource-pulse@zvibaratz.github.io RUN/state/checks-fixture.json ]/none replay=0/[gjs -m RUN/replay/replay-service.js RUN/data/gnome-shell/extensions/resource-pulse@zvibaratz.github.io ]/none fixture-missing=2/[]/1"
 
 nested_run screenshot ../escape.png
 check "nested: a screenshot name with a / in it is refused before anything runs" \
@@ -1230,7 +1373,9 @@ replay_start_summary+=" program-started=$(grep -c '^program ' "$NESTED_SERVICE_C
 # Every module the replay service imports is copied beside it: one missing refuses every --replay run at start.
 replay_start_summary+=" copies=$(cmp -s "$NESTED_FILES/$REPLAY_ENTRY_FILE_NAME" "$REPLAY_SERVICE_RUN/$NESTED_REPLAY_MAIN_RELATIVE_PATH" &&
   cmp -s "$NESTED_FILES/replayGenerator.js" "$REPLAY_SERVICE_RUN/replay/replayGenerator.js" &&
-  cmp -s "$NESTED_FILES/privateSessionBus.js" "$REPLAY_SERVICE_RUN/replay/privateSessionBus.js" && printf same || printf differ)"
+  cmp -s "$NESTED_FILES/privateSessionBus.js" "$REPLAY_SERVICE_RUN/replay/privateSessionBus.js" &&
+  cmp -s "$NESTED_FILES/checksServer.js" "$REPLAY_SERVICE_RUN/replay/checksServer.js" &&
+  cmp -s "$NESTED_FILES/checksFileGate.js" "$REPLAY_SERVICE_RUN/replay/checksFileGate.js" && printf same || printf differ)"
 replay_start_summary+=" bus=$([[ "$(<"$NESTED_SERVICE_BUS_SEEN.$REPLAY_ENTRY_FILE_NAME")" == "unix:path=$REPLAY_SERVICE_RUN/bus/session.sock" ]] && printf private || printf other)"
 replay_start_summary+=" allowlist-seen=$(allowlist_names_seen_in "$REPLAY_ENV_NAMES_SEEN") unexpected=[$(unexpected_env_names "$REPLAY_ENV_NAMES_SEEN")]"
 replay_start_summary+=" recorded=$(grep -c -E '^service(-starttime)?=[0-9]+$' "$REPLAY_SERVICE_RUN/state/run.values")"
@@ -1773,7 +1918,7 @@ check "nested: probe-window.js refuses (exit 2) before loading Gtk outside a nes
   "no-title=2/1 bad-title=2/1 outside-a-run=2/1 runtime-not-the-run's=2/1 live-display=2/1"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=70
+EXPECTED_ROWS=73
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

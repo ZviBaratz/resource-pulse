@@ -1,0 +1,305 @@
+{
+  "running": {
+    "isGateInstalled": true,
+    "running": [
+      {
+        "label": "npm run lint",
+        "isExclusive": false,
+        "startedAtSecondsAgo": 95,
+        "neededMemoryBytes": 1610612736
+      }
+    ],
+    "waiting": [
+      {
+        "label": "cargo test",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 340,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "pre-commit",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 300,
+        "neededMemoryBytes": 1572864000
+      },
+      {
+        "label": "gjs unit tests",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 260,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "shellcheck",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 200,
+        "neededMemoryBytes": 268435456
+      },
+      {
+        "label": "sampler bus table",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 150,
+        "neededMemoryBytes": 2147483648
+      }
+    ],
+    "waitingCount": 18,
+    "hold": null,
+    "latest": {
+      "label": "pytest",
+      "endedAtSecondsAgo": 100
+    },
+    "hour": "..rrre....rrrrrre...rrrre.....rrrrrrrre...rrre..rrrrre..errr",
+    "hourLastMinuteSecondsAgo": 0
+  },
+  "running-long-label": {
+    "isGateInstalled": true,
+    "running": [
+      {
+        "label": "cargo test --workspace --all-targets --all-features --offline -q",
+        "isExclusive": false,
+        "startedAtSecondsAgo": 45,
+        "neededMemoryBytes": 4294967296
+      }
+    ],
+    "waiting": [
+      {
+        "label": "cargo test",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 340,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "pre-commit",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 300,
+        "neededMemoryBytes": 1572864000
+      },
+      {
+        "label": "gjs unit tests",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 260,
+        "neededMemoryBytes": 1073741824
+      }
+    ],
+    "waitingCount": 3,
+    "hold": null,
+    "latest": {
+      "label": "npm run lint",
+      "endedAtSecondsAgo": 50
+    },
+    "hour": "..rrre....rrrrrre...rrrre.....rrrrrrrre...rrre..rrrrre..rrer",
+    "hourLastMinuteSecondsAgo": 0
+  },
+  "two-running": {
+    "isGateInstalled": true,
+    "running": [
+      {
+        "label": "npm run lint",
+        "isExclusive": false,
+        "startedAtSecondsAgo": 130,
+        "neededMemoryBytes": 1610612736
+      },
+      {
+        "label": "cargo build",
+        "isExclusive": false,
+        "startedAtSecondsAgo": 40,
+        "neededMemoryBytes": 3221225472
+      }
+    ],
+    "waiting": [
+      {
+        "label": "pre-commit",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 300,
+        "neededMemoryBytes": 1572864000
+      },
+      {
+        "label": "gjs unit tests",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 260,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "shellcheck",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 200,
+        "neededMemoryBytes": 268435456
+      }
+    ],
+    "waitingCount": 7,
+    "hold": null,
+    "latest": {
+      "label": "pytest",
+      "endedAtSecondsAgo": 140
+    },
+    "hour": "..rrre....rrrrrre...rrrre.....rrrrrrrre...rrre..rrrrre..rerr",
+    "hourLastMinuteSecondsAgo": 0
+  },
+  "between": {
+    "isGateInstalled": true,
+    "running": [],
+    "waiting": [
+      {
+        "label": "cargo test",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 340,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "pre-commit",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 300,
+        "neededMemoryBytes": 1572864000
+      },
+      {
+        "label": "gjs unit tests",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 260,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "shellcheck",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 200,
+        "neededMemoryBytes": 268435456
+      },
+      {
+        "label": "sampler bus table",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 150,
+        "neededMemoryBytes": 2147483648
+      }
+    ],
+    "waitingCount": 18,
+    "hold": {
+      "sinceSecondsAgo": 20,
+      "waitsOn": "turn",
+      "reason": null
+    },
+    "latest": {
+      "label": "npm run lint",
+      "endedAtSecondsAgo": 20
+    },
+    "hour": "..rrre....rrrrrre...rrrre.....rrrrrrrre...rrre..rrrrre..rrre",
+    "hourLastMinuteSecondsAgo": 0
+  },
+  "held": {
+    "isGateInstalled": true,
+    "running": [],
+    "waiting": [
+      {
+        "label": "cargo test",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 340,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "pre-commit",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 300,
+        "neededMemoryBytes": 1572864000
+      },
+      {
+        "label": "gjs unit tests",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 260,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "shellcheck",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 200,
+        "neededMemoryBytes": 268435456
+      },
+      {
+        "label": "sampler bus table",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 150,
+        "neededMemoryBytes": 2147483648
+      }
+    ],
+    "waitingCount": 18,
+    "hold": {
+      "sinceSecondsAgo": 180,
+      "waitsOn": "memory",
+      "reason": "waiting for memory"
+    },
+    "latest": {
+      "label": "npm run lint",
+      "endedAtSecondsAgo": 180
+    },
+    "hour": ".rrre....rrrrrre...rrrre.....rrrrrrrre...rrre..rrrrre..re...",
+    "hourLastMinuteSecondsAgo": 0
+  },
+  "held-long": {
+    "isGateInstalled": true,
+    "running": [],
+    "waiting": [
+      {
+        "label": "cargo test",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 540,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "pre-commit",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 500,
+        "neededMemoryBytes": 1572864000
+      },
+      {
+        "label": "gjs unit tests",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 460,
+        "neededMemoryBytes": 1073741824
+      },
+      {
+        "label": "shellcheck",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 400,
+        "neededMemoryBytes": 268435456
+      },
+      {
+        "label": "sampler bus table",
+        "isExclusive": false,
+        "arrivedAtSecondsAgo": 350,
+        "neededMemoryBytes": 2147483648
+      }
+    ],
+    "waitingCount": 18,
+    "hold": {
+      "sinceSecondsAgo": 360,
+      "waitsOn": "memory",
+      "reason": "waiting for memory"
+    },
+    "latest": {
+      "label": "npm run lint",
+      "endedAtSecondsAgo": 360
+    },
+    "hour": "re....rrrrrre...rrrre.....rrrrrrrre...rrre..rrrrre..re......",
+    "hourLastMinuteSecondsAgo": 0
+  },
+  "idle": {
+    "isGateInstalled": true,
+    "running": [],
+    "waiting": [],
+    "waitingCount": 0,
+    "hold": null,
+    "latest": {
+      "label": "pre-commit",
+      "endedAtSecondsAgo": 420
+    },
+    "hour": "....rrrrrre...rrrre.....rrrrrrrre...rrre..rrrrre..rre.......",
+    "hourLastMinuteSecondsAgo": 0
+  },
+  "no-gate": {
+    "isGateInstalled": false,
+    "running": [],
+    "waiting": [],
+    "waitingCount": 0,
+    "hold": null,
+    "latest": null,
+    "hour": null,
+    "hourLastMinuteSecondsAgo": null
+  },
+  "unreadable": null
+}
