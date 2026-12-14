@@ -7,9 +7,9 @@
 // - A trace's present is its figure and the lines under it, across the now column.
 // - A strip's present is its meter's row: the meter, its name and its percentage, from the meter to the now column's
 //   end, a meter row high from the top of its name (centred on the meter). Without a pressure history the strips have
-//   no room, and neither have their presents (NO_ROOM_BOX): there is no five-minute peak to read, so no pointer reads
-//   one, nor the meter's short form in full, beside the live percentage of the meters, which then stand in one row
-//   under the axis.
+//   no room, and neither have their presents (NO_ROOM_BOX): there is no five-minute peak to read beside the live
+//   percentage of the meters, which then stand in one row under the axis. No pointer reads one there, nor the meter's
+//   short form in full.
 // - The agents strip's present is its present line, a meter row high; the medium and small forms have no agents track,
 //   so no room: no pointer reaches it.
 //
