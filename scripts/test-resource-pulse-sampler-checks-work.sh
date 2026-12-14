@@ -349,6 +349,7 @@ check "it reads nothing again" "$(answer 7)" "unchanged running=0 waiting=3 held
 echo "A tick after the machine's heartbeat: its times and its load from $MACHINE_LOAD to $MACHINE_HEARTBEAT_LOAD"
 check "it lists the machines' folder alone" "$(tick_field 8 listed)" "$MACHINES_RELATIVE"
 check "it opens the machine's file once" "$(tick_field 8 opened)" "$MACHINE_RELATIVE"
+check "it looks at the four folders alone" "$(tick_field 8 looked-at)" "$(joined "${LOOKED_FOLDERS[@]}")"
 check "its calls are within the bound of what it reads" \
   "$(within_bound "$(tick_field 8 calls)" "$(most_calls_of_tick 8)")" within
 check "the machine reads the same: nothing would be sent" "$(answer 8)" \
@@ -363,7 +364,7 @@ check "no tick starts a thread or a process, or names a path outside the root" \
   "$(awk '/^(started|elsewhere) / { print }' "$WORK_DIR/ticks.read" | paste -sd' ' -)" ""
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=36
+EXPECTED_ROWS=37
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

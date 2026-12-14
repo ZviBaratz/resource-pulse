@@ -705,7 +705,7 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   stats and herdr requests, its system calls, which of its two threads makes them, and the processes and threads it
   starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace`, `gjs` (the fake herdr) and util-linux's
   `script`.
-- `scripts/test-resource-pulse-sampler-checks-work.sh` (36 checks): what the reader of
+- `scripts/test-resource-pulse-sampler-checks-work.sh` (37 checks): what the reader of
   [checks-gate](https://github.com/ZviBaratz/checks-gate)'s files does on one tick, counted under `strace`: the files it
   opens, the folders it lists, its other looks at a path and its system calls, at the first read, with nothing changed,
   after a ticket's heartbeat, after a check ended, and after another machine's file was written and its link's
@@ -2574,7 +2574,7 @@ counts are the reader's own and no bus is needed:
 | nothing changed, the machine's file there | 0 | 0 | 4 | 4 |
 | after the machine's heartbeat | 1 | 1 | 4 | 15 (the bound is 17) |
 
-Until the fifth tick the gate has no folder of other machines, nor one of checks sent to them, as on a machine with
+Through the fifth tick the gate has no folder of other machines, nor one of checks sent to them, as on a machine with
 none set up; each tick looks at both all the same.
 
 - **A tick looks at the gate's four folders, `queue/` and `runs/`, `machines/` and `remote-runs/`, and reads nothing

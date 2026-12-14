@@ -6,7 +6,8 @@
 //!
 //! It is the probe of `scripts/test-resource-pulse-sampler-checks-work.sh`, which runs it under
 //! `strace` and counts what each tick does between the line it reads and the line it writes. It is
-//! not part of the program: nothing in the program calls the reader yet.
+//! not part of the program, which runs the same reader on each watched tick: the probe runs it
+//! alone, so the counts are the reader's own and no bus is needed.
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;

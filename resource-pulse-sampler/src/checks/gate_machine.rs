@@ -9,8 +9,9 @@ use super::machines_state::MachineRefusal;
 
 /// The one format number this reader knows, as the file writes it.
 const KNOWN_FORMAT: u64 = 1;
-/// A job's `source` when a `checks` call sent it, and when it was started on the machine directly.
+/// A job's `source` when a `checks` call sent it.
 const SENT_BY_CHECKS_SOURCE: &str = "checks";
+/// A job's `source` when it was started on the machine directly.
 const STARTED_THERE_SOURCE: &str = "other";
 /// Microseconds in a second.
 const MICROSECONDS_PER_SECOND: u64 = 1_000_000;

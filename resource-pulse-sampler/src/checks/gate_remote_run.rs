@@ -10,8 +10,9 @@ use super::gate_run::{run_name_parts, ProcessStart};
 use super::key_value_text::{value_of, whole_number};
 use super::machines_state::RemoteRunPhase;
 
-/// The key of the file's format number, and the one number this reader knows.
+/// The key of the file's format number.
 const FORMAT_KEY: &str = "format";
+/// The one format number this reader knows.
 const KNOWN_FORMAT: &str = "1";
 /// Microseconds in a second.
 const MICROSECONDS_PER_SECOND: u64 = 1_000_000;
