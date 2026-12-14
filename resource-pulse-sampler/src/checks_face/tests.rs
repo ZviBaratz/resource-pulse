@@ -8,7 +8,7 @@ use crate::checks::checks_state::Checks;
 const SERVICE_STARTED_AT_USEC: u64 = 1_794_000_000_000_000;
 const PUBLISHED_AT_USEC: u64 = 1_794_000_002_000_000;
 /// The text of the checks of a machine without the gate, as `JSON.stringify` writes them.
-const WITHOUT_GATE_TEXT: &str = r#"{"isGateInstalled":false,"running":[],"waiting":[],"waitingCount":0,"hold":null,"latest":null,"hour":null,"hourLastMinuteUsec":null}"#;
+const WITHOUT_GATE_TEXT: &str = r#"{"isGateInstalled":false,"running":[],"waiting":[],"waitingCount":0,"hold":null,"latest":null,"hour":null,"hourLastMinuteUsec":null,"machines":[]}"#;
 
 /// The checks of a machine without the gate, as published.
 fn without_gate() -> PublishedChecks {

@@ -1,0 +1,268 @@
+//! The other machines' part of the reader: on each tick it is given, it looks at the gate's
+//! `machines/` and `remote-runs/` folders, and reads them again only when one changed.
+//!
+//! - **The look.** The two folders' modification times, with the gate reader's rule for a change
+//!   within one step of the coarse clock ([`super::gate_reader::FOLDER_TIME_STEP_USEC`]). A
+//!   machine's link replaces its file whole on every good line, about every 10 s, so a machine that
+//!   answers changes its folder that often: the file is read again then, and its figures are kept
+//!   as coarse as they are published, so a line with nothing new in it reads the same.
+//! - **With neither folder changed** a machine can still go silent, by its age alone, and a run
+//!   sent to a machine can still end, when its `checks` is killed. So each live remote run's
+//!   process is looked at, and each machine's silence is worked out from the `checked_at` kept at
+//!   the read, with no call.
+//! - **The read.** Both folders are listed; in `machines/` each name not starting with `.` is read,
+//!   at most [`MACHINE_FILE_MOST_BYTES`] of it, and in `remote-runs/` each name that is a run's,
+//!   with its process's `stat` line. A folder that is not there holds nothing, and is not listed.
+//! - **The join.** A live remote run naming machine M and run R is the job of M's file whose
+//!   `remote_run` is R, which then gains the run's phase and its `checks` process. With no such
+//!   job the run is one more job of M's, made from the run. A run whose machine has no file is not
+//!   shown: the tile draws one part for each file.
+
+use std::path::Path;
+
+use super::gate_files::{GateFiles, SpanStart};
+use super::gate_machine::{parse_machine, GateMachine};
+use super::gate_paths::GatePaths;
+use super::gate_reader::{is_within_clock_step, modified_usec_of};
+use super::gate_remote_run::{parse_remote_run, GateRemoteRun};
+use super::gate_run::{is_process_alive, run_name_parts};
+use super::machines_state::{Machine, MachineJob};
+
+/// How long a machine may go unheard before it is silent: its link hears from it at least once a
+/// minute while it answers, so 150 s is two lines missed and some.
+pub const MACHINE_SILENCE_AGE_USEC: u64 = 150_000_000;
+/// The most bytes of a machine's file read: twice the 8192 bytes at which the link drops a line it
+/// is sent. A longer file is left alone.
+pub const MACHINE_FILE_MOST_BYTES: u64 = 16_384;
+/// What a machine's file name that is not to be read starts with: a half-written file, or a note.
+const HIDDEN_NAME_PREFIX: char = '.';
+
+/// The other machines' part of the reader, and what it keeps between ticks.
+#[derive(Debug, Default)]
+pub struct MachinesReader {
+    /// The two folders' times as last read, when neither was within a clock step of its read.
+    seen_folder_times: Option<(Option<u64>, Option<u64>)>,
+    /// Each machine's file as last read, by name.
+    machine_files: Vec<GateMachine>,
+    /// The remote runs whose `checks` lived at the last look, by their process.
+    live_remote_runs: Vec<GateRemoteRun>,
+    /// The machines, as last worked out: one for each of [`Self::machine_files`], in its order.
+    machines: Vec<Machine>,
+}
+
+impl MachinesReader {
+    /// A reader that has read nothing yet.
+    pub fn new() -> MachinesReader {
+        MachinesReader::default()
+    }
+
+    /// The machines, as last worked out.
+    pub fn machines(&self) -> &[Machine] {
+        &self.machines
+    }
+
+    /// Looks at the gate at `paths` through `files` at `now_usec`, wall-clock microseconds since
+    /// 1970, and reads its two folders again when one changed. Returns whether the machines
+    /// differ from those worked out before.
+    pub fn tick(&mut self, files: &impl GateFiles, paths: &GatePaths, now_usec: u64) -> bool {
+        let folder_times = (
+            modified_usec_of(files, &paths.machines_folder),
+            modified_usec_of(files, &paths.remote_runs_folder),
+        );
+        if self.seen_folder_times == Some(folder_times) {
+            let has_remote_run_ended = self.drop_ended_remote_runs(files, paths);
+            if !has_remote_run_ended && !self.has_silence_flipped(now_usec) {
+                return false;
+            }
+        } else {
+            self.read(files, paths, folder_times);
+            let is_racy = is_within_clock_step(folder_times.0, now_usec)
+                || is_within_clock_step(folder_times.1, now_usec);
+            self.seen_folder_times = (!is_racy).then_some(folder_times);
+        }
+        let machines = joined_machines(&self.machine_files, &self.live_remote_runs, now_usec);
+        if machines == self.machines {
+            return false;
+        }
+        self.machines = machines;
+        true
+    }
+
+    /// Reads both folders again; one whose time could not be looked at holds nothing.
+    fn read(
+        &mut self,
+        files: &impl GateFiles,
+        paths: &GatePaths,
+        folder_times: (Option<u64>, Option<u64>),
+    ) {
+        self.machine_files = match folder_times.0 {
+            Some(_) => read_machine_files(files, &paths.machines_folder),
+            None => Vec::new(),
+        };
+        self.live_remote_runs = match folder_times.1 {
+            Some(_) => read_live_remote_runs(files, paths),
+            None => Vec::new(),
+        };
+    }
+
+    /// Passes over the remote runs whose `checks` has gone since the last look. Returns whether
+    /// one had.
+    fn drop_ended_remote_runs(&mut self, files: &impl GateFiles, paths: &GatePaths) -> bool {
+        let live_count_before = self.live_remote_runs.len();
+        self.live_remote_runs
+            .retain(|remote_run| is_process_alive(files, paths, remote_run.outer));
+        self.live_remote_runs.len() != live_count_before
+    }
+
+    /// Whether a machine has gone silent, or answers again, by its kept `checked_at` alone.
+    fn has_silence_flipped(&self, now_usec: u64) -> bool {
+        self.machine_files
+            .iter()
+            .zip(&self.machines)
+            .any(|(machine_file, machine)| {
+                is_answering_at(machine_file, now_usec) != machine.is_answering
+            })
+    }
+}
+
+/// Each machine's file in `machines_folder` that this reader reads, by name.
+fn read_machine_files(files: &impl GateFiles, machines_folder: &Path) -> Vec<GateMachine> {
+    let mut names: Vec<String> = files
+        .entry_names(machines_folder)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| !name.starts_with(HIDDEN_NAME_PREFIX))
+        .collect();
+    names.sort_unstable();
+    names
+        .iter()
+        .filter_map(|name| {
+            let text = read_bounded_text(files, &machines_folder.join(name))?;
+            parse_machine(name, &text)
+        })
+        .collect()
+}
+
+/// A machine's whole file as text, every byte that is not UTF-8 replaced; `None` when it cannot be
+/// read, or is longer than [`MACHINE_FILE_MOST_BYTES`].
+fn read_bounded_text(files: &impl GateFiles, path: &Path) -> Option<String> {
+    let span = files
+        .read_span(path, SpanStart::At(0), MACHINE_FILE_MOST_BYTES)
+        .ok()?;
+    if span.file_length > MACHINE_FILE_MOST_BYTES {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&span.bytes).into_owned())
+}
+
+/// The remote runs in the gate's `remote-runs/` folder whose `checks` lives, by their process.
+fn read_live_remote_runs(files: &impl GateFiles, paths: &GatePaths) -> Vec<GateRemoteRun> {
+    let remote_runs_folder = &paths.remote_runs_folder;
+    let mut live_remote_runs: Vec<GateRemoteRun> = files
+        .entry_names(remote_runs_folder)
+        .unwrap_or_default()
+        .iter()
+        .filter(|name| run_name_parts(name).is_some())
+        .filter_map(|name| {
+            let text = files.read_to_text(&remote_runs_folder.join(name)).ok()?;
+            parse_remote_run(name, &text)
+        })
+        .filter(|remote_run| is_process_alive(files, paths, remote_run.outer))
+        .collect();
+    // A folder lists its names in an order of its own: this one keeps the join's the same.
+    live_remote_runs
+        .sort_by_key(|remote_run| (remote_run.outer.pid, remote_run.outer.start_time_ticks));
+    live_remote_runs
+}
+
+/// Whether a machine whose file is `machine_file` answers at `now_usec`: its link holds a
+/// connection, and heard from it within [`MACHINE_SILENCE_AGE_USEC`]. A `checked_at` ahead of the
+/// tick, as after the wall clock was set back, is no age.
+fn is_answering_at(machine_file: &GateMachine, now_usec: u64) -> bool {
+    let unheard_usec = now_usec.saturating_sub(machine_file.checked_at_usec);
+    machine_file.is_reachable && unheard_usec <= MACHINE_SILENCE_AGE_USEC
+}
+
+/// The machines of these files, each joined to the live remote runs that name it, at `now_usec`.
+fn joined_machines(
+    machine_files: &[GateMachine],
+    live_remote_runs: &[GateRemoteRun],
+    now_usec: u64,
+) -> Vec<Machine> {
+    machine_files
+        .iter()
+        .map(|machine_file| machine_of(machine_file, live_remote_runs, now_usec))
+        .collect()
+}
+
+/// One machine, its jobs joined to the live remote runs that name it, the earliest started first.
+fn machine_of(
+    machine_file: &GateMachine,
+    live_remote_runs: &[GateRemoteRun],
+    now_usec: u64,
+) -> Machine {
+    let is_answering = is_answering_at(machine_file, now_usec);
+    let mut jobs: Vec<MachineJob> = machine_file
+        .jobs
+        .iter()
+        .map(|job| MachineJob {
+            label: job.label.clone(),
+            project: job.project.clone(),
+            started_at_usec: job.started_at_usec,
+            is_sent_by_checks: job.is_sent_by_checks,
+            phase: None,
+            pid: None,
+        })
+        .collect();
+    let remote_runs_of_machine = live_remote_runs
+        .iter()
+        .filter(|remote_run| remote_run.machine == machine_file.name);
+    for remote_run in remote_runs_of_machine {
+        let joined_index = machine_file
+            .jobs
+            .iter()
+            .position(|job| job.remote_run.as_deref() == Some(remote_run.remote_run.as_str()));
+        match joined_index.and_then(|index| jobs.get_mut(index)) {
+            Some(joined_job) => {
+                joined_job.phase = remote_run.phase;
+                joined_job.pid = Some(remote_run.outer.pid);
+            }
+            None => jobs.push(job_of_remote_run(remote_run)),
+        }
+    }
+    // A stable sort: jobs that started together, or whose start is not known, keep their order.
+    jobs.sort_by_key(|job| (job.started_at_usec.is_none(), job.started_at_usec));
+    Machine {
+        name: machine_file.name.clone(),
+        is_answering,
+        last_answer_at_usec: if is_answering {
+            None
+        } else {
+            machine_file.state_at_usec
+        },
+        is_accepting: machine_file.is_accepting,
+        refuses_because: machine_file.refuses_because,
+        load: machine_file.load,
+        load_limit: machine_file.load_limit,
+        cpu_count: machine_file.cpu_count,
+        available_memory_gib: machine_file.available_memory_gib,
+        slot_count: machine_file.slot_count,
+        waiting_count: machine_file.waiting_count,
+        jobs,
+    }
+}
+
+/// The job of a remote run its machine's file does not list yet, as one sent through `checks`.
+fn job_of_remote_run(remote_run: &GateRemoteRun) -> MachineJob {
+    MachineJob {
+        label: remote_run.label.clone(),
+        project: remote_run.project.clone(),
+        started_at_usec: remote_run.started_at_usec,
+        is_sent_by_checks: Some(true),
+        phase: remote_run.phase,
+        pid: Some(remote_run.outer.pid),
+    }
+}
+
+#[cfg(test)]
+mod tests;

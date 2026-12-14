@@ -15,6 +15,9 @@
 //!   looked at again once it is old enough to have gone stale, and at every tick while it is
 //!   stale or ahead of the tick, as after the wall clock was set back; a fresh one touched every
 //!   10 s is looked at about once in 50 s.
+//! - **Other machines** are looked at on every tick too, by their own two folders
+//!   ([`super::machines_reader`]): a change there makes the checks again with the queue as it
+//!   was read, and reads nothing of the queue.
 //! - **The read.** Both folders are listed; a ticket is read when its name is new, and so is the
 //!   first one's, whose reason is shown; each record whose name is a run's, as a record can
 //!   outlive its run; and the journal's new lines. Each ticket's time is looked at, for the order
@@ -34,6 +37,7 @@ use super::gate_run::{
 };
 use super::gate_ticket::{admission_order, parse_ticket, ticket_name_parts, GateTicket};
 use super::journal_tail::JournalTail;
+use super::machines_reader::MachinesReader;
 use crate::ports::ReadFailure;
 
 /// How long a ticket may go untouched before the queue passes over it: its owner is stopped,
@@ -93,6 +97,8 @@ pub struct ChecksGateReader<Files: GateFiles> {
     /// The checks running, as last read.
     live_runs: Vec<LiveRun>,
     journal: JournalTail,
+    /// The other machines' part, which looks at `machines/` and `remote-runs/`.
+    machines: MachinesReader,
     checks: Checks,
 }
 
@@ -106,6 +112,7 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             tickets: HashMap::new(),
             live_runs: Vec::new(),
             journal: JournalTail::new(),
+            machines: MachinesReader::new(),
             checks: Checks::without_gate(),
         }
     }
@@ -123,18 +130,21 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             modified_usec_of(&self.files, &self.paths.runs_folder),
         );
         let has_folder_changed = self.seen_folder_times != Some(folder_times);
-        if !has_folder_changed && !self.has_changed_unseen(now_usec) {
-            return TickOutcome::Unchanged;
+        let has_queue_changed = has_folder_changed || self.has_changed_unseen(now_usec);
+        let have_machines_changed = self.machines.tick(&self.files, &self.paths, now_usec);
+        if !has_queue_changed {
+            if !have_machines_changed {
+                return TickOutcome::Unchanged;
+            }
+            // No gate, no machines: its folders are under the gate's runtime folder.
+            if self.checks.is_gate_installed {
+                self.checks.machines = self.machines.machines().to_vec();
+            }
+            return TickOutcome::Read;
         }
         self.read(now_usec);
-        // A folder's time ahead of the tick, as after the wall clock was set back, is no sign of a
-        // change in this clock step.
-        let is_within_clock_step = |time_usec: Option<u64>| {
-            time_usec.is_some_and(|time_usec| {
-                now_usec >= time_usec && now_usec - time_usec < FOLDER_TIME_STEP_USEC
-            })
-        };
-        let is_racy = is_within_clock_step(folder_times.0) || is_within_clock_step(folder_times.1);
+        let is_racy = is_within_clock_step(folder_times.0, now_usec)
+            || is_within_clock_step(folder_times.1, now_usec);
         self.seen_folder_times = (!is_racy).then_some(folder_times);
         TickOutcome::Read
     }
@@ -378,13 +388,24 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             latest,
             hour,
             hour_last_minute_usec,
+            machines: self.machines.machines().to_vec(),
         }
     }
 }
 
+/// Whether a folder whose time is `time_usec` may have changed again since, within the same step
+/// of the coarse clock as `now_usec`: its time is within [`FOLDER_TIME_STEP_USEC`] before it. A
+/// time ahead of the tick, as after the wall clock was set back, is no sign of a change in this
+/// clock step.
+pub(super) fn is_within_clock_step(time_usec: Option<u64>, now_usec: u64) -> bool {
+    time_usec.is_some_and(|time_usec| {
+        now_usec >= time_usec && now_usec - time_usec < FOLDER_TIME_STEP_USEC
+    })
+}
+
 /// The modification time of the file at `path`, in microseconds; `None` when it cannot be looked
 /// at.
-fn modified_usec_of(files: &impl GateFiles, path: &Path) -> Option<u64> {
+pub(super) fn modified_usec_of(files: &impl GateFiles, path: &Path) -> Option<u64> {
     let modified_nsec = files.modified_nsec(path).ok()?;
     Some(modified_nsec / NANOSECONDS_PER_MICROSECOND)
 }

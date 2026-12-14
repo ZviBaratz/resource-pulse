@@ -10,6 +10,7 @@ use std::rc::Rc;
 use super::*;
 use crate::checks::checks_state::WaitingCheck;
 use crate::checks::gate_files::RealGateFiles;
+use crate::checks::machines_state::{Machine, MachineJob, RemoteRunPhase};
 use crate::checks::published_checks::CheckSession;
 use crate::checks::test_support::TestRoot;
 
@@ -65,18 +66,28 @@ fn gate_origin_with_waiting(
     root: &TestRoot,
     waiting: Vec<WaitingCheck>,
 ) -> GateOrigin {
+    let checks = Checks {
+        is_gate_installed: true,
+        waiting_count: waiting.len(),
+        waiting,
+        ..Checks::without_gate()
+    };
+    gate_origin_with_checks(script, root, checks)
+}
+
+/// The gate's origin over scripted readers whose checks are `checks`, the processes' status files
+/// under `root`.
+fn gate_origin_with_checks(
+    script: &Rc<RefCell<ReaderScript>>,
+    root: &TestRoot,
+    checks: Checks,
+) -> GateOrigin {
     let shared_script = Rc::clone(script);
     let make_look: MakeGateLook = Box::new(move || {
         shared_script.borrow_mut().made_count += 1;
-        let checks = Checks {
-            is_gate_installed: true,
-            waiting_count: waiting.len(),
-            waiting: waiting.clone(),
-            ..Checks::without_gate()
-        };
         Box::new(ScriptedLook {
             script: Rc::clone(&shared_script),
-            checks,
+            checks: checks.clone(),
         })
     });
     GateOrigin::new(make_look, Box::new(RealGateFiles), root.path.clone())
@@ -232,4 +243,68 @@ fn no_gate_is_always_the_checks_of_a_machine_without_one() {
         ),
         (Some(false), 0, Some(0.0))
     );
+}
+
+/// A job that a check sent to another machine names its session as a check here does, by the
+/// parents of its `checks` process, with no check listed here; a job started on the machine
+/// directly names none, and asks for no walk.
+#[test]
+fn a_job_sent_to_another_machine_names_the_session_of_its_checks_process() {
+    let root = TestRoot::new();
+    root.write(
+        &format!("proc/{CHECK_PID}/status"),
+        &format!("PPid:\t{CLAUDE_PID}\n"),
+    );
+    let job_of = |pid: Option<u32>| MachineJob {
+        label: Some("npm test".to_string()),
+        project: Some("web".to_string()),
+        started_at_usec: Some(NOW_USEC),
+        is_sent_by_checks: Some(pid.is_some()),
+        phase: pid.map(|_| RemoteRunPhase::Running),
+        pid,
+    };
+    let machine = Machine {
+        name: "build-box".to_string(),
+        is_answering: true,
+        last_answer_at_usec: None,
+        is_accepting: Some(true),
+        refuses_because: None,
+        load: Some(6),
+        load_limit: Some(14.0),
+        cpu_count: Some(16),
+        available_memory_gib: Some(21),
+        slot_count: Some(2),
+        waiting_count: Some(0),
+        jobs: vec![job_of(Some(CHECK_PID)), job_of(None)],
+    };
+    let checks = Checks {
+        is_gate_installed: true,
+        machines: vec![machine],
+        ..Checks::without_gate()
+    };
+    let script = Rc::new(RefCell::new(ReaderScript {
+        next_outcome: Some(TickOutcome::Read),
+        ..ReaderScript::default()
+    }));
+    let mut origin = gate_origin_with_checks(&script, &root, checks);
+    let one_session = || {
+        let session = CheckSession {
+            id: "w1:p1".to_string(),
+            name: "billing".to_string(),
+        };
+        HashMap::from([(CLAUDE_PID, session)])
+    };
+    let sampled = ChecksSessions {
+        sample_key: Some(7),
+        make: &one_session,
+    };
+    let ChecksLook::Made(Some(checks)) = origin.look(NOW_USEC, &sampled) else {
+        panic!("the checks were not made");
+    };
+    let session_names: Vec<Option<&str>> = checks.machines[0]
+        .jobs
+        .iter()
+        .map(|job| job.session_name.as_deref())
+        .collect();
+    assert_eq!(session_names, [Some("billing"), None]);
 }

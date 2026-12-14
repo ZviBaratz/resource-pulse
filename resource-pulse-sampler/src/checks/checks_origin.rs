@@ -8,7 +8,8 @@
 //! later names its checks. Nothing else makes them: a look at an unchanged gate between samples of
 //! the sessions allocates nothing, and a new sample costs, while any check is listed, the sessions
 //! by their process and one match of the listed checks' kept chains ([`super::check_sessions`]), not
-//! the checks made again; with none listed, nothing.
+//! the checks made again; with none listed, nothing. A job on another machine that a check sent
+//! from here counts as a listed check: it names its session the same way.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -57,8 +58,9 @@ pub struct ChecksSessions<'a> {
 pub enum ChecksLook {
     /// Nothing was made again: the checks are those made last.
     Unchanged,
-    /// The checks were made again: these, `None` for checks that could not be read.
-    Made(Option<PublishedChecks>),
+    /// The checks were made again: these, `None` for checks that could not be read. Boxed, as the
+    /// checks are many times the size of the other variant.
+    Made(Option<Box<PublishedChecks>>),
 }
 
 /// The gate as a source of checks: its reader, and what names each check's session.
@@ -109,8 +111,7 @@ impl GateOrigin {
         }
         self.sessions_key_made_with = sessions.sample_key;
         let checks_read = self.look.checks();
-        let is_any_check_listed =
-            !checks_read.running.is_empty() || !checks_read.waiting.is_empty();
+        let is_any_check_listed = checks_read.listed_process_ids().next().is_some();
         let sessions_by_process = if sessions.sample_key.is_some() && is_any_check_listed {
             (sessions.make)()
         } else {
@@ -126,22 +127,17 @@ impl GateOrigin {
             session_by_check_pid.get(&pid).cloned().flatten()
         });
         self.session_by_check_pid_made_with = session_by_check_pid;
-        ChecksLook::Made(Some(checks))
+        ChecksLook::Made(Some(Box::new(checks)))
     }
 
-    /// The session each check of the last read is matched to, by its pid; the chains of checks no
-    /// longer listed are forgotten.
+    /// The session each check of the last read is matched to, by its pid, and each job a check sent
+    /// to another machine; the chains of checks no longer listed are forgotten.
     fn match_listed_checks(
         &mut self,
         sessions_by_process: &SessionByProcessId,
     ) -> SessionByCheckPid {
         let checks = self.look.checks();
-        let listed_pids: HashSet<u32> = checks
-            .running
-            .iter()
-            .map(|check| check.pid)
-            .chain(checks.waiting.iter().map(|check| check.pid))
-            .collect();
+        let listed_pids: HashSet<u32> = checks.listed_process_ids().collect();
         self.ancestors.keep_only(&listed_pids);
         let (ancestors, files, fs_root) = (
             &mut self.ancestors,
@@ -181,10 +177,10 @@ impl ChecksOrigin {
     pub fn look(&mut self, now_usec: u64, sessions: &ChecksSessions) -> Result<ChecksLook, String> {
         match self {
             ChecksOrigin::Gate(gate_origin) => Ok(gate_origin.look(now_usec, sessions)),
-            ChecksOrigin::NoGate => Ok(ChecksLook::Made(Some(PublishedChecks::of_gate(
+            ChecksOrigin::NoGate => Ok(ChecksLook::Made(Some(Box::new(PublishedChecks::of_gate(
                 &Checks::without_gate(),
                 |_| None,
-            )))),
+            ))))),
             ChecksOrigin::Fixture(checks_fixture) => match checks_fixture.look()? {
                 ChecksFixtureLook::Unchanged => Ok(ChecksLook::Unchanged),
                 ChecksFixtureLook::Read(checks) => Ok(ChecksLook::Made(checks)),

@@ -15,17 +15,22 @@
 #   2. a tick with nothing changed;
 #   3. a tick after a heartbeat of the first ticket, the touch by which a waiting call says it is still there;
 #   4. a tick after the check ended: its record and note removed and its end journaled, as the gate does;
-#   5. a tick with nothing changed and nothing running.
+#   5. a tick with nothing changed and nothing running;
+#   6. a tick after another machine's link made the gate's `machines/` folder and wrote the machine's file in it;
+#   7. a tick with nothing changed, the machine's file there;
+#   8. a tick after the link's heartbeat: the file replaced whole with only its times and its load moved, 6.2 to 6.3.
+# Until tick 6 the gate has no folder of other machines at all, nor one of runs sent to them, as before any machine is
+# set up.
 #
 # Every call that names a path is held exactly: the files a tick opens, the folders it lists (an open of a directory),
 # and its other looks at a path by name, each list sorted, as a folder lists its names in an order of its own. A tick with
-# nothing changed is held to its system calls too: one look at each of the two folders, and one at the running check's
-# scope folder while one runs. A ticket touched within the last minute is fresh still, so its time is not looked at
+# nothing changed is held to its system calls too: one look at each of the queue's two folders and of the other
+# machines' two, there or not, and one at the running check's scope folder while one runs. A ticket touched within the last minute is fresh still, so its time is not looked at
 # (a `cargo test` row holds the look once it may have gone stale). The calls of the allocator (MEMORY_CALLS), which come
 # when its heap happens to grow, are left out, and so is the fcntl(F_GETFD) by which Rust's standard library checks a
 # file before closing it, in a debug build alone.
 #
-# Each change sets both folders' times to a second of its own, a few seconds before the tick, as a change by the gate
+# Each change sets the folders it changed to a second of its own, a few seconds before the tick, as a change by the gate
 # would leave them; were they within a clock step of the tick, the reader would read the gate again at the next tick
 # too, as it is made to (a `cargo test` row's).
 #
@@ -33,7 +38,7 @@
 # kernel.yama.ptrace_scope of 2 or more, a container without ptrace), a probe that could not be built or did not answer.
 # The table asserts its own row total. Its runs take a few seconds after the build.
 #
-# Requires: bash, cargo, strace, timeout, awk, sort, paste, mkfifo, touch, date and sleep. Needs the network the first time
+# Requires: bash, cargo, strace, timeout, awk, sort, paste, mkfifo, touch, date, sleep and mv. Needs the network the first time
 # (crates.io). Refuses to run as root (exit 2).
 #
 # Usage: scripts/test-resource-pulse-sampler-checks-work.sh
@@ -47,7 +52,7 @@ SAMPLER_TABLE_LIB="$HERE/resource-pulse-sampler-table-lib.sh"
 # shellcheck source=SCRIPTDIR/resource-pulse-sampler-table-lib.sh
 source "$SAMPLER_TABLE_LIB" || { printf '\033[1;31mFATAL\033[0m: cannot source %s\n' "$SAMPLER_TABLE_LIB" >&2; exit 2; }
 start_sampler_table
-require_tools cargo strace timeout awk sort paste mkfifo touch date sleep
+require_tools cargo strace timeout awk sort paste mkfifo touch date sleep mv
 
 PROBE_NAME=checks_gate_ticks
 PROBE_PATH="$CARGO_TARGET_DIR/debug/examples/$PROBE_NAME"
@@ -61,9 +66,10 @@ MEMORY_CALLS='^(brk|mmap|munmap|mremap|madvise|mprotect)$'
 # The calls that name a path, as an awk pattern.
 PATH_CALLS='^(open|openat|openat2|creat|stat|lstat|newfstatat|statx|statfs|access|faccessat|faccessat2|readlink|readlinkat'
 PATH_CALLS+='|mkdir|mkdirat|rename|renameat|renameat2|unlink|unlinkat|chdir|inotify_add_watch|connect)$'
-# A tick with nothing changed: its calls in all, with a check running and with none.
-NO_CHANGE_RUNNING_CALLS=3
-NO_CHANGE_IDLE_CALLS=2
+# A tick with nothing changed: its calls in all, with a check running and with none. Each is two more than with the
+# queue's folders alone: the looks at the other machines' two.
+NO_CHANGE_RUNNING_CALLS=5
+NO_CHANGE_IDLE_CALLS=4
 # The bound on a tick that reads: so many calls a file it opens, a folder it lists and a path it looks at. A Rust
 # toolchain's standard library chooses how many it spends on reading a file (open, a stat of the open file, a seek for
 # the journal, its reads and the close) and on listing a folder (open, its reads of the entries and the close): the
@@ -77,6 +83,13 @@ ROOT="$WORK_DIR/root"
 QUEUE_RELATIVE=run/checks/queue
 RUNS_RELATIVE=run/checks/runs
 RUNTIME_RELATIVE=run/checks
+MACHINES_RELATIVE=run/checks/machines
+REMOTE_RUNS_RELATIVE=run/checks/remote-runs
+MACHINE_NAME=build-box
+MACHINE_RELATIVE="$MACHINES_RELATIVE/$MACHINE_NAME"
+# The other machine's load in its file, and at its heartbeat: both published as the whole number 6.
+MACHINE_LOAD=6.2
+MACHINE_HEARTBEAT_LOAD=6.3
 JOURNAL_RELATIVE=state/checks/journal.tsv
 RUN_PID=4100
 RUN_START=912345
@@ -92,6 +105,7 @@ TICKET_PIDS=(5001 5002 5003)
 FIRST_ARRIVAL_AGE_SECONDS=600
 RUN_AGE_SECONDS=300
 FOLDER_AGE_SECONDS=10
+MACHINE_JOB_AGE_SECONDS=240
 MICROSECONDS_PER_SECOND=1000000
 
 timeout "$RUN_LIMIT_SECONDS" strace -q -e trace=execve -o "$WORK_DIR/strace-probe" true 2>"$WORK_DIR/strace-probe.log" \
@@ -116,6 +130,19 @@ date_folders() {
   touch -d "@$1" "$ROOT/$QUEUE_RELATIVE" "$ROOT/$RUNS_RELATIVE" || fatal "cannot date the gate's folders"
 }
 
+# write_machine <checked_at seconds> <load1>: the other machine's file, written beside it and renamed into place, as its
+# link writes it; its one job started at the same time at every write.
+write_machine() {
+  local job
+  job="{\"label\":\"vitest\",\"project\":\"web\",\"started_at\":$MACHINE_JOB_STARTED_SECONDS,\"source\":\"other\""
+  job+=",\"remote_run\":null}"
+  printf '{"format":1,"machine":"%s","checked_at":%s,"reachable":true,"state_at":%s,"accepting":true,%s,"jobs":[%s]}\n' \
+    "$MACHINE_NAME" "$1" "$1" \
+    "\"refuses_because\":null,\"load1\":$2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0" \
+    "$job" >"$ROOT/$MACHINES_RELATIVE/.tmp-$MACHINE_NAME" || fatal "cannot write the machine's file"
+  mv "$ROOT/$MACHINES_RELATIVE/.tmp-$MACHINE_NAME" "$ROOT/$MACHINE_RELATIVE" || fatal "cannot rename the machine's file"
+}
+
 mkdir -p "$ROOT/$QUEUE_RELATIVE" "$ROOT/$RUNS_RELATIVE" "$ROOT/${JOURNAL_RELATIVE%/*}" "$ROOT/${PROCESS_STAT_RELATIVE%/*}" \
   "$ROOT/$SCOPE_RELATIVE" || fatal "cannot lay out the fixture root"
 ticket_index=0
@@ -130,6 +157,7 @@ for ticket_pid in "${TICKET_PIDS[@]}"; do
 done
 FIRST_TICKET_RELATIVE="${TICKET_RELATIVES[0]}"
 RUN_STARTED_SECONDS=$((NOW_SECONDS - RUN_AGE_SECONDS))
+MACHINE_JOB_STARTED_SECONDS=$((NOW_SECONDS - MACHINE_JOB_AGE_SECONDS))
 printf 'format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\nouter_pid=%s\nouter_start=%s\nstarted_at=%s\nscope_dir=/%s\nchild_pid=%s\nchild_start=%s\n' \
   "$RUN_PID" "$RUN_START" "$RUN_STARTED_SECONDS" "$SCOPE_RELATIVE" "$CHILD_PID" "$CHILD_START" >"$ROOT/$RUN_RELATIVE" \
   || fatal "cannot write the run's record"
@@ -176,6 +204,14 @@ journal_line "$((NOW_SECONDS + 1))" ended 'npm test' "$RUN_PID" 301.000 >>"$ROOT
 date_folders "$((NOW_SECONDS - FOLDER_AGE_SECONDS + 1))"
 tick 4
 tick 5
+mkdir "$ROOT/$MACHINES_RELATIVE" || fatal "cannot make the gate's folder of machines"
+write_machine "$NOW_SECONDS" "$MACHINE_LOAD"
+touch -d "@$((NOW_SECONDS - FOLDER_AGE_SECONDS + 2))" "$ROOT/$MACHINES_RELATIVE" || fatal "cannot date the machines' folder"
+tick 6
+tick 7
+write_machine "$((NOW_SECONDS + 1))" "$MACHINE_HEARTBEAT_LOAD"
+touch -d "@$((NOW_SECONDS - FOLDER_AGE_SECONDS + 3))" "$ROOT/$MACHINES_RELATIVE" || fatal "cannot date the machines' folder"
+tick 8
 exec 3>&-
 wait "$PROBE_RUN_PID" || fatal "the probe under strace ended with $?: $(cat "$WORK_DIR/probe.log")"
 
@@ -252,53 +288,82 @@ within_bound() { if [[ "$1" =~ ^[0-9]+$ ]] && (( $1 <= $2 )); then echo within; 
 answer() { awk -v line="$1" 'NR == line' "$WORK_DIR/answers"; }
 
 FOLDERS="$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE")"
+# The folders whose times every tick looks at: the queue's two and the other machines' two.
+LOOKED_FOLDERS=("$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$MACHINES_RELATIVE" "$REMOTE_RUNS_RELATIVE")
 
 echo "The first read: three tickets, one run and its process, and the journal"
 check "it lists the two folders" "$(tick_field 1 listed)" "$FOLDERS"
 check "it opens each ticket, the run's record, its process's stat line and the journal" "$(tick_field 1 opened)" \
   "$(joined "${TICKET_RELATIVES[@]}" "$RUN_RELATIVE" "$PROCESS_STAT_RELATIVE" "$JOURNAL_RELATIVE")"
-check "it looks at the two folders, the runtime folder, each ticket's time and the run's scope folder" \
+check "it looks at the four folders, the runtime folder, each ticket's time and the run's scope folder" \
   "$(tick_field 1 looked-at)" \
-  "$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$RUNTIME_RELATIVE" "${TICKET_RELATIVES[@]}" "$SCOPE_RELATIVE")"
+  "$(joined "${LOOKED_FOLDERS[@]}" "$RUNTIME_RELATIVE" "${TICKET_RELATIVES[@]}" "$SCOPE_RELATIVE")"
 check "its calls are within the bound of what it reads" \
   "$(within_bound "$(tick_field 1 calls)" "$(most_calls_of_tick 1)")" within
-check "it reads one check running and three waiting" "$(answer 1)" "read running=1 waiting=3 held=false latest=release build"
+check "it reads one check running and three waiting" "$(answer 1)" "read running=1 waiting=3 held=false latest=release build machines=0"
 
 echo "A tick with nothing changed, and one after the first ticket's heartbeat"
 for tick_number in 2 3; do
   check "tick $tick_number opens and lists nothing" "$(tick_field "$tick_number" opened)|$(tick_field "$tick_number" listed)" "|"
-  check "tick $tick_number looks at the two folders and the running check's scope" \
-    "$(tick_field "$tick_number" looked-at)" "$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$SCOPE_RELATIVE")"
+  check "tick $tick_number looks at the four folders, two of them not there, and the running check's scope" \
+    "$(tick_field "$tick_number" looked-at)" "$(joined "${LOOKED_FOLDERS[@]}" "$SCOPE_RELATIVE")"
   check "tick $tick_number makes $NO_CHANGE_RUNNING_CALLS calls" "$(tick_field "$tick_number" calls)" \
     "$NO_CHANGE_RUNNING_CALLS"
   check "tick $tick_number reads nothing again" "$(answer "$tick_number")" \
-    "unchanged running=1 waiting=3 held=false latest=release build"
+    "unchanged running=1 waiting=3 held=false latest=release build machines=0"
 done
 
 echo "A tick after the check ended"
 check "it lists the two folders" "$(tick_field 4 listed)" "$FOLDERS"
 check "it opens the first ticket again, for its reason, and the journal, for what it gained" "$(tick_field 4 opened)" \
   "$(joined "$FIRST_TICKET_RELATIVE" "$JOURNAL_RELATIVE")"
-check "it looks at the two folders, the runtime folder and each ticket's time" "$(tick_field 4 looked-at)" \
-  "$(joined "$QUEUE_RELATIVE" "$RUNS_RELATIVE" "$RUNTIME_RELATIVE" "${TICKET_RELATIVES[@]}")"
+check "it looks at the four folders, the runtime folder and each ticket's time" "$(tick_field 4 looked-at)" \
+  "$(joined "${LOOKED_FOLDERS[@]}" "$RUNTIME_RELATIVE" "${TICKET_RELATIVES[@]}")"
 check "its calls are within the bound of what it reads" \
   "$(within_bound "$(tick_field 4 calls)" "$(most_calls_of_tick 4)")" within
 check "it reads nothing running, the queue held and the check's end" "$(answer 4)" \
-  "read running=0 waiting=3 held=true latest=npm test"
+  "read running=0 waiting=3 held=true latest=npm test machines=0"
 
 echo "A tick with nothing changed and nothing running"
 check "it opens and lists nothing" "$(tick_field 5 opened)|$(tick_field 5 listed)" "|"
-check "it looks at the two folders alone: every ticket was touched within the minute" "$(tick_field 5 looked-at)" \
-  "$FOLDERS"
+check "it looks at the four folders alone, two not there: every ticket was touched within the minute" \
+  "$(tick_field 5 looked-at)" "$(joined "${LOOKED_FOLDERS[@]}")"
 check "it makes $NO_CHANGE_IDLE_CALLS calls" "$(tick_field 5 calls)" "$NO_CHANGE_IDLE_CALLS"
 
+echo "A tick after another machine's file was written, its folder made"
+check "it lists the machines' folder alone: the folder of runs sent elsewhere is not there" "$(tick_field 6 listed)" \
+  "$MACHINES_RELATIVE"
+check "it opens the machine's file alone" "$(tick_field 6 opened)" "$MACHINE_RELATIVE"
+check "it looks at the four folders alone" "$(tick_field 6 looked-at)" "$(joined "${LOOKED_FOLDERS[@]}")"
+check "its calls are within the bound of what it reads" \
+  "$(within_bound "$(tick_field 6 calls)" "$(most_calls_of_tick 6)")" within
+check "it reads the machine, the queue as before" "$(answer 6)" "read running=0 waiting=3 held=true latest=npm test machines=1"
+
+echo "A tick with nothing changed, the machine's file there"
+check "it opens and lists nothing" "$(tick_field 7 opened)|$(tick_field 7 listed)" "|"
+check "it looks at the four folders alone" "$(tick_field 7 looked-at)" "$(joined "${LOOKED_FOLDERS[@]}")"
+check "it makes $NO_CHANGE_IDLE_CALLS calls, as many as with no folder of machines" "$(tick_field 7 calls)" \
+  "$NO_CHANGE_IDLE_CALLS"
+check "it reads nothing again" "$(answer 7)" "unchanged running=0 waiting=3 held=true latest=npm test machines=1"
+
+echo "A tick after the machine's heartbeat: its times and its load from $MACHINE_LOAD to $MACHINE_HEARTBEAT_LOAD"
+check "it lists the machines' folder alone" "$(tick_field 8 listed)" "$MACHINES_RELATIVE"
+check "it opens the machine's file once" "$(tick_field 8 opened)" "$MACHINE_RELATIVE"
+check "its calls are within the bound of what it reads" \
+  "$(within_bound "$(tick_field 8 calls)" "$(most_calls_of_tick 8)")" within
+check "the machine reads the same: nothing would be sent" "$(answer 8)" \
+  "unchanged running=0 waiting=3 held=true latest=npm test machines=1"
+
+echo "The trace, read (for the record: the rows above hold it)"
+sed 's/^/  /' "$WORK_DIR/ticks.read"
+
 echo "The whole run"
-check "the trace holds five ticks" "$(awk '/^tick=/ { count++ } END { print count + 0 }' "$WORK_DIR/ticks.read")" 5
+check "the trace holds eight ticks" "$(awk '/^tick=/ { count++ } END { print count + 0 }' "$WORK_DIR/ticks.read")" 8
 check "no tick starts a thread or a process, or names a path outside the root" \
   "$(awk '/^(started|elsewhere) / { print }' "$WORK_DIR/ticks.read" | paste -sd' ' -)" ""
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=23
+EXPECTED_ROWS=36
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

@@ -45,6 +45,32 @@ export function waitingCheck(label, minutesWaited, fields = {}) {
         sessionId: null, sessionName: null, ...fields};
 }
 
+/**
+ * A job on another machine, as a sampler publishes it: a check sent there through checks, running.
+ *
+ * @param {string|null} label - Its label; null for one the machine cannot name.
+ * @param {number} minutesRunning - How long it has run at NOW_USEC.
+ * @param {object} [fields] - Fields to set otherwise.
+ * @returns {object} The job.
+ */
+export function machineJob(label, minutesRunning, fields = {}) {
+    return {label, project: 'web', startedAtUsec: minutesAgoUsec(minutesRunning), isSentByChecks: true,
+        phase: 'running', sessionId: 'wT:p1', sessionName: 'web-checkout-flow', ...fields};
+}
+
+/**
+ * Another machine, as a sampler publishes it: answering, taking checks, running one job.
+ *
+ * @param {string} name - Its name.
+ * @param {object} [fields] - Fields to set otherwise.
+ * @returns {object} The machine.
+ */
+export function otherMachine(name, fields = {}) {
+    return {name, isAnswering: true, lastAnswerAtUsec: null, isAccepting: true, refusesBecause: null, load: 6,
+        loadLimit: 14, cpuCount: 16, availableMemoryGib: 21, slotCount: 2, waitingCount: 0,
+        jobs: [machineJob('vitest', 4)], ...fields};
+}
+
 /** The queue's first five, the longest wait first. */
 export const WAITING_CHECKS = [
     waitingCheck('billing tables', 24.5), waitingCheck('pre-commit', 24), waitingCheck('just check', 22),
@@ -52,7 +78,7 @@ export const WAITING_CHECKS = [
 ];
 
 /**
- * A checks object: one check running, eighteen waiting (five listed), nothing held.
+ * A checks object: one check running, eighteen waiting (five listed), nothing held, no other machine.
  *
  * @param {object} [fields] - Fields to set otherwise.
  * @returns {object} The checks object.
@@ -67,6 +93,7 @@ export function makeChecks(fields = {}) {
         latest: {label: 'release build', endedAtUsec: minutesAgoUsec(17)},
         hour: MOVING_HOUR,
         hourLastMinuteUsec: READ_MINUTE_USEC,
+        machines: [],
         ...fields,
     };
 }

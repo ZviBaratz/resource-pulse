@@ -1,7 +1,8 @@
 //! Ticks the checks gate's reader once for each line read on stdin, and writes one line for each
-//! tick on stdout: whether it read the gate again, and what it read. The gate is the one under the
-//! fixture root given as the only argument: its runtime folder is `<root>/run/checks`, its journal
-//! `<root>/state/checks/journal.tsv`, and `/proc` and the cgroups are read under the root.
+//! tick on stdout: whether it read the gate again, and what it read, its other machines counted.
+//! The gate is the one under the fixture root given as the only argument: its runtime folder is
+//! `<root>/run/checks`, its journal `<root>/state/checks/journal.tsv`, and `/proc` and the cgroups
+//! are read under the root.
 //!
 //! It is the probe of `scripts/test-resource-pulse-sampler-checks-work.sh`, which runs it under
 //! `strace` and counts what each tick does between the line it reads and the line it writes. It is
@@ -58,7 +59,7 @@ fn tick_for_each_line(mut reader: ChecksGateReader<RealGateFiles>) -> io::Result
         };
         writeln!(
             stdout,
-            "{outcome_word} running={} waiting={} held={} latest={}",
+            "{outcome_word} running={} waiting={} held={} latest={} machines={}",
             checks.running.len(),
             checks.waiting_count,
             checks.hold.is_some(),
@@ -66,6 +67,7 @@ fn tick_for_each_line(mut reader: ChecksGateReader<RealGateFiles>) -> io::Result
                 .latest
                 .as_ref()
                 .map_or("none", |latest| latest.label.as_str()),
+            checks.machines.len(),
         )?;
         stdout.flush()?;
     }
