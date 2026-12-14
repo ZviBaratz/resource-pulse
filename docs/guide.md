@@ -553,12 +553,13 @@ name, each with:
   machine does not list yet is a job of its own, made from what the gate knows of it.
 
 A value of the wrong type is null; a file of another format, a half-written one (its name starts with `.`) or one over
-16 KiB is left alone, and only the first 8 files by name are read. A check sent to a machine with no file is not shown,
-and a sent check's file over 8 KiB is left alone. The figures are kept as coarse as they
-are sent, so the file's rewrite at each heartbeat is read once and sends nothing until a figure the cockpit draws moves.
-A look at the machines adds two calls to each watched tick, the times of `machines/` and `remote-runs/`, there or not;
-with neither changed it looks at each sent check's process, as for a check running here, and works out a machine's
-silence from its age with no call.
+16 KiB is left alone. Files are read in name order until 8 could be or 16 were tried, so up to 8 files left alone hide
+no good one after them. A check sent to a machine with no file is not shown, and a sent check's file over 8 KiB is left
+alone. The figures are kept as coarse as they are sent, so the file's rewrite at each heartbeat is read once and sends
+nothing until a figure the cockpit draws moves. A change of machines looks at the runtime folder again, to decide
+whether the gate is still there. A look at the machines adds two calls to each watched tick, the times of `machines/`
+and `remote-runs/`, there or not; with neither changed it looks at each sent check's process, as for a check running
+here, and works out a machine's silence from its age with no call.
 
 A label and the gate's reason pass the free-text guard first, so one holding a control character, a line separator, a
 bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64
@@ -682,7 +683,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (834 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (835 checks): each `cargo test` as a row (the golden files' among them),
   the program's build, and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (68 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,
@@ -2570,7 +2571,7 @@ counts are the reader's own and no bus is needed:
 | after the first ticket's heartbeat | 0 | 0 | 5 | 5 |
 | after the check ended | 2 | 2 | 8 | 29 (the bound is 34) |
 | nothing changed, nothing running | 0 | 0 | 4 | 4 |
-| after another machine's file was written | 1 | 1 | 4 | 15 (the bound is 17) |
+| after another machine's file was written | 1 | 1 | 5 | 16 (the bound is 18) |
 | nothing changed, the machine's file there | 0 | 0 | 4 | 4 |
 | after the machine's heartbeat | 1 | 1 | 4 | 15 (the bound is 17) |
 

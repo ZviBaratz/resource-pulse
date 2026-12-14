@@ -10,9 +10,10 @@
 //!   sent to a machine can still end, when its `checks` is killed. So each live remote run's
 //!   process is looked at, and each machine's silence is worked out from the `checked_at` kept at
 //!   the read, with no call.
-//! - **The read.** Both folders are listed; in `machines/` the first [`MACHINE_FILES_MOST_READ`]
-//!   names by name not starting with `.` are read, at most [`MACHINE_FILE_MOST_BYTES`] of each, and
-//!   in `remote-runs/` each name that is a run's, at most [`REMOTE_RUN_FILE_MOST_BYTES`] of it, with
+//! - **The read.** Both folders are listed; in `machines/` names not starting with `.` are read in
+//!   name order, at most [`MACHINE_FILE_MOST_BYTES`] of each, until [`CHECKS_MACHINES_MOST_LISTED`]
+//!   could be read or [`MACHINE_FILES_MOST_READ`] were tried; in `remote-runs/`
+//!   each name that is a run's, at most [`REMOTE_RUN_FILE_MOST_BYTES`] of it, with
 //!   its process's `stat` line. A folder that is not there holds nothing, and is not listed.
 //! - **The join.** A live remote run naming machine M and run R is the job of M's file whose
 //!   `remote_run` is R, which then gains the run's phase and its `checks` process. With no such
@@ -35,9 +36,10 @@ pub const MACHINE_SILENCE_AGE_USEC: u64 = 150_000_000;
 /// The most bytes of a machine's file read: twice the 8192 bytes at which the link drops a line it
 /// is sent. A longer file is left alone.
 pub const MACHINE_FILE_MOST_BYTES: u64 = 16_384;
-/// The most machine files read at a read, the first by name: as many as are published, so a
-/// folder of many files costs no more than the machines shown.
-pub const MACHINE_FILES_MOST_READ: usize = CHECKS_MACHINES_MOST_LISTED;
+/// The most machine files tried at a read, the first by name: twice as many as are published, so a
+/// file left alone does not hide a good one after it, and a folder of many files costs a bounded
+/// read.
+pub const MACHINE_FILES_MOST_READ: usize = 2 * CHECKS_MACHINES_MOST_LISTED;
 /// The most bytes of a remote run's file read: a dozen short lines and a checkout's path, with
 /// room to spare. A longer file is left alone.
 pub const REMOTE_RUN_FILE_MOST_BYTES: u64 = 8_192;
@@ -149,6 +151,8 @@ fn read_machine_files(files: &impl GateFiles, machines_folder: &Path) -> Vec<Gat
             let text = read_bounded_text(files, &path, MACHINE_FILE_MOST_BYTES)?;
             parse_machine(name, &text)
         })
+        // Lazily: no file is read once as many as are published could be.
+        .take(CHECKS_MACHINES_MOST_LISTED)
         .collect()
 }
 

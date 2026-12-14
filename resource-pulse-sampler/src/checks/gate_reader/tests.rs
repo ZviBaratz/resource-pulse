@@ -325,7 +325,7 @@ fn a_gate_installed_later_is_read_once_its_folders_appear() {
 
 /// A machine's link makes `machines/`, and the runtime folder with it, before any `checks` call
 /// has made the queue's folders: the machine is listed at the next tick, and the gate read as
-/// there.
+/// there; once the runtime folder goes, the gate is read as gone.
 #[test]
 fn a_machine_whose_folder_comes_before_the_queues_is_listed_and_the_gate_is_there() {
     let root = TestRoot::new();
@@ -351,6 +351,17 @@ fn a_machine_whose_folder_comes_before_the_queues_is_listed_and_the_gate_is_ther
     assert_eq!(
         reader.tick(NOW_USEC + 2 * TICK_USEC),
         TickOutcome::Unchanged
+    );
+    // The runtime folder goes with only `machines/` in it, as at a logout, and no journal: the
+    // gate is no longer there.
+    fs::remove_dir_all(root.path.join("run/checks")).unwrap();
+    assert_eq!(reader.tick(NOW_USEC + 3 * TICK_USEC), TickOutcome::Read);
+    assert_eq!(
+        (
+            reader.checks().is_gate_installed,
+            reader.checks().machines.len()
+        ),
+        (false, 0)
     );
 }
 

@@ -334,7 +334,8 @@ echo "A tick after another machine's file was written, its folder made"
 check "it lists the machines' folder alone: the folder of runs sent elsewhere is not there" "$(tick_field 6 listed)" \
   "$MACHINES_RELATIVE"
 check "it opens the machine's file alone" "$(tick_field 6 opened)" "$MACHINE_RELATIVE"
-check "it looks at the four folders alone" "$(tick_field 6 looked-at)" "$(joined "${LOOKED_FOLDERS[@]}")"
+check "it looks at the four folders and the runtime folder, as the machines changed: the gate is there still" \
+  "$(tick_field 6 looked-at)" "$(joined "${LOOKED_FOLDERS[@]}" "$RUNTIME_RELATIVE")"
 check "its calls are within the bound of what it reads" \
   "$(within_bound "$(tick_field 6 calls)" "$(most_calls_of_tick 6)")" within
 check "it reads the machine, the queue as before" "$(answer 6)" "read running=0 waiting=3 held=true latest=npm test machines=1"

@@ -136,11 +136,12 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             if !have_machines_changed {
                 return TickOutcome::Unchanged;
             }
-            if self.checks.is_gate_installed {
+            // A change of machines decides again whether the gate is there: a machine's link
+            // makes `machines/`, and the runtime folder with it, before any `checks` call makes
+            // the queue's folders, and the runtime folder can go with only `machines/` in it.
+            if self.checks.is_gate_installed && self.is_gate_installed_now() {
                 self.checks.machines = self.machines.machines().to_vec();
             } else {
-                // A machine's link makes `machines/`, and the runtime folder with it, before any
-                // `checks` call makes the queue's folders: the gate may be there now.
                 self.read(now_usec);
             }
             return TickOutcome::Read;
@@ -200,9 +201,7 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
 
     /// Reads the gate again, at `now_usec`.
     fn read(&mut self, now_usec: u64) {
-        let is_gate_installed = self.files.modified_nsec(&self.paths.runtime_folder).is_ok()
-            || self.files.modified_nsec(&self.paths.journal_path).is_ok();
-        if !is_gate_installed {
+        if !self.is_gate_installed_now() {
             self.forget_gate();
             return;
         }
@@ -213,6 +212,12 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             .journal
             .read(&self.files, &self.paths.journal_path, now_usec);
         self.checks = self.checks_from(&waiting_tickets, now_usec);
+    }
+
+    /// Whether the gate is there: its runtime folder or its journal.
+    fn is_gate_installed_now(&self) -> bool {
+        self.files.modified_nsec(&self.paths.runtime_folder).is_ok()
+            || self.files.modified_nsec(&self.paths.journal_path).is_ok()
     }
 
     /// Forgets all that was read: there is no gate.

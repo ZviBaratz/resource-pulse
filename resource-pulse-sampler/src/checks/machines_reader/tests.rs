@@ -51,6 +51,16 @@ fn remote_run_text(phase: &str) -> String {
     )
 }
 
+/// The looks of a tick whose machines changed: `looks`, then the look at the runtime folder that
+/// decides again whether the gate is there.
+fn looks_with_gate_decided(looks: &[impl AsRef<str>]) -> Vec<String> {
+    looks
+        .iter()
+        .map(|look| look.as_ref().to_string())
+        .chain(["time checks".to_string()])
+        .collect()
+}
+
 /// A gate under a fixture root with the other machines' folders, its reader, and the reader's log.
 struct Gate {
     root: TestRoot,
@@ -209,7 +219,7 @@ fn silence_by_age_turns_with_no_file_changed_and_no_look_more_answering_at_exact
     assert!(gate.machines()[0].is_answering);
     let (outcome, looks) = gate.tick(NOW_USEC + 12 * MICROSECONDS_PER_SECOND);
     assert_eq!(outcome, TickOutcome::Read);
-    assert_eq!(looks, NO_CHANGE_LOOKS);
+    assert_eq!(looks, looks_with_gate_decided(&NO_CHANGE_LOOKS));
     assert!(!gate.machines()[0].is_answering);
     assert_eq!(
         gate.machines()[0].last_answer_at_usec,
@@ -245,7 +255,10 @@ fn a_remote_runs_end_is_seen_with_no_folder_changed_by_its_process_alone() {
     // Its `checks` was killed: the file stays, and the folders are as they were.
     fs::remove_dir_all(gate.root.path.join("proc")).unwrap();
     let (outcome, looks) = gate.tick(NOW_USEC + 2 * TICK_USEC);
-    assert_eq!((outcome, looks), (TickOutcome::Read, looks_with_run));
+    assert_eq!(
+        (outcome, looks),
+        (TickOutcome::Read, looks_with_gate_decided(&looks_with_run))
+    );
     let job = &gate.machines()[0].jobs[0];
     assert_eq!((job.phase, job.pid), (None, None));
     let (outcome, looks) = gate.tick(NOW_USEC + 3 * TICK_USEC);
@@ -287,30 +300,68 @@ fn a_file_longer_than_the_bound_is_left_alone() {
     assert!(gate.machines().is_empty());
 }
 
-/// With more machine files than are published, the first by name alone are read, and the rest
-/// cost not even a read.
+/// With more machine files than are published, the first by name that can be read are listed,
+/// and the rest cost not even a read.
 #[test]
 fn only_the_first_machine_files_by_name_are_read() {
     let mut gate = Gate::new(true);
-    let file_count = MACHINE_FILES_MOST_READ + 1;
+    let file_count = CHECKS_MACHINES_MOST_LISTED + 1;
     for index in 0..file_count {
         gate.root.write(
-            &format!("run/checks/machines/box-{index}"),
+            &format!("run/checks/machines/box-{index:02}"),
             &machine_text(NOW_SECONDS - 10, "6.2", ""),
         );
     }
     gate.date_folders(EARLIER_USEC);
     let (outcome, looks) = gate.tick(NOW_USEC);
-    let spans: Vec<&String> = looks
-        .iter()
-        .filter(|look| look.starts_with("span box-"))
-        .collect();
-    let expected_spans: Vec<String> = (0..MACHINE_FILES_MOST_READ)
-        .map(|index| format!("span box-{index}"))
+    let expected_spans: Vec<String> = (0..CHECKS_MACHINES_MOST_LISTED)
+        .map(|index| format!("span box-{index:02}"))
         .collect();
     assert_eq!(outcome, TickOutcome::Read);
-    assert_eq!(spans, expected_spans.iter().collect::<Vec<_>>());
-    assert_eq!(gate.machines().len(), MACHINE_FILES_MOST_READ);
+    assert_eq!(machine_spans_of(&looks), expected_spans);
+    assert_eq!(gate.machines().len(), CHECKS_MACHINES_MOST_LISTED);
+}
+
+/// Files left alone that come first by name hide no good file after them, up to the most tried.
+#[test]
+fn files_left_alone_first_by_name_do_not_hide_good_ones() {
+    let mut gate = Gate::new(true);
+    let other_format =
+        machine_text(NOW_SECONDS - 10, "6.2", "").replace(r#""format":1"#, r#""format":2"#);
+    for index in 0..CHECKS_MACHINES_MOST_LISTED {
+        gate.root.write(
+            &format!("run/checks/machines/a-old-{index:02}"),
+            &other_format,
+        );
+    }
+    for index in 0..=CHECKS_MACHINES_MOST_LISTED {
+        gate.root.write(
+            &format!("run/checks/machines/box-{index:02}"),
+            &machine_text(NOW_SECONDS - 10, "6.2", ""),
+        );
+    }
+    gate.date_folders(EARLIER_USEC);
+    let (outcome, looks) = gate.tick(NOW_USEC);
+    let names: Vec<&str> = gate
+        .machines()
+        .iter()
+        .map(|machine| machine.name.as_str())
+        .collect();
+    let expected_names: Vec<String> = (0..CHECKS_MACHINES_MOST_LISTED)
+        .map(|index| format!("box-{index:02}"))
+        .collect();
+    assert_eq!(outcome, TickOutcome::Read);
+    assert_eq!(names, expected_names);
+    assert_eq!(machine_spans_of(&looks).len(), MACHINE_FILES_MOST_READ);
+}
+
+/// The machine files a tick read, as its looks log them.
+fn machine_spans_of(looks: &[String]) -> Vec<String> {
+    looks
+        .iter()
+        .filter(|look| look.starts_with("span box-") || look.starts_with("span a-old-"))
+        .cloned()
+        .collect()
 }
 
 /// A remote run's file longer than its bound is left alone: its job is the machine's own, with no
