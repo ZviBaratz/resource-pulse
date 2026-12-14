@@ -1,0 +1,952 @@
+{
+  "about": "Cases of isSameChecks (lib/checksHour.js), each read with parseChecks first; the gjs rows of checksHour.test.js and the sampler's same_checks tests both hold every case to isSame.",
+  "cases": [
+    {
+      "name": "the later minute not said and the hours equal: the earlier minute is not compared",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": null
+      },
+      "isSame": true
+    },
+    {
+      "name": "the later minute not said and the hours differ",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": ".........................................................rrr",
+        "hourLastMinuteUsec": null
+      },
+      "isSame": false
+    },
+    {
+      "name": "ninety minutes on with a check running: an hour of ran minutes, no more",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "hourLastMinuteUsec": 1794005400000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "ninety minutes on with none running: an hour of quiet minutes",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794005400000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "the wall clock set back five minutes: the hour stays as sent",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1793999700000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "the wall clock set back, the hour moved",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": ".........................................................rrr",
+        "hourLastMinuteUsec": 1793999700000000
+      },
+      "isSame": false
+    },
+    {
+      "name": "an hour on the earlier side only",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": null,
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "isSame": false
+    },
+    {
+      "name": "an hour on the later side only",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": null,
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "isSame": false
+    },
+    {
+      "name": "no hour on either side",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": null,
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": null,
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "a short hour on the earlier side, padded as the later one is written",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "re",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "..........................................................re",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "a short hour on the later side",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "..........................................................re",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "re",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "a check running, two minutes on: two ran minutes",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": ".........................................................rrr",
+        "hourLastMinuteUsec": 1794000120000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "a check running, two minutes on, read as quiet",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": ".........................................................r..",
+        "hourLastMinuteUsec": 1794000120000000
+      },
+      "isSame": false
+    },
+    {
+      "name": "none running, two minutes on: two quiet minutes",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": ".........................................................r..",
+        "hourLastMinuteUsec": 1794000120000000
+      },
+      "isSame": true
+    },
+    {
+      "name": "none running, two minutes on, read as ran",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": ".........................................................rrr",
+        "hourLastMinuteUsec": 1794000120000000
+      },
+      "isSame": false
+    },
+    {
+      "name": "a field the reader drops, on a check and at the top",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null,
+            "ticketPath": "queue/1794000000000000-4100"
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000,
+        "queueFolderMtimeNsec": 17
+      },
+      "isSame": true
+    },
+    {
+      "name": "checks that could not be read, on one side",
+      "earlier": null,
+      "later": {
+        "isGateInstalled": true,
+        "running": [
+          {
+            "label": "npm test",
+            "isExclusive": false,
+            "startedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waiting": [
+          {
+            "label": "pre-commit",
+            "isExclusive": false,
+            "arrivedAtUsec": 1793999940000000,
+            "neededMemoryBytes": null,
+            "sessionId": null,
+            "sessionName": null
+          }
+        ],
+        "waitingCount": 1,
+        "hold": null,
+        "latest": null,
+        "hour": "...........................................................r",
+        "hourLastMinuteUsec": 1794000000000000
+      },
+      "isSame": false
+    },
+    {
+      "name": "checks that could not be read, on both sides",
+      "earlier": null,
+      "later": null,
+      "isSame": true
+    }
+  ]
+}

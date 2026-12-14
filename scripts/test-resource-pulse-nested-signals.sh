@@ -567,6 +567,117 @@ check "nested: a TERM landing after a first TERM began an exit, before the exit 
   "$put_back_term_summary" \
   "perf-gap=[window cost-job extension ] perf-own-exit=[window cost-job extension ] check-gap=143/restored/resourcePulseCockpitCheck:dropdown-close check-own-exit=0/restored/resourcePulseCockpitCheck:dropdown-close"
 
+# A TERM (or an INT) to check cockpit alone can land after perf's fork and
+# before the check records perf's pid: bash runs a pending trap before the next
+# command, so the check's exit would begin with no pid to end. That exit must
+# still send perf its TERM and wait for it. No row can time a signal from
+# outside there, so the check sends it to itself, from a DEBUG trap on the
+# assignment (the trap first records `$!`, perf's pid already). The stand-in
+# perf marks that it runs once its TERM trap is set, and on a TERM takes half a
+# second to put the run back before it records so; nothing else ends it within
+# its lifetime (a background job ignores INT). So that the check's TERM cannot
+# land before that trap, the check's exit, once it has a pid to end, first waits
+# (bounded) for the mark, and records when end_check_perf has returned. The
+# put-back must be recorded once, before end_check_perf returned: the TERM was
+# sent and waited for; and the dropdown's close must still be the check's last
+# request. A stand-in left running is ended here, with its sleep.
+CHECK_FORK_GAP_PERF_STAND_IN="$WIRING_TMP/check-fork-gap-perf"
+CHECK_FORK_GAP_PERF_STARTED="$WIRING_TMP/check-fork-gap-perf-started"
+CHECK_FORK_GAP_PERF_PID_RECORD="$WIRING_TMP/check-fork-gap-perf-pid"
+CHECK_FORK_GAP_PERF_LIFETIME_SECONDS=30
+CHECK_FORK_GAP_PERF_PUT_BACK_SECONDS=0.5
+# How long the check's exit waits for the stand-in's mark, in tenths of a second.
+CHECK_FORK_GAP_PERF_START_LIMIT_TENTHS=100
+CHECK_FORK_GAP_PUT_BACK_LINE='perf put the run back after its TERM'
+CHECK_FORK_GAP_PERF_ENDED_LINE='end_check_perf returned'
+cat >"$CHECK_FORK_GAP_PERF_STAND_IN" <<STAND_IN
+#!/bin/bash
+# Stands in for check cockpit's perf pass: marks that it runs once its TERM trap is set, then waits; a TERM stops it,
+# and it puts the run back.
+trap 'kill "\$wait_pid" 2>/dev/null; sleep $CHECK_FORK_GAP_PERF_PUT_BACK_SECONDS; printf "%s\n" "$CHECK_FORK_GAP_PUT_BACK_LINE" >>"\$CHECK_STUB_CALLS"; exit 143' TERM
+sleep $CHECK_FORK_GAP_PERF_LIFETIME_SECONDS &
+wait_pid=\$!
+: >"$CHECK_FORK_GAP_PERF_STARTED"
+wait "\$wait_pid"
+STAND_IN
+chmod +x "$CHECK_FORK_GAP_PERF_STAND_IN" || fatal "cannot make $CHECK_FORK_GAP_PERF_STAND_IN executable"
+CHECK_FORK_GAP_PERF_SCRIPT_PATH="$(readlink -f -- "$CHECK_FORK_GAP_PERF_STAND_IN")" \
+  || fatal "cannot resolve $CHECK_FORK_GAP_PERF_STAND_IN"
+# end_fork_gap_perf_left_running <stand-in pid> KILLs a stand-in still running as itself, and its sleep, so that neither
+# outlives the row nor records a put-back into a later row's calls.
+end_fork_gap_perf_left_running() {
+  local perf_child_pids perf_child_pid perf_child_name
+  read -r perf_child_pids 2>/dev/null <"/proc/$1/task/$1/children"
+  kill -KILL "$1" 2>/dev/null
+  for perf_child_pid in ${perf_child_pids:-}; do
+    read -r perf_child_name 2>/dev/null <"/proc/$perf_child_pid/comm" && [[ "$perf_child_name" == sleep ]] \
+      && kill -KILL "$perf_child_pid" 2>/dev/null
+  done
+}
+# check_perf_fork_gap_run <TERM or INT> prints exit/fixture/the check's last in-shell request order=[<the stand-in's
+# put-backs and end_check_perf's return, in the order recorded at the check's exit>] perf=<ended or left-running, or
+# no-pid when the row's DEBUG trap never saw the assignment>.
+check_perf_fork_gap_run() {
+  local fork_gap_overrides perf_pid perf_fate=no-pid put_back_order start_tenth
+  : >"$CHECK_FORK_GAP_PERF_PID_RECORD"
+  rm -f "$CHECK_FORK_GAP_PERF_STARTED"
+  # shellcheck disable=SC2016  # Evaluated by the check's bash.
+  fork_gap_overrides='
+    run_perf_for_check_cockpit() { exec "$CHECK_FORK_GAP_PERF_STAND_IN" 2>/dev/null; }
+    signal_check_at_perf_pid_assignment() {
+      [[ "$BASH_COMMAND" == "CHECK_PERF_PID=\$!" ]] && (( BASHPID == $$ )) || return 0
+      printf "%s\n" "$!" >"$CHECK_FORK_GAP_PERF_PID_RECORD"
+      kill -s "$CHECK_FORK_GAP_SIGNAL" "$$"
+    }
+    eval "script_$(declare -f check_cockpit_count_budgets_step)"
+    check_cockpit_count_budgets_step() {
+      set -o functrace
+      trap signal_check_at_perf_pid_assignment DEBUG
+      script_check_cockpit_count_budgets_step
+    }
+    eval "script_$(declare -f end_check_perf)"
+    end_check_perf() {
+      local start_tenth
+      if [[ -n "$CHECK_PERF_PID" ]]; then
+        for (( start_tenth = 0; start_tenth < CHECK_FORK_GAP_PERF_START_LIMIT_TENTHS; start_tenth++ )); do
+          [[ -e "$CHECK_FORK_GAP_PERF_STARTED" ]] && break
+          command sleep 0.1
+        done
+      fi
+      script_end_check_perf
+      printf "%s\n" "$CHECK_FORK_GAP_PERF_ENDED_LINE" >>"$CHECK_STUB_CALLS"
+    }'
+  CHECK_FORK_GAP_SIGNAL="$1" CHECK_FORK_GAP_PERF_STAND_IN="$CHECK_FORK_GAP_PERF_STAND_IN" \
+    CHECK_FORK_GAP_PERF_STARTED="$CHECK_FORK_GAP_PERF_STARTED" \
+    CHECK_FORK_GAP_PERF_PID_RECORD="$CHECK_FORK_GAP_PERF_PID_RECORD" \
+    CHECK_FORK_GAP_PERF_START_LIMIT_TENTHS="$CHECK_FORK_GAP_PERF_START_LIMIT_TENTHS" \
+    CHECK_FORK_GAP_PERF_ENDED_LINE="$CHECK_FORK_GAP_PERF_ENDED_LINE" \
+    CHECK_STUB_OVERRIDES="$fork_gap_overrides" check_cockpit_stubbed "$CHECK_ANSWERS"
+  put_back_order="$(awk -v put_back_line="$CHECK_FORK_GAP_PUT_BACK_LINE" -v ended_line="$CHECK_FORK_GAP_PERF_ENDED_LINE" '
+    $0 == put_back_line { printf "put-back " }
+    $0 == ended_line { printf "returned " }' "$CHECK_CALLS")"
+  read -r perf_pid 2>/dev/null <"$CHECK_FORK_GAP_PERF_PID_RECORD"
+  if [[ "${perf_pid:-}" =~ ^[0-9]+$ ]]; then
+    # A check that did not wait for perf may end before its fork runs the stand-in: judged once it marks that it runs.
+    for (( start_tenth = 0; start_tenth < CHECK_FORK_GAP_PERF_START_LIMIT_TENTHS; start_tenth++ )); do
+      [[ -e "$CHECK_FORK_GAP_PERF_STARTED" ]] && break
+      sleep 0.1
+    done
+    perf_fate=ended
+    if is_row_stand_in "$perf_pid" "$CHECK_FORK_GAP_PERF_SCRIPT_PATH"; then
+      perf_fate=left-running
+      end_fork_gap_perf_left_running "$perf_pid"
+    fi
+  fi
+  printf '%s/%s/%s order=[%s] perf=%s' "$CHECK_STUB_EXIT" "$(cmp -s "$CHECK_RUN_FIXTURE" \
+    "$CHECK_RUN/state/cockpit-fixture.start.json" && printf restored || printf changed)" \
+    "$(tail -n 1 "$CHECK_CALLS" | tr ' ' ':')" "$put_back_order" "$perf_fate"
+  nested_call end_recorded_windows "$CHECK_RUN" >/dev/null 2>&1
+}
+check "nested: a TERM or an INT to check cockpit alone, landing after perf's fork and before the check records perf's pid, still has the check's exit send perf its TERM and wait for its put-back, then put the run's fixture back and close the dropdown, exit 143 or 130" \
+  "TERM=$(check_perf_fork_gap_run TERM) INT=$(check_perf_fork_gap_run INT)" \
+  "TERM=143/restored/resourcePulseCockpitCheck:dropdown-close order=[put-back returned ] perf=ended INT=130/restored/resourcePulseCockpitCheck:dropdown-close order=[put-back returned ] perf=ended"
+
 # A child bash forks for a background job or a pipeline holds its parent's EXIT
 # trap for a moment, and a TERM to the process group just then ends the child
 # through it. Only the process that installed the trap may put the run back. No
@@ -663,7 +774,7 @@ check "a row's own stand-ins none of its endings reached end by their own lifeti
   "$abandoned_summary" "exit-case=ended session-window=ended session=ended"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=10
+EXPECTED_ROWS=11
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

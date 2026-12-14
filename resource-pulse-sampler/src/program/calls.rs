@@ -7,10 +7,13 @@ use crate::call_routing::{
     read_machine_id, route_call, CallDescription, CallRoute, ProgramMethod, FAILED_ERROR_NAME,
 };
 use crate::caught_panic::catching_panic;
+use crate::checks_face::ChecksChange;
 use crate::constants::{
-    RESOURCE_PULSE_INTERFACE_NAME, SAMPLE_SIGNAL_NAME, SESSIONS_CHANGED_SIGNAL_NAME,
-    SESSIONS_FOCUS_SESSION_METHOD_NAME, SESSIONS_INTERFACE_NAME, UNWATCH_DETAIL_METHOD_NAME,
-    UNWATCH_SESSIONS_METHOD_NAME, WATCH_DETAIL_METHOD_NAME, WATCH_SESSIONS_METHOD_NAME,
+    CHECKS_CHANGED_SIGNAL_NAME, CHECKS_INTERFACE_NAME, RESOURCE_PULSE_INTERFACE_NAME,
+    SAMPLE_SIGNAL_NAME, SESSIONS_CHANGED_SIGNAL_NAME, SESSIONS_FOCUS_SESSION_METHOD_NAME,
+    SESSIONS_INTERFACE_NAME, UNWATCH_CHECKS_METHOD_NAME, UNWATCH_DETAIL_METHOD_NAME,
+    UNWATCH_SESSIONS_METHOD_NAME, WATCH_CHECKS_METHOD_NAME, WATCH_DETAIL_METHOD_NAME,
+    WATCH_SESSIONS_METHOD_NAME,
 };
 use crate::sessions::focus_threads::FocusOutcome;
 use crate::sessions::session_focus::{focus_reply_text, FocusError};
@@ -19,9 +22,9 @@ use crate::sessions_face::SessionsChange;
 
 use super::sampler_service::{SamplerService, WatchKind};
 use super::{
-    CALL_FAILURE_LOG_KEY, FOCUS_FAILURE_LOG_KEY, MESSAGE_FAILURE_LOG_KEY, REPLY_FAILURE_LOG_KEY,
-    SAMPLE_SEND_FAILURE_LOG_KEY, SESSIONS_SEND_FAILURE_LOG_KEY, VANISHED_CALLER_FAILURE_LOG_KEY,
-    WATCH_CALL_FAILURE_LOG_KEY,
+    CALL_FAILURE_LOG_KEY, CHECKS_SEND_FAILURE_LOG_KEY, FOCUS_FAILURE_LOG_KEY,
+    MESSAGE_FAILURE_LOG_KEY, REPLY_FAILURE_LOG_KEY, SAMPLE_SEND_FAILURE_LOG_KEY,
+    SESSIONS_SEND_FAILURE_LOG_KEY, VANISHED_CALLER_FAILURE_LOG_KEY, WATCH_CALL_FAILURE_LOG_KEY,
 };
 
 /// What the bus's outlet reaches the bus through, besides what the watch calls need: the next event,
@@ -54,7 +57,7 @@ impl ProgramBus for BusLink {
 }
 
 /// What the watch calls and a vanished caller need of the bus: following a caller's name, letting
-/// it go, and sending a Sample and a change of the sessions. `BusLink` is the real one; the rows
+/// it go, and sending a Sample, a change of the sessions and a change of the checks. `BusLink` is the real one; the rows
 /// hand in their own.
 pub(super) trait WatchBus {
     /// Starts following a caller, so its departure is reported.
@@ -65,6 +68,8 @@ pub(super) trait WatchBus {
     fn send_sample_text(&self, sample_text: &str) -> Result<(), String>;
     /// Emits one `SessionsChanged`.
     fn send_sessions_changed_text(&self, changed_text: &str) -> Result<(), String>;
+    /// Emits one `ChecksChanged`.
+    fn send_checks_changed_text(&self, changed_text: &str) -> Result<(), String>;
 }
 
 impl WatchBus for BusLink {
@@ -99,6 +104,16 @@ impl WatchBus for BusLink {
         )
         .map_err(|error| error.to_string())
     }
+
+    /// The `ChecksChanged` signal.
+    fn send_checks_changed_text(&self, changed_text: &str) -> Result<(), String> {
+        self.emit_string_signal(
+            CHECKS_INTERFACE_NAME,
+            CHECKS_CHANGED_SIGNAL_NAME,
+            changed_text,
+        )
+        .map_err(|error| error.to_string())
+    }
 }
 
 /// The methods each kind of watch is started and ended by.
@@ -108,6 +123,7 @@ impl WatchKind {
         match self {
             WatchKind::Detail => WATCH_DETAIL_METHOD_NAME,
             WatchKind::Sessions => WATCH_SESSIONS_METHOD_NAME,
+            WatchKind::Checks => WATCH_CHECKS_METHOD_NAME,
         }
     }
 
@@ -116,6 +132,7 @@ impl WatchKind {
         match self {
             WatchKind::Detail => UNWATCH_DETAIL_METHOD_NAME,
             WatchKind::Sessions => UNWATCH_SESSIONS_METHOD_NAME,
+            WatchKind::Checks => UNWATCH_CHECKS_METHOD_NAME,
         }
     }
 }
@@ -157,6 +174,24 @@ pub(super) fn send_sessions_change(
         Err(error) => service.log_failure(
             &format!("cannot send the sessions: {error}"),
             SESSIONS_SEND_FAILURE_LOG_KEY,
+        ),
+    }
+}
+
+/// Sends a change of the checks. One that cannot be sent is logged, and the loop goes on:
+/// `GetChecks` has it all the same.
+pub(super) fn send_checks_change(
+    bus: &dyn WatchBus,
+    service: &mut SamplerService,
+    change: ChecksChange,
+) {
+    match bus.send_checks_changed_text(&change.payload_text) {
+        Ok(()) => service
+            .checks_face
+            .record_published(change.published_at_usec),
+        Err(error) => service.log_failure(
+            &format!("cannot send the checks: {error}"),
+            CHECKS_SEND_FAILURE_LOG_KEY,
         ),
     }
 }
@@ -272,6 +307,16 @@ pub(super) fn carry_out_call(
         CallRoute::Program(ProgramMethod::UnwatchSessions) => {
             end_watch(WatchKind::Sessions, bus, service, &call.sender)
         }
+        CallRoute::Program(ProgramMethod::GetChecks) => {
+            service.read_checks_for_call();
+            CallReply::Text(service.checks_face.state_text())
+        }
+        CallRoute::Program(ProgramMethod::WatchChecks) => {
+            start_watch(WatchKind::Checks, bus, service, &call.sender)
+        }
+        CallRoute::Program(ProgramMethod::UnwatchChecks) => {
+            end_watch(WatchKind::Checks, bus, service, &call.sender)
+        }
         CallRoute::Program(ProgramMethod::FocusSession) => {
             if let Some(focus_reply_text) = service.sessions_fixture_focus_reply_text() {
                 return CallReply::Text(focus_reply_text);
@@ -296,13 +341,14 @@ pub(super) fn carry_out_call(
     }
 }
 
-/// Starts a watch, in `_addWatch`'s order: a caller that holds no watch of either kind is followed
+/// Starts a watch, in `_addWatch`'s order: a caller that holds no watch of any kind is followed
 /// first, and a follow that fails is answered with an error with nothing counted (a watch held for
 /// a caller nobody follows would keep the sampling at the watched pace for the life of the
 /// program); then the watch is counted, and what it watches is told when "any watch held" changed.
 /// For a detail watch the reveal's Sample is sent, all before the reply, as the gjs service emitted
 /// it inside `setDetailWatched` before it returned the call. A sessions watch is told to the
-/// sessions' turns, whose next tick samples.
+/// sessions' turns, whose next tick samples. The first checks watch of all reads the checks, before
+/// the reply.
 pub(super) fn start_watch(
     kind: WatchKind,
     bus: &dyn WatchBus,
@@ -327,7 +373,7 @@ pub(super) fn start_watch(
 
 /// Ends a watch, in `_removeWatch`'s order: a caller holding no watch of the kind is left alone
 /// (not an error); else one watch fewer is counted, the caller is unfollowed once it holds no watch
-/// of either kind, and what was watched is told when "any watch held" changed. The watch is gone
+/// of any kind, and what was watched is told when "any watch held" changed. The watch is gone
 /// even if the bus could not be told to stop routing the caller's departure, which is logged: a
 /// departure no longer followed is dropped when it comes.
 pub(super) fn end_watch(
@@ -353,10 +399,10 @@ pub(super) fn end_watch(
     CallReply::Empty
 }
 
-/// Drops every watch of a caller whose name vanished (`_onSenderVanished`): for each kind, a caller
-/// holding none is left alone; else its watches are forgotten, and what was watched is told when
-/// "any watch held" changed. Each kind has a catch of its own, so that a panic in one cannot leave
-/// the other held for good. The bus link has already stopped following the caller.
+/// Drops every watch of a caller whose name vanished (`_onSenderVanished`): for each of the three
+/// kinds, a caller holding none is left alone; else its watches are forgotten, and what was watched
+/// is told when "any watch held" changed. Each kind has a catch of its own, so that a panic in one cannot leave
+/// the others held for good. The bus link has already stopped following the caller.
 pub(super) fn drop_vanished_caller(
     bus: &dyn WatchBus,
     service: &mut SamplerService,
@@ -377,6 +423,7 @@ fn tell_if_watched_changed(kind: WatchKind, bus: &dyn WatchBus, service: &mut Sa
     match kind {
         WatchKind::Detail => send_reveal_if_watched_changed(bus, service),
         WatchKind::Sessions => service.tell_sessions_whether_watched(),
+        WatchKind::Checks => service.tell_checks_whether_watched(),
     }
 }
 

@@ -131,6 +131,7 @@ pub(crate) fn sessions_source_of(session_id: &str, pane_id: Option<&str>) -> Ses
         waited_seconds: None,
         ask: None,
         waiting_for: None,
+        process_id: None,
     };
     SessionsSource {
         is_herdr_running: true,

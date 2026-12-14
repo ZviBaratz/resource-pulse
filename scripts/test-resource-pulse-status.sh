@@ -128,8 +128,9 @@ check "the status script names the setting that keeps an enabled Resource Pulse 
 # (in systemd's own order, measured: LoadState, ActiveState, SubState,
 # ConditionResult, whatever order -p names them), or hangs, fails a start's
 # call or answers the sampler's state late, as STATUS_REPORT_SYSTEMCTL_MODE says; gdbus answers
-# GetState in its own text form, ('<json>',), or a given reply word for word, and the sampler's GetSessions from
-# STATUS_REPORT_SESSIONS_* variables (its sessions JSON, a refusal as a sampler from before Sessions1 gives, or none);
+# GetState in its own text form, ('<json>',), or a given reply word for word, the sampler's GetSessions from
+# STATUS_REPORT_SESSIONS_* variables (its sessions JSON, a refusal as a sampler from before Sessions1 gives, or none),
+# and its GetChecks from STATUS_REPORT_CHECKS_* variables the same way;
 # and date answers `+%s%N` with a fixed now (anything else goes to the real
 # date). The cockpit unit answers from STATUS_REPORT_COCKPIT_* variables, and
 # unset it is skipped, as for anyone without its config file: loaded, inactive,
@@ -214,7 +215,9 @@ STATUS_REPORT_GDBUS_STUB="$(cat <<'STUB'
 # answers GetSessions with; anything else: no owner. The sampler's GetState
 # answers from STATUS_REPORT_GDBUS_MODE, STATUS_REPORT_STATE_JSON and
 # STATUS_REPORT_GDBUS_REPLY, its GetSessions (its --method) from
-# STATUS_REPORT_SESSIONS_GDBUS_MODE and STATUS_REPORT_SESSIONS_JSON, and the
+# STATUS_REPORT_SESSIONS_GDBUS_MODE and STATUS_REPORT_SESSIONS_JSON, its
+# GetChecks from STATUS_REPORT_CHECKS_GDBUS_MODE, STATUS_REPORT_CHECKS_JSON and
+# STATUS_REPORT_CHECKS_GDBUS_REPLY, and the
 # cockpit's (its --dest) from the STATUS_REPORT_COCKPIT_ variables of the same names.
 printf 'gdbus %s\n' "$*" >>"${STATUS_REPORT_CALLS:-/dev/null}"
 gdbus_mode="${STATUS_REPORT_GDBUS_MODE:-fail}"
@@ -227,6 +230,10 @@ if [[ " $* " == *" --dest io.github.zvibaratz.ResourcePulse.Cockpit1 "* ]]; then
 elif [[ " $* " == *" --method io.github.zvibaratz.ResourcePulse.Sessions1.GetSessions "* ]]; then
   gdbus_mode="${STATUS_REPORT_SESSIONS_GDBUS_MODE:-fail}"
   state_json="${STATUS_REPORT_SESSIONS_JSON-}"
+elif [[ " $* " == *" --method io.github.zvibaratz.ResourcePulse.Checks1.GetChecks "* ]]; then
+  gdbus_mode="${STATUS_REPORT_CHECKS_GDBUS_MODE:-fail}"
+  state_json="${STATUS_REPORT_CHECKS_JSON-}"
+  verbatim_reply="${STATUS_REPORT_CHECKS_GDBUS_REPLY-}"
 fi
 case "$gdbus_mode" in
   answer) printf "('%s',)\n" "$state_json" ;;
@@ -427,6 +434,26 @@ sampler_sessions_json() {
   printf '{"protocol":1,"serviceStartedAtUsec":1793990000000000,"latestPublishedAtUsec":%s,"sessions":%s}' \
     "$latest_published_json" "$sessions_json"
 }
+# The sampler's GetChecks, shaped as lib/checksProtocol.js buildChecksStatePayload writes it (synthetic values).
+# sampler_checks_json <checks object as JSON, or null>.
+sampler_checks_json() {
+  printf '{"protocol":1,"serviceStartedAtUsec":1793990000000000,"latestPublishedAtUsec":null,"checks":%s}' "$1"
+}
+# checks_object_json <running count> <waiting count> <hold age in seconds before now, or null>: a checks object of a
+# machine with the gate, its first running check's label holding the keys a count could be misled by.
+checks_object_json() {
+  local running_entries=() waiting_entries=() hold_json="null" entry_number
+  for (( entry_number = 1; entry_number <= $1; entry_number++ )); do
+    running_entries+=("{\"label\":\"tricky \\\"isExclusive\\\":],\\\"waiting\\\":[ $entry_number\",\"isExclusive\":false,\"startedAtUsec\":1,\"neededMemoryBytes\":null,\"sessionId\":null,\"sessionName\":null}")
+  done
+  for (( entry_number = 1; entry_number <= $2; entry_number++ )); do
+    waiting_entries+=("{\"label\":\"wait $entry_number\",\"isExclusive\":false,\"arrivedAtUsec\":1,\"neededMemoryBytes\":null,\"sessionId\":null,\"sessionName\":null}")
+  done
+  [[ "$3" == null ]] || hold_json="{\"sinceUsec\":$(cockpit_usec_before "$3"),\"waitsOn\":\"memory\",\"reason\":\"waiting for memory\"}"
+  printf '{"isGateInstalled":true,"running":[%s],"waiting":[%s],"waitingCount":%s,"hold":%s,"latest":null,"hour":null,"hourLastMinuteUsec":null}' \
+    "$(IFS=,; printf '%s' "${running_entries[*]}")" "$(IFS=,; printf '%s' "${waiting_entries[*]}")" "$2" "$hold_json"
+}
+CHECKS_WITHOUT_GATE_JSON='{"isGateInstalled":false,"running":[],"waiting":[],"waitingCount":0,"hold":null,"latest":null,"hour":null,"hourLastMinuteUsec":null}'
 # The status script's bounds, copied from it (a row below fails when a copy differs from what it copies),
 # so that every elapsed-time bound here is derived from them: gdbus's reply timeout, how far inside the call's limit an
 # override puts it, and the least it can be; the limit on each systemctl and gdbus call; how long --check gives the installed program to
@@ -493,6 +520,7 @@ STATUS_REPORT_STUB_DEFAULTS=(STATUS_REPORT_SHELL_STATE=ACTIVE STATUS_REPORT_SERV
   STATUS_REPORT_GDBUS_MODE=answer "STATUS_REPORT_STATE_JSON=$(state_json_sampled 3)"
   STATUS_REPORT_COCKPIT_GDBUS_MODE=answer "STATUS_REPORT_COCKPIT_STATE_JSON=$(cockpit_state_json 3 3 2)"
   STATUS_REPORT_SESSIONS_GDBUS_MODE=answer "STATUS_REPORT_SESSIONS_JSON=$(sampler_sessions_json null)"
+  STATUS_REPORT_CHECKS_GDBUS_MODE=answer "STATUS_REPORT_CHECKS_JSON=$(sampler_checks_json "$CHECKS_WITHOUT_GATE_JSON")"
   "STATUS_REPORT_NOW_NSEC=$STATUS_NOW_NSEC"
   "STATUS_REPORT_SERVICE_STARTED_AT=$(unit_timestamp_us_utc "$SERVICE_STARTED_LONG_AFTER_EPOCH" "$UNIT_START_MICROSECONDS")"
   "STATUS_REPORT_SHELL_PID=$$")
@@ -575,6 +603,9 @@ status_cockpit_line() { sed -n 's/^  cockpit: //p' <<<"$STATUS_REPORT_OUTPUT"; }
 status_warnings_naming() { grep -F '  ⚠ ' <<<"$STATUS_REPORT_OUTPUT" | grep -c -F "$1"; }
 status_warning_count() { grep -c -F '  ⚠ ' <<<"$STATUS_REPORT_OUTPUT"; }
 status_gdbus_calls() { grep -c '^gdbus ' "$STATUS_REPORT_CALLS"; }
+# The sampler's GetChecks call, which every run whose sampler answered GetState makes after it; rows about the other
+# calls leave it out by this needle, and its own rows count it.
+CHECKS_METHOD_NEEDLE='--method io.github.zvibaratz.ResourcePulse.Checks1.GetChecks '
 ASKED_FOR_SETTING="['$EXTENSION_UUID']"
 NOT_ASKED_FOR_SETTING='@as []'
 
@@ -633,7 +664,8 @@ check "the status script: with GIO_MODULE_DIR set, gsettings never sees it" \
   "logged-calls=some seen=[unset ]"
 
 status_report_run "$ASKED_FOR_SETTING" true
-running_service_summary="line=[$(status_service_line)] warnings=$(status_warning_count) call=[$(grep '^gdbus ' "$STATUS_REPORT_CALLS")]"
+running_service_summary="line=[$(status_service_line)] warnings=$(status_warning_count)"
+running_service_summary+=" call=[$(grep '^gdbus ' "$STATUS_REPORT_CALLS" | grep -v -F -e "$CHECKS_METHOD_NEEDLE")]"
 # The same answer with its latestSampledAtUsec written with a leading zero, its digits holding a 9: read as octal
 # rather than in base 10, that is an arithmetic error, not merely a wrong age.
 LATEST_SAMPLED_KEY_TEXT='"latestSampledAtUsec":'
@@ -1175,15 +1207,16 @@ status_gdbus_reply_timeouts() {
 stub_build_run "${SLOW_CALLS_RUN[@]}" "RESOURCE_PULSE_STATUS_CALL_LIMIT_SECONDS=$UNHURRIED_STATUS_CALL_LIMIT_SECONDS"
 call_limit_override_summary="service=[$(status_service_line)] warnings=$(status_warning_count)"
 call_limit_override_summary+=" calls=[$SAMPLER_STATUS_BUILD_CALLS_SEEN] gdbus-timeout=[$(status_gdbus_reply_timeouts)]"
-check "the status script: with RESOURCE_PULSE_STATUS_CALL_LIMIT_SECONDS at $UNHURRIED_STATUS_CALL_LIMIT_SECONDS, a --check ${STATUS_SLOW_BUILD_CALL_SECONDS} s long and a systemctl answering ${STATUS_LATE_SYSTEMCTL_SECONDS} s late are answers, with no ⚠, and gdbus waits ${UNHURRIED_REPLY_TIMEOUT_SECONDS} s for its reply" \
+check "the status script: with RESOURCE_PULSE_STATUS_CALL_LIMIT_SECONDS at $UNHURRIED_STATUS_CALL_LIMIT_SECONDS, a --check ${STATUS_SLOW_BUILD_CALL_SECONDS} s long and a systemctl answering ${STATUS_LATE_SYSTEMCTL_SECONDS} s late are answers, with no ⚠, and gdbus waits ${UNHURRIED_REPLY_TIMEOUT_SECONDS} s for each reply (GetState's and GetChecks')" \
   "$call_limit_override_summary" \
-  "service=[active, protocol 1, last sample 3 s ago] warnings=0 calls=[--check --installed-path ] gdbus-timeout=[$UNHURRIED_REPLY_TIMEOUT_SECONDS ]"
+  "service=[active, protocol 1, last sample 3 s ago] warnings=0 calls=[--check --installed-path ] gdbus-timeout=[$UNHURRIED_REPLY_TIMEOUT_SECONDS $UNHURRIED_REPLY_TIMEOUT_SECONDS ]"
 # At the smallest override, a second inside it would be 0, and gdbus gives up at once on --timeout 0 (probed on GLib
 # 2.88: "Timeout was reached" even from the bus daemon), so every GetState would be a ⚠: the reply timeout stays 1 s.
 SMALLEST_CALL_LIMIT_OVERRIDE_SECONDS=1
 stub_build_run "RESOURCE_PULSE_STATUS_CALL_LIMIT_SECONDS=$SMALLEST_CALL_LIMIT_OVERRIDE_SECONDS"
-check "the status script: with RESOURCE_PULSE_STATUS_CALL_LIMIT_SECONDS at $SMALLEST_CALL_LIMIT_OVERRIDE_SECONDS, gdbus waits ${STATUS_SHORTEST_REPLY_TIMEOUT_SECONDS} s for its reply, never 0 s" \
-  "gdbus-timeout=[$(status_gdbus_reply_timeouts)]" "gdbus-timeout=[$STATUS_SHORTEST_REPLY_TIMEOUT_SECONDS ]"
+check "the status script: with RESOURCE_PULSE_STATUS_CALL_LIMIT_SECONDS at $SMALLEST_CALL_LIMIT_OVERRIDE_SECONDS, gdbus waits ${STATUS_SHORTEST_REPLY_TIMEOUT_SECONDS} s for each reply (GetState's and GetChecks'), never 0 s" \
+  "gdbus-timeout=[$(status_gdbus_reply_timeouts)]" \
+  "gdbus-timeout=[$STATUS_SHORTEST_REPLY_TIMEOUT_SECONDS $STATUS_SHORTEST_REPLY_TIMEOUT_SECONDS ]"
 # Set to anything but a whole number from 1 (empty included: set is set), it
 # is a ⚠ naming the value it got, and the defaults hold, as `timeout 0` would mean no limit: the --check runs out at its
 # own limit (a second ⚠) and systemctl at its own (the sampler's state unknown).
@@ -1681,7 +1714,7 @@ cockpit_gdbus_summary+=" active=$(status_gdbus_calls) cockpit-call=[$(grep -F -e
 cockpit_gdbus_summary+=" sessions-call=[$(grep -F -e "$SESSIONS_METHOD_NEEDLE" "$STATUS_REPORT_CALLS")]"
 check "the status script: an active cockpit makes exactly two more gdbus calls than a skipped one, Cockpit1's GetState and the sampler's GetSessions, each with gdbus's reply timeout" \
   "$cockpit_gdbus_summary" \
-  "skipped=1 active=3 cockpit-call=[gdbus call --session --dest io.github.zvibaratz.ResourcePulse.Cockpit1 --object-path /io/github/zvibaratz/ResourcePulse/Cockpit1 --method io.github.zvibaratz.ResourcePulse.Cockpit1.GetState --timeout $UNHURRIED_REPLY_TIMEOUT_SECONDS] sessions-call=[gdbus call --session --dest io.github.zvibaratz.ResourcePulse1 --object-path /io/github/zvibaratz/ResourcePulse1 --method io.github.zvibaratz.ResourcePulse.Sessions1.GetSessions --timeout $UNHURRIED_REPLY_TIMEOUT_SECONDS]"
+  "skipped=2 active=4 cockpit-call=[gdbus call --session --dest io.github.zvibaratz.ResourcePulse.Cockpit1 --object-path /io/github/zvibaratz/ResourcePulse/Cockpit1 --method io.github.zvibaratz.ResourcePulse.Cockpit1.GetState --timeout $UNHURRIED_REPLY_TIMEOUT_SECONDS] sessions-call=[gdbus call --session --dest io.github.zvibaratz.ResourcePulse1 --object-path /io/github/zvibaratz/ResourcePulse1 --method io.github.zvibaratz.ResourcePulse.Sessions1.GetSessions --timeout $UNHURRIED_REPLY_TIMEOUT_SECONDS]"
 
 # The sessions are judged as the extension draws them: from the sampler's GetSessions while it serves a sessions
 # object, and the line says so; from the cockpit's own GetState otherwise. Each case pairs a fresh side with a stale one
@@ -1766,6 +1799,52 @@ check "the status script: a sampler that does not answer GetSessions within the 
   "$silent_sessions_summary" \
   "hangs=1/0/[active, protocol 1, last publish 4 s ago, stale: sessions]/1 other-error=1/0/[active, protocol 1, last publish 4 s ago, stale: sessions]/1 "
 
+# The checks line, from the sampler's GetChecks while it answered GetState: its running and waiting counts, the hold's
+# age while the queue is held, a machine with no checks-gate, and checks the sampler could not read. A label holding
+# the keys the counts are read by (escaped, as JSON escapes a label's quotes) moves no count. None is a ⚠.
+status_checks_line() { sed -n 's/^  checks: //p' <<<"$STATUS_REPORT_OUTPUT"; }
+status_checks_gdbus_calls() { grep -c -F -e "$CHECKS_METHOD_NEEDLE" "$STATUS_REPORT_CALLS"; }
+# add_checks_line_cell <name> <GetChecks mode> <checks object as JSON, or null>: adds the checks line and the ⚠ count of a
+# run whose sampler answers GetChecks so. An answer is given as gdbus prints it, each backslash of the JSON doubled
+# (GVariant's text form of a string with no apostrophe), so the label's escapes reach the status script as they are.
+add_checks_line_cell() {
+  local checks_state_json gdbus_mode="$2"
+  checks_state_json="$(sampler_checks_json "$3")"
+  [[ "$gdbus_mode" != answer ]] || gdbus_mode=verbatim
+  status_report_run "$ASKED_FOR_SETTING" true "STATUS_REPORT_CHECKS_GDBUS_MODE=$gdbus_mode" \
+    "STATUS_REPORT_CHECKS_GDBUS_REPLY=('${checks_state_json//\\/\\\\}',)"
+  checks_line_summary+="$1=[$(status_checks_line)]/$(status_warning_count) "
+}
+checks_line_summary=""
+add_checks_line_cell held answer "$(checks_object_json 0 3 300)"
+add_checks_line_cell running answer "$(checks_object_json 2 5 null)"
+add_checks_line_cell no-gate answer "$CHECKS_WITHOUT_GATE_JSON"
+add_checks_line_cell unreadable answer null
+check "the status script's checks line says what GetChecks answered: the running and waiting checks and how long the queue has been held, no checks-gate, or checks it could not read, none of it a ⚠" \
+  "$checks_line_summary" \
+  "held=[0 running, 3 waiting, held for 5 min]/0 running=[2 running, 5 waiting]/0 no-gate=[no checks-gate on this machine]/0 unreadable=[unreadable (the sampler could not read checks-gate's files)]/0 "
+# A sampler from before it served the checks refuses GetChecks (UnknownMethod, or UnknownInterface), and the extension
+# then draws no checks tile: the line says so, and is no ⚠. Any other failure, or no answer, is said as such.
+checks_line_summary=""
+add_checks_line_cell refuse-method refuse-method null
+add_checks_line_cell refuse-interface refuse-interface null
+add_checks_line_cell other-error fail null
+check "the status script's checks line names a sampler that refuses GetChecks as one from before it served them, and any other failure as no answer, neither a ⚠" \
+  "$checks_line_summary" \
+  "refuse-method=[not served (the sampler program is from before it served them)]/0 refuse-interface=[not served (the sampler program is from before it served them)]/0 other-error=[no answer to GetChecks within $UNHURRIED_STATUS_CALL_LIMIT_SECONDS s, or an error]/0 "
+# GetChecks is asked once, with gdbus's reply timeout, only while the sampler answered GetState: a sampler that is
+# silent or not running is asked nothing more, and there is no checks line.
+checks_asked_summary=""
+status_report_run "$ASKED_FOR_SETTING" true
+checks_asked_summary+="answered=$(status_checks_gdbus_calls)/[$(grep -F -e "$CHECKS_METHOD_NEEDLE" "$STATUS_REPORT_CALLS")]"
+status_report_run "$ASKED_FOR_SETTING" true STATUS_REPORT_GDBUS_MODE=fail
+checks_asked_summary+=" silent=$(status_checks_gdbus_calls)/$(grep -c '^  checks: ' <<<"$STATUS_REPORT_OUTPUT")"
+status_report_run "$ASKED_FOR_SETTING" true STATUS_REPORT_SERVICE_ACTIVE_STATE=inactive
+checks_asked_summary+=" inactive=$(status_checks_gdbus_calls)/$(grep -c '^  checks: ' <<<"$STATUS_REPORT_OUTPUT")"
+check "the status script asks the sampler GetChecks once, with gdbus's reply timeout, only while it answered GetState, and prints no checks line otherwise" \
+  "$checks_asked_summary" \
+  "answered=1/[gdbus call --session --dest io.github.zvibaratz.ResourcePulse1 --object-path /io/github/zvibaratz/ResourcePulse1 --method io.github.zvibaratz.ResourcePulse.Checks1.GetChecks --timeout $UNHURRIED_REPLY_TIMEOUT_SECONDS] silent=0/0 inactive=0/0"
+
 # Spelled by pieces so this row's own source is not what it finds.
 STATUS_REPORT_FORBIDDEN_PATTERN="cmd""line|env""iron\\b|\\bps -|pgre""p -[a-z]*[al]\\b"
 status_script_source="$(<"$STATUS_SCRIPT")"
@@ -1775,7 +1854,7 @@ check "the status script reads no argument list or environment, and runs no ps o
   "reaches-service-block=1 forbidden=0"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=64
+EXPECTED_ROWS=67
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

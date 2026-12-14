@@ -18,6 +18,7 @@ fn source_of_row(id: &str, workspace_id: &str) -> SessionsSource {
         waited_seconds: Some(MAX_SAFE_INTEGER + 1.0),
         ask: None,
         waiting_for: Some("input needed".to_string()),
+        process_id: None,
     };
     SessionsSource {
         rows: vec![row],

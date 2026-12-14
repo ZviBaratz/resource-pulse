@@ -6,7 +6,8 @@
 # State table for what the compiled Resource Pulse sampler (resource-pulse-sampler/) must agree on with the gjs side and
 # with GLib:
 #   - one row per constant, comparing the program's `--print-constants` with the gjs lib/constants.js,
-#     lib/protocol.js, lib/cockpitProtocol.js and lib/sessionsProtocol.js (gnome-shell/tests/sampler-constants.js), a
+#     lib/protocol.js, lib/cockpitProtocol.js, lib/sessionsProtocol.js and lib/checksProtocol.js
+#     (gnome-shell/tests/sampler-constants.js), a
 #     row that those are every name both languages hold, and rows proving that comparison fails when a value changes on
 #     one side (a name whose two values differ on purpose is held to both);
 #   - the app names (src/desktop_names.rs): GLib's own answers, from the installed GLib through
@@ -42,12 +43,13 @@ CONSTANTS_COMPARISON="$REPO_ROOT/gnome-shell/tests/sampler-constants.js"
 JAVASCRIPT_CONSTANT_MODULES=("$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/constants.js"
   "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js"
   "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js"
-  "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/sessionsProtocol.js")
+  "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/sessionsProtocol.js"
+  "$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/checksProtocol.js")
 RUST_CONSTANTS_MODULE="$CRATE_DIR/src/constants.rs"
 DESKTOP_NAMES_REFERENCE="$REPO_ROOT/gnome-shell/tests/desktop-names-reference.js"
 DESKTOP_FIXTURES="$CRATE_DIR/tests/fixtures/desktop"
 # How many constant names the program prints and the gjs comparison tallies: the names both languages hold.
-EXPECTED_CONSTANT_NAME_COUNT=39
+EXPECTED_CONSTANT_NAME_COUNT=51
 # A constant's name where the JavaScript exports it and where the crate defines it, one to a line as the house style and
 # rustfmt write each: `export const NAME =` and `pub const NAME:`.
 JAVASCRIPT_CONSTANT_EXPORT_PATTERN='^export const ([A-Za-z_][A-Za-z0-9_]*) ='
@@ -91,7 +93,7 @@ NAMES_HELD_BY_BOTH_LANGUAGES="$(LC_ALL=C comm -12 \
   <(names_in "$JAVASCRIPT_CONSTANT_EXPORT_PATTERN" "${JAVASCRIPT_CONSTANT_MODULES[@]}") \
   <(names_in "$RUST_CONSTANT_DEFINITION_PATTERN" "$RUST_CONSTANTS_MODULE") | tr '\n' ' ')"
 PRINTED_CONSTANT_NAMES="$(off_bus "$PROGRAM_PATH" --print-constants | cut -d= -f1 | LC_ALL=C sort | tr '\n' ' ')"
-check "the names both languages hold (exported by lib/constants.js, lib/protocol.js, lib/cockpitProtocol.js or lib/sessionsProtocol.js, defined by src/constants.rs) are the names --print-constants prints" \
+check "the names both languages hold (exported by lib/constants.js, lib/protocol.js, lib/cockpitProtocol.js, lib/sessionsProtocol.js or lib/checksProtocol.js, defined by src/constants.rs) are the names --print-constants prints" \
   "$(wc -w <<<"$NAMES_HELD_BY_BOTH_LANGUAGES" | tr -d ' '):$NAMES_HELD_BY_BOTH_LANGUAGES" \
   "$EXPECTED_CONSTANT_NAME_COUNT:$PRINTED_CONSTANT_NAMES"
 
@@ -180,10 +182,10 @@ run_desktop_names_reference "$WORK_DIR/no-such-ids.txt" en en_US.UTF-8 en_US.UTF
 check "a reference that cannot read its list of ids is exit 2 with nothing printed, never a pass" \
   "$REFERENCE_EXIT/${#REFERENCE_OUTPUT}" "2/0"
 
-# 39 constants + 1 comparison tally + 1 row of the names both languages hold + 6 comparison-fails rows
+# 51 constants + 1 comparison tally + 1 row of the names both languages hold + 6 comparison-fails rows
 # + 7 rows of the app names against the installed GLib (3 languages, 2 search paths, 1 that must differ, 1 that cannot run)
-# = 54.
-EXPECTED_ROWS=54
+# = 66.
+EXPECTED_ROWS=66
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

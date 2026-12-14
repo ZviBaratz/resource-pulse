@@ -1,10 +1,15 @@
 // The Checks tile's hour strip (lib/checksHour.js): the hour carried on to a later minute, and its rectangles.
+import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {MOVING_HOUR, NOW_USEC, READ_MINUTE_USEC, makeChecks} from './checksFixtures.js';
 import * as checksHourModule from '../extensions/resource-pulse@zvibaratz.github.io/lib/checksHour.js';
+import {parseChecks} from '../extensions/resource-pulse@zvibaratz.github.io/lib/checksProtocol.js';
 
 const MICROSECONDS_PER_MINUTE = 60_000_000;
 const HOUR_CELLS = 60;
+/** The cases of isSameChecks both languages hold: the sampler's same_checks rows read the same file. */
+const SAME_CHECKS_CASES_PATH = GLib.filename_from_uri(
+    GLib.uri_resolve_relative(import.meta.url, 'fixtures/checks/same-checks-cases.json', GLib.UriFlags.NONE))[0];
 /** The strip's lengths, as a session's strip has them: 2 px a minute, 14 px high; a check that ran is 7 px high. */
 const CELL_WIDTH_PX = 2;
 const STRIP_HEIGHT_PX = 14;
@@ -69,4 +74,12 @@ test('checks hour: a time\'s minute is its wall-clock time in whole minutes sinc
     const readMinute = READ_MINUTE_USEC / MICROSECONDS_PER_MINUTE;
     assertEqual([0, MICROSECONDS_PER_MINUTE - 1, MICROSECONDS_PER_MINUTE, READ_MINUTE_USEC + 59e6]
         .map(checksHourModule.minuteIndexOfUsec), [0, 0, 1, readMinute]);
+});
+
+test('checks hour: every shared case of isSameChecks, each side read with parseChecks first, gives its isSame', () => {
+    const [, casesBytes] = GLib.file_get_contents(SAME_CHECKS_CASES_PATH);
+    const {cases} = JSON.parse(new TextDecoder().decode(casesBytes));
+    const answers = cases.map(({name, earlier, later}) =>
+        [name, checksHourModule.isSameChecks(parseChecks(earlier), parseChecks(later))]);
+    assertEqual(answers, cases.map(({name, isSame}) => [name, isSame]));
 });

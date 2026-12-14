@@ -22,7 +22,8 @@ pub const PROGRAM_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 /// Gives the program the directories it looks `.desktop` files up in (`XDG_DATA_HOME`,
-/// `XDG_DATA_DIRS`, `HOME`) and the language it names them in, all of them the fixtures'. These are
+/// `XDG_DATA_DIRS`, `HOME`), the state directory checks-gate's journal is under (`XDG_STATE_HOME`),
+/// and the language it names them in, all of them the fixtures'. These are
 /// the program's real inputs, not test switches. The same values live in two more places:
 /// `gnome-shell/tests/samplerProgramLauncher.js`'s `PROGRAM_DATA_ENVIRONMENT` and
 /// `scripts/test-resource-pulse-sampler-bus.sh`'s `BUS_ROWS_DATA_ENVIRONMENT`. Nothing checks one
@@ -35,6 +36,10 @@ pub fn pin_data_directories(command: &mut Command) -> &mut Command {
         .env(
             "XDG_CONFIG_HOME",
             format!("{DESKTOP_FIXTURES_PATH}/home-dir/.config"),
+        )
+        .env(
+            "XDG_STATE_HOME",
+            format!("{DESKTOP_FIXTURES_PATH}/home-dir/.local/state"),
         )
         .env("LANGUAGE", "en")
         .env("LC_ALL", FIXED_LANGUAGE)

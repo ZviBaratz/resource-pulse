@@ -76,6 +76,12 @@ impl WatchBus for ScriptedBus {
         self.log.borrow_mut().push("SessionsChanged".to_string());
         Ok(())
     }
+
+    /// Logs that the checks were sent.
+    fn send_checks_changed_text(&self, _changed_text: &str) -> Result<(), String> {
+        self.log.borrow_mut().push("ChecksChanged".to_string());
+        Ok(())
+    }
 }
 
 impl ProgramBus for ScriptedBus {

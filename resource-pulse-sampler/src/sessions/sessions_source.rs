@@ -21,6 +21,9 @@ pub struct SessionFacts {
     pub process_started_at_usec_by_pane_id: HashMap<String, f64>,
     /// The memory each pane's Claude process holds, by pane id.
     pub memory_bytes_by_pane_id: HashMap<String, f64>,
+    /// Each pane's Claude process, by pane id: what a check's chain of parents is matched against
+    /// to name the session that queued it. Never published.
+    pub process_id_by_pane_id: HashMap<String, u32>,
 }
 
 impl SessionFacts {
@@ -41,6 +44,15 @@ impl SessionFacts {
                 &agent.pane_id,
             ),
         }
+    }
+
+    /// The pid of an agent's Claude process, when it is known.
+    pub(super) fn process_id_of(&self, agent: &ClaudeAgent) -> Option<u32> {
+        agent
+            .pane_id
+            .as_deref()
+            .and_then(|pane_id| self.process_id_by_pane_id.get(pane_id))
+            .copied()
     }
 
     /// The memory of an agent's process, when it is known as a count of bytes.

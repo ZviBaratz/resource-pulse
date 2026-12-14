@@ -1,6 +1,6 @@
 // Compares the constants both languages hold, as the compiled sampler prints them (resource-pulse-sampler
-// --print-constants), with lib/constants.js, lib/protocol.js, lib/cockpitProtocol.js and lib/sessionsProtocol.js. The
-// sampler's own tunables, which no JavaScript reads, are in none of them. Run by
+// --print-constants), with lib/constants.js, lib/protocol.js, lib/cockpitProtocol.js, lib/sessionsProtocol.js and
+// lib/checksProtocol.js. The sampler's own tunables, which no JavaScript reads, are in none of them. Run by
 // scripts/test-resource-pulse-sampler-constants.sh, which gives the program's path:
 //   gjs -m gnome-shell/tests/sampler-constants.js <path to resource-pulse-sampler>
 // It prints one `CONSTANT-ROW <pass|fail> <NAME> <detail>` line per name, from either side, and a final
@@ -10,6 +10,7 @@ import * as constants from '../extensions/resource-pulse@zvibaratz.github.io/lib
 import * as protocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/protocol.js';
 import * as cockpitProtocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitProtocol.js';
 import * as sessionsProtocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsProtocol.js';
+import * as checksProtocol from '../extensions/resource-pulse@zvibaratz.github.io/lib/checksProtocol.js';
 
 const COULD_NOT_RUN_EXIT_CODE = 2;
 const FAILED_EXIT_CODE = 1;
@@ -38,6 +39,18 @@ const JAVASCRIPT_CONSTANTS = {
     UNWATCH_SESSIONS_METHOD_NAME: sessionsProtocol.UNWATCH_SESSIONS_METHOD_NAME,
     SESSIONS_FOCUS_SESSION_METHOD_NAME: sessionsProtocol.SESSIONS_FOCUS_SESSION_METHOD_NAME,
     SESSIONS_CHANGED_SIGNAL_NAME: sessionsProtocol.SESSIONS_CHANGED_SIGNAL_NAME,
+    CHECKS_PROTOCOL_VERSION: checksProtocol.CHECKS_PROTOCOL_VERSION,
+    CHECKS_INTERFACE_NAME: checksProtocol.CHECKS_INTERFACE_NAME,
+    GET_CHECKS_METHOD_NAME: checksProtocol.GET_CHECKS_METHOD_NAME,
+    WATCH_CHECKS_METHOD_NAME: checksProtocol.WATCH_CHECKS_METHOD_NAME,
+    UNWATCH_CHECKS_METHOD_NAME: checksProtocol.UNWATCH_CHECKS_METHOD_NAME,
+    CHECKS_CHANGED_SIGNAL_NAME: checksProtocol.CHECKS_CHANGED_SIGNAL_NAME,
+    CHECKS_LABEL_MAX_CHARS: checksProtocol.CHECKS_LABEL_MAX_CHARS,
+    CHECKS_REASON_MAX_CHARS: checksProtocol.CHECKS_REASON_MAX_CHARS,
+    CUT_MARK: checksProtocol.CUT_MARK,
+    CHECKS_WAITING_MOST_LISTED: checksProtocol.CHECKS_WAITING_MOST_LISTED,
+    CHECKS_HOUR_CELLS: checksProtocol.CHECKS_HOUR_CELLS,
+    CHECKS_HOUR_LETTERS: checksProtocol.CHECKS_HOUR_LETTERS,
     SESSION_STATE_HISTORY_CELLS: cockpitProtocol.SESSION_STATE_HISTORY_CELLS,
     COCKPIT_NAME_MAX_CHARS: constants.COCKPIT_NAME_MAX_CHARS,
     COCKPIT_REDACTED_NAME: constants.COCKPIT_REDACTED_NAME,

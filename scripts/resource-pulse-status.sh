@@ -11,7 +11,8 @@
 # Usage: scripts/resource-pulse-status.sh
 #   It prints `Resource Pulse: linked=… enabled=… state=…`, a line for each
 #   setting that keeps the extension from loading, `  service: …`,
-#   `  cockpit: …`, and then one `  ⚠ …` line for each fault.
+#   `  checks: …` while the sampler answers GetState, `  cockpit: …`, and then
+#   one `  ⚠ …` line for each fault.
 #
 # Exit status: 0 after its report, whatever the report says (a fault is a ⚠
 # line, never a status); 2 when given any argument, with a usage line on
@@ -61,7 +62,8 @@ rp_has_command() {
 # the two units' properties, each service's GetState (under a timeout), the
 # sampler's GetSessions (under the same timeout, and only while the cockpit
 # service is active: the first GetSessions starts the sampler's sampling of the
-# sessions for the rest of its life, as the extension's own does), file
+# sessions for the rest of its life, as the extension's own does), its
+# GetChecks (under the same timeout, while it answered GetState), file
 # mtimes, the sampler build script's read-only questions (--check,
 # --installed-path: it builds nothing then), whether the cockpit's
 # config file exists, and the desktop shell's
@@ -85,6 +87,16 @@ rp_sessions_interface_name="io.github.zvibaratz.ResourcePulse.Sessions1"
 rp_get_sessions_method_name="GetSessions"
 rp_sessions_refusal_error_names=(org.freedesktop.DBus.Error.UnknownMethod org.freedesktop.DBus.Error.UnknownInterface)
 rp_sampler_served_source_name="sessions"
+# The checks queue the sampler serves (Checks1, from checks-gate's files:
+# https://github.com/ZviBaratz/checks-gate), on its bus name and object beside
+# GetState: GetChecks answers one string, its start, its latest ChecksChanged
+# and the checks object (lib/checksProtocol.js buildChecksStatePayload), null
+# for checks it could not read. A sampler from before it served them refuses
+# the call with one of these errors (CHECKS_REFUSAL_ERROR_NAMES), and the
+# extension then draws no checks tile. None of it is a fault: the line says it.
+rp_checks_interface_name="io.github.zvibaratz.ResourcePulse.Checks1"
+rp_get_checks_method_name="GetChecks"
+rp_checks_refusal_error_names=(org.freedesktop.DBus.Error.UnknownMethod org.freedesktop.DBus.Error.UnknownInterface)
 # The cockpit service (resource-pulse-cockpit.service), opt-in by its config file: under
 # $XDG_CONFIG_HOME, or ~/.config when that is unset or empty, as the unit's
 # ConditionPathExists (%E) and the service's GLib both look for it. The
@@ -739,6 +751,55 @@ rp_read_sampler_sessions() {
   done
 }
 
+# rp_describe_sampler_checks: asks the sampler for GetChecks, only while it
+# answered GetState (rp_sampler_answered_get_state), and prints the
+# `  checks: …` line; prints nothing otherwise. Each form:
+#   2 running, 5 waiting (or held for 4 min, while the queue is held: its head
+#     waits and nothing runs, the age from the hold's sinceUsec)
+#   no checks-gate on this machine            (isGateInstalled false)
+#   unreadable (the sampler could not read checks-gate's files)   (null)
+#   not served (the sampler program is from before it served them)  (refused)
+#   no answer to GetChecks within N s, or an error   (anything else)
+# The checks object's fields come in a fixed order (running, waiting,
+# waitingCount, hold, …), and a label's quotes are escaped in its JSON, so
+# the running checks are counted between "running":[ and ],"waiting":[ by the
+# key every check carries once.
+rp_describe_sampler_checks() {
+  local call_output refusal_error_name checks_line running_text running_rest running_count=0
+  local waiting_count hold_since_usec now_usec hold_age_seconds
+  [ "$rp_sampler_answered_get_state" = "yes" ] || return 0
+  if ! call_output="$(rp_call_service_method "$rp_bus_name" "$rp_object_path" "$rp_checks_interface_name" \
+    "$rp_get_checks_method_name")"; then
+    checks_line="no answer to $rp_get_checks_method_name within $rp_call_limit_seconds s, or an error"
+    for refusal_error_name in "${rp_checks_refusal_error_names[@]}"; do
+      [[ "$call_output" != *"$refusal_error_name"* ]] ||
+        checks_line="not served (the sampler program is from before it served them)"
+    done
+  elif [[ "$call_output" == *'"checks":null'* ]]; then
+    checks_line="unreadable (the sampler could not read checks-gate's files)"
+  elif [[ "$call_output" == *'"isGateInstalled":false'* ]]; then
+    checks_line="no checks-gate on this machine"
+  else
+    running_text="${call_output#*'"running":['}"
+    running_text="${running_text%%'],"waiting":['*}"
+    running_rest="$running_text"
+    while [[ "$running_rest" == *'"isExclusive":'* ]]; do
+      running_count=$(( running_count + 1 ))
+      running_rest="${running_rest#*'"isExclusive":'}"
+    done
+    waiting_count="$(rp_first_number_after "$call_output" waitingCount)" || waiting_count="?"
+    checks_line="$running_count running, $waiting_count waiting"
+    # sinceUsec is the hold's alone: a check's times are startedAtUsec and arrivedAtUsec.
+    if [[ "$call_output" == *'"hold":{"sinceUsec":'* ]] &&
+      hold_since_usec="$(rp_first_number_after "$call_output" sinceUsec)" && now_usec="$(rp_now_usec)" &&
+      (( now_usec >= hold_since_usec )); then
+      hold_age_seconds=$(( (now_usec - hold_since_usec) / rp_usec_per_second ))
+      checks_line+=", held for $(rp_age_text "$hold_age_seconds")"
+    fi
+  fi
+  printf '%s\n' "  checks: $checks_line"
+}
+
 # rp_describe_running_cockpit: asks the active cockpit service for GetState
 # and sets rp_cockpit_line ("active, protocol 1, last publish 4 s ago,
 # stale: none"), naming each stale source. Adds a ⚠ when it does not answer
@@ -906,6 +967,7 @@ else
   esac
 fi
 printf '%s\n' "  service: $rp_service_line"
+rp_describe_sampler_checks
 # Data side: the sampler is the program the build script installs. Whether
 # that is this checkout's is asked while the unit is linked, in whatever
 # state it is in (a missing program is why it is failed); that the

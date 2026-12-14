@@ -105,9 +105,9 @@ fn introspect_anywhere_else_is_an_empty_node_as_gdbus_answers() {
 }
 
 /// `Introspect` on the object: GDBus's head, the three standard interfaces in GDBus's order, the
-/// program's two, with their methods and signals, and no child node.
+/// program's three, with their methods and signals, and no child node.
 #[test]
-fn introspect_on_the_object_lists_the_standard_interfaces_then_its_own_two_and_no_child() {
+fn introspect_on_the_object_lists_the_standard_interfaces_then_its_own_three_and_no_child() {
     let CallRoute::Introspection(xml) = route(
         OBJECT,
         Some(INTROSPECTABLE_INTERFACE_NAME),
@@ -132,6 +132,7 @@ fn introspect_on_the_object_lists_the_standard_interfaces_then_its_own_two_and_n
                 "org.freedesktop.DBus.Peer".to_string(),
                 RESOURCE_PULSE_INTERFACE_NAME.to_string(),
                 SESSIONS_INTERFACE_NAME.to_string(),
+                CHECKS_INTERFACE_NAME.to_string(),
             ],
             [
                 "Get",
@@ -146,13 +147,21 @@ fn introspect_on_the_object_lists_the_standard_interfaces_then_its_own_two_and_n
                 "GetSessions",
                 "WatchSessions",
                 "UnwatchSessions",
-                "FocusSession"
+                "FocusSession",
+                "GetChecks",
+                "WatchChecks",
+                "UnwatchChecks"
             ]
             .map(String::from)
             .to_vec(),
-            ["PropertiesChanged", "Sample", "SessionsChanged"]
-                .map(String::from)
-                .to_vec(),
+            [
+                "PropertiesChanged",
+                "Sample",
+                "SessionsChanged",
+                "ChecksChanged"
+            ]
+            .map(String::from)
+            .to_vec(),
             Vec::<String>::new(),
         )
     );
@@ -385,6 +394,44 @@ fn the_sessions_interface_answers_its_own_methods_and_neither_has_the_others() {
             error(UNKNOWN_METHOD_ERROR_NAME, "No such method “GetState”"),
             error(UNKNOWN_METHOD_ERROR_NAME, "No such method “GetSessions”"),
             CallRoute::Program(ProgramMethod::GetSessions),
+        ]
+    );
+}
+
+/// The checks' interface answers its own three methods, refuses arguments, and has none of the
+/// other interfaces' methods; nor have they any of its. Its properties are an empty map.
+#[test]
+fn the_checks_interface_answers_its_own_methods_and_none_has_the_others() {
+    let checks = Some(CHECKS_INTERFACE_NAME);
+    assert_eq!(
+        [
+            route(OBJECT, checks, "GetChecks", "", &[]),
+            route(OBJECT, checks, "WatchChecks", "", &[]),
+            route(OBJECT, checks, "UnwatchChecks", "", &[]),
+            route(OBJECT, checks, "GetChecks", "s", &["x"]),
+            route(OBJECT, checks, "GetSessions", "", &[]),
+            route(OBJECT, Some(SESSIONS_INTERFACE_NAME), "GetChecks", "", &[]),
+            route(OBJECT, None, "WatchChecks", "", &[]),
+            route(
+                OBJECT,
+                Some(PROPERTIES_INTERFACE_NAME),
+                "GetAll",
+                "s",
+                &[CHECKS_INTERFACE_NAME]
+            ),
+        ],
+        [
+            CallRoute::Program(ProgramMethod::GetChecks),
+            CallRoute::Program(ProgramMethod::WatchChecks),
+            CallRoute::Program(ProgramMethod::UnwatchChecks),
+            error(
+                INVALID_ARGS_ERROR_NAME,
+                "Type of message, “(s)”, does not match expected type “()”"
+            ),
+            error(UNKNOWN_METHOD_ERROR_NAME, "No such method “GetSessions”"),
+            error(UNKNOWN_METHOD_ERROR_NAME, "No such method “GetChecks”"),
+            CallRoute::Program(ProgramMethod::WatchChecks),
+            CallRoute::EmptyPropertyMap,
         ]
     );
 }

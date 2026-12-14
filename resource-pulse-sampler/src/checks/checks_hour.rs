@@ -2,14 +2,16 @@
 //! `lib/checksProtocol.js`): a minute in which a check ended, one in which a check ran and none
 //! ended, or a quiet one. A minute is the wall clock's, as the strip is drawn against "now".
 
-/// How many minutes the hour holds (`CHECKS_HOUR_CELLS`).
-pub const CHECKS_HOUR_CELLS: u64 = 60;
+/// How many minutes the hour holds, defined with the constants both languages hold.
+pub use crate::constants::CHECKS_HOUR_CELLS;
+use crate::constants::CHECKS_HOUR_LETTERS;
+
 /// The letter of a minute in which nothing ran.
-pub const QUIET_LETTER: char = '.';
+pub const QUIET_LETTER: char = CHECKS_HOUR_LETTERS.quiet;
 /// The letter of a minute in which a check ran and none ended.
-pub const RAN_LETTER: char = 'r';
+pub const RAN_LETTER: char = CHECKS_HOUR_LETTERS.ran;
 /// The letter of a minute in which a check ended.
-pub const ENDED_LETTER: char = 'e';
+pub const ENDED_LETTER: char = CHECKS_HOUR_LETTERS.ended;
 /// Microseconds in a minute.
 pub const MICROSECONDS_PER_MINUTE: u64 = 60_000_000;
 

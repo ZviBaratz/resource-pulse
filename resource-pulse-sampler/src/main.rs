@@ -13,7 +13,8 @@ use resource_pulse_sampler::caught_panic::install_panic_hook;
 use resource_pulse_sampler::constants::SAMPLE_INTERVAL_SECONDS;
 use resource_pulse_sampler::log_line::{detect_journal_stream, write_log_line, LinePriority};
 use resource_pulse_sampler::program::{
-    print_constants, print_samples, print_source_hash, serve, SamplerSettings, SessionsSettings,
+    print_constants, print_samples, print_source_hash, serve, SamplerSettings, ServeFixtures,
+    SessionsSettings,
 };
 
 /// Prints the constants and exits.
@@ -35,10 +36,14 @@ const HERDR_SOCKET_FLAG: &str = "--herdr-socket";
 /// Serves the sessions and every focus from the cockpit service's fixture file (the nested test
 /// harness's), asking herdr nothing; not with `--print`.
 const SESSIONS_FIXTURE_FLAG: &str = "--sessions-fixture";
+/// Serves the checks queue from a file holding a checks object (or `null`), as the extension reads
+/// one (the nested test harness's), never reading checks-gate's files; not with `--print`.
+const CHECKS_FIXTURE_FLAG: &str = "--checks-fixture";
 /// What the program says to stderr when it is called with anything else.
 const USAGE_LINE: &str = "usage: resource-pulse-sampler [--print-constants | --source-hash] \
     [--print [--with-sessions [--sessions-home <path>] [--herdr-socket <path>]] \
-    | --sessions-fixture <path>] [--fs-root <path>] [--tick-interval-ms <milliseconds>]";
+    | [--sessions-fixture <path>] [--checks-fixture <path>]] [--fs-root <path>] \
+    [--tick-interval-ms <milliseconds>]";
 /// The root read without `--fs-root`: the machine's own.
 const DEFAULT_FS_ROOT: &str = "/";
 /// Exit status for a call the program does not understand.
@@ -56,8 +61,8 @@ enum ProgramMode {
     PrintSourceHash,
     /// With the sessions, when there are settings for them.
     PrintSamples(SamplerSettings, Option<SessionsSettings>),
-    /// With the sessions fixture's path, when there is one.
-    Serve(SamplerSettings, Option<PathBuf>),
+    /// With the fixtures' paths, where there are any.
+    Serve(SamplerSettings, ServeFixtures),
 }
 
 /// What a flag that prints one answer and exits asks for. A run has at most one kind: one answer per
@@ -81,9 +86,7 @@ fn main() -> ExitCode {
         Some(ProgramMode::PrintSamples(settings, sessions)) => {
             print_samples(&settings, sessions.as_ref())
         }
-        Some(ProgramMode::Serve(settings, sessions_fixture_path)) => {
-            serve(&settings, sessions_fixture_path.as_deref())
-        }
+        Some(ProgramMode::Serve(settings, fixtures)) => serve(&settings, &fixtures),
         None => {
             // A usage error exits with a failure, so its line is an error.
             write_log_line(LinePriority::Error, USAGE_LINE);
@@ -95,13 +98,14 @@ fn main() -> ExitCode {
 /// Reads the flags: `--print-constants`, `--source-hash`, `--print`, `--fs-root <path>` (a path that
 /// is not empty) and `--tick-interval-ms <n>` (a whole number of at least 1), each optional, a later
 /// one winning; and with `--print` alone, `--with-sessions`, and with that alone, `--sessions-home
-/// <path>` and `--herdr-socket <path>`; and without `--print`, `--sessions-fixture <path>`. Anything
-/// else, a flag without its value, or a flag that is not valid text, is None.
+/// <path>` and `--herdr-socket <path>`; and without `--print`, `--sessions-fixture <path>` and
+/// `--checks-fixture <path>`. Anything else, a flag without its value, or a flag that is not valid
+/// text, is None.
 ///
 /// The print-and-exit flags give one answer per run: a call with two different ones is None, and
 /// the same one twice is that one. `--print-constants` wins over the run flags, as it opens nothing.
 /// `--source-hash` reads nothing and has no use for them, so a call with one of them is None;
-/// `--sessions-fixture` counts as one of them.
+/// `--sessions-fixture` and `--checks-fixture` count as two of them.
 fn parse_arguments(arguments: &[OsString]) -> Option<ProgramMode> {
     let mut remaining_arguments = arguments.iter();
     let mut print_and_exit: Option<PrintAndExit> = None;
@@ -110,7 +114,7 @@ fn parse_arguments(arguments: &[OsString]) -> Option<ProgramMode> {
     let mut has_tick_interval_flag = false;
     let mut should_sample_sessions = false;
     let mut sessions_settings = SessionsSettings::default();
-    let mut sessions_fixture_path: Option<PathBuf> = None;
+    let mut fixtures = ServeFixtures::default();
     let mut settings = SamplerSettings {
         fs_root: PathBuf::from(DEFAULT_FS_ROOT),
         tick_interval_usec: DEFAULT_TICK_INTERVAL_USEC,
@@ -143,21 +147,24 @@ fn parse_arguments(arguments: &[OsString]) -> Option<ProgramMode> {
                     Some(parse_path(remaining_arguments.next()?)?);
             }
             SESSIONS_FIXTURE_FLAG => {
-                sessions_fixture_path = Some(parse_path(remaining_arguments.next()?)?);
+                fixtures.sessions_fixture_path = Some(parse_path(remaining_arguments.next()?)?);
+            }
+            CHECKS_FIXTURE_FLAG => {
+                fixtures.checks_fixture_path = Some(parse_path(remaining_arguments.next()?)?);
             }
             _ => return None,
         }
     }
     let has_sessions_places = sessions_settings != SessionsSettings::default();
-    let has_sessions_fixture = sessions_fixture_path.is_some();
+    let has_fixture = fixtures != ServeFixtures::default();
     if (has_sessions_places && !should_sample_sessions)
         || (should_sample_sessions && !should_print_samples)
-        || (has_sessions_fixture && should_print_samples)
+        || (has_fixture && should_print_samples)
     {
         return None;
     }
     let has_run_flag =
-        should_print_samples || has_fs_root_flag || has_tick_interval_flag || has_sessions_fixture;
+        should_print_samples || has_fs_root_flag || has_tick_interval_flag || has_fixture;
     match print_and_exit {
         Some(PrintAndExit::Constants) => Some(ProgramMode::PrintConstants),
         Some(PrintAndExit::SourceHash) => (!has_run_flag).then_some(ProgramMode::PrintSourceHash),
@@ -165,7 +172,7 @@ fn parse_arguments(arguments: &[OsString]) -> Option<ProgramMode> {
             let sessions = should_sample_sessions.then_some(sessions_settings);
             Some(ProgramMode::PrintSamples(settings, sessions))
         }
-        None => Some(ProgramMode::Serve(settings, sessions_fixture_path)),
+        None => Some(ProgramMode::Serve(settings, fixtures)),
     }
 }
 

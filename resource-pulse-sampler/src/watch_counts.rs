@@ -1,5 +1,5 @@
-//! Watches held, counted by the caller that holds them (a bus's unique name). The detail watches
-//! and the sessions watches each have a count of their own.
+//! Watches held, counted by the caller that holds them (a bus's unique name). The detail watches,
+//! the sessions watches and the checks watches each have a count of their own.
 
 use std::collections::HashMap;
 
