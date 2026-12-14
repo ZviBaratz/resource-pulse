@@ -1,14 +1,14 @@
-// A fake herdr serving a changing desk of Claude Code sessions (herdrDesk.js) to the cockpit service and to the compiled
-// sampler, for the tables that read their memory meanwhile (scripts/test-resource-pulse-cockpit-memory.sh,
-// scripts/test-resource-pulse-sampler-memory.sh) and those that count what they do for each sample
-// (scripts/test-resource-pulse-cockpit-work.sh, scripts/test-resource-pulse-sampler-work.sh). Each runs its sessions
-// source many times faster than its watched pace. scripts/resource-pulse-desk-lib.sh starts it.
+// A fake herdr serving a changing desk of Claude Code sessions (herdrDesk.js) to the compiled sampler's sessions
+// worker, for the table that reads its memory meanwhile (scripts/test-resource-pulse-sampler-memory.sh) and the one
+// that counts what it does for each sample (scripts/test-resource-pulse-sampler-work.sh), each running the worker many
+// times faster than its watched pace. scripts/resource-pulse-desk-lib.sh starts it.
 //
 // Usage: gjs -m gnome-shell/tests/fakeHerdrDesk.js <socket path> <home directory> <snapshot count file> \
 //          [<claude pid> <session pids>]
 //
-// It speaks herdr's socket framing (service/herdrSocket.js's header): one JSON request line, one reply line, then the
-// connection closes. It answers `session.snapshot` and `pane.process_info`; any other method is an invalid_request.
+// It speaks herdr's socket framing (resource-pulse-sampler/src/sessions/herdr_protocol.rs): one JSON request line, one
+// reply line, then the connection closes. It answers `session.snapshot` and `pane.process_info`; any other method is an
+// invalid_request.
 // - Every STATUS_CHANGE_EVERY_SNAPSHOTS snapshots one agent's status moves on, round robin, so the sessions source
 //   changes and the service publishes Changed, as on a desk in use.
 // - Every SESSION_CHURN_EVERY_SNAPSHOTS snapshots one agent is replaced by a new pane and a new session, as when a
@@ -65,7 +65,7 @@ const PID_PATTERN = /^[1-9][0-9]*$/;
 const PID_SEPARATOR = ',';
 /** In /proc/<pid>/stat, starttime's place among the fields after the command's closing parenthesis. */
 const START_TIME_INDEX_AFTER_COMMAND = 19;
-/** As lib/sessions.js's transcriptPathCandidates names a project directory: every `/` and `.` of the cwd a `-`. */
+/** As the sampler names a project directory (sessions/transcript_paths.rs): every `/` and `.` of the cwd a `-`. */
 const PROJECT_DIRECTORY_MANGLE_PATTERN = /[/.]/g;
 const EXIT_STATUS_USAGE = 2;
 

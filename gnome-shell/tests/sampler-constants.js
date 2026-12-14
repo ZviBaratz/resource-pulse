@@ -73,8 +73,9 @@ const JAVASCRIPT_CONSTANTS = {
 
 const BYTES_PER_MIB = 1024 * 1024;
 // The names whose values differ on purpose, with both values, so that neither side can change one alone.
-// HERDR_REPLY_MAX_BYTES: the cockpit service takes a reply of up to 8 MiB. The sampler's unit is held to 16 MiB
-// (MemoryHigh), which such a reply and what is read of it could reach; 1 MiB is over ten times a full desk's snapshot.
+// HERDR_REPLY_MAX_BYTES: the cockpit service's herdr client, since removed, took a reply of up to 8 MiB. The sampler's
+// unit is held to 16 MiB (MemoryHigh), which such a reply and what is read of it could reach; 1 MiB is over ten times a
+// full desk's snapshot.
 const DELIBERATELY_DIFFERENT_CONSTANTS = {
     HERDR_REPLY_MAX_BYTES: {javascript: 8 * BYTES_PER_MIB, program: BYTES_PER_MIB},
 };

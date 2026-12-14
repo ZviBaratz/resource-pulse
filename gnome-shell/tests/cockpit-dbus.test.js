@@ -35,13 +35,13 @@ const CHANGED_SIGNAL_NAME = 'Changed';
 const LAYOUT_CHANGE_NAME = 'layout';
 const SINGLE_STRING_TYPE = new GLib.VariantType('(s)');
 const FOCUSABLE_SESSION_ID = 'wL:p1';
-/** The windows a cockpit names for a focused session: a herdr client, then its terminal. */
+/** The windows a focus reply may name (a fixture's focusReply, say): a herdr client, then its terminal. */
 const WINDOW_PID_CANDIDATES = [4242, 4100];
 const UNKNOWN_SESSION_ID = 'wL:p99';
 const UNKNOWN_SESSION_ERROR = 'unknown-session';
 /** The code the face answers when the cockpit rejects or throws: its message goes to the journal alone. */
 const INTERNAL_FOCUS_ERROR = 'internal';
-/** A rejection that is not herdr's: the real cockpit answers herdr's rejections itself, so only a fault rejects. */
+/** A rejection: the real cockpit never rejects FocusSession, so only a fault in it would. */
 const FOCUS_FAULT_MESSAGE = 'sessionRows.find is not a function';
 const CONFIG_MISSING_ERROR = 'missing';
 /** What the stubbed emit throws, as GLib does on a closed connection. */
@@ -175,7 +175,9 @@ class FakeCockpit {
     }
 
     /**
-     * Records the id, and answers as the real cockpit does for a row it knows or one it does not.
+     * Records the id, and answers focused, with focusWindowPidCandidates, for a row it holds (as a fixture's
+     * focusReply may), or unknown-session for any other id (as the real cockpit answers every id outside fixture
+     * mode).
      *
      * @param {string} sessionId - The session row's id.
      * @returns {Promise<{focused: boolean, windowPid: null, error: string|null, windowPidCandidates: number[]}>} The
@@ -211,14 +213,15 @@ class FakeCockpit {
  *
  * @param {(fixture: object) => Promise<void>} body - The row; gets {cockpit, service, serviceName, openClient,
  *     logLines}, logLines being every line the service wrote to its log.
+ * @param {object} [options] - The cockpit's content.
+ * @param {object} [options.sourcesByName] - Each source's latest object by name (default: sessions, network and
+ *     mounts, each one).
  * @returns {Promise<void>}
  */
-async function withExportedCockpit(body) {
-    const cockpit = new FakeCockpit({
-        layout: templateLayout(),
-        configError: null,
-        sourcesByName: {sessions: SESSIONS_SOURCE, network: NETWORK_SOURCE, mounts: MOUNTS_SOURCE},
-    });
+async function withExportedCockpit(body, {
+    sourcesByName = {sessions: SESSIONS_SOURCE, network: NETWORK_SOURCE, mounts: MOUNTS_SOURCE},
+} = {}) {
+    const cockpit = new FakeCockpit({layout: templateLayout(), configError: null, sourcesByName});
     const serviceConnection = openPrivateBusConnection();
     const clientConnections = [];
     const logLines = [];
@@ -359,6 +362,13 @@ test('cockpit-dbus: GetState answers the layout and every source', () =>
             mountRowCount: 2,
         });
     }));
+
+test('cockpit-dbus: GetState answers a source the cockpit does not hold as null: the real cockpit samples network and ' +
+    'mounts only, so its sessions source is always null', () =>
+    withExportedCockpit(async ({serviceName, openClient}) => {
+        const sources = (await fetchState(openClient(), serviceName))?.sources;
+        assertEqual(sources, {sessions: null, network: NETWORK_SOURCE, mounts: MOUNTS_SOURCE});
+    }, {sourcesByName: {network: NETWORK_SOURCE, mounts: MOUNTS_SOURCE}}));
 
 test('cockpit-dbus: GetState answers each source as it is when called, a resample that changed nothing included',
     () => withExportedCockpit(async ({cockpit, serviceName, openClient}) => {

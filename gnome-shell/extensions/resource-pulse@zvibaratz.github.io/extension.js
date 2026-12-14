@@ -59,14 +59,14 @@
 // kept on the cockpit monitor, so the text is measured at that monitor's scale; a change of the anchor's scale
 // measures again. A measurer that cannot be made is one journal line, and everything draws at the defaults.
 //
-// A click on a session row (the layer's Sessions tile or the dropdown's) does one safe thing or nothing,
-// one click at a time: it asks the cockpit service to focus the session's herdr pane (FocusSession), and when it
-// answers, activates the window that shows herdr, as a dock click does (Main.activateWindow, the shell's one action).
-// No matching window, no action: one journal line, at most once per 10 minutes for each reason. An answer after
-// disable() does nothing. A click on a caption plate's "Waiting on you", lit, takes the same path for the session
-// that has waited longest, resolved from the sessions the client holds at the click (lib/sessionOrder.js
-// longestWaitingSessionOf); with none waiting by then it does nothing. A caption's tooltip is built when it is
-// hovered, from what the indicator lights and both clients hold then (_captionTooltipLinesNow).
+// A click on a session row (the layer's Sessions tile or the dropdown's) does one safe thing or nothing, one click at a
+// time: it asks the cockpit client to focus the session's herdr pane (FocusSession, to the sampler while its sessions
+// are drawn), and when it answers, activates the window that shows herdr, as a dock click does (Main.activateWindow,
+// the shell's one action). No matching window, no action: one journal line, at most once per 10 minutes for each
+// reason. An answer after disable() does nothing. A click on a caption plate's "Waiting on you", lit, takes the same
+// path for the session that has waited longest, resolved from the sessions the client holds at the click
+// (lib/sessionOrder.js longestWaitingSessionOf); with none waiting by then it does nothing. A caption's tooltip is
+// built when it is hovered, from what the indicator lights and both clients hold then (_captionTooltipLinesNow).
 //
 // This runs inside gnome-shell, the Wayland compositor, so a mistake here destabilises the whole desktop. Without
 // the unlock-dialog session mode the shell disables the extension whenever that mode is pushed and enables it
@@ -2026,13 +2026,13 @@ export default class ResourcePulseExtension extends Extension {
     }
 
     /**
-     * Takes the user to a session, the click's one action: asks the cockpit service to focus the session's herdr pane
-     * (FocusSession, through the cockpit client, whose promise never rejects), then brings forward the window that
-     * shows it (_activateWindowForFocusReply). Nothing else is asked of the service, and nothing is drawn from its
-     * answer. An answer that comes after disable(), or after a later enable(), finds another cockpit client than the
-     * one asked (or none) and does nothing: no window is read, none is activated. Everything from the call on runs
-     * inside the try: a failure is one journal line on the error log, rate-limited by its template key. The
-     * activation is no longer in flight once it ends, unless teardown has already cleared that (the client it asked
+     * Takes the user to a session, the click's one action: asks the service whose sessions are drawn to focus the
+     * session's herdr pane (FocusSession, through the cockpit client, whose promise never rejects), then brings forward
+     * the window that shows it (_activateWindowForFocusReply). Nothing else is asked of the service, and nothing is
+     * drawn from its answer. An answer that comes after disable(), or after a later enable(), finds another cockpit
+     * client than the one asked (or none) and does nothing: no window is read, none is activated. Everything from the
+     * call on runs inside the try: a failure is one journal line on the error log, rate-limited by its template key.
+     * The activation is no longer in flight once it ends, unless teardown has already cleared that (the client it asked
      * is gone), so an earlier activation never clears a later one's mark.
      *
      * @param {string} sessionId - The clicked session's id.

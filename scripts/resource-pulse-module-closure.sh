@@ -18,7 +18,7 @@
 #     the compiled program (resource-pulse-sampler/), and those two follow
 #     the installed program for it instead.
 # So a module both import (lib/cockpitProtocol.js) counts for both, one only
-# the service imports (lib/sessions.js) never makes the desktop's copy older,
+# the service imports (lib/network.js) never makes the desktop's copy older,
 # and one only the shell imports (lib/visibility.js) never restarts the service.
 #
 # What it follows:

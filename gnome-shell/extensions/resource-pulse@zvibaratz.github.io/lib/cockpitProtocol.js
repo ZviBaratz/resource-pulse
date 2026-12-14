@@ -122,7 +122,9 @@ export const MOUNT_SIZE_FAULT_REASONS = ['query-failed', 'no-answer'];
  * - NO_PANE: the row names no herdr pane, so there is nothing to focus;
  * - HERDR_REJECTED: herdr answered with an error or a malformed reply, or closed the connection without one;
  * - HERDR_UNREACHABLE: no herdr socket, a refused connection, or no reply in time;
- * - INTERNAL: a fault in the cockpit service itself.
+ * - INTERNAL: a fault in the service that answered.
+ * The sampler answers on Sessions1; the cockpit service, which keeps FocusSession for older clients and holds no
+ * sessions, answers UNKNOWN_SESSION for every id.
  */
 export const COCKPIT_FOCUS_ERROR = Object.freeze({
     UNKNOWN_SESSION: 'unknown-session',
@@ -259,8 +261,8 @@ export function parseFocusSessionReply(text) {
  * @returns {{sampledAtUsec: number|null, intervalSeconds: number|null, herdrRunning: boolean|null,
  *     totalMemoryBytes: number|null, counts: object|null, waitingCount: number|null, rows: Array<object>|null}|null}
  *     The source; null unless the value is an object. `counts` has one count per SESSION_STATES entry, in that order;
- *     `waitingCount` is how many sessions wait on you, whichever source says so (lib/sessions.js), null from a
- *     service older than it; `rows` keeps the rows parseSessionRow accepts.
+ *     `waitingCount` is how many sessions wait on you, whichever source says so (the sampler's sessions worker), null
+ *     from a service older than it; `rows` keeps the rows parseSessionRow accepts.
  */
 export function parseSessionsSource(value) {
     if (!isPlainObject(value))

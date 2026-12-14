@@ -1,5 +1,5 @@
 // Claude Code's session files (~/.claude/sessions/<pid>.json) as the tests write them: the fields 2.1.337 writes that
-// the cockpit service reads, and a few it does not, which it must pass over.
+// the sampler's sessions worker reads, and a few it does not, which it must pass over.
 
 /** The home directory of the rows that run on a fake file system. */
 export const FAKE_HOME = '/home/tester';

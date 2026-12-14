@@ -54,8 +54,10 @@ sessions, their staleness and a click on a session row all use them, and the coc
 A sampler that leaves the bus leaves its latest sessions drawn, and they read stale once a pull finds the sampler
 gone, as the cockpit service's sources do when it leaves; the cockpit service's latest are drawn again as soon as a
 sampler refuses the interface. The sampler in `resource-pulse-sampler/` serves them
-([The sessions the sampler serves](#the-sessions-the-sampler-serves)), so once it runs they come from it. The cockpit
-service goes on sampling them too, for an extension or a sampler older than this one.
+([The sessions the sampler serves](#the-sessions-the-sampler-serves)), so once it runs they come from it, and from it
+alone: the cockpit service samples no sessions, and its `Cockpit1` carries a `sessions` source of null, so a sampler
+that refuses the interface leaves the Sessions tile with none. A cockpit service of an earlier release, which sampled
+them itself, is still read the old way.
 
 **The checks queue.** On a machine whose heavy checks run one after another under
 [checks-gate](https://github.com/ZviBaratz/checks-gate), the cockpit can draw the queue as a tile of its own, `checks`:
@@ -410,14 +412,25 @@ the whole program runs faster or slower, the ages of what the sessions' worker r
 Beside the samples, the sampler serves the Claude Code sessions in herdr, on the same bus name and object
 (`/io/github/zvibaratz/ResourcePulse1`), as `io.github.zvibaratz.ResourcePulse.Sessions1` (protocol 1):
 
-- `GetSessions`: when the sampler started, when it last sent the sessions, and the `sessions` object, the very one
-  `Cockpit1` carries ([The cockpit service](#the-cockpit-service)); null until the first sample.
+- `GetSessions`: when the sampler started, when it last sent the sessions, and the `sessions` object, in the shape
+  `Cockpit1` carried it when the cockpit service sampled the sessions (its fields are in
+  [Every number, defined](#every-number-defined)); null until the first sample.
 - `SessionsChanged`: the sessions, when a sample changed more of them than its own time. Each session's last hour is
   part of them, a letter a minute, so the first sample of a minute is usually sent even when nothing else changed; a
   session that was in one state for the whole hour changes nothing by itself.
 - `WatchSessions` / `UnwatchSessions`: held while the sessions can be seen, counted per caller apart from the detail
   watches, and dropped with them when the caller leaves the bus.
-- `FocusSession(id)`: as `Cockpit1`'s, its answers and its error codes the same.
+- `FocusSession(id)`: focuses that session's herdr workspace, then its pane, and answers whether it did. A failure is
+  an answer, never a D-Bus error: `focused: false` and an `error` code, one of `unknown-session` (no row has that id),
+  `no-pane` (the row has no herdr pane), `herdr-rejected` (herdr refused, or its reply could not be read),
+  `herdr-unreachable` (no socket, a refused connection, or no reply to either request in 0.75 s, so the answer comes
+  before the shell's 2 s call gives up) and `internal` (a fault in the sampler). herdr's own message goes to the
+  sampler's journal, never to the bus: `focus: <id>: <message>`. Once herdr focused the pane, the answer also names
+  `windowPidCandidates`, for the shell to bring the window showing herdr forward: herdr's API lists no clients, so the
+  sampler finds them in `/proc` (a `herdr` process with a controlling terminal; the server has none) and names each
+  client's pid and its parents' (pid 1 left out, at most 64). A failure names none, and so does a fault while naming
+  them, which is logged: the pane stays focused. `Cockpit1` keeps a `FocusSession` of the same shape for clients from
+  before `Sessions1`, which answers `unknown-session` to every id ([The cockpit service](#the-cockpit-service)).
 
 **Nothing is sampled until a client asks**, with `GetSessions` or `WatchSessions`. From then on the sampler samples
 them for as long as it runs: every 10 s while a watch is held, every 60 s otherwise, and at the next tick when the first
@@ -426,6 +439,53 @@ Claude Code's files. The sampling has a thread of its own, so a herdr that does 
 `FocusSession` has one too (`rp-focus`), which ends with it: a click waits for no sample, and is answered within the 2 s
 the extension waits, even by a herdr that does not answer. Four may be under way at once; another is answered
 `herdr-unreachable` at once.
+
+**How it samples them.** Each sample asks herdr and reads Claude Code's own files:
+
+- Each request to herdr gives up after 2 s. With no herdr socket (`~/.config/herdr/herdr.sock`), or one that
+  refuses connections, the sessions have no rows and `herdrRunning` is false; that is not an error.
+- The sampler reads the files Claude Code keeps on its sessions, `~/.claude/sessions/<pid>.json`, one for each running
+  session: its status and since when, what it waits for, and its process. These files are Claude Code's own, with no
+  documented format, so every field is checked and a file that does not read is as good as none.
+  - Every sample, full or tick, lists the folder, stats each file and reads only those whose modification time changed.
+    Nothing watches the folder, so a session's change never wakes the sampler.
+  - Claude Code writes a file in place, so a read can catch it half written. Such a file keeps its last reading until
+    the next sample reads it again; a second failure in a row drops it and logs a line. A folder that cannot be listed
+    logs one line until it can be again.
+  - A file is believed only while its process lives: its pid must name a process that started when the file says. Where
+    two live processes or two panes have one session id, as when a session is resumed while it still runs, its files are
+    not used: the id does not say which pane is whose.
+  - The folder's other files are never opened: only a name made of digits and `.json` is read.
+- A session without a file to believe is read from herdr, `/proc` and its transcript alone. So is a teammate of an agent
+  team, for which Claude Code writes none, and every session of a Claude Code whose files do not read.
+- The sampler asks herdr for the Claude process (`pane.process_info`) only of a pane whose session has no file. It asks
+  once and remembers the process while it lives, for at most 10 minutes. It asks again at once in four cases, each read
+  from the process's `/proc/<pid>/stat`:
+  - a new pane;
+  - a process that exited;
+  - a pid that now names another process (its start time differs);
+  - a process that left its terminal's foreground group (its `pgrp` is no longer the terminal's `tpgid`).
+
+  It does that only in a full sample. A sample is a **full sample** or a **snapshot tick**, and both start
+  with one `session.snapshot` request and a look at the session files:
+  - **A full sample** reads every session's facts: its memory (`/proc/<pid>/status`), its transcript's age when it is
+    busy or has no file, and its Claude process when it has no file.
+  - **A snapshot tick** reads nothing more, but for `/proc/<pid>/stat` when a session file is new. It rebuilds the rows
+    from the snapshot (state, name, account, context), the session files (so a wait shows at the next tick) and the last
+    full sample's facts, so memory and a busy session's idle age are as that full sample found them. It counts idle ages
+    to that full sample's time, not to now, so a tick that changes nothing drawn publishes nothing, unless it starts a
+    minute: that adds a cell to every state history (`stateHistory`, below).
+  - **Which one runs:** a sample is a tick while the last full sample is younger than 25 s and has facts for
+    every Claude session the snapshot shows (the same pane and session id), and each session it read from a file still
+    has one; otherwise it is full. So a watch
+    gets a full sample every third tick (about every 30 s), the unwatched pace gets one at every sample, and a
+    new session or a Claude restarted in its pane is read at once. A Claude resumed in the same pane under the
+    same session id keeps the old process's facts until the next full sample. herdr not running forgets the
+    facts.
+- The sampler keeps an hour of each session's state, a cell a minute, and publishes it in each row's `stateHistory`
+  ([Every number, defined](#every-number-defined)). Every sample that resolves with rows records it, a full sample or
+  a snapshot tick, so the first sample of a minute adds a cell. A full history makes the sessions larger by about 78
+  bytes a session ([The work of one sample](#the-work-of-one-sample) has their whole size).
 
 On battery the intervals triple, as the cockpit service's do, but the two ask differently. The cockpit service asks
 UPower; the sampler, which has no connection to the system bus, reads the mains supplies in `/sys/class/power_supply`.
@@ -446,8 +506,9 @@ with `--print`. A nested run gives it the run's fixture
 status report asks the sampler `GetSessions` too, and judges the sessions' staleness from its answer while it carries a
 sessions object, as the extension then draws them; its `cockpit:` line then says `sessions from the sampler` before
 `stale:` ([Checking that it runs](#checking-that-it-runs)). It never asks on a machine without the cockpit, since the
-first `GetSessions` starts the sampling for good. A sampler with no sessions sample yet answers null, and the extension
-still draws the cockpit service's then, so the report judges those. A sampler from before it served the sessions is a
+first `GetSessions` starts the sampling for good. A sampler with no sessions sample yet answers null; the extension
+then falls back to `Cockpit1`'s sessions, which the cockpit service leaves null, so it draws none until the first
+sample, and the report judges the cockpit service's. A sampler from before it served the sessions is a
 ⚠ (`resource-pulse.service runs a sampler program from before it served the sessions (GetSessions is unknown to it),
 so the extension draws them from resource-pulse-cockpit.service, as before`, then the build and a `try-restart`), and
 one that gives `GetSessions` no reply within 3 s, or an error, another, naming its journal; the cockpit service's
@@ -597,8 +658,7 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
 - `scripts/test-resource-pulse-sampler.sh` (810 checks): each `cargo test` as a row (the golden files' among them),
-  the sessions goldens written again from the JavaScript and compared with the committed files, the program's build,
-  and its flags and exit statuses.
+  the program's build, and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (66 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,
   `lib/checksProtocol.js`), and the app names
@@ -617,7 +677,7 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   `--build-limits-module` option with and without it.
 - `scripts/test-resource-pulse-sampler-release.sh` (4 checks): the release program, and the stub cargo's shape.
 - `scripts/test-resource-pulse-sampler-work.sh` (14 checks): what the program does for one Sample, and for one sessions
-  sample of the cockpit work table's desk, counted under `strace`: the files it opens, the directories it lists, its
+  sample of a changing 42-session desk, counted under `strace`: the files it opens, the directories it lists, its
   stats and herdr requests, its system calls, which of its two threads makes them, and the processes and threads it
   starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace`, `gjs` (the fake herdr) and util-linux's
   `script`.
@@ -626,7 +686,7 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   opens, the folders it lists, its other looks at a path and its system calls, at the first read, with nothing changed,
   after a ticket's heartbeat and after a check ended ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
 - `scripts/test-resource-pulse-sampler-memory.sh` (4 checks): the program's anonymous memory over 1900 sessions samples
-  of the cockpit memory table's desk, with its unit's allocator settings and with glibc's defaults
+  of a changing 42-session desk, with its unit's allocator settings and with glibc's defaults
   ([The sampler's memory](#the-samplers-memory)). It needs `gjs`, and runs for about five minutes.
 
 Every use of a bus is a private one of the run's own behind a barrier, so no table touches the live session. Each
@@ -654,31 +714,26 @@ imports no module of the extension, and only its own program or unit file restar
 on the session bus as `io.github.zvibaratz.ResourcePulse.Cockpit1` (protocol 1), at
 `/io/github/zvibaratz/ResourcePulse/Cockpit1`:
 
-- `GetState`: the layout, the config error (null when there is none), and three sources, each stamped with
-  when it was sampled (`sampledAtUsec`) and its interval (`intervalSeconds`): `sessions` (the Claude Code
-  sessions in herdr), `network` (the uplink, the VPN tunnel and the SSH control masters) and `mounts`
-  (the local disks, network shares and removable disks). Their fields are defined in
-  [Every number, defined](#every-number-defined).
+- `GetState`: the layout, the config error (null when there is none), and three sources: `network` (the uplink, the
+  VPN tunnel and the SSH control masters) and `mounts` (the local disks, network shares and removable disks), each
+  stamped with when it was sampled (`sampledAtUsec`) and its interval (`intervalSeconds`), and `sessions`, which is
+  always null: the Claude Code sessions are the sampler's, on `Sessions1`
+  ([The sessions the sampler serves](#the-sessions-the-sampler-serves)), and the service samples none and asks herdr
+  nothing. `sessions` stays in the interface, so a client written for an earlier release reads it as no sessions. The
+  sources' fields are defined in [Every number, defined](#every-number-defined).
 - `Changed`: the sources, or the layout, that changed; never sent on a timer.
 - `WatchCockpit` / `UnwatchCockpit`: held while the cockpit can be seen. Watches are counted per caller and
   dropped when the caller leaves the bus, as the sampler's are.
-- `FocusSession(id)`: focuses that session's herdr workspace, then its pane, and answers whether it did. A
-  failure is an answer, never a D-Bus error: `focused: false` and an `error` code, one of `unknown-session`
-  (no row has that id), `no-pane` (the row has no herdr pane), `herdr-rejected` (herdr refused, or its
-  reply could not be read), `herdr-unreachable` (no socket, a refused connection, or no reply to either
-  request in 0.75 s, so the answer comes before the shell's 2 s call gives up) and `internal` (a fault in the
-  service). herdr's own message goes to the journal, never to the bus:
-  `cockpit: focus: <id>: <message>`. Once herdr focused the pane, the answer also names
-  `windowPidCandidates`, for the shell to bring the window showing herdr forward: herdr's API lists no
-  clients, so the service finds them in `/proc` (a `herdr` process with a controlling terminal; the server
-  has none) and names each client's pid and its parents' (pid 1 left out, at most 64). A failure names none,
-  and so does a fault while naming them, which is logged: the pane stays focused.
+- `FocusSession(id)`: kept for clients from before `Sessions1`. With no sessions to find the id in, it answers every
+  id with `focused: false`, the error `unknown-session` and no window candidates, at once. The sampler's
+  `FocusSession` is the one that focuses a session
+  ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
 
-**Fixture mode.** With `RESOURCE_PULSE_COCKPIT_FIXTURE` naming a JSON file, the service runs no source,
-reads no config and never asks herdr: it serves the file's `state` (re-read on change, as the config is) and
-answers every `FocusSession` with its `focusReply`, and logs `cockpit: serving a fixture (<path>)`. The
-file is read through the cockpit's refusing reader, so a path under a stat-only directory is never opened:
-the service exits 1 instead. It is for the nested harness alone; the unit unsets the variable
+**Fixture mode.** With `RESOURCE_PULSE_COCKPIT_FIXTURE` naming a JSON file, the service runs no source and reads no
+config: it serves the file's `state` (re-read on change, as the config is), a `sessions` source among its sources when
+the file holds one, and answers every `FocusSession` with its `focusReply`, and logs `cockpit: serving a fixture
+(<path>)`. The file is read through the cockpit's refusing reader, so a path under a stat-only directory is never
+opened: the service exits 1 instead. It is for the nested harness alone; the unit unsets the variable
 (`UnsetEnvironment=`), so a user manager that carries it cannot make the unit serve a fixture.
 
 **Stale.** The service sends `Changed` only when something changed, so a quiet source is not a dead one.
@@ -730,18 +785,15 @@ The service watches the file. An edit, a save that renames into place, a move or
 that names its first fault (`config: malformed JSON` for text that is not JSON at all); a deleted one
 publishes the `configError` `missing`. The sources are served either way.
 
-**Cadence.** Each source samples once at start, then on its own interval:
+**Cadence.** Each of the two sources samples once at start, then on its own interval:
 
 | Source | Interval | Also sampled at once on |
 |---|---|---|
-| `sessions` | 10 s while a watch is held (a full sample every third, the rest snapshot ticks), 60 s otherwise | the first watch being taken, as a signal is (so at most once in 2 s) |
 | `network` | 10 s while a watch is held, 60 s otherwise | the first watch being taken; a change to NetworkManager's primary connection, its type, the connectivity or whether Wi-Fi is enabled |
 | `mounts` | 30 s while a watch is held, 120 s otherwise | the first watch being taken; a mount or an unmount (the mount monitor's `mounts-changed`) |
 
 - With no watch held nothing draws the sources, so each runs at its slower interval, and the first watch
-  samples every source at once, so a cockpit that appears draws fresh data (for `sessions`, a watch taken again
-  within 25 s of a full sample gets a snapshot tick: fresh states, with idle ages and memory up to 25 s old).
-  A source whose first watched sample
+  samples every source at once, so a cockpit that appears draws fresh data. A source whose first watched sample
   fails keeps its last object, stamped with the unwatched interval it ran under, so its tile goes stale only
   after three of those (3 minutes for `network`, 6 for `mounts`).
 - `network` reads the route table and lists the SSH control sockets together, on each sample: one cadence
@@ -754,62 +806,11 @@ publishes the `configError` `missing`. The sources are served either way.
 - A source whose signal cannot be watched logs one line and is still sampled on its interval.
 - A sample still running when the next one is due is not started twice.
 - A source that fails keeps its last object, stamp included, and logs one line; the others go on.
-- Each request to herdr gives up after 2 s. With no herdr socket (`~/.config/herdr/herdr.sock`), or one that
-  refuses connections, `sessions` has no rows and `herdrRunning` is false; that is not an error.
-- `sessions` reads the files Claude Code keeps on its sessions, `~/.claude/sessions/<pid>.json`, one for each running
-  session: its status and since when, what it waits for, and its process. These files are Claude Code's own, with no
-  documented format, so every field is checked and a file that does not read is as good as none.
-  - Every sample, full or tick, lists the folder, stats each file and reads only those whose modification time changed.
-    Nothing watches the folder, so a session's change never wakes the service.
-  - Claude Code writes a file in place, so a read can catch it half written. Such a file keeps its last reading until
-    the next sample reads it again; a second failure in a row drops it and logs a line. A folder that cannot be listed
-    logs one line until it can be again.
-  - A file is believed only while its process lives: its pid must name a process that started when the file says. Where
-    two live processes or two panes have one session id, as when a session is resumed while it still runs, its files are
-    not used: the id does not say which pane is whose.
-  - The folder's other files are never opened: only a name made of digits and `.json` is read.
-- A session without a file to believe is read from herdr, `/proc` and its transcript alone. So is a teammate of an agent
-  team, for which Claude Code writes none, and every session of a Claude Code whose files do not read.
-- `sessions` asks herdr for the Claude process (`pane.process_info`) only of a pane whose session has no file. It asks
-  once and remembers the process while it lives, for at most 10 minutes. It asks again at once in four cases, each read
-  from the process's `/proc/<pid>/stat`:
-  - a new pane;
-  - a process that exited;
-  - a pid that now names another process (its start time differs);
-  - a process that left its terminal's foreground group (its `pgrp` is no longer the terminal's `tpgid`).
-
-  It does that only in a full sample. A sample is a **full sample** or a **snapshot tick**, and both start
-  with one `session.snapshot` request and a look at the session files:
-  - **A full sample** reads every session's facts: its memory (`/proc/<pid>/status`), its transcript's age when it is
-    busy or has no file, and its Claude process when it has no file.
-  - **A snapshot tick** reads nothing more, but for `/proc/<pid>/stat` when a session file is new. It rebuilds the rows
-    from the snapshot (state, name, account, context), the session files (so a wait shows at the next tick) and the last
-    full sample's facts, so memory and a busy session's idle age are as that full sample found them. It counts idle ages
-    to that full sample's time, not to now, so a tick that changes nothing drawn publishes nothing, unless it starts a
-    minute: that adds a cell to every state history (`stateHistory`, below).
-  - **Which one runs:** a sample is a tick while the last full sample is younger than 25 s and has facts for
-    every Claude session the snapshot shows (the same pane and session id), and each session it read from a file still
-    has one; otherwise it is full. So a watch
-    gets a full sample every third tick (about every 30 s), the unwatched pace gets one at every sample, and a
-    new session or a Claude restarted in its pane is read at once. A Claude resumed in the same pane under the
-    same session id keeps the old process's facts until the next full sample. herdr not running forgets the
-    facts.
-  - **Cost,** measured with 37 sessions before the session files were read: a snapshot tick about 4 ms of CPU, a full
-    sample about 14 ms. Looking at 37 session files takes about 0.4 ms more at each, and spares a full sample about half
-    of its `/proc` reads and most of its looks for transcripts ([The work of one sample](#the-work-of-one-sample)).
-- `sessions` keeps an hour of each session's state, a cell a minute, and publishes it in each row's
-  `stateHistory` ([Every number, defined](#every-number-defined)). Every sample that resolves with rows records
-  it, a full sample or a snapshot tick, so the first sample of a minute adds a cell. A full sample is already a
-  change (its idle ages count to now), so the history adds a `Changed` of its own only when a snapshot tick
-  starts a minute: at most one a minute while a watch is held, none at the unwatched pace. On a desk where no
-  session's idle age is known (no transcript and no Claude process found, so no memory either), two full samples
-  are otherwise equal, so there the history adds one `Changed` a minute unwatched too. A full history makes every
-  `sessions` source larger by about 78 bytes a session ([The work of one sample](#the-work-of-one-sample) has its
-  whole size).
-- After a `sessions` sample the service runs a full garbage collection, at most once in 50 s: after every
-  sample at the 60 s pace, and every fifth at the 10 s pace. herdr's replies are native memory the engine
-  does not count, so without it they pile up between collections. Once an hour the collection that is due also
-  drops the engine's compiled code ([The cockpit service's memory](#the-cockpit-services-memory)).
+- After any source's sample, resolved or failed, the service runs a full garbage collection, at most once in 50 s:
+  after every fifth `network` sample at the watched pace, and after each sample unwatched. A sample's reads (a file's
+  contents, a bus reply) are native memory the engine does not count, so without it they pile up between collections.
+  Two sources that settle close together collect once. Once an hour the collection that
+  is due also drops the engine's compiled code ([The cockpit service's memory](#the-cockpit-services-memory)).
 
 **The secrets rule.** The service hands the drawing side only fields it chose:
 
@@ -817,13 +818,13 @@ publishes the `configError` `missing`. The sources are served either way.
   `lib/cockpitProtocol.js`, and each builder writes only what its reader returns. A field no reader lists
   never leaves the service. The readers cap lengths too: a herdr workspace or pane id longer than 128
   characters reads as null, and a mount whose mount point is longer than 1024 is dropped.
-- **Stat, never open.** The sources' file reader refuses, before opening it, any path holding `/.aws/`,
-  `/.ssh/` or `/.credentials` (`STAT_ONLY_PATH_FRAGMENTS`), and any path with a local dotfile in it: a
-  component `.<name>.local`, at any depth, and a name that goes on past `.local` too
-  (`STAT_ONLY_LOCAL_DOTFILE_PATTERN`). `~/.local/` and a `.local` file that is not a dotfile are read as usual.
-  Those paths may be stat'ed, or listed when a directory: the SSH control sockets are counted, never opened, and
-  a transcript is only stat'ed. It matches the path as given, so it is a guard, not a boundary. A table row also
-  forbids those paths anywhere in `service/` and `lib/` outside that list.
+- **Stat, never open.** The sources' file reader refuses, before opening it, any path holding `/.aws/`, `/.ssh/` or
+  `/.credentials` (`STAT_ONLY_PATH_FRAGMENTS`), and any path with a local dotfile in it: a component `.<name>.local`, at
+  any depth, and a name that goes on past `.local` too (`STAT_ONLY_LOCAL_DOTFILE_PATTERN`). `~/.local/` and a `.local`
+  file that is not a dotfile are read as usual. Those paths may be stat'ed, or listed when a directory: the SSH control
+  sockets are counted, never opened. The sampler's sessions worker holds to the same list (`STAT_ONLY_PATH_FRAGMENTS` is
+  one of the constants its table compares), and only stats a transcript. It matches the path as given, so it is a guard,
+  not a boundary. A table row also forbids those paths anywhere in `service/` and `lib/` outside that list.
 - **The name guard.** Every name published (a session name, an account, a mount label, a value quoted in a config error)
   is replaced by `—` when it is empty, longer than 64 characters, holds a control character, or matches one of the
   common credential shapes in `lib/nameGuard.js` (`SECRET_SHAPE_PATTERNS`). A session's `ask` and `waitingFor` pass a
@@ -831,7 +832,8 @@ publishes the `configError` `missing`. The sources are served either way.
   or paragraph separator, or a bidirectional embedding, override or isolate, or with a credential shape anywhere in it
   once its format characters (zero-width spaces and joiners, soft hyphens), its marks (variation selectors, the
   combining grapheme joiner, accents) and its Hangul fillers are taken out, past where it is cut too, is replaced whole
-  by `—`.
+  by `—`. The session fields are the sampler's now; its guard is a port of this one, held to it by
+  `gnome-shell/tests/golden/sessions/name-guard.json`.
 
 **What the status report says.** `scripts/resource-pulse-status.sh` prints one `cockpit:` line under its
 `service:` line ([Checking that it runs](#checking-that-it-runs)). The two you will usually see:
@@ -1294,18 +1296,17 @@ itself out against, or, fallen back, holds it. In Ubuntu Sans at 11 pt, at text 
 least 438 and stop 622, the list's 255 and 331, the line's least 571, a Sessions column's least 373 and stop 503,
 and the monitor's least 536 (736 beside another column) and stop 960, with a now column of 160 px.
 
-**Take me there.** A click on a session row asks the cockpit service to focus that session's herdr pane,
-then brings forward the window that shows it, as a dock click does: it switches to the window's workspace,
-unminimizes and raises it, which ends `Super+D`. Clicks are taken one at a time: a click while the last
-one's answer is awaited (up to 2 s) does nothing. The window is found by process: one whose process is the
-herdr client or one of the client's parents, preferring one on the active workspace, then the topmost. So
-herdr running inside tmux matches no window (the tmux server, not the terminal, is the client's parent): the
-pane is focused and nothing comes forward. A terminal that runs all its windows in one process can bring
-forward another of its windows. Each reason nothing came forward is one line in the shell's journal, at
-most once in 10 minutes for each reason ([Checking that it runs](#checking-that-it-runs)).
-A click on a lit "Waiting on you", on a plate or in the dropdown, takes you the same way to the session that has
-waited longest: the one the Sessions tile lists first, chosen from what the cockpit holds at the click. If nobody is
-waiting by then, nothing happens.
+**Take me there.** A click on a session row asks the sampler, whose sessions are drawn, to focus that session's herdr
+pane ([The sessions the sampler serves](#the-sessions-the-sampler-serves)), then brings forward the window that shows
+it, as a dock click does: it switches to the window's workspace, unminimizes and raises it, which ends `Super+D`. Clicks
+are taken one at a time: a click while the last one's answer is awaited (up to 2 s) does nothing. The window is found by
+process: one whose process is the herdr client or one of the client's parents, preferring one on the active workspace,
+then the topmost. So herdr running inside tmux matches no window (the tmux server, not the terminal, is the client's
+parent): the pane is focused and nothing comes forward. A terminal that runs all its windows in one process can bring
+forward another of its windows. Each reason nothing came forward is one line in the shell's journal, at most once in 10
+minutes for each reason ([Checking that it runs](#checking-that-it-runs)). A click on a lit "Waiting on you", on a plate
+or in the dropdown, takes you the same way to the session that has waited longest: the one the Sessions tile lists
+first, chosen from what the cockpit holds at the click. If nobody is waiting by then, nothing happens.
 
 Other clicks open what shows more of the thing clicked. None stops, changes or restarts anything:
 
@@ -1564,7 +1565,8 @@ shell's journal:
   `groups[1].caption: expected a non-empty string`; the cockpit goes. The service watches the file, so once it
   reads again the cockpit comes back as soon as the service has read it, with no dropdown, unlock or restart.
 - `resource-pulse: cockpit: focus: <reason>`: a session row's click brought no window forward. The reason is
-  one of `FocusSession`'s five error codes ([The cockpit service](#the-cockpit-service); `internal` also when
+  one of `FocusSession`'s five error codes ([The sessions the sampler serves](#the-sessions-the-sampler-serves);
+  `internal` also when
   the call itself failed or got no answer in 2 s), `not focused`, or `no window for pids [<pids>]` when herdr
   focused the pane and no window's process is among them. Each reason is logged at most once per 10
   minutes, and a new one at once.
@@ -2353,16 +2355,16 @@ at 356 MiB, its third batch adding 8.
 | the service, with a detail watch held | under 0.1% of one core |
 | the service, with no watch | under 0.05% of one core |
 | the service's resident memory | at most 8 MiB, flat over 24 h |
-| the cockpit service, with a cockpit watch held | under 0.15% of one core, with about 40 sessions |
+| the cockpit service, with a cockpit watch held | under 0.15% of one core |
 | the cockpit service, with no watch | under 0.05% of one core |
 | the cockpit service's resident memory | at most 48 MiB, flat over 24 h |
 | gnome-shell's resident memory | flat over 24 h |
 
 The figures above are the compiled sampler's.
 
-**The cockpit's watched budget grows with its sessions,** because most of it is the sessions source. On
-2026-11-26, with a watch held for 17 minutes and 38 sessions, the cockpit service read 0.132% of one core. A GJS
-profile of that state split it as follows:
+**The cockpit's watched budget grew with its sessions,** while the cockpit service sampled them, because most of it
+was the sessions source. On 2026-11-26, with a watch held for 17 minutes and 38 sessions, the cockpit service read
+0.132% of one core. A GJS profile of that state split it as follows:
 
 - the sessions source (the rows, herdr's replies, and each session's files): about 0.045%;
 - garbage collection, most of it started by the engine after the sessions source's full samples: about 0.031%,
@@ -2370,9 +2372,9 @@ profile of that state split it as follows:
 - the network and mounts sources: about 0.018%;
 - the service around them (D-Bus, the scheduler, JIT compilation, the main loop): about 0.023%.
 
-Over the budget, the levers are the full sample's age (`SESSION_FACTS_MAX_AGE_SECONDS`) and the network's watched
-interval (`NETWORK_WATCHED_INTERVAL_SECONDS`). A longer one makes its figures that much staler while the cockpit is in
-view.
+The sessions are the sampler's now, so the cockpit service's share is the network and mounts sources, the collection
+after them and the service around them. Over the budget, the lever is the network's watched interval
+(`NETWORK_WATCHED_INTERVAL_SECONDS`): a longer one makes its figures that much staler while the cockpit is in view.
 
 `scripts/resource-pulse-cost.sh` measures them, and is what `perf` reads the nested shell with. On the
 live desktop it reads gnome-shell as a whole, so take a reading with the extension off and one with it on;
@@ -2405,104 +2407,78 @@ read with `scripts/resource-pulse-cost.sh --service`.
 
 ### The cockpit service's memory
 
-The cockpit service's resident memory is about 17 MiB of shared libraries and its anonymous memory: the main malloc
-heap, the JS heap, and the other threads' malloc arenas and stacks. Up to 0.3.6 the anonymous part climbed: from
-11.6 MiB a few minutes after a start to 29.5 MiB under seven hours later, on a desk of about 40 sessions. The JS heap
-was not what grew: heap dumps taken after a forced collection near the start, the middle and the end of a test run of
-an hour each held about 23,000 objects. Two other things were:
+The cockpit service samples the network and the mounts, so it holds little: its anonymous memory is the main malloc
+heap, the JS heap, and the other threads' malloc arenas and stacks. Up to 0.3.6 that part climbed, while the service
+also sampled the sessions: from 11.6 MiB a few minutes after a start to 29.5 MiB under seven hours later, on a desk of
+about 40 sessions. The JS heap was not what grew. Three things were, and what was done about each holds for the
+service as it is:
 
-- **Freed memory that glibc kept,** in two places. Each thread that allocates (D-Bus's worker, GJS's helper threads)
-  gets a malloc arena of its own, and those arenas held on to what was freed in them. And herdr's replies are read into
-  blocks of 64 KiB that wait for the next collection: under glibc's default threshold of 128 KiB they came from the main
-  heap, which stayed as large as they had made it. The unit now sets
-  `GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536`. The first gives every thread the one
-  arena. The second maps a block of 64 KiB or more apart when the heap has no room for it, so freeing it gives it back.
-  A fixed threshold also stops glibc raising it, and the trim threshold with it, as large blocks are freed.
-- **What the search for a transcript left to each collection.** A transcript that was not where the sessions source
-  looks first was looked for in every project directory, at every full sample. That was the case of a session working in
-  another directory than it was started in, and of one that has not been prompted yet. Each directory without the
-  transcript cost a file object and an error, and the list of them an object an entry: native memory that waits for the
-  next collection, and the main heap stays as large as the most that ever waited. The source now tests whether the file
-  exists and reads the directory's names, which makes no object for either. Since it reads Claude Code's session files
-  it also searches less ([The work of one sample](#the-work-of-one-sample)).
-
-A copy of the service sampled 42 changing sessions at ten times its watched pace for an hour, about ten hours of
-sampling at the watched pace, on an 8-core laptop. Its home held 1245 idle project directories, one session's transcript
-was in one of those, and each new session had none for up to its first 12 samples (two minutes at the watched pace):
-
-| The copy | Anonymous memory after a forced collection, from 5 to 55 minutes | Main heap | Unnamed mappings |
-|---|---|---|---|
-| as 0.3.6 | 26.9 to 28.5 MiB | 15.3 MiB | 4.5 rising to 6.5 MiB |
-| with the allocator's settings | 21.2 to 23.3 MiB | 14.2 to 15.4 MiB | 0.6 to 0.7 MiB |
-| with both | 10.8 to 14.1 MiB | 5.1 to 6.6 MiB | 0.5 to 1.4 MiB |
-
-The unnamed mappings are those `/proc/<pid>/smaps` gives no name: the other threads' arenas and stacks, and the blocks
-mapped apart.
-
-The same three copies side by side at the watched pace itself, for an hour and a half, read 0.193 %, 0.194 % and 0.147 %
-of one core: the allocator's settings cost nothing that shows, and the search's objects took about a quarter of the
-service's CPU. The copy with both held 10.9 to 13.7 MiB of anonymous memory from its fifth minute on, where the one as
-0.3.6 went from 15.9 to 20.0.
-
-**Compiled code** still piled up after that, slowly. SpiderMonkey, the JS engine, keeps all the code it has compiled,
-and the caches of its call sites, through a garbage collection that compiled code asked for; it drops them in one that
-runs with no compiled code on the stack. The sessions source asks for the service's collections and is soon compiled
-itself, so its collections kept everything. GJS has collections of its own that drop the code, but on some starts they
-come every 10 s and on others they all but stop after the first minute or so. So once an hour the source hands the
-collection that is due to the main loop, which runs it with no compiled code on the stack. Copies of the service side by
-side on an 8-core laptop, at a hundred times the watched pace for 14,400 samples, which is 40 hours at the watched pace:
-
-| The copy | Compiled code and unnamed mappings, samples 1,800 to 3,600 | The last 1,800 samples | CPU time |
-|---|---|---|---|
-| never drops its code (two) | 2.1 and 2.3 MiB | 2.8 and 3.6 MiB, still rising | 232 and 234 s |
-| drops it once an hour (three) | 1.7 to 1.8 MiB | 1.6 to 1.8 MiB | 234 to 237 s |
-| drops it every ten minutes (two) | 1.7 and 1.8 MiB | 1.5 and 1.7 MiB | 256 and 257 s |
-
-The main heap is another matter: it rose more in the copies that dropped their code more often. Between the same samples
-it rose by 0 and 0.3 MiB in those that never did, by 0.3 to 0.7 in those that did once an hour, and by 0.8 and 1.4 in
-those that did every ten minutes. Seven copies are too few to say that the drops cause it. The whole anonymous memory,
-the JS heap included, rose by 1.1 MiB in each of the first two and by 0.4 to 0.7 in the hourly ones: the drop about
-halves the climb, and does not end it. All seven were starts where GJS's own collections had all but stopped. Where they
-come every 10 s the code was dropped already, and what the hourly drop changes there was not measured.
+- **Freed memory that glibc kept,** in two places. Each thread that allocates (D-Bus's worker, GJS's and GIO's helper
+  threads) gets a malloc arena of its own, and those arenas held on to what was freed in them. And blocks of 64 KiB that
+  waited for the next collection came, under glibc's default threshold of 128 KiB, from the main heap, which stayed as
+  large as they had made it. The unit sets `GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=65536`.
+  The first gives every thread the one arena. The second maps a block of 64 KiB or more apart when the heap has no room
+  for it, so freeing it gives it back. A fixed threshold also stops glibc raising it, and the trim threshold with it, as
+  large blocks are freed.
+- **Reads that wait for a collection.** A sample's reads arrive as GLib bytes, native memory that the JS engine,
+  SpiderMonkey, does not count towards a collection, so it may never start one for them. The scheduler collects the
+  garbage after a sample settles, at most once every 50 s: after every fifth network sample while the cockpit is
+  watched, after each one while it is not.
+- **Compiled code.** SpiderMonkey keeps all the code it has compiled, and the caches of its call sites, through a
+  garbage collection that compiled code asked for; it drops them in one that runs with no compiled code on the stack.
+  The callback that asks for the scheduler's collections is soon compiled, so those collections keep everything. GJS
+  has collections of its own that drop the code, but on some starts they come every 10 s and on others they all but stop
+  after the first minute or so. So once an hour the scheduler hands the collection that is due to the main loop, which
+  runs it with no compiled code on the stack. Measured while the service still sampled the sessions, at a hundred times
+  the watched pace for 14,400 samples, 40 hours at the watched pace: copies that never dropped their code held 2.8 and
+  3.6 MiB of it and of the unnamed mappings over the last 1,800 samples, still rising, and copies that dropped it once an
+  hour 1.6 to 1.8 MiB, for about 1 % more CPU. A drop every ten minutes cost 10 %.
 
 `scripts/test-resource-pulse-cockpit-memory.sh` holds it there. It runs a copy of the service whose scheduler runs a
-hundred times faster for 1900 sessions samples of such a desk, with the unit's settings, with those and without the JS
-engine's compilers, and, as a control, with glibc's defaults. The desk is the costliest there is: its session files
-match none of its sessions, so the source stats them all and still asks herdr for every pane's process. With the unit's
+hundred times faster, with a watch held, for 1900 network samples, about five hours at the watched pace. The copy runs
+three times at once: with the unit's settings, with those and without the JS engine's compilers, where growth is judged,
+and, as a control, with glibc's defaults. A network sample is so little work that the copy keeps its pace, so the table
+counts the samples by the clock, and the service's own collections hold that count to what it did. With the unit's
 settings:
 
-- the unnamed mappings must hold at most 2048 KiB, which one arena keeps and glibc's defaults break;
-- the whole anonymous memory must be at most 20480 KiB over the last 300 samples, which a search that leaves objects
-  behind for each directory without the transcript breaks;
+- the run must reach 1900 samples with the service still there and the watch held;
+- the service's own collections must number one per five network samples, within 10 %. They numbered 375 to 377 of the
+  380 by the end of the run; a collection after every sixth sample would be 17 % short;
+- the unnamed mappings must hold at most 1024 KiB, which one arena keeps and glibc's defaults break;
+- the whole anonymous memory must be at most 10240 KiB over the last 300 samples, which a service that no longer
+  collects breaks;
 - at least 4 of the service's own collections must leave no compiled code, and most of them some. The engine's log
-  shows which: one that drops the code leaves at most 430 KiB of native memory, and one that keeps it about 500 or more;
+  shows which: one that drops the code leaves 241 KiB of native memory, and one that keeps it 280 or more, so the line is
+  drawn at 260. About 20 KiB of native memory left behind hides a drop;
 - without the compilers, the memory in use must grow by at most 512 KiB from the 300 samples after the first 600 to the
   last 300, which bounds a leak. That is 2.8 hours at the watched pace, so about 180 KiB an hour for memory outside the
   JS heap.
 
-The memory in use is the anonymous memory outside the JS heap and what the JS heap holds after a collection. The whole
-anonymous memory moves by more than such a bound with nothing leaked: the engine keeps or gives back empty chunks of
-1008 KiB of the JS heap, one or two at a time, and with the compilers the main heap can move by 2 MiB or more at a time.
-Of a leak in JS arrays the growth shows less than half, because their elements are native memory inside the JS heap's
-mappings. The row on the drops sees that memory: about 100 KiB of it left behind hides a drop. What grows only with the
-compilers, other than compiled code, and a JS heap that fragments are held by the 20480 KiB alone.
+The unnamed mappings are those `/proc/<pid>/smaps` gives no name: the other threads' arenas and stacks, and the blocks
+mapped apart. The memory in use is the anonymous memory outside the JS heap and what the JS heap holds after a
+collection. The whole anonymous memory moves by more than such a bound with nothing leaked: the engine keeps or gives
+back empty chunks of 1008 KiB of the JS heap, one or two at a time, and with the compilers the main heap can move by a
+MiB or more at a time. Of a leak in JS arrays the growth shows less than half, because their elements are native memory
+inside the JS heap's mappings. The row on the drops sees that memory. What grows only with the compilers, other than
+compiled code, and a JS heap that fragments are held by the 10240 KiB alone.
 
-With glibc's defaults the unnamed mappings must hold over 2048 KiB, which shows that the first bound can see the
-retention on the host that runs the table. In eight runs on an 8-core laptop, four of them of 1800 samples, the unnamed
-mappings held 492 to 1416 KiB with the unit's settings and 7280 to 9368 with glibc's defaults, the whole anonymous
-memory with the unit's settings was 15580 to 17748 KiB over the last window, and the memory in use grew by -200 to 80
-without the compilers. In three runs each, an array of 128 numbers left behind at each sample, about 2 KiB of native
-memory by the engine's count, made that growth 720 to 904 KiB, and 1 KiB of GLib's memory 1276 to 3636.
+With glibc's defaults the unnamed mappings must hold over 1024 KiB, which shows that the first bound can see the
+retention on the host that runs the table. In six runs on an 8-core laptop the unnamed mappings held 360 to 376 KiB with
+the unit's settings and 2840 to 3488 with glibc's defaults, the whole anonymous memory with the unit's settings was 6940
+to 7196 KiB over the last window, and the memory in use grew by -32 to 88 KiB without the compilers. The copies' resident
+memory was 33.5 to 33.9 MiB at the end, the rest of it mapped files, the shared libraries among them. While the service
+also sampled the sessions, the same table read 15580 to 17748 KiB of anonymous memory over its last window.
 
-On a desk whose sessions have files of their own, four such copies held 14.2 MiB on average over the last window, from
-13.4 to 14.6, and four of the version before the session files 14.6, from 14.3 to 15.3: the files take no more memory
-than the requests they replace.
+A copy whose scheduler collects nothing, its two collections made to do nothing, fails the table. In two runs its
+anonymous memory was 22464 and 26836 KiB over the last window, still climbing, and its memory in use grew by 6936
+and 7280 KiB without the compilers, so the level and growth rows fail, and so do the rows on its collections' pace
+and on the drops.
 
 ### The sampler's memory
 
 Until a client asks for the sessions, what the sampler holds is what its Samples need. What it holds once it samples
 the sessions is measured by `scripts/test-resource-pulse-sampler-memory.sh`: the debug program, with
-`--print --with-sessions`, over the desk of the cockpit service's memory table, 42 sessions that change, for 1900
+`--print --with-sessions`, over a desk of 42 sessions that change (`scripts/resource-pulse-desk-lib.sh`), for 1900
 sessions samples. It ticks every 16 ms instead of every 2 s and every age keeps its ratio to the tick, so a run is over
 five hours at the watched pace. A host too slow for that tick skips some turns and takes longer; the work of each
 sample is no less, and the table checks that at least one in three reread the facts, as at the shipped pace.
@@ -2523,40 +2499,27 @@ What each service does for one sample is counted, and held to its count by a sta
 with the machine's load and is noise on a CI runner; a count of files opened does not move at all. So a change that
 makes a sample do more fails a row in its own pull request, and so does one that makes it do less, until the row and
 this section state the new figure. One count is held to a bound instead, the sampler's system calls: how many a file
-takes is the Rust standard library's choice. Both tables run the real program under `strace`, so they count what the
+takes is the Rust standard library's choice. The tables run the real program under `strace`, so they count what the
 process does, whichever module does it.
 
-**A sessions sample of the cockpit service** (`scripts/test-resource-pulse-cockpit-work.sh`), with 42 Claude Code
-sessions, all but one with a session file, and a home of 1241 Claude Code project directories, where one busy session's
-transcript is in another project's directory than its own:
+**A network sample of the cockpit service** (`scripts/test-resource-pulse-cockpit-work.sh`), with a watch held, its
+home holding two names in the SSH control sockets' directory. The service samples no sessions: they are the sampler's
+(below).
 
-| The sample | herdr requests | Files read | Existence tests | Stats | Directories listed |
-|---|---|---|---|---|---|
-| the snapshot and the session files alone (two of three while the cockpit is watched) | 1 | 0 | 0 | 41 | 1 |
-| a full one | 1 | 43 | 2 | 42 | 1 |
-| the one that finds a session opened | 1 | 44 | 2 | 42 | 1 |
-| the service's first | 2 | 84 | 312 | 42 | 2 |
+| The sample | Opens of the routes | Listings of the SSH sockets' directory | Other looks at either |
+|---|---|---|---|
+| a network sample | 1 | 1 | 0 |
 
-To those each sample adds a read for each session file written since the one before, and one that reads every session's
-facts adds an existence test and a stat for each busy session, its transcript's: 14 of each with a third of the sessions
-busy. The table takes both off by what its desk did, so that its rows are the same at every sample.
-
-- **Files read** in a full sample are one a session, its Claude process's `/proc/<pid>/status`, and one more for the
-  session without a file, its process's `/proc/<pid>/stat`. A new session's process is checked once by that file too,
-  which the service's first sample does for all 41.
-- **Stats** are one for each session file, and one for the transcript of the session without one.
-- **Existence tests** are the part that can grow with a home. Only a busy session's transcript is looked for, or that of
-  a session without a file: one test where Claude Code usually puts it, and one more, where it was last found, for a
-  transcript that is elsewhere. The first look for such a transcript goes through the project directories in turn, 311
-  of them here. One that is nowhere is looked for in all 1241, at each full sample until it is written.
+- **A network sample** opens `/proc/net/route` and lists the SSH control sockets' directory by name, once each: nothing
+  in that directory is opened or looked at. NetworkManager's state comes from a proxy's property cache, with no call.
+  The table cuts the trace into network samples at each open of the routes, and judges all but the first, into which
+  the service's start runs: it logs that it serves the cockpit then, and glibc reads the local time zone for the line's
+  time.
 - **The service starts no process,** at any sample or at its start. While it samples it opens, tests and stats nothing
   else but what its network and mounts sources read: `/proc/net/route`, `/proc/self/mountinfo`, `/run/mount/utab`, the
   directory of SSH's control sockets and, where the kernel calls the root file system's device `/dev/root`, the links by
-  which libmount finds its name.
-
-**What it sends.** A `Changed` that carries those 42 sessions, each with a full hour of states, is 14781 bytes of JSON,
-about 350 for each session, 78 of them its hour. Every full sample sends one, and GNOME Shell parses it. A row of the
-gjs table holds the size (`gnome-shell/tests/cockpitChangedSize.test.js`).
+  which libmount finds its name. The mounts source's `statfs` of each mount is left out, since it follows the host's
+  mounts.
 
 **A Sample of the sampler** (`scripts/test-resource-pulse-sampler-work.sh`), over a fixture root with six apps'
 cgroups:
@@ -2572,8 +2535,9 @@ once, at six system calls a file, and the bound allows seven; the other two call
 three files for each app's cgroup. Printing its Samples, as the table runs it, the program starts no process and no
 thread. What it computes, and so the size of a Sample, is held by the golden files.
 
-**A sessions sample of the sampler** (the same table, in a run with `--with-sessions`), over the same desk as the
-cockpit service's, and less what that desk did, as there:
+**A sessions sample of the sampler** (the same table, in a run with `--with-sessions`), with 42 Claude Code sessions, all
+but one with a session file, and a home of 1241 Claude Code project directories, where one busy session's transcript is
+in another project's directory than its own:
 
 | The sessions sample | herdr requests | Files read | Stats | Directories listed |
 |---|---|---|---|---|
@@ -2582,10 +2546,18 @@ cockpit service's, and less what that desk did, as there:
 | the one that finds a session opened | 1 | 44 | 43 | 1 |
 | the program's first | 2 | 84 | 353 | 2 |
 
-It is the cockpit service's work with one difference: one stat finds a transcript and dates it, where the service tests
-that it exists and then stats it. So there are no existence tests, each busy session adds one stat to a sample that
-reads the facts, and a search stats the transcript in each project directory in turn.
+To those each sample adds a read for each session file written since the one before, and one that reads every session's
+facts adds a stat for each busy session, its transcript's: 14 with a third of the sessions busy. The table takes both off
+by what its desk did, so that its rows are the same at every sample.
 
+- **Files read** in a full sample are one a session, its Claude process's `/proc/<pid>/status`, and one more for the
+  session without a file, its process's `/proc/<pid>/stat`. A new session's process is checked once by that file too,
+  which the program's first sample does for all 41.
+- **Stats** are one for each session file, and one for each transcript looked for: one stat finds a transcript and dates
+  it. Only a busy session's transcript is looked for, or that of a session without a file: one stat where Claude Code
+  usually puts it, and one more, where it was last found, for a transcript that is elsewhere. That is the part that can
+  grow with a home. The first look for such a transcript goes through the project directories in turn, 311 of them
+  here. One that is nowhere is looked for in all 1241, at each full sample until it is written.
 - **One thread, and no process.** The sessions worker (`rp-sessions`) starts at the first turn, lives as long as the
   program, and does all of the above. With `--with-sessions` that turn comes right after the first Sample; as a service,
   at the first tick after a client asks for the sessions.
@@ -2596,6 +2568,11 @@ reads the facts, and a search stats the transcript in each project directory in 
   transcripts' directories under the home, two files of each session's process, and herdr's socket. A `FocusSession`
   (the table makes none) sends herdr two requests, then lists `/proc` and reads each process's `stat`, to name the
   windows that may show herdr.
+
+**What it sends.** A `SessionsChanged` that carries those 42 sessions, each with a full hour of states, is 14769 bytes
+of JSON, about 350 for each session, 78 of them its hour. Every sample that changes something drawn sends one, and GNOME
+Shell parses it. A cargo test holds the size
+(`resource-pulse-sampler/src/sessions/sessions_sampler/tests/changed_size.rs`).
 
 **A tick of the checks queue's reader** (`scripts/test-resource-pulse-sampler-checks-work.sh`), over a gate laid out
 under a fixture root, one check running and three waiting. The reader of
@@ -2712,25 +2689,25 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (2049 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1912 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (30 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
-- `scripts/test-resource-pulse-bus.sh` (91 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
+- `scripts/test-resource-pulse-bus.sh` (86 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
   sessions' and its checks queue's among them), the cockpit's D-Bus face and entry point, the clients of both, and
   where the extension takes the sessions from, and the checks queue the nested harness's replay service serves.
-- `scripts/test-resource-pulse-cockpit-memory.sh` (7 checks): the cockpit service's memory over 1900 sessions
-  samples of a changing 42-session desk, in a copy of the service whose scheduler runs a hundred times faster:
-  with its unit's allocator settings, with those and without the JS engine's compilers, where growth is judged, and
-  with glibc's defaults as the control ([The cockpit service's memory](#the-cockpit-services-memory)). It runs for
-  about three minutes.
-- `scripts/test-resource-pulse-cockpit-work.sh` (8 checks): what the cockpit service does for one sessions sample of the
-  same desk, counted under `strace`: its herdr requests, the files it reads, tests, stats and lists, and the processes
-  it starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace` and util-linux's `script`, and a
-  kernel that lets a process trace its own child: without them it stops with exit 2.
+- `scripts/test-resource-pulse-cockpit-memory.sh` (8 checks): the cockpit service's memory over 1900 network samples
+  with a watch held, in a copy of the service whose scheduler runs a hundred times faster: with its unit's allocator
+  settings, with those and without the JS engine's compilers, where growth is judged, and with glibc's defaults as the
+  control; and its own garbage collections, their pace and their drops of compiled code
+  ([The cockpit service's memory](#the-cockpit-services-memory)). It runs for about three and a half minutes.
+- `scripts/test-resource-pulse-cockpit-work.sh` (5 checks): what the cockpit service does for one network sample,
+  counted under `strace`: the files it opens and lists, what else it names while it samples, and the processes it
+  starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace`, and a kernel that lets a process trace
+  its own child: without them it stops with exit 2.
 - `scripts/test-resource-pulse-units.sh` (51 checks): the services' systemd units, the footprint recorder's service
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (67 checks): the status report, `scripts/resource-pulse-status.sh`,
@@ -2750,28 +2727,25 @@ CI's steps, to every table.
 pattern has no sample there, so a new shape needs one.
 
 `scripts/test-resource-pulse-gjs.sh` runs the `gjs -m` unit tests of `lib/`, of `PulseClient` (its JSON handling and
-version-skew rows), of `CockpitClient` (the skipped-unit rule and pull-on-suspicion, on fakes) and of the
-cockpit's herdr socket client (against a fake herdr speaking herdr's
-framing on a socket in a temp dir). Those rows run only in a process started with no reachable bus, a config
-home that cannot exist and one fixed time zone (`gnome-shell/tests/liveSessionBarrier.js`: `run.js` started any
-other way runs itself again behind them), so a fake a row leaves out reaches no bus and no herdr socket, never
-the live session or system bus or the live herdr, and a row that reads a local time reads it in the same zone
-on every machine. So run them through `gjs -m gnome-shell/tests/run.js` or the table. It needs `gjs`, and stops with
-exit 2 without it. The card's two Pango rows, its height and where its widest text fits, also need Pango's typelibs
-(`gir1.2-pango-1.0`) and the card's font, Ubuntu Sans (`fonts-ubuntu`): without them those rows fail, never pass.
+version-skew rows) and of `CockpitClient` (the skipped-unit rule and pull-on-suspicion, on fakes). Those rows run only
+in a process started with no reachable bus, a config home that cannot exist and one fixed time zone
+(`gnome-shell/tests/liveSessionBarrier.js`: `run.js` started any other way runs itself again behind them), so a fake a
+row leaves out reaches no bus and no herdr socket, never the live session or system bus or the live herdr, and a row
+that reads a local time reads it in the same zone on every machine. So run them through `gjs -m
+gnome-shell/tests/run.js` or the table. It needs `gjs`, and stops with exit 2 without it. The card's two Pango rows, its
+height and where its widest text fits, also need Pango's typelibs (`gir1.2-pango-1.0`) and the card's font, Ubuntu Sans
+(`fonts-ubuntu`): without them those rows fail, never pass.
 
 `scripts/test-resource-pulse-bus.sh` runs the rows that need a message bus. On a private bus of its own
 (`dbus-run-session`, never the live session bus) it runs the sampler's test double (`gnome-shell/tests/serviceDouble.js`,
 held to the program by the sampler bus table's conformance row), the client against it, the cockpit's D-Bus
 face, the cockpit client against it and against a fake systemd that answers its StartUnit and unit read, and the real
-`service/cockpit.js` (under a temp home, with no system bus, and a fake herdr and a
-fake herdr client, a process named `herdr` in a terminal of its own, for `FocusSession`; then with a fault
-injected into its `/proc` scan; then with a fake herdr that never answers a focus request, which `FocusSession`
-answers within the client's call timeout; then in fixture mode). It is **not fully hermetic**: the
-`service/cockpit.js` rows read the host's real mount and route tables and its processes' `/proc/<pid>/stat` lines,
-and one expects the host's `/` to be listed as a local disk: a writable root that is not a network share.
-It needs `gjs`, `timeout`, `setsid`, `dbus-run-session` (package `dbus-daemon`), `gdbus` (`libglib2.0-bin`) and
-util-linux's `script` (`bsdutils`): without any of them it stops with exit 2.
+`service/cockpit.js` (under a temp home, with no system bus; then with a herdr socket in its config home that counts
+the connections made to it, where the service must make none, serve a `sessions` source of null and answer every
+`FocusSession` `unknown-session`; then in fixture mode). It is **not fully hermetic**: the `service/cockpit.js` rows
+read the host's real mount and route tables, and one expects the host's `/` to be listed as a local disk: a writable
+root that is not a network share. It needs `gjs`, `timeout`, `setsid`, `dbus-run-session` (package `dbus-daemon`) and
+`gdbus` (`libglib2.0-bin`): without any of them it stops with exit 2.
 
 `scripts/test-resource-pulse-units.sh` covers the services' units: each unit's settings, `systemd-analyze verify` on
 the shipped file (`%h` at a stand-in home), and the refresh step (its rule and its look after a restart),

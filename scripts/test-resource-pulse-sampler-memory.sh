@@ -10,7 +10,7 @@
 # The program prints (--print --with-sessions) over the fixture root, so it opens no bus, and ticks every
 # TICK_INTERVAL_MS instead of every 2 s. It takes a sessions sample on every fifth tick, as while a client watches them,
 # and its ages of what it remembers keep their ratios to the tick, so a run is over five hours' work in a few minutes.
-# The desk is the cockpit memory table's (scripts/resource-pulse-desk-lib.sh, gnome-shell/tests/fakeHerdrDesk.js): a
+# The desk is scripts/resource-pulse-desk-lib.sh's, served by gnome-shell/tests/fakeHerdrDesk.js: a
 # session's status changes every third snapshot and a session is replaced every twentieth; the snapshots have the size
 # herdr's have for a desk this full, about 90 KB; herdr answers no foreground process, so a full sample asks for all 42;
 # and the home holds the files of 42 sessions herdr does not show and over a thousand idle projects, which are searched
