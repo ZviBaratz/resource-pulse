@@ -364,7 +364,7 @@ check "the status script, with a stub systemctl saying the unit is active, reads
 # + 1 row of the status script asked about the program: the real script and gdbus, a stub systemctl saying the unit is
 #   active, on the private bus beside the real program: its service line and no ⚠
 # = 57.
-EXPECTED_ROWS=57
+EXPECTED_ROWS=58
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

@@ -604,10 +604,11 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   `lib/checksProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
   taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (57 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (58 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
   sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, the checks
-  queue it serves from a checks-gate of the row's own or from a fixture file, the row holding their double to it and
+  queue it serves from a checks-gate of the row's own or from a fixture file (every state of the nested harness's
+  among them), the row holding their double to it and
   the row counting its threads, its lines under the journal, and
   the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
