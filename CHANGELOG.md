@@ -47,9 +47,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   nothing at all on a machine without the cockpit.
 - An update restarts the sampler once, and its histories fill again within five minutes, and the cockpit service
   once.
-- The status report judges whether the Claude Code sessions are stale from the sampler while it serves them, and its
-  cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves the
-  sessions tile empty, and says to rebuild and restart it.
+- The status report judges whether the Claude Code sessions are stale from the sampler alone, while it serves them,
+  and its cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves
+  the sessions tile empty until it is rebuilt and restarted, and says to do both; for a sampler that does not answer
+  in time it says the sessions cannot be judged. It no longer says the sessions come from the cockpit service.
 
 ### Fixed
 
