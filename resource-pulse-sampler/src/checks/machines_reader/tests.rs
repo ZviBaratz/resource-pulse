@@ -11,8 +11,9 @@ use super::super::machines_state::RemoteRunPhase;
 use super::super::test_support::{set_modified_usec, LoggedFiles, TestRoot};
 use super::*;
 
-/// 2025-12-13T18:20:30Z: the first tick of these rows, in microseconds and in seconds.
+/// 2025-12-13T18:20:30Z: the first tick of these rows, in microseconds.
 const NOW_USEC: u64 = 1_765_650_030_000_000;
+/// The same first tick, in seconds.
 const NOW_SECONDS: u64 = 1_765_650_030;
 /// The sampler's pace: two seconds a tick.
 const TICK_USEC: u64 = 2_000_000;
@@ -28,8 +29,9 @@ const NO_CHANGE_LOOKS: [&str; 4] = [
     "time machines",
     "time remote-runs",
 ];
-/// The machine's file, and a remote run's, under the root.
+/// The machine's file under the root.
 const MACHINE_RELATIVE_PATH: &str = "run/checks/machines/build-box";
+/// A remote run's file under the root.
 const REMOTE_RUN_RELATIVE_PATH: &str = "run/checks/remote-runs/4100-912345";
 /// A job a `checks` call sent, as the machine's file lists it.
 const SENT_JOB: &str = r#"{"label":"npm test","project":"web","started_at":1765649700,"source":"checks","remote_run":"r-17"}"#;
@@ -283,4 +285,54 @@ fn a_file_longer_than_the_bound_is_left_alone() {
     gate.date_folders(EARLIER_USEC);
     gate.tick(NOW_USEC);
     assert!(gate.machines().is_empty());
+}
+
+/// With more machine files than are published, the first by name alone are read, and the rest
+/// cost not even a read.
+#[test]
+fn only_the_first_machine_files_by_name_are_read() {
+    let mut gate = Gate::new(true);
+    let file_count = MACHINE_FILES_MOST_READ + 1;
+    for index in 0..file_count {
+        gate.root.write(
+            &format!("run/checks/machines/box-{index}"),
+            &machine_text(NOW_SECONDS - 10, "6.2", ""),
+        );
+    }
+    gate.date_folders(EARLIER_USEC);
+    let (outcome, looks) = gate.tick(NOW_USEC);
+    let spans: Vec<&String> = looks
+        .iter()
+        .filter(|look| look.starts_with("span box-"))
+        .collect();
+    let expected_spans: Vec<String> = (0..MACHINE_FILES_MOST_READ)
+        .map(|index| format!("span box-{index}"))
+        .collect();
+    assert_eq!(outcome, TickOutcome::Read);
+    assert_eq!(spans, expected_spans.iter().collect::<Vec<_>>());
+    assert_eq!(gate.machines().len(), MACHINE_FILES_MOST_READ);
+}
+
+/// A remote run's file longer than its bound is left alone: its job is the machine's own, with no
+/// phase and no process.
+#[test]
+fn a_remote_run_file_longer_than_the_bound_is_left_alone() {
+    let mut gate = Gate::new(true);
+    gate.root.write(
+        MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.2", SENT_JOB),
+    );
+    let padding = "#".repeat(usize::try_from(REMOTE_RUN_FILE_MOST_BYTES).unwrap());
+    let long_text = format!("{}note={padding}\n", remote_run_text("running"));
+    gate.root.write(REMOTE_RUN_RELATIVE_PATH, &long_text);
+    gate.root.write_process(4100, 912_345);
+    gate.date_folders(EARLIER_USEC);
+    let (outcome, looks) = gate.tick(NOW_USEC);
+    let job = &gate.machines()[0].jobs[0];
+    assert_eq!(outcome, TickOutcome::Read);
+    assert!(
+        looks.iter().any(|look| look == "span 4100-912345"),
+        "{looks:?}"
+    );
+    assert_eq!((job.phase, job.pid), (None, None));
 }

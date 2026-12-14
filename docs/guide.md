@@ -553,7 +553,8 @@ name, each with:
   machine does not list yet is a job of its own, made from what the gate knows of it.
 
 A value of the wrong type is null; a file of another format, a half-written one (its name starts with `.`) or one over
-16 KiB is left alone, and a check sent to a machine with no file is not shown. The figures are kept as coarse as they
+16 KiB is left alone, and only the first 8 files by name are read. A check sent to a machine with no file is not shown,
+and a sent check's file over 8 KiB is left alone. The figures are kept as coarse as they
 are sent, so the file's rewrite at each heartbeat is read once and sends nothing until a figure the cockpit draws moves.
 A look at the machines adds two calls to each watched tick, the times of `machines/` and `remote-runs/`, there or not;
 with neither changed it looks at each sent check's process, as for a check running here, and works out a machine's
@@ -681,7 +682,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (832 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (834 checks): each `cargo test` as a row (the golden files' among them),
   the program's build, and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (68 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,

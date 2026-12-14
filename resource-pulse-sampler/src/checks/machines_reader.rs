@@ -10,9 +10,10 @@
 //!   sent to a machine can still end, when its `checks` is killed. So each live remote run's
 //!   process is looked at, and each machine's silence is worked out from the `checked_at` kept at
 //!   the read, with no call.
-//! - **The read.** Both folders are listed; in `machines/` each name not starting with `.` is read,
-//!   at most [`MACHINE_FILE_MOST_BYTES`] of it, and in `remote-runs/` each name that is a run's,
-//!   with its process's `stat` line. A folder that is not there holds nothing, and is not listed.
+//! - **The read.** Both folders are listed; in `machines/` the first [`MACHINE_FILES_MOST_READ`]
+//!   names by name not starting with `.` are read, at most [`MACHINE_FILE_MOST_BYTES`] of each, and
+//!   in `remote-runs/` each name that is a run's, at most [`REMOTE_RUN_FILE_MOST_BYTES`] of it, with
+//!   its process's `stat` line. A folder that is not there holds nothing, and is not listed.
 //! - **The join.** A live remote run naming machine M and run R is the job of M's file whose
 //!   `remote_run` is R, which then gains the run's phase and its `checks` process. With no such
 //!   job the run is one more job of M's, made from the run. A run whose machine has no file is not
@@ -26,7 +27,7 @@ use super::gate_paths::GatePaths;
 use super::gate_reader::{is_within_clock_step, modified_usec_of};
 use super::gate_remote_run::{parse_remote_run, GateRemoteRun};
 use super::gate_run::{is_process_alive, run_name_parts};
-use super::machines_state::{Machine, MachineJob};
+use super::machines_state::{Machine, MachineJob, CHECKS_MACHINES_MOST_LISTED};
 
 /// How long a machine may go unheard before it is silent: its link hears from it at least once a
 /// minute while it answers, so 150 s is two lines missed and some.
@@ -34,6 +35,12 @@ pub const MACHINE_SILENCE_AGE_USEC: u64 = 150_000_000;
 /// The most bytes of a machine's file read: twice the 8192 bytes at which the link drops a line it
 /// is sent. A longer file is left alone.
 pub const MACHINE_FILE_MOST_BYTES: u64 = 16_384;
+/// The most machine files read at a read, the first by name: as many as are published, so a
+/// folder of many files costs no more than the machines shown.
+pub const MACHINE_FILES_MOST_READ: usize = CHECKS_MACHINES_MOST_LISTED;
+/// The most bytes of a remote run's file read: a dozen short lines and a checkout's path, with
+/// room to spare. A longer file is left alone.
+pub const REMOTE_RUN_FILE_MOST_BYTES: u64 = 8_192;
 /// What a machine's file name that is not to be read starts with: a half-written file, or a note.
 const HIDDEN_NAME_PREFIX: char = '.';
 
@@ -136,20 +143,20 @@ fn read_machine_files(files: &impl GateFiles, machines_folder: &Path) -> Vec<Gat
     names.sort_unstable();
     names
         .iter()
+        .take(MACHINE_FILES_MOST_READ)
         .filter_map(|name| {
-            let text = read_bounded_text(files, &machines_folder.join(name))?;
+            let path = machines_folder.join(name);
+            let text = read_bounded_text(files, &path, MACHINE_FILE_MOST_BYTES)?;
             parse_machine(name, &text)
         })
         .collect()
 }
 
-/// A machine's whole file as text, every byte that is not UTF-8 replaced; `None` when it cannot be
-/// read, or is longer than [`MACHINE_FILE_MOST_BYTES`].
-fn read_bounded_text(files: &impl GateFiles, path: &Path) -> Option<String> {
-    let span = files
-        .read_span(path, SpanStart::At(0), MACHINE_FILE_MOST_BYTES)
-        .ok()?;
-    if span.file_length > MACHINE_FILE_MOST_BYTES {
+/// A whole file as text, every byte that is not UTF-8 replaced; `None` when it cannot be read, or
+/// is longer than `most_bytes`.
+fn read_bounded_text(files: &impl GateFiles, path: &Path, most_bytes: u64) -> Option<String> {
+    let span = files.read_span(path, SpanStart::At(0), most_bytes).ok()?;
+    if span.file_length > most_bytes {
         return None;
     }
     Some(String::from_utf8_lossy(&span.bytes).into_owned())
@@ -164,7 +171,8 @@ fn read_live_remote_runs(files: &impl GateFiles, paths: &GatePaths) -> Vec<GateR
         .iter()
         .filter(|name| run_name_parts(name).is_some())
         .filter_map(|name| {
-            let text = files.read_to_text(&remote_runs_folder.join(name)).ok()?;
+            let path = remote_runs_folder.join(name);
+            let text = read_bounded_text(files, &path, REMOTE_RUN_FILE_MOST_BYTES)?;
             parse_remote_run(name, &text)
         })
         .filter(|remote_run| is_process_alive(files, paths, remote_run.outer))
