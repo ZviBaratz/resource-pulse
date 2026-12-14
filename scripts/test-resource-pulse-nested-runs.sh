@@ -426,7 +426,7 @@ CHECKS_PREPARE_NOW_USEC=1800000000000000
 # checks_prepare_verdict <checks mode, or none> prepares a scratch run and prints what start laid out for it.
 checks_prepare_verdict() {
   local checks_mode="$1" prepare_output prepare_exit start_sum_before served_sum_before layout_cards
-  local clock_before_prepare_usec clock_after_prepare_usec
+  local clock_before_prepare_usec clock_after_prepare_usec gate_dirs_listing
   rm -rf "$CHECKS_PREPARE_RUN"
   if ! mkdir -p "$CHECKS_PREPARE_RUN/state" "$CHECKS_PREPARE_RUN/run" "$CHECKS_PREPARE_RUN/home" ||
     ! : >"$CHECKS_PREPARE_RUN/state/run.values"; then
@@ -460,10 +460,12 @@ checks_prepare_verdict() {
       "$CHECKS_PREPARE_RUN/state/checks-fixture.json" 2>&1 || printf none)"
   [[ -e "$CHECKS_PREPARE_RUN/state/checks-fixture.json" ]] \
     && printf '/%s' "$(stat -c %a "$CHECKS_PREPARE_RUN/state/checks-fixture.json")"
+  # Each checks folder as <path>:<mode>:<entries>, joined with spaces; none when there is none.
   # shellcheck disable=SC2016  # Expanded by the sh that find starts.
-  printf ' gate-dirs=%s' "$(cd "$CHECKS_PREPARE_RUN" && find run home -name checks -type d \
-    -printf '%p:%m:' -exec sh -c 'find "$1" -mindepth 1 | wc -l' sh {} \; | tr '\n' ' ')"
-  printf 'recorded=%s/%s' \
+  gate_dirs_listing="$(cd "$CHECKS_PREPARE_RUN" && find run home -name checks -type d \
+    -printf '%p:%m:' -exec sh -c 'find "$1" -mindepth 1 | wc -l' sh {} \; | paste -s -d ' ')"
+  printf ' gate-dirs=%s' "${gate_dirs_listing:-none}"
+  printf ' recorded=%s/%s' \
     "$(grep -c -x -F "checks-runtime-dir=$CHECKS_PREPARE_RUN/run/checks" "$CHECKS_PREPARE_RUN/state/run.values")" \
     "$(grep -c -x -F "checks-state-dir=$CHECKS_PREPARE_RUN/home/.local/state/checks" "$CHECKS_PREPARE_RUN/state/run.values")"
   printf ' named=%s' "$(grep -c -F "checks-gate's folders for the sampler to read, empty: $CHECKS_PREPARE_RUN/run/checks and $CHECKS_PREPARE_RUN/home/.local/state/checks" <<<"$prepare_output")"
@@ -482,7 +484,7 @@ checks_prepare_summary+=" after-record=$([[ -n "$record_line" && -n "$prepare_li
 rm -rf "$CHECKS_PREPARE_RUN"
 check "nested: start lays the checks tile out after the sessions card in both copies of the fixture for --checks fixture or gate and changes nothing without it; fixture writes the running state stamped now; gate makes checks-gate's two folders empty and private, records and names them (needs jq)" \
   "$checks_prepare_summary" \
-  "none: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions\"] copies=same unchanged=yes checks-fixture=none gate-dirs=recorded=0/0 named=0 fixture: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions,checks\"] copies=same rest-of-layout=true checks-fixture=[\"npm run lint\",18,true]/600 gate-dirs=recorded=0/0 named=0 gate: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions,checks\"] copies=same rest-of-layout=true checks-fixture=none gate-dirs=run/checks:700:0 home/.local/state/checks:700:0 recorded=1/1 named=1 after-record=yes"
+  "none: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions\"] copies=same unchanged=yes checks-fixture=none gate-dirs=none recorded=0/0 named=0 fixture: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions,checks\"] copies=same rest-of-layout=true checks-fixture=[\"npm run lint\",18,true]/600 gate-dirs=none recorded=0/0 named=0 gate: exit=0 cards=[\"machine:system,apps,connections,weather\",\"agents:sessions,checks\"] copies=same rest-of-layout=true checks-fixture=none gate-dirs=run/checks:700:0 home/.local/state/checks:700:0 recorded=1/1 named=1 after-record=yes"
 
 # The sampler program's file name, and the run's copy of it, which start copies the built program to and the in-bus
 # stage starts: pinned here, not read from the script.

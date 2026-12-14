@@ -166,7 +166,8 @@ test('replay checks on a private bus: the first watch reads the file; each watch
     }, JSON.stringify(CHECKS)));
 
 test('replay checks on a private bus: a fixture of null serves no checks; a rewrite to checks sends them, and one to ' +
-    'text that is not a checks object keeps them, logged once, its time not taken as read', () =>
+    'text that is not a checks object keeps them, logged once, its time not taken as read; a file taken away keeps ' +
+    'them too, logged once, and with no time to look at is read again at every tick', () =>
     withServedFixture(async ({server, gate, fixturePath, problems, changes, call}) => {
         await call(checksProtocol.WATCH_CHECKS_METHOD_NAME);
         const firstState = await call(checksProtocol.GET_CHECKS_METHOD_NAME);
@@ -176,14 +177,23 @@ test('replay checks on a private bus: a fixture of null serves no checks; a rewr
         server.tick();
         server.tick();
         const readsAfterBadText = gate.fileReadCount;
+        const problemsAfterBadText = problems.length;
+        // The file taken away: its time cannot be read (the look's stat fails), nor can the file.
+        Gio.File.new_for_path(fixturePath).delete(null);
+        const ticksWithNoFile = 2;
+        for (let tickIndex = 0; tickIndex < ticksWithNoFile; tickIndex++)
+            server.tick();
+        const readsAfterNoFile = gate.fileReadCount;
         const lastState = await call(checksProtocol.GET_CHECKS_METHOD_NAME);
         await settleSignals(call);
         assertEqual({
-            firstChecks: firstState.checks, lastChecks: lastState.checks, changes, problemCount: problems.length,
-            readsAfterBadText,
+            firstChecks: firstState.checks, lastChecks: lastState.checks, changes, problemsAfterBadText,
+            readsAfterBadText, readsAfterNoFile, problemCount: problems.length,
+            isLastProblemTheMissingFile: problems.at(-1).startsWith(`cannot read ${fixturePath}:`),
         }, {
             firstChecks: null, lastChecks: checksProtocol.parseChecks(CHECKS),
             changes: [{publishedAtUsec: PUBLISHED_AT_USEC, checks: checksProtocol.parseChecks(CHECKS)}],
-            problemCount: 1, readsAfterBadText: 4,
+            problemsAfterBadText: 1, readsAfterBadText: 4, readsAfterNoFile: 4 + ticksWithNoFile, problemCount: 2,
+            isLastProblemTheMissingFile: true,
         });
     }, 'null'));

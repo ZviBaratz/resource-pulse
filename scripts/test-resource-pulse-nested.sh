@@ -319,14 +319,16 @@ check "nested: checks refuses a run without checks=fixture (none, or gate), one 
 rm -rf "$CHECKS_RUN"
 
 # The stamp, at a fixed now, for every kind of offset: each <name>SecondsAgo becomes <name>Usec, now less that many
-# seconds, at any depth; a null offset stays null; the unreadable state is null; a name the file does not hold writes
-# nothing and leaves the file as it was.
+# seconds, at any depth; the hour's last minute is floored to the start of its minute; a null offset stays null; the
+# unreadable state is null; a name the file does not hold writes nothing and leaves the file as it was.
 STAMP_RUN="$WIRING_TMP/stamp-run"
+# A whole minute, and a time 25.5 s into the same minute.
 STAMP_NOW_USEC=1800000000000000
+STAMP_MID_MINUTE_NOW_USEC=1800000025500000
 mkdir -p "$STAMP_RUN/state" || fatal "cannot lay out $STAMP_RUN"
-# stamped_state_field <state> <jq path> writes the state at STAMP_NOW_USEC and prints the field.
+# stamped_state_field <state> <jq path> [now] writes the state at now (STAMP_NOW_USEC by default) and prints the field.
 stamped_state_field() {
-  nested_call write_run_checks_fixture "$STAMP_RUN" "$1" "$STAMP_NOW_USEC" || { printf 'exit-%s' "$?"; return; }
+  nested_call write_run_checks_fixture "$STAMP_RUN" "$1" "${3:-$STAMP_NOW_USEC}" || { printf 'exit-%s' "$?"; return; }
   jq -c "$2" "$STAMP_RUN/state/checks-fixture.json" 2>&1
 }
 stamp_summary="started=$(stamped_state_field running '.running[0].startedAtUsec')"
@@ -334,6 +336,8 @@ stamp_summary+=" arrived=$(stamped_state_field running '.waiting[0].arrivedAtUse
 stamp_summary+=" ended=$(stamped_state_field idle '.latest.endedAtUsec')"
 stamp_summary+=" hold=$(stamped_state_field held-long '.hold.sinceUsec')"
 stamp_summary+=" minute=$(stamped_state_field between '.hourLastMinuteUsec')"
+stamp_summary+=" mid-minute=$(stamped_state_field between '.hourLastMinuteUsec' "$STAMP_MID_MINUTE_NOW_USEC")"
+stamp_summary+="/$(stamped_state_field between '.latest.endedAtUsec' "$STAMP_MID_MINUTE_NOW_USEC")"
 stamp_summary+=" null-minute=$(stamped_state_field no-gate '.hourLastMinuteUsec')"
 stamp_summary+=" unreadable=$(stamped_state_field unreadable '.')"
 stamped_state_field held '.' >/dev/null
@@ -341,9 +345,9 @@ held_text="$(cat "$STAMP_RUN/state/checks-fixture.json")"
 stamp_summary+=" unknown=$(nested_call write_run_checks_fixture "$STAMP_RUN" busy "$STAMP_NOW_USEC" && printf written || printf refused)"
 stamp_summary+="/$([[ "$(cat "$STAMP_RUN/state/checks-fixture.json")" == "$held_text" ]] && printf kept || printf changed)"
 stamp_summary+=" staging-left=$(find "$STAMP_RUN/state" -mindepth 1 -name 'checks-fixture.json.*' | wc -l)"
-check "nested: the checks fixture's stamp turns each offset in seconds of a state (running, waiting, ended, held, the hour's last minute) into its time in microseconds before now, keeps a null one null and the unreadable state null, and refuses a name the file does not hold, leaving the fixture as it was (needs jq)" \
+check "nested: the checks fixture's stamp turns each offset in seconds of a state (running, waiting, ended, held, the hour's last minute) into its time in microseconds before now, the hour's last minute floored to the start of its minute and no other time, keeps a null one null and the unreadable state null, and refuses a name the file does not hold, leaving the fixture as it was (needs jq)" \
   "$stamp_summary" \
-  "started=1799999905000000 arrived=1799999660000000 ended=1799999580000000 hold=1799999640000000 minute=1800000000000000 null-minute=null unreadable=null unknown=refused/kept staging-left=0"
+  "started=1799999905000000 arrived=1799999660000000 ended=1799999580000000 hold=1799999640000000 minute=1800000000000000 mid-minute=1800000000000000/1800000005500000 null-minute=null unreadable=null unknown=refused/kept staging-left=0"
 rm -rf "$STAMP_RUN"
 
 # `perf` acts only on a live run started with --gc-log and --replay whose

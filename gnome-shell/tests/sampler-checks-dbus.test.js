@@ -49,9 +49,13 @@ const LABEL_WITH_TOKEN = `deploy ghp_${'A1'.repeat(18)}`;
 /** The nested harness's checks states, each a checks object with its times as offsets in seconds before now, or null. */
 const NESTED_CHECKS_STATES_URI = GLib.uri_resolve_relative(import.meta.url, './fixtures/checks/nested-states.json',
     GLib.UriFlags.NONE);
-/** The harness's stamp (its CHECKS_FIXTURE_STAMP_JQ): each <name>SecondsAgo becomes <name>Usec, now less that many. */
+/**
+ * The harness's stamp (its CHECKS_FIXTURE_STAMP_JQ): each <name>SecondsAgo becomes <name>Usec, now less that many. The
+ * hour's last minute is the time that minute starts, so its stamp is floored to a whole minute.
+ */
 const SECONDS_AGO_KEY_SUFFIX = 'SecondsAgo';
 const USEC_KEY_SUFFIX = 'Usec';
+const MINUTE_START_SECONDS_AGO_KEY = `hourLastMinute${SECONDS_AGO_KEY_SUFFIX}`;
 const MICROSECONDS_PER_SECOND = 1_000_000;
 /** The modification time of the first state's file, in whole seconds; each next state's is a second later. */
 const FIRST_STATE_MODIFIED_SECONDS = 1_794_000_000;
@@ -101,9 +105,12 @@ function stampedNestedChecks(value, nowUsec) {
         if (!key.endsWith(SECONDS_AGO_KEY_SUFFIX))
             return [key, stampedNestedChecks(fieldValue, nowUsec)];
         const usecKey = `${key.slice(0, -SECONDS_AGO_KEY_SUFFIX.length)}${USEC_KEY_SUFFIX}`;
-        const usecValue = typeof fieldValue === 'number'
-            ? nowUsec - Math.floor(fieldValue * MICROSECONDS_PER_SECOND) : fieldValue;
-        return [usecKey, usecValue];
+        if (typeof fieldValue !== 'number')
+            return [usecKey, fieldValue];
+        const usecValue = nowUsec - Math.floor(fieldValue * MICROSECONDS_PER_SECOND);
+        if (key !== MINUTE_START_SECONDS_AGO_KEY)
+            return [usecKey, usecValue];
+        return [usecKey, Math.floor(usecValue / MICROSECONDS_PER_MINUTE) * MICROSECONDS_PER_MINUTE];
     }));
 }
 

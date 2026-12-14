@@ -179,7 +179,8 @@
 #       tests/fixtures/checks/nested-states.json (running, running-long-label,
 #       two-running, between, held, held-long, idle, no-gate or unreadable),
 #       its times stamped now (each <name>SecondsAgo of the state becomes
-#       <name>Usec, now less that many seconds), and print what it wrote; a name
+#       <name>Usec, now less that many seconds; the hour's last minute is
+#       floored to the start of its minute), and print what it wrote; a name
 #       the file does not hold is a usage error, before a run is looked for, and
 #       any other run is refused before it acts. Like scenario, it takes effect
 #       at the service's next tick: while the tile is seen, the sampler (or the
@@ -809,6 +810,8 @@ readonly CHECKS_CARD_LAYOUT_JQ='if ([.state.layout.groups[] | select(.id == $gro
 # seconds before now, in fields named <name>SecondsAgo), the run's file the service serves, and the state start writes.
 # A state is named by a word of CHECKS_STATE_NAME_PATTERN that the states file holds. CHECKS_FIXTURE_STAMP_JQ writes a
 # state's times from now: each <name>SecondsAgo becomes <name>Usec, now less that many seconds (a null stays null).
+# The hour's last minute (hourLastMinuteSecondsAgo) is the time that minute starts, as lib/checksProtocol.js defines
+# hourLastMinuteUsec, so its stamp is floored to a whole minute (CHECKS_MINUTE_START_KEY_STEM, MICROSECONDS_PER_MINUTE).
 readonly CHECKS_STATES_PATH="$REPO_ROOT/gnome-shell/tests/fixtures/checks/nested-states.json"
 readonly CHECKS_FIXTURE_RELATIVE_PATH='state/checks-fixture.json'
 readonly CHECKS_FIXTURE_START_STATE='running'
@@ -816,11 +819,16 @@ readonly CHECKS_STATE_NAME_PATTERN='^[a-z][a-z0-9-]*$'
 readonly SAMPLER_CHECKS_FIXTURE_OPTION='--checks-fixture'
 readonly SECONDS_AGO_KEY_SUFFIX='SecondsAgo'
 readonly USEC_KEY_SUFFIX='Usec'
+readonly CHECKS_MINUTE_START_KEY_STEM='hourLastMinute'
+readonly MICROSECONDS_PER_MINUTE=60000000
 # shellcheck disable=SC2016  # A jq program: jq binds the $ names.
 readonly CHECKS_FIXTURE_STAMP_JQ='.[$state] | walk(if type == "object" then with_entries(
         if (.key | endswith($ago_suffix)) then
-            .key |= (.[:-($ago_suffix | length)] + $usec_suffix)
-            | .value |= (if type == "number" then $now_usec - (. * 1000000 | floor) else . end)
+            (.key == $minute_key_stem + $ago_suffix) as $is_minute_start
+            | .key |= (.[:-($ago_suffix | length)] + $usec_suffix)
+            | .value |= (if type == "number" then $now_usec - (. * 1000000 | floor)
+                | if $is_minute_start then (. / $minute_usec | floor) * $minute_usec else . end
+              else . end)
         else . end) else . end)'
 # --checks gate: checks-gate's two folders in the run, relative to the run directory: $XDG_RUNTIME_DIR/checks (the
 # run's runtime dir is <run>/run), and the state home's checks folder, which the sampler finds under HOME/.local/state
@@ -2189,7 +2197,8 @@ checks_state_names() {
 #######################################
 stamped_checks_state() {
     jq --arg state "$1" --argjson now_usec "$2" --arg ago_suffix "$SECONDS_AGO_KEY_SUFFIX" \
-        --arg usec_suffix "$USEC_KEY_SUFFIX" "$CHECKS_FIXTURE_STAMP_JQ" "$CHECKS_STATES_PATH"
+        --arg usec_suffix "$USEC_KEY_SUFFIX" --arg minute_key_stem "$CHECKS_MINUTE_START_KEY_STEM" \
+        --argjson minute_usec "$MICROSECONDS_PER_MINUTE" "$CHECKS_FIXTURE_STAMP_JQ" "$CHECKS_STATES_PATH"
 }
 
 #######################################
