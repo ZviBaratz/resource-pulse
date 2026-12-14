@@ -1,10 +1,10 @@
 //! The sessions model against its golden files. Each file under
 //! `gnome-shell/tests/golden/sessions/` holds cases: the inputs, and the text the extension's
-//! JavaScript gives for them, which `gnome-shell/tests/write-sessions-goldens.js` wrote. For each
+//! JavaScript gave for them, written by that JavaScript before it was removed. For each
 //! case the Rust model must give the same text, byte for byte: the same keys in the same order, and
 //! every number spelt as JavaScript spells it. `gnome-shell/tests/golden/README.md` says what each
-//! file holds. If a golden file and the Rust model ever disagree, find which side differs: the
-//! files are written by the JavaScript, never by hand.
+//! file holds. The files are fixed: nothing writes them again, and they are never edited by hand,
+//! so a disagreement is the Rust model's to explain.
 
 // A failing test should say so loudly: it may unwrap, index a JSON value and panic.
 #![allow(

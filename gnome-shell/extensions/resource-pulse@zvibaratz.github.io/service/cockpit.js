@@ -4,6 +4,11 @@
 // SIGTERM or SIGINT (a stop) or until it loses the name. It imports nothing of the sampler's: a
 // sampler change must not restart the cockpit, nor a cockpit change the sampler.
 //
+// It samples network and mounts only. The sessions are the sampler's, served on its own bus interface (Sessions1),
+// which the extension reads, and sends FocusSession to, whenever the sampler serves them. Cockpit1 keeps its interface
+// and protocol unchanged for clients of any age: its `sources.sessions` is always null, and FocusSession stays on the
+// bus, since older clients call it, answering COCKPIT_FOCUS_ERROR.UNKNOWN_SESSION for every id.
+//
 // - The object is exported when the bus connection is up, before the name is requested, so a client that sees the
 //   name can call it at once; systemd counts the unit started at the same moment. The sources start once the name is
 //   owned.
@@ -18,21 +23,16 @@
 //   the configError COCKPIT_CONFIG_MISSING_ERROR, one that does not parse the parser's error; either way the layout
 //   is null and the sources keep serving. A read that gives the same layout and error as the one before reports
 //   nothing.
-// - FocusSession finds the row with the id it is given in the latest sessions sample, and asks herdr over its socket
-//   to focus the row's workspace (when it has one), then its pane. A failure answers a code from
-//   COCKPIT_FOCUS_ERROR_CODES; herdr's own message goes to the journal, never to the bus. Once herdr
-//   focused the pane, the reply names the windows that may show herdr's client, which the shell (no IO of its own)
-//   then activates: herdr's API lists no clients, so the stat line of every process in /proc is read (through the
-//   sources' refusing reader) and lib/processTree.js picks the herdr clients and their parents. A /proc that cannot
-//   be read leaves the candidates read so far, none at worst, and a fault in naming them leaves none; either way
-//   the reply stays focused, with one rate-limited journal line.
-// - Fixture mode, for the nested test harness: when COCKPIT_FIXTURE_ENVIRONMENT_VARIABLE names a file, the process
-//   runs no source, reads no config and never asks herdr. It serves the file's `state` (layout, configError and
-//   sources), reads the file again on change as it does the config (a change publishes Changed for the layout or the
-//   sources that differ; a file that no longer reads keeps the one before, logged), and answers every FocusSession
-//   with the file's `focusReply`, whatever the id. The file is read through the sources' refusing reader, so a path
-//   under a stat-only fragment is never opened: the start fails instead. The variable unset or empty is no fixture;
-//   resource-pulse-cockpit.service unsets it, so a user manager whose environment carries it cannot make the unit serve one.
+// - FocusSession answers focused false, error unknown-session and no window candidates, whatever the id: there is no
+//   sessions sample to find the id in, and the service talks to no herdr.
+// - Fixture mode, for the nested test harness: when COCKPIT_FIXTURE_ENVIRONMENT_VARIABLE names a file, the process runs
+//   no source and reads no config. It serves the file's `state` (layout, configError and sources, a sessions source
+//   among them when the file holds one) as written, reads the file again on change as it does the config (a change
+//   publishes Changed for the layout or the sources that differ; a file that no longer reads keeps the one before,
+//   logged), and answers every FocusSession with the file's `focusReply`, whatever the id. The file is read through the
+//   sources' refusing reader, so a path under a stat-only fragment is never opened: the start fails instead. The
+//   variable unset or empty is no fixture; resource-pulse-cockpit.service unsets it, so a user manager whose
+//   environment carries it cannot make the unit serve one.
 // - Every shutdown destroys the sources, never only stops them.
 // - Exit status: 0 for a signal, or for losing the name once owned (the bus connection closed: the session ended);
 //   1 when the name was never owned, the object could not be exported, or the fixture could not be served at start.
@@ -45,24 +45,16 @@ import {cockpitConfigPath, parseCockpitConfig} from '../lib/cockpitConfig.js';
 import {
     COCKPIT_BUS_NAME, COCKPIT_FOCUS_ERROR, COCKPIT_PROTOCOL_VERSION, COCKPIT_SOURCE_NAMES,
 } from '../lib/cockpitProtocol.js';
-import {
-    COCKPIT_FIXTURE_ENVIRONMENT_VARIABLE, COCKPIT_LOG_PREFIX, HERDR_FOCUS_REQUEST_TIMEOUT_MS, HERDR_REQUEST_TIMEOUT_MS,
-    PROC_PID_STAT_FILE_NAME, PROC_ROOT_PATH,
-} from '../lib/constants.js';
+import {COCKPIT_FIXTURE_ENVIRONMENT_VARIABLE, COCKPIT_LOG_PREFIX} from '../lib/constants.js';
 import {RateLimitedLogger, describeError, describeErrorWithStack} from '../lib/errorLog.js';
-import {isPlainObject, isSameAsJson, parseJsonObject, stringOrNull} from '../lib/jsonFields.js';
-import {focusWindowPidCandidates, parseProcStat} from '../lib/processTree.js';
+import {isPlainObject, isSameAsJson, parseJsonObject} from '../lib/jsonFields.js';
 import {runEveryStep} from '../lib/teardown.js';
 import {COCKPIT_LAYOUT_CHANGE_NAME, CockpitDBusService} from './cockpitDbusService.js';
 import {CockpitSources} from './cockpitSources.js';
 import {readFileToEnd} from './fileIo.js';
-import {HERDR_ERROR_CODES, HerdrSocketClient, herdrSocketPath} from './herdrSocket.js';
 import {MountsSource} from './sources/mounts.js';
 import {NetworkSource} from './sources/network.js';
-import {SessionsSource} from './sources/sessions.js';
-import {
-    StatOnlyPathRefusedError, isNotFoundError, listEntryNames, readFileRefusingSecrets,
-} from './sources/sourceIo.js';
+import {StatOnlyPathRefusedError, readFileRefusingSecrets} from './sources/sourceIo.js';
 
 const SIGINT_NUMBER = 2;
 const SIGTERM_NUMBER = 15;
@@ -99,39 +91,11 @@ const WATCHED_FILE_RELOAD_EVENTS = new Set([
     Gio.FileMonitorEvent.DELETED, Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.MOVED_OUT,
     Gio.FileMonitorEvent.RENAMED,
 ]);
-/** The source whose rows FocusSession looks the id up in. */
-const SESSIONS_SOURCE_NAME = 'sessions';
-/** herdr's methods for focusing, and their parameters (from `herdr api schema --json`: WorkspaceTarget, PaneTarget). */
-const WORKSPACE_FOCUS_METHOD = 'workspace.focus';
-const PANE_FOCUS_METHOD = 'pane.focus';
-/**
- * How each focus request is bounded: by HERDR_FOCUS_REQUEST_TIMEOUT_MS rather than a sample's timeout, so that a slow
- * herdr is answered herdr-unreachable before the client's FocusSession call gives up.
- */
-const FOCUS_REQUEST_OPTIONS = Object.freeze({timeoutMs: HERDR_FOCUS_REQUEST_TIMEOUT_MS});
-/**
- * FocusSession's error code for each code a HerdrSocketClient rejection carries: herdr not there or not
- * answering is unreachable; herdr answering with an error, or with nothing it could read, is rejected. A rejection
- * with any other code is not herdr's, but a fault here.
- */
-const FOCUS_ERROR_BY_HERDR_ERROR_CODE = new Map([
-    [HERDR_ERROR_CODES.NO_SOCKET, COCKPIT_FOCUS_ERROR.HERDR_UNREACHABLE],
-    [HERDR_ERROR_CODES.CONNECT_REFUSED, COCKPIT_FOCUS_ERROR.HERDR_UNREACHABLE],
-    [HERDR_ERROR_CODES.TIMEOUT, COCKPIT_FOCUS_ERROR.HERDR_UNREACHABLE],
-    [HERDR_ERROR_CODES.REMOTE_ERROR, COCKPIT_FOCUS_ERROR.HERDR_REJECTED],
-    [HERDR_ERROR_CODES.MALFORMED, COCKPIT_FOCUS_ERROR.HERDR_REJECTED],
-    [HERDR_ERROR_CODES.CLOSED, COCKPIT_FOCUS_ERROR.HERDR_REJECTED],
-]);
-/** The entries of PROC_ROOT_PATH that are processes: the ones named by a pid, in decimal digits alone. */
-const PROC_PID_ENTRY_NAME_PATTERN = /^\d+$/;
 /** Template keys of this process's own log lines, so each logs once per ERROR_LOG_REPEAT_INTERVAL_USEC. */
 const FILE_WATCH_FAILURE_LOG_KEY = 'file watch failed';
 const FILE_RELOAD_FAILURE_LOG_KEY = 'file reload failed';
 const FIXTURE_RELOAD_FAILURE_LOG_KEY = 'fixture reload failed';
-const FOCUS_WINDOW_CANDIDATES_FAILURE_LOG_KEY = 'focus window candidates failed';
 const LISTENER_FAILURE_LOG_KEY = 'listener failed';
-/** Prefix of the template key of a herdr rejection's journal line: one key per herdr code. */
-const FOCUS_FAILURE_LOG_KEY_PREFIX = 'focus failed';
 
 /**
  * Reads and parses the layout config file.
@@ -153,12 +117,14 @@ function readCockpitConfigFile(configPath) {
 }
 
 /**
- * @param {string} focusErrorCode - Why the session was not focused: a code from COCKPIT_FOCUS_ERROR_CODES.
  * @returns {{focused: boolean, windowPid: null, error: string, windowPidCandidates: number[]}} FocusSession's reply
- *     for a session not focused: no window to bring forward.
+ *     outside fixture mode, whatever the id: not focused, unknown-session, and no window to bring forward. A new
+ *     object on each call.
  */
-function focusFailureReply(focusErrorCode) {
-    return {focused: false, windowPid: null, error: focusErrorCode, windowPidCandidates: []};
+function unknownSessionFocusReply() {
+    return {
+        focused: false, windowPid: null, error: COCKPIT_FOCUS_ERROR.UNKNOWN_SESSION, windowPidCandidates: [],
+    };
 }
 
 /**
@@ -224,44 +190,6 @@ function changedFixtureNames(previousFixture, fixture) {
     const changedSourceNames = COCKPIT_SOURCE_NAMES.filter(sourceName =>
         !isSameAsJson(previousFixture.sourcesByName[sourceName], fixture.sourcesByName[sourceName]));
     return [...layoutChangeNames, ...changedSourceNames];
-}
-
-/**
- * Reads the stat line of every process in PROC_ROOT_PATH, through the sources' refusing reader: only the entries a
- * pid names are read. A process that exits between the listing and its read is skipped, as is a line that does not
- * parse.
- *
- * @returns {{statByPid: Map<number, object>, readFailure: GLib.Error|null}} Each process read (lib/processTree.js's
- *     ProcStat), by pid; and the first failure that was not a process exiting (the listing itself, which leaves the
- *     map empty, or a stat that could not be read), or null.
- */
-function readProcessStats() {
-    const statByPid = new Map();
-    let pidEntryNames;
-    try {
-        pidEntryNames = listEntryNames(PROC_ROOT_PATH).filter(entryName => PROC_PID_ENTRY_NAME_PATTERN.test(entryName));
-    } catch (error) {
-        if (!(error instanceof GLib.Error))
-            throw error;
-        return {statByPid, readFailure: error};
-    }
-    let readFailure = null;
-    for (const pidEntryName of pidEntryNames) {
-        let statText;
-        try {
-            statText = readFileRefusingSecrets(`${PROC_ROOT_PATH}/${pidEntryName}/${PROC_PID_STAT_FILE_NAME}`);
-        } catch (error) {
-            if (!(error instanceof GLib.Error))
-                throw error;
-            if (!isNotFoundError(error))
-                readFailure ??= error;
-            continue;
-        }
-        const processStat = parseProcStat(statText);
-        if (processStat !== null)
-            statByPid.set(processStat.pid, processStat);
-    }
-    return {statByPid, readFailure};
 }
 
 /**
@@ -522,10 +450,10 @@ class CockpitFixture {
 }
 
 /**
- * One run of the cockpit service: the sources, the layout config, the herdr client (or, in fixture mode, the fixture
- * alone), their D-Bus face, the bus name and the main loop, and their shutdown. It is the face's cockpit: it gives the
- * layout, the config error and the sources, tells its listeners of every change (a layout change as
- * COCKPIT_LAYOUT_CHANGE_NAME), passes the watch state on to the sources and focuses sessions.
+ * One run of the cockpit service: the sources and the layout config (or, in fixture mode, the fixture alone), their
+ * D-Bus face, the bus name and the main loop, and their shutdown. It is the face's cockpit: it gives the layout, the
+ * config error and the sources, tells its listeners of every change (a layout change as COCKPIT_LAYOUT_CHANGE_NAME),
+ * passes the watch state on to the sources and answers FocusSession.
  */
 class CockpitServiceProcess {
     constructor() {
@@ -534,7 +462,6 @@ class CockpitServiceProcess {
         this._errorLog = new RateLimitedLogger({
             nowUsec: () => GLib.get_monotonic_time(), write: line => console.warn(line), prefix: COCKPIT_LOG_PREFIX,
         });
-        this._herdrClient = null;
         this._sources = null;
         this._layoutConfig = null;
         /** @type {CockpitFixture|null} What fixture mode serves; null outside it. */
@@ -598,49 +525,18 @@ class CockpitServiceProcess {
     }
 
     /**
-     * Brings a session's herdr pane to the front: finds the row with this id in the latest sessions sample, asks
-     * herdr to focus its workspace (when the row has one), then its pane, with the ids the row carries, each request
-     * bounded by HERDR_FOCUS_REQUEST_TIMEOUT_MS; then names
-     * the windows that may show herdr's client (_readFocusWindowPidCandidates), for the shell to activate. windowPid
-     * stays null: which of those windows to bring forward is the shell's to decide. In fixture mode it answers the
-     * fixture's focusReply instead, whatever the id.
+     * Answers FocusSession, which stays on the bus for older clients although this service samples no sessions: not
+     * focused, unknown-session, whatever the id. In fixture mode it answers the fixture's focusReply instead, whatever
+     * the id.
      *
-     * @param {string} sessionId - A session row's id.
+     * @param {string} _sessionId - A session row's id; no id is known.
      * @returns {Promise<{focused: boolean, windowPid: null, error: string|null, windowPidCandidates: number[]}>}
-     *     focused true once herdr focused the pane, with the window candidates; otherwise false with a code from
-     *     COCKPIT_FOCUS_ERROR_CODES (unknown-session, no-pane, or the code FOCUS_ERROR_BY_HERDR_ERROR_CODE gives
-     *     herdr's rejection, whose message is logged as `cockpit: focus: <id>: <message>`) and no candidates.
-     * @throws {Error} (as a rejection) A failure that is not herdr's: a fault here, which the D-Bus face answers as
-     *     internal.
+     *     unknownSessionFocusReply's reply, or the fixture's focusReply.
      */
-    async focusSession(sessionId) {
+    async focusSession(_sessionId) {
         if (this._fixture !== null)
             return this._fixture.focusReply;
-        const sessionRow = this._latestSessionRow(sessionId);
-        if (sessionRow === null)
-            return focusFailureReply(COCKPIT_FOCUS_ERROR.UNKNOWN_SESSION);
-        const paneId = stringOrNull(sessionRow.paneId);
-        if (paneId === null)
-            return focusFailureReply(COCKPIT_FOCUS_ERROR.NO_PANE);
-        const workspaceId = stringOrNull(sessionRow.workspaceId);
-        try {
-            if (workspaceId !== null)
-                await this._herdrClient.request(WORKSPACE_FOCUS_METHOD, {workspace_id: workspaceId},
-                    FOCUS_REQUEST_OPTIONS);
-            await this._herdrClient.request(PANE_FOCUS_METHOD, {pane_id: paneId}, FOCUS_REQUEST_OPTIONS);
-        } catch (error) {
-            const focusErrorCode = FOCUS_ERROR_BY_HERDR_ERROR_CODE.get(error?.code);
-            if (focusErrorCode === undefined)
-                throw error;
-            // herdr's message, bounded by the client, is for the journal only: the bus carries the code.
-            const herdrMessage = describeError(error);
-            const logTemplateKey = `${FOCUS_FAILURE_LOG_KEY_PREFIX}: ${error.code}`;
-            this._errorLog.log(`focus: ${sessionId}: ${herdrMessage}`, logTemplateKey);
-            return focusFailureReply(focusErrorCode);
-        }
-        return {
-            focused: true, windowPid: null, error: null, windowPidCandidates: this._readFocusWindowPidCandidates(),
-        };
+        return unknownSessionFocusReply();
     }
 
     /**
@@ -672,19 +568,14 @@ class CockpitServiceProcess {
     }
 
     /**
-     * Builds the herdr client, the sources and the layout config, and reads the config; the sources start once the
+     * Builds the sources (network and mounts) and the layout config, and reads the config; the sources start once the
      * name is owned.
      *
      * @returns {null} Nothing stops this start.
      */
     _startSourcesAndConfig() {
         const configHome = GLib.get_user_config_dir();
-        this._herdrClient = new HerdrSocketClient({
-            socketPath: herdrSocketPath(configHome), timeoutMs: HERDR_REQUEST_TIMEOUT_MS,
-        });
-        // The sessions source shares the herdr client FocusSession uses: one socket path, one close at shutdown.
-        const sessionsSource = new SessionsSource({configHome, herdrClient: this._herdrClient});
-        this._sources = new CockpitSources({sources: [sessionsSource, new NetworkSource(), new MountsSource()]});
+        this._sources = new CockpitSources({sources: [new NetworkSource(), new MountsSource()]});
         this._sources.addListener(
             (changedSourceNames, sourcesByName) => this._notifyListeners(changedSourceNames, sourcesByName));
         this._layoutConfig = new CockpitLayoutConfig({
@@ -697,7 +588,7 @@ class CockpitServiceProcess {
     }
 
     /**
-     * Reads the fixture and watches it: fixture mode, with no source, no config and no herdr client.
+     * Reads the fixture and watches it: fixture mode, with no source and no config.
      *
      * @param {string} fixturePath - The file COCKPIT_FIXTURE_ENVIRONMENT_VARIABLE names.
      * @returns {string|null} Why the fixture cannot be served, for the shutdown line; null once it is served.
@@ -713,51 +604,6 @@ class CockpitServiceProcess {
             return `cannot serve the fixture (${fixturePath}): ${fixtureError}`;
         this._fixture = fixture;
         return null;
-    }
-
-    /**
-     * Names the windows that may show herdr's client: every process's stat line (readProcessStats), handed to
-     * lib/processTree.js's focusWindowPidCandidates. It runs once herdr focused the pane, so nothing here may undo
-     * that answer. A failure to read /proc leaves the candidates read so far, none at worst; a fault (any other
-     * throw, from the scan or the builder) leaves none. Either is logged once per ERROR_LOG_REPEAT_INTERVAL_USEC as
-     * `cockpit: focus: window candidates: <error>`.
-     *
-     * @returns {number[]} The candidates: each herdr client's pid and its parents', without pid 1.
-     */
-    _readFocusWindowPidCandidates() {
-        let processStats;
-        let windowPidCandidates;
-        try {
-            processStats = readProcessStats();
-            windowPidCandidates = focusWindowPidCandidates(processStats.statByPid);
-        } catch (error) {
-            // Not IO, which readProcessStats keeps as readFailure, but a fault here: caught whatever it is, for the
-            // reply must stay focused, naming no window, rather than become the face's internal error.
-            this._logFocusWindowCandidatesFailure(describeErrorWithStack(error));
-            return [];
-        }
-        if (processStats.readFailure !== null)
-            this._logFocusWindowCandidatesFailure(describeError(processStats.readFailure));
-        return windowPidCandidates;
-    }
-
-    /**
-     * @param {string} failureText - What went wrong naming the window candidates.
-     * @returns {void}
-     */
-    _logFocusWindowCandidatesFailure(failureText) {
-        this._errorLog.log(`focus: window candidates: ${failureText}`, FOCUS_WINDOW_CANDIDATES_FAILURE_LOG_KEY);
-    }
-
-    /**
-     * @param {string} sessionId - A session row's id.
-     * @returns {object|null} The row with that id in the latest sessions sample; null when there is none.
-     */
-    _latestSessionRow(sessionId) {
-        const sessionRows = this._sources.sourcesByName[SESSIONS_SOURCE_NAME]?.rows;
-        if (!Array.isArray(sessionRows))
-            return null;
-        return sessionRows.find(sessionRow => isPlainObject(sessionRow) && sessionRow.id === sessionId) ?? null;
     }
 
     /**
@@ -825,8 +671,8 @@ class CockpitServiceProcess {
 
     /**
      * Stops everything once: the signal handlers, the D-Bus face, the config and fixture watches, the sources
-     * (destroyed, never only stopped), the herdr client and the name, each whatever the others throw; then quits the
-     * main loop. Each step is safe on what a start that failed never built.
+     * (destroyed, never only stopped) and the name, each whatever the others throw; then quits the main loop. Each step
+     * is safe on what a start that failed never built.
      *
      * @param {string} reason - Why, for the journal.
      * @param {number} exitStatus - The status the process will exit with.
@@ -848,7 +694,6 @@ class CockpitServiceProcess {
             {name: 'stop watching the config', run: () => this._layoutConfig?.destroy()},
             {name: 'stop watching the fixture', run: () => this._fixture?.destroy()},
             {name: 'destroy the sources', run: () => this._sources?.destroy()},
-            {name: 'close the herdr client', run: () => this._herdrClient?.close()},
             {name: 'release the bus name', run: () => this._releaseBusName()},
         ], (stepName, error) => {
             const errorText = describeErrorWithStack(error);

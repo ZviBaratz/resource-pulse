@@ -99,7 +99,7 @@ const NO_CAPTIONS = Object.freeze({
  * How many sessions wait on you, as "N waiting on you" counts them.
  *
  * @param {{counts: object|null, waitingCount?: number|null}|null|undefined} sessions - The sessions source.
- * @returns {number} Its `waitingCount` (lib/sessions.js) where it is a number; else, from a
+ * @returns {number} Its `waitingCount` (the sampler's sessions worker) where it is a number; else, from a
  *     service older than it, its count of blocked sessions; 0 with neither.
  */
 function sessionsWaitingCountOf(sessions) {

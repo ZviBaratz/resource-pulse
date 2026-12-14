@@ -1,13 +1,12 @@
 // A desk of Claude Code sessions as herdr's `session.snapshot` describes it: the agents, and the rest of a snapshot,
-// which the cockpit service hardly reads. fakeHerdrDesk.js serves it on a socket and moves it on;
-// cockpitChangedSize.test.js gives it to the sessions source as it stands. And the session file Claude Code would write
-// for an agent, as text. Pure: no socket, no file, no clock.
+// which the sampler's sessions worker hardly reads. fakeHerdrDesk.js serves it on a socket and moves it on. And the
+// session file Claude Code would write for an agent, as text. Pure: no socket, no file, no clock.
 //
 // - The desk holds DESK_SESSION_COUNT claude agents over DESK_WORKSPACE_COUNT labelled workspaces, each with an
 //   account token and a context token, every NEED_SINCE_EVERY_NTH_AGENT-th waiting on you by `need_since` and `ask`.
-// - A snapshot also carries what herdr sends and the service does not read: the workspaces' worktrees, the tabs, the
+// - A snapshot also carries what herdr sends and the sampler does not read: the workspaces' worktrees, the tabs, the
 //   panes (the agents' and PLAIN_PANE_COUNT others) and the tabs' layouts. With them a reply is about 90 KB, the size
-//   herdr 0.9.1 sends for a desk this full, so the service reads it in two chunks, as it does there.
+//   herdr 0.9.1 sends for a desk this full.
 
 import {sessionFileText} from './claudeSessionFileTexts.js';
 

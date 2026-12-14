@@ -70,6 +70,12 @@ test('checks hour: checks read again later with nothing new in them are the same
     [true, false, false, false, false, false, true]);
 });
 
+test('checks hour: a time\'s minute is its wall-clock time in whole minutes since the epoch', () => {
+    const readMinute = READ_MINUTE_USEC / MICROSECONDS_PER_MINUTE;
+    assertEqual([0, MICROSECONDS_PER_MINUTE - 1, MICROSECONDS_PER_MINUTE, READ_MINUTE_USEC + 59e6]
+        .map(checksHourModule.minuteIndexOfUsec), [0, 0, 1, readMinute]);
+});
+
 test('checks hour: every shared case of isSameChecks, each side read with parseChecks first, gives its isSame', () => {
     const [, casesBytes] = GLib.file_get_contents(SAME_CHECKS_CASES_PATH);
     const {cases} = JSON.parse(new TextDecoder().decode(casesBytes));

@@ -7,7 +7,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
-import {herdrSocketPath} from '../extensions/resource-pulse@zvibaratz.github.io/service/herdrSocket.js';
 import {HERDR_SOCKET_RELATIVE_PATH} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 
 /** The barrier's address, written out: a socket under /dev/null, which is not a directory, so none can ever exist. */
@@ -38,10 +37,23 @@ const MICROSECONDS_PER_MINUTE = 60_000_000;
 const EXEC_ENVIRONMENT_PATH = '/proc/self/environ';
 const ENVIRONMENT_ENTRY_SEPARATOR = '\0';
 const [TEST_FILE_PATH] = GLib.filename_from_uri(import.meta.url);
+/** Slashes at the end of a config home, which a socket path under it leaves out. */
+const TRAILING_SLASHES_PATTERN = /\/+$/;
 const TESTS_DIRECTORY_PATH = GLib.path_get_dirname(TEST_FILE_PATH);
 const RUNNER_FILE_NAME = 'run.js';
 const BARRIER_IMPORT_STATEMENT = "import './liveSessionBarrier.js';";
 const IMPORT_STATEMENT_PREFIX = 'import ';
+
+/**
+ * The path of herdr's API socket under a config home, by the rule its clients (the sampler's sessions worker among
+ * them) follow: the config home, without its trailing slashes, joined with HERDR_SOCKET_RELATIVE_PATH.
+ *
+ * @param {string} configHome - A config home (XDG_CONFIG_HOME, normally ~/.config).
+ * @returns {string} The socket's path under it.
+ */
+function herdrSocketPathUnder(configHome) {
+    return `${configHome.replace(TRAILING_SLASHES_PATTERN, '')}/${HERDR_SOCKET_RELATIVE_PATH}`;
+}
 
 /**
  * The address GIO would connect to for a bus, read without connecting (Gio.dbus_address_get_for_bus_sync).
@@ -105,10 +117,10 @@ test('liveSessionBarrier.js: the system bus GIO would connect to in the rows\' p
     assertEqual(busAddressGioWouldUse(Gio.BusType.SYSTEM), BARRIER_ADDRESS));
 
 test('liveSessionBarrier.js: the config home GLib answers in the rows\' process is the barrier\'s, which cannot ' +
-    'exist, and the herdr socket the service defaults to lies under it, never the live ~/.config/herdr/herdr.sock, ' +
-    'where a focus request moves the live panes', () => {
+    'exist, and the herdr socket a client of herdr finds there lies under it, never the live ' +
+    '~/.config/herdr/herdr.sock, where a focus request moves the live panes', () => {
     const configHome = GLib.get_user_config_dir();
-    assertEqual({configHome, defaultHerdrSocketPath: herdrSocketPath(configHome)}, {
+    assertEqual({configHome, defaultHerdrSocketPath: herdrSocketPathUnder(configHome)}, {
         configHome: BARRIER_CONFIG_HOME,
         defaultHerdrSocketPath: `${BARRIER_CONFIG_HOME}/${HERDR_SOCKET_RELATIVE_PATH}`,
     });

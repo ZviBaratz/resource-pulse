@@ -18,7 +18,7 @@ const BLOCKED_STATE = 'blocked';
 
 /**
  * Whether a session waits on you: herdr says it is blocked, its pane carries need_since, or Claude Code's session file
- * says it waits. The service publishes the fact (lib/sessions.js); a row from a service older than it waits when
+ * says it waits. The sampler's sessions worker publishes the fact; a row from a service older than it waits when
  * herdr's state is blocked.
  *
  * @param {{state: *, isWaitingOnYou?: *}} session - A session row.

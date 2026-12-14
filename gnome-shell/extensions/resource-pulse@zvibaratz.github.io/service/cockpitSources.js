@@ -1,10 +1,10 @@
 // The cockpit service's scheduler: runs each source (service/sources/) on its own cadence, isolates their failures,
-// keeps each one's latest object, and tells listeners which sources changed. The timeouts, the clock, the battery
-// check and the log writer are injectable, so its rows drive time by hand under plain gjs.
+// keeps each one's latest object, tells listeners which sources changed, and collects the service's garbage. The
+// timeouts, the clocks, the battery check, the collections and the log writer are injectable, so its rows drive time
+// by hand under plain gjs.
 //
-// - Cadence: sessions every SESSIONS_WATCHED_INTERVAL_SECONDS while a client watches the cockpit and every
-//   SESSIONS_UNWATCHED_INTERVAL_SECONDS otherwise; network every NETWORK_WATCHED_INTERVAL_SECONDS or
-//   NETWORK_UNWATCHED_INTERVAL_SECONDS, and mounts every MOUNTS_WATCHED_INTERVAL_SECONDS or
+// - Cadence: network every NETWORK_WATCHED_INTERVAL_SECONDS while a client watches the cockpit and every
+//   NETWORK_UNWATCHED_INTERVAL_SECONDS otherwise, and mounts every MOUNTS_WATCHED_INTERVAL_SECONDS or
 //   MOUNTS_UNWATCHED_INTERVAL_SECONDS, the same way; each multiplied by BATTERY_CADENCE_MULTIPLIER while on battery.
 //   The battery check runs at each firing, so a change of power takes effect at the source's next firing. Becoming
 //   watched samples every source at once, as its own signal would (so at most once per cooldown), so what a client
@@ -20,12 +20,30 @@
 //   source; the other sources are untouched.
 // - The scheduler stamps `sampledAtUsec` (wall clock, when the sample started) and `intervalSeconds` (the effective
 //   interval) on every object a source resolves with, over whatever the source wrote.
+//
+// After any source's sample settles, resolved or rejected, garbage is collected (collectGarbage) when
+// GARBAGE_COLLECTION_INTERVAL_SECONDS have passed since the last collection, or none ran yet. A sample's reads arrive
+// as GLib.Bytes (a file's contents, a bus reply), native memory that SpiderMonkey does not count towards a collection.
+// When the service also sampled the sessions, whose herdr replies arrived so, its memory climbed by about 400 KB a
+// sample without a collection until the unit's MemoryHigh pushed it to swap; network and mounts read far less a
+// sample, and keep the same collection. While watched, network samples every 10 s, so the service collects after every
+// fifth network sample; unwatched, after each. Two sources settling close together collect once.
+//
+// Once per COMPILED_CODE_DROP_INTERVAL_SECONDS the collection due also drops SpiderMonkey's compiled code
+// (collectGarbageAndCode). SpiderMonkey keeps all of it, and the caches of its call sites, through a collection that
+// compiled code asked for, and drops both in one that runs with no compiled code on the stack. The callback that
+// settles a sample is soon compiled, so the collections it asks for keep them, and they pile up: by about 1 MiB over
+// 14,400 samples of a copy at a hundred times the watched pace, as many as 40 hours of watching take (measured when the
+// service also sampled the sessions). So the drop runs from the main loop (GLib.idle_add with System.gc itself as the
+// callback). What is still in use has to be compiled again after a drop: in that copy one an hour cost about 1 % more
+// CPU, and one every ten minutes 10 %.
 import GLib from 'gi://GLib';
+import System from 'system';
 
 import {
     BATTERY_CADENCE_MULTIPLIER, COCKPIT_LOG_PREFIX, MICROSECONDS_PER_SECOND, MOUNTS_UNWATCHED_INTERVAL_SECONDS,
     MOUNTS_WATCHED_INTERVAL_SECONDS, NETWORK_UNWATCHED_INTERVAL_SECONDS, NETWORK_WATCHED_INTERVAL_SECONDS,
-    SESSIONS_UNWATCHED_INTERVAL_SECONDS, SESSIONS_WATCHED_INTERVAL_SECONDS, SOURCE_SIGNAL_COOLDOWN_SECONDS,
+    SOURCE_SIGNAL_COOLDOWN_SECONDS,
 } from '../lib/constants.js';
 import {RateLimitedLogger, describeError, describeErrorWithStack} from '../lib/errorLog.js';
 import {isPlainObject} from '../lib/jsonFields.js';
@@ -39,7 +57,6 @@ const GLIB_TIMEOUTS = Object.freeze({
 });
 /** Each source's interval, in seconds, before the battery multiplier: while watched and while not. */
 const BASE_INTERVAL_SECONDS_BY_SOURCE_NAME = {
-    sessions: {watched: SESSIONS_WATCHED_INTERVAL_SECONDS, unwatched: SESSIONS_UNWATCHED_INTERVAL_SECONDS},
     network: {watched: NETWORK_WATCHED_INTERVAL_SECONDS, unwatched: NETWORK_UNWATCHED_INTERVAL_SECONDS},
     mounts: {watched: MOUNTS_WATCHED_INTERVAL_SECONDS, unwatched: MOUNTS_UNWATCHED_INTERVAL_SECONDS},
 };
@@ -50,11 +67,34 @@ const ON_BATTERY_PROPERTY = 'OnBattery';
 const SIGNAL_COOLDOWN_USEC = SOURCE_SIGNAL_COOLDOWN_SECONDS * MICROSECONDS_PER_SECOND;
 /** The shortest wait GLib's whole-second timeouts can give: a cooldown's remainder is rounded up to it. */
 const MIN_TIMEOUT_SECONDS = 1;
+/**
+ * The least time between two of the service's garbage collections (see the header). Below network's unwatched pace
+ * (60 s) by more than a sample's jitter, so that pace collects after every network sample; the watched pace (10 s),
+ * every fifth.
+ */
+export const GARBAGE_COLLECTION_INTERVAL_SECONDS = 50;
+const GARBAGE_COLLECTION_INTERVAL_USEC = GARBAGE_COLLECTION_INTERVAL_SECONDS * MICROSECONDS_PER_SECOND;
+/** The least time between two of the service's collections that also drop compiled code (see the header). */
+export const COMPILED_CODE_DROP_INTERVAL_SECONDS = 3600;
+const COMPILED_CODE_DROP_INTERVAL_USEC = COMPILED_CODE_DROP_INTERVAL_SECONDS * MICROSECONDS_PER_SECOND;
 /** Template keys of the scheduler's own log lines, so each logs once per ERROR_LOG_REPEAT_INTERVAL_USEC. */
+const GARBAGE_COLLECTION_LOG_KEY = 'garbage collection';
 const LISTENER_LOG_KEY = 'listener';
 const ON_BATTERY_LOG_KEY = 'on-battery';
 const SOURCE_DESTROY_LOG_KEY = 'source destroy';
 const WATCH_CHANGES_LOG_KEY = 'watchChanges failed';
+
+/**
+ * Has the main loop run, once, a full garbage collection that also drops compiled code. The callback is the native
+ * System.gc itself, not a function that calls it, so no compiled code is on the stack when it runs (see the header):
+ * only the script that started the main loop, which ran once and was never compiled. System.gc returns nothing, which
+ * removes the source.
+ *
+ * @returns {void}
+ */
+function collectGarbageAndCodeFromMainLoop() {
+    GLib.idle_add(GLib.PRIORITY_DEFAULT, System.gc);
+}
 
 /**
  * The real battery check: UPower's OnBattery, read from a proxy's property cache (UPower signals its changes), never
@@ -80,16 +120,19 @@ export class CockpitSources {
     /**
      * @param {object} options - The sources and the IO.
      * @param {Array<{name: string, sample: () => Promise<object>, watchChanges: (onChange: () => void) => void,
-     *     destroy: () => void}>} options.sources - The sources, each named one of sessions, network and mounts, at
-     *     most once.
+     *     destroy: () => void}>} options.sources - The sources, each named network or mounts, at most once.
      * @param {{addSeconds: (intervalSeconds: number, callback: () => boolean) => number,
      *     remove: (sourceId: number) => void}} [options.timeouts] - Adds and removes timeouts.
      * @param {() => number} [options.nowUsec] - Wall-clock microseconds since the epoch: the stamp a card turns into
      *     "no data since HH:MM".
-     * @param {() => number} [options.monotonicNowUsec] - Monotonic microseconds: the signal cooldown's clock and the
-     *     log's rate limit, which a wall clock set back would stretch.
+     * @param {() => number} [options.monotonicNowUsec] - Monotonic microseconds: the signal cooldown's clock, the
+     *     collections' clock and the log's rate limit, which a wall clock set back would stretch.
      * @param {() => boolean} [options.isOnBattery] - Whether the machine runs on battery (default: UPower's
      *     OnBattery, false when UPower is absent).
+     * @param {() => void} [options.collectGarbage] - Runs a full garbage collection; called after a sample settles,
+     *     at most once per GARBAGE_COLLECTION_INTERVAL_SECONDS.
+     * @param {() => void} [options.collectGarbageAndCode] - Runs, or has the main loop run, one that also drops
+     *     compiled code; called in place of collectGarbage once per COMPILED_CODE_DROP_INTERVAL_SECONDS.
      * @param {(line: string) => void} [options.logWriter] - Where rate-limited journal lines go.
      * @throws {Error} For a source whose name the scheduler has no cadence for, or a name given twice.
      */
@@ -99,12 +142,21 @@ export class CockpitSources {
         nowUsec = () => GLib.get_real_time(),
         monotonicNowUsec = () => GLib.get_monotonic_time(),
         isOnBattery = createOnBatteryReader(),
+        collectGarbage = () => System.gc(),
+        collectGarbageAndCode = collectGarbageAndCodeFromMainLoop,
         logWriter = line => console.warn(line),
     }) {
         this._timeouts = timeouts;
         this._nowUsec = nowUsec;
         this._monotonicNowUsec = monotonicNowUsec;
         this._isOnBatteryReader = isOnBattery;
+        this._collectGarbage = collectGarbage;
+        this._collectGarbageAndCode = collectGarbageAndCode;
+        /** When the last collection ran, in monotonic microseconds; null before the first. */
+        this._lastCollectionMonotonicUsec = null;
+        /** When a collection that drops compiled code was last asked for, or, until one was, when the first collection
+         *  ran, in monotonic microseconds; null before that. */
+        this._lastCodeDropMonotonicUsec = null;
         this._errorLog = new RateLimitedLogger({
             nowUsec: monotonicNowUsec, write: logWriter, prefix: COCKPIT_LOG_PREFIX,
         });
@@ -406,9 +458,11 @@ export class CockpitSources {
         sourceState.pendingSample = samplePromise
             .then(sourceObject => this._acceptSample(sourceState, sourceObject, stamp))
             .catch(error => this._logSampleFailure(sourceState, error))
-            // Cleared whatever happened above, so no failure can leave the source pending, and so skipped, for good.
+            // Cleared whatever happened above, so no failure can leave the source pending, and so skipped, for good;
+            // then the sample's reads are garbage (see the header).
             .finally(() => {
                 sourceState.pendingSample = null;
+                this._collectGarbageWhenDue();
             })
             .then(() => sourceState.latestObject);
         return sourceState.pendingSample;
@@ -448,6 +502,38 @@ export class CockpitSources {
             return;
         const sourceName = sourceState.source.name;
         this._errorLog.log(`${sourceName}: ${describeError(error)}`, `sample failed: ${sourceName}`);
+    }
+
+    /**
+     * Collects the garbage when GARBAGE_COLLECTION_INTERVAL_SECONDS have passed since the last collection, or none ran
+     * yet, and the compiled code with it when COMPILED_CODE_DROP_INTERVAL_SECONDS have passed since that was last asked
+     * for, or since the first collection. Nothing after destroy. A collection that fails is logged (rate-limited) and
+     * never thrown: it runs after a sample, whose result or failure must stand.
+     *
+     * @returns {void}
+     */
+    _collectGarbageWhenDue() {
+        if (this._isDestroyed)
+            return;
+        const nowMonotonicUsec = this._monotonicNowUsec();
+        const isCollectionDue = this._lastCollectionMonotonicUsec === null ||
+            nowMonotonicUsec - this._lastCollectionMonotonicUsec >= GARBAGE_COLLECTION_INTERVAL_USEC;
+        if (!isCollectionDue)
+            return;
+        this._lastCollectionMonotonicUsec = nowMonotonicUsec;
+        this._lastCodeDropMonotonicUsec ??= nowMonotonicUsec;
+        const isCodeDropDue =
+            nowMonotonicUsec - this._lastCodeDropMonotonicUsec >= COMPILED_CODE_DROP_INTERVAL_USEC;
+        if (isCodeDropDue)
+            this._lastCodeDropMonotonicUsec = nowMonotonicUsec;
+        try {
+            if (isCodeDropDue)
+                this._collectGarbageAndCode();
+            else
+                this._collectGarbage();
+        } catch (error) {
+            this._errorLog.log(`garbage collection failed: ${describeError(error)}`, GARBAGE_COLLECTION_LOG_KEY);
+        }
     }
 
     /**

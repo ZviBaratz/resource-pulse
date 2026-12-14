@@ -39,15 +39,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A row of Heaviest says its name whole, what it reads in both rankings and whether it has no window, where it said the
   control group it was ranked as; and the same app's row in the other ranking lights with it.
-- The Claude Code sessions come from the sampler, which reads them as the cockpit service does and brings a session's
-  pane forward at a click as it does. The cockpit service still samples them, for an extension or a sampler older than
-  this one. The sampler asks herdr nothing until the cockpit service runs, so nothing at all on a machine
-  without the cockpit.
-- An update restarts the sampler once, and its histories fill again within five minutes. This change restarts
-  nothing in the cockpit service.
+- The Claude Code sessions come from the sampler, which reads them as the cockpit service did and brings a session's
+  pane forward at a click as it did. The cockpit service no longer samples them: it runs its network and mounts
+  sources alone, with its garbage collection kept on the same rule, so it holds less memory and takes less CPU. Its
+  own FocusSession, kept for older extensions, answers `unknown-session`. An extension from before 0.5.0 then draws
+  no sessions, so log in again after the update. The sampler asks herdr nothing until the cockpit service runs, so
+  nothing at all on a machine without the cockpit.
+- An update restarts the sampler once, and its histories fill again within five minutes, and the cockpit service
+  once.
 - The status report judges whether the Claude Code sessions are stale from the sampler while it serves them, and its
-  cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, whose sessions come
-  from the cockpit service as before, and says to rebuild and restart it.
+  cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves the
+  sessions tile empty, and says to rebuild and restart it.
 
 ### Fixed
 

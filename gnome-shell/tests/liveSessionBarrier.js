@@ -33,7 +33,7 @@ const UNREACHABLE_BUS_ADDRESS = 'unix:path=/dev/null/resource-pulse-plain-gjs-ro
 const UNREACHABLE_CONFIG_HOME = '/dev/null/resource-pulse-plain-gjs-rows-have-no-config-home';
 /**
  * The variables the barrier sets, each with its value: the buses' addresses GIO reads, and the config home GLib reads
- * (the service's default for herdr's socket is under it).
+ * (herdr's socket, where a client of herdr finds it, is under it).
  */
 const BARRED_VALUES_BY_VARIABLE_NAME = Object.freeze({
     DBUS_SESSION_BUS_ADDRESS: UNREACHABLE_BUS_ADDRESS,

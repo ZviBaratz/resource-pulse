@@ -7,7 +7,8 @@
 //!   source's JSON. It also holds herdr's requests and replies as text, what a process's stat line
 //!   says, and which paths are never opened. Ported from the extension's JavaScript (each module
 //!   names its own), and held to it by the golden files under `gnome-shell/tests/golden/sessions/`,
-//!   which `gnome-shell/tests/write-sessions-goldens.js` writes from the JavaScript.
+//!   which the JavaScript wrote before it was removed; the files are fixed now, and nothing writes
+//!   them again.
 //! - The sampling: [`sessions_sampler`] takes one sample at a time through the ports, and keeps
 //!   what makes the next one cheaper: the session files, each pane's Claude process, where each
 //!   transcript was found, and the last full sample's facts.

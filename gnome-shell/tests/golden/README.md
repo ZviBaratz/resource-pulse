@@ -91,40 +91,37 @@ What reads it:
 ## The sessions model's files: `sessions/`
 
 The files under `sessions/` hold the compiled sampler's sessions model (`resource-pulse-sampler/src/sessions/`) to the
-extension's JavaScript, which it ports. Unlike the files above, these are **written by the JavaScript, never by hand**:
-`gnome-shell/tests/write-sessions-goldens.js` builds each case, runs the module, and writes the inputs with the text the
-module gives for them. The cases copy the inputs of the module's gjs tests, so a row added to those tests needs its case
-added to the script too (or to `sessionsSourceGolden.js` and `nameGuardGolden.js`, which build the two largest files for
-it). Cases beyond them pin where `JSON.parse` and the sampler's JSON reader could differ, where each pattern the sampler
-matches by hand begins and ends, and the order of a history's and a source's sessions. To write them:
+extension's JavaScript it was ported from. A script ran each module over each case and wrote the inputs with the text
+the module gave for them. The modules that sampled the sessions in the cockpit service, and the script, have since been
+removed, now that the sampler serves the sessions on `Sessions1`; so the files are fixed: nothing writes them again, and
+a change to one is a change to what the sampler must compute, made by hand and reviewed as such. The cases copied the
+inputs of the modules' gjs tests; cases beyond them pin where `JSON.parse` and the sampler's JSON reader could differ,
+where each pattern the sampler matches by hand begins and ends, and the order of a history's and a source's sessions.
+Each file names, in its `description`, the module that wrote it.
 
-```sh
-gjs -m gnome-shell/tests/write-sessions-goldens.js gnome-shell/tests/golden/sessions
-```
-
-- `claude-session-files.json` (`lib/claudeSessionFiles.js`): `fileNames`, each folder entry with whether it is a
-  session file; `files`, each file's text with what `parseSessionFile` reads in it and what `isSessionFileWaiting` and
+- `claude-session-files.json` (`lib/claudeSessionFiles.js`, removed): `fileNames`, each folder entry with whether it is
+  a session file; `files`, each file's text with what `parseSessionFile` reads in it and what `isSessionFileWaiting` and
   `restingSinceUsecOf` say of that reading.
-- `process-identity.json` (`lib/procPid.js`): `statTexts`, each text of a `/proc/<pid>/stat` with what
+- `process-identity.json` (`lib/procPid.js`, removed): `statTexts`, each text of a `/proc/<pid>/stat` with what
   `processIdentityFrom` gives for it.
-- `session-state-history.json` (`lib/sessionStateHistory.js`): `histories`, each run of samples (a minute and each
-  session key's state, `null` for a state that is not text) with the letters by session key after the last, in the
+- `session-state-history.json` (`lib/sessionStateHistory.js`, removed): `histories`, each run of samples (a minute and
+  each session key's state, `null` for a state that is not text) with the letters by session key after the last, in the
   history's order; `minutes`, each wall-clock time with its minute.
 - `name-guard.json` (`lib/nameGuard.js`): `names` and `freeTexts`, each text with what is published of it; `shapeNames`,
   the credential shapes in their order; `shapeTexts`, each text with the names of the shapes found in it.
-- `sessions-source.json` (`lib/sessions.js` and the reader in `lib/cockpitProtocol.js`): `sources`, each sample's inputs
-  (an empty one left out), whether its snapshot's text is a JSON object (`isSnapshotAnObject`), the sessions source as
-  the bus carries it, and its sessions' keys and the states its minute records in `sessionKeysText` and
-  `historyStatesText`; `herdrNotRunning`, the source while herdr is not running; `transcriptPaths`, each session with
-  the places its transcript may be; `procStatusTexts`, each `/proc/<pid>/status` with the memory read in it.
+- `sessions-source.json` (`lib/sessions.js`, removed, and the reader in `lib/cockpitProtocol.js`): `sources`, each
+  sample's inputs (an empty one left out), whether its snapshot's text is a JSON object (`isSnapshotAnObject`), the
+  sessions source as the bus carries it, and its sessions' keys and the states its minute records in `sessionKeysText`
+  and `historyStatesText`; `herdrNotRunning`, the source while herdr is not running; `transcriptPaths`, each session
+  with the places its transcript may be; `procStatusTexts`, each `/proc/<pid>/status` with the memory read in it.
 - `stat-only-paths.json` (`service/sources/sourceIo.js`): `paths`, each path, under a home that does not exist, with
   whether `readFileRefusingSecrets` refuses to open it.
 
 The files hold printable ASCII alone, every other character as its escape. A text that may have the shape of a
 credential is written in pieces (`textPieces`, `snapshotTextPieces`, `waitingForPieces`), which joined are the text, so
-no file holds such a shape; the script stops rather than write one.
+no file holds such a shape; a case edited by hand keeps to both rules.
 
-Each case's `outputText` is the module's result as `JSON.stringify` writes it, and **equal means equal as text**, byte
+Each case's `outputText` is the module's result as `JSON.stringify` wrote it, and **equal means equal as text**, byte
 for byte: the same keys in the same order, and every number spelt as JavaScript spells it.
 
 What reads them:
@@ -135,6 +132,3 @@ What reads them:
   `sessions-source.json` the made-up files and herdr replies that hold its inputs, has the sampler take one sample of
   them, and compares its text with `outputText`, the state histories apart: one sample holds a single minute. It counts
   the cases one sample can give, so adding such a case to the file moves that count.
-- `scripts/test-resource-pulse-sampler.sh` runs the script again into a directory of its own and fails on any
-  difference from the committed files, so a change to a module, or to its inputs, shows in the diff of the pull request
-  that makes it. After such a change, run the script and commit what it writes.
