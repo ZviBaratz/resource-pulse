@@ -1704,12 +1704,20 @@ sampler started, exactly as before.
 - **`--checks gate`** gives the sampler no checks fixture: it reads checks-gate's own folders, as it would on the
   desktop, from the run's environment, which are the run's own: `run/checks` under its runtime dir and
   `home/.local/state/checks` under its HOME. `start` makes both empty and 0700, records them (`checks-runtime-dir=`,
-  `checks-state-dir=`) and names them on stderr, for tickets to be copied in; nothing outside the run directory is
-  read or written. The replay service reads no gate, so `--checks gate` with `--replay` is a usage error.
+  `checks-state-dir=`) and names them on stderr, for tickets to be copied in; checks-gate's files are read only
+  from these folders. The sampler still follows each ticket's pid through `/proc`, as it reads `/proc` in every run
+  with the real service, so a ticket copied from a live gate leads it to that live process. The replay service reads
+  no gate, so `--checks gate` with `--replay` is a usage error.
 - `perf` and `check cockpit` judge the cards the run's fixture lays out among those the extension draws: `perf` reads
   them as each pass starts, so a tile dropped from the fixture between two passes is not judged in the second, and
-  `check cockpit` when it starts, refusing a fixture whose layout is not the one `start` wrote, which every step puts
-  back. The checks tile is judged as every tile is, drawn through its own texture.
+  `check cockpit` when it starts. Every step of `check cockpit` puts back `state/cockpit-fixture.start.json`, so the
+  served layout must equal that copy's, or the check refuses the run: to judge another layout, one without the checks
+  tile say, edit both `state/cockpit-fixture.json` and `state/cockpit-fixture.start.json` before the check starts.
+  The checks tile is judged as every tile is, drawn through its own texture.
+- Both need a checks state whose gate is installed, any state but `no-gate`. With `no-gate` the extension lays the
+  cockpit out without the checks tile while the fixture still names it, so `perf` stops at its first enabled state as
+  not set up (its refusal names the `no-gate` state) and `check cockpit` would look for a tile that is not drawn. To
+  judge without the tile, drop it from the fixture instead (from both copies for `check cockpit`).
 
 **Driving the cockpit.** Three requests act on the drawn cockpit, each only in a live run:
 
@@ -2727,7 +2735,7 @@ CI's steps, to every table.
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (67 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (67 checks): the nested-shell harness before anything starts: its usage,
+- `scripts/test-resource-pulse-nested.sh` (68 checks): the nested-shell harness before anything starts: its usage,
   eval's run lookup, scenario, `checks <state>` and perf, the cards each pass judges, `perf --pointer`'s states and
   their verdict included.
 - `scripts/test-resource-pulse-nested-runs.sh` (73 checks): the harness's stop and start, the supervisor's exit, and

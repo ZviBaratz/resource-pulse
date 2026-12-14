@@ -159,7 +159,12 @@
 #                   with --replay, whose service reads no gate. Refused with
 #                   --no-cockpit, and any other mode is a usage error. Without it,
 #                   the run's fixture, the sampler's arguments and what perf and
-#                   check cockpit judge are as they were before the option
+#                   check cockpit judge are as they were before the option. Two
+#                   things are in every run all the same, both inert without it:
+#                   every --replay run copies checksServer.js and
+#                   checksFileGate.js into its replay folder (the service
+#                   imports both, and uses neither without a checks fixture),
+#                   and perf's header names the cards it judges
 #   scripts/resource-pulse-nested.sh eval <javascript>|-
 #       run JavaScript in the nested shell (org.gnome.Shell.Eval) and print the
 #       JSON result; '-' reads the code from stdin
@@ -185,7 +190,12 @@
 #       any other run is refused before it acts. Like scenario, it takes effect
 #       at the service's next tick: while the tile is seen, the sampler (or the
 #       replay service) looks at the file's time after each Sample and sends one
-#       ChecksChanged when the checks differ
+#       ChecksChanged when the checks differ. perf and check cockpit judge the
+#       layout of the run's fixture, which names the checks tile, so they need
+#       a state whose gate is installed: with no-gate the extension lays the
+#       cockpit out without the tile, and perf stops as not set up, saying so.
+#       To judge without the tile, drop it from the run's fixture (from both
+#       copies for check cockpit)
 #   scripts/resource-pulse-nested.sh perf [--pointer]
 #       measure a live run started with --gc-log --replay against the count budgets,
 #       in about nine minutes: open one gnome-calculator window, then for each state
@@ -225,7 +235,9 @@
 #       enabled state, each through its own texture; none of them visible in the
 #       covered states and all of them in visible-busy; the top bar hidden only
 #       in topbar-hidden-covered)
-#       stops it there, with exit 2.
+#       stops it there, with exit 2; when the run's checks fixture then names
+#       no gate (checks no-gate, which the extension draws without the checks
+#       tile the fixture lays out), the refusal says so.
 #       With --pointer (refused, before it acts, in a run started with
 #       --no-cockpit), perf first rests the pointer off the cockpit at check
 #       cockpit's rest point, before the disabled state, and four more states
@@ -293,8 +305,13 @@
 #       every tile and caption plate at its rectangle of the composition the
 #       extension keeps (the composition judged by the layout of the run's
 #       fixture when the check starts, the checks card among the cards it draws
-#       where the fixture lays it out; a fixture whose layout is not the one
-#       start wrote, which the check puts back at every step, is refused),
+#       where the fixture lays it out; the served layout must equal the one
+#       in state/cockpit-fixture.start.json, the copy the check puts back at
+#       every step, or the run is refused: to judge another layout, one
+#       without the checks tile say, edit both copies before the check
+#       starts; with --checks fixture the served checks state needs its gate
+#       installed, any state but no-gate, since with no-gate the extension
+#       lays the cockpit out without the checks tile the fixture names),
 #       each tile in the form it gives and, the sessions known, a
 #       count of the Sessions tile's columns held; Heaviest's rows against the
 #       replay's rankings; that composition kept, the layer placed by it, and no
@@ -815,6 +832,10 @@ readonly CHECKS_CARD_LAYOUT_JQ='if ([.state.layout.groups[] | select(.id == $gro
 readonly CHECKS_STATES_PATH="$REPO_ROOT/gnome-shell/tests/fixtures/checks/nested-states.json"
 readonly CHECKS_FIXTURE_RELATIVE_PATH='state/checks-fixture.json'
 readonly CHECKS_FIXTURE_START_STATE='running'
+# The state that names no checks-gate, and how a served checks fixture is found to name none: the extension then lays
+# the cockpit out without the checks tile (lib/checksPresence.js), whatever the run's fixture names.
+readonly CHECKS_NO_GATE_STATE='no-gate'
+readonly CHECKS_NAMES_NO_GATE_JQ='.isGateInstalled == false'
 readonly CHECKS_STATE_NAME_PATTERN='^[a-z][a-z0-9-]*$'
 readonly SAMPLER_CHECKS_FIXTURE_OPTION='--checks-fixture'
 readonly SECONDS_AGO_KEY_SUFFIX='SecondsAgo'
@@ -1320,6 +1341,10 @@ PERF_IS_CARD_ALONE=false
 PERF_CARD_ALONE_FALLBACK_RECORDS=()
 # Whether perf measures the pointer states too (perf --pointer).
 PERF_IS_POINTER_RUN=false
+# The run's checks fixture, in a run with a cockpit started with --checks fixture; empty otherwise. A state found not
+# set up while it names no gate is the extension drawing no checks tile, which the refusal says
+# (print_perf_no_gate_note).
+PERF_CHECKS_FIXTURE_PATH=""
 # Each pointer state's count record, cockpit record and motion record ("<steps made> <slots crossed> <moment draws>"),
 # in PERF_POINTER_STATE_NAMES' order, for perf_pointer_verdict.
 PERF_POINTER_COUNT_RECORDS=()
@@ -4365,6 +4390,23 @@ check_perf_cockpit_setup() {
 }
 
 #######################################
+# After an enabled state was found not set up, print why that may be when the
+# run's checks fixture (PERF_CHECKS_FIXTURE_PATH) names no gate
+# (CHECKS_NAMES_NO_GATE_JQ): the extension then lays the cockpit out without
+# the checks tile that the run's fixture names. Prints nothing in any other
+# run, or when the file cannot be read.
+#######################################
+print_perf_no_gate_note() {
+    [[ -n "$PERF_CHECKS_FIXTURE_PATH" ]] || return 0
+    jq -e "$CHECKS_NAMES_NO_GATE_JQ" "$PERF_CHECKS_FIXTURE_PATH" >/dev/null 2>&1 || return 0
+    printf "perf: the run's checks fixture names no gate (checks %s), so the cockpit is laid out without the checks" \
+        "$CHECKS_NO_GATE_STATE"
+    printf ' tile its fixture names: serve a state whose gate is installed, or drop the tile from %s' \
+        "$COCKPIT_FIXTURE_RELATIVE_PATH"
+    printf ' to judge without it\n'
+}
+
+#######################################
 # Succeed when an enabled state of a card-alone run (--no-cockpit) was set up
 # as it is named: no layer is drawn (PERF_NO_LAYER_WORD). Otherwise print
 # why, naming the state and what it draws, and return 2, as
@@ -4428,7 +4470,10 @@ record_perf_cockpit_state() {
             "$state_name" "$probe_answer"
         exit "$EXIT_REFUSED"
     fi
-    check_perf_cockpit_setup "$state_name" "$visible_word" "$drawn_word" || exit "$EXIT_REFUSED"
+    if ! check_perf_cockpit_setup "$state_name" "$visible_word" "$drawn_word"; then
+        print_perf_no_gate_note
+        exit "$EXIT_REFUSED"
+    fi
     if is_perf_pointer_state "$state_name"; then
         PERF_POINTER_COCKPIT_RECORDS+=("$redirects_word $timers_word")
     else
@@ -5768,6 +5813,9 @@ perf_subcommand() {
         load_perf_fixture_cards "$run_dir" \
             || die "refusing: cannot read the cards the run's fixture lays out ($run_dir/$COCKPIT_FIXTURE_RELATIVE_PATH)"
         header_line+="$(perf_fixture_cards_clause)"
+        if is_checks_fixture_run "$run_dir"; then
+            PERF_CHECKS_FIXTURE_PATH="$run_dir/$CHECKS_FIXTURE_RELATIVE_PATH"
+        fi
     fi
     if [[ "$PERF_IS_POINTER_RUN" == true ]]; then
         [[ "$PERF_IS_CARD_ALONE" != true ]] \
@@ -6660,8 +6708,10 @@ fixture_composition_options() {
 # Read the composition options this pass of check cockpit judges by
 # (CHECK_COMPOSITION_BASE_OPTIONS) from the run's fixture as the services serve
 # it when the check starts, before any step rewrites it; and succeed only when
-# its layout is the one start wrote, which every step puts back. Fails, leaving
-# the options empty, when the fixture's layout cannot be read or is another.
+# its layout equals that of the start copy (COCKPIT_FIXTURE_START_RELATIVE_PATH)
+# as it is now, which every step puts back: a caller judges another layout by
+# editing both copies first. Fails, leaving the options empty, when the
+# fixture's layout cannot be read or is another.
 #######################################
 read_check_composition_options() {
     local fixture_path="$CHECK_RUN_DIR/$COCKPIT_FIXTURE_RELATIVE_PATH"
@@ -8205,7 +8255,8 @@ check_cockpit_subcommand() {
     CHECK_RUN_DIR="$run_dir"
     read_check_composition_options \
         || die "refusing: the run's fixture ($run_dir/$COCKPIT_FIXTURE_RELATIVE_PATH) has no layout to read, or not" \
-            "the one start wrote, which the check puts back at every step"
+            "the layout of $run_dir/$COCKPIT_FIXTURE_START_RELATIVE_PATH, which the check puts back at every step:" \
+            "to judge another layout, such as one without the checks tile, edit both copies before the check starts"
     CHECK_ADDRESS="$address"
     CHECK_GJS_PATH="$(command -v gjs)"
     # screenshot and perf act on this run too, from their own subshell and child.

@@ -1120,6 +1120,50 @@ check "nested: each perf pass takes the cards to judge from the run's fixture as
   "no-checks: word=apps,connections,sessions,system tiles=[system apps connections sessions] plates=[plate-0 plate-1] parts=[layer system apps connections sessions plate-0 plate-1] apps,connections,sessions,system:set-up as-sourced=same checks: word=apps,checks,connections,sessions,system tiles=[system apps connections sessions checks] plates=[plate-0 plate-1] parts=[layer system apps connections sessions checks plate-0 plate-1] apps,checks,connections,sessions,system:set-up checks-old-word: word=apps,checks,connections,sessions,system tiles=[system apps connections sessions checks] plates=[plate-0 plate-1] parts=[layer system apps connections sessions checks plate-0 plate-1] apps,connections,sessions,system:not dropped: word=apps,connections,sessions,system tiles=[system apps connections sessions] plates=[plate-0 plate-1] parts=[layer system apps connections sessions plate-0 plate-1] apps,checks,connections,sessions,system:not no-layout: load-failed loaded-before-acting=yes only-with-a-cockpit=1 header=[; the cockpit is judged by the cards the run's fixture lays out as this pass starts: apps,checks,connections,sessions,system]"
 rm -rf "$PERF_LIST_RUN"
 
+# A perf pass that expects the checks tile and finds a state not set up says why when the run's checks fixture names
+# no gate (checks no-gate), which the extension draws without the tile the fixture names; it adds nothing for a state
+# whose gate is installed, the unreadable state, a run without --checks fixture (no fixture path), or a state that is
+# set up. Each case prints exit/the note's count/the state's cockpit lines. The states are the states file's own, as
+# start or `checks <state>` stamps them; this row runs the real jq.
+PERF_NO_GATE_NOTE="perf: the run's checks fixture names no gate (checks no-gate), so the cockpit is laid out without"
+PERF_NO_GATE_NOTE+=" the checks tile its fixture names: serve a state whose gate is installed, or drop the tile from"
+PERF_NO_GATE_NOTE+=" state/cockpit-fixture.json to judge without it"
+PERF_NO_GATE_DIR="$WIRING_TMP/perf-no-gate"
+mkdir -p "$PERF_NO_GATE_DIR" || fatal "cannot lay out $PERF_NO_GATE_DIR"
+for checks_state_name in no-gate running unreadable; do
+  nested_call stamped_checks_state "$checks_state_name" 1800000000000000 >"$PERF_NO_GATE_DIR/$checks_state_name.json" \
+    || fatal "cannot stamp the checks state $checks_state_name"
+done
+PERF_WITH_CHECKS_DRAWN_JSON='["apps","checks","connections","sessions","system"]'
+# perf_no_gate_verdict <checks fixture path, or empty> <layerCardIds JSON, also the ids seen> prints the case, for
+# visible-busy in a pass that expects the checks tile.
+perf_no_gate_verdict() {
+  local no_gate_answer no_gate_output no_gate_exit
+  no_gate_answer="{\"mode\":\"enabled\",\"visibleCardIds\":$2,\"layerCardIds\":$2,"
+  no_gate_answer+="\"cockpitRedirects\":$PERF_COCKPIT_DESIGNED_REDIRECTS_JSON,\"armedCockpitTimers\":[]}"
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  no_gate_output="$(bash -c 'source "$1" || exit 99
+    PERF_FIXTURE_DRAWN_CARD_IDS_WORD="$2"
+    PERF_CHECKS_FIXTURE_PATH="$3"
+    record_perf_cockpit_state visible-busy "$4"' no-gate "$NESTED_SCRIPT" "$WITH_CHECKS_WORD" "$1" "$no_gate_answer" 2>&1)"
+  no_gate_exit=$?
+  printf '%s/%s/%s' "$no_gate_exit" "$(grep -c -x -F "$PERF_NO_GATE_NOTE" <<<"$no_gate_output")" \
+    "$(grep -c -F "visible-busy: cockpit " <<<"$no_gate_output")"
+}
+perf_no_gate_summary="no-gate: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/no-gate.json" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" gate-installed: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/running.json" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" unreadable: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/unreadable.json" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" no-checks-fixture: $(perf_no_gate_verdict "" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" set-up: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/no-gate.json" "$PERF_WITH_CHECKS_DRAWN_JSON")"
+# perf sets the path only in a run with a cockpit whose checks are served from its checks fixture (its own lines).
+# shellcheck disable=SC2016  # A needle: the script's own line, read as text.
+perf_no_gate_summary+=" set-in-perf=$(grep -A1 -x -F '        if is_checks_fixture_run "$run_dir"; then' <<<"$perf_definition" \
+  | grep -c -x -F '            PERF_CHECKS_FIXTURE_PATH="$run_dir/$CHECKS_FIXTURE_RELATIVE_PATH";')"
+rm -rf "$PERF_NO_GATE_DIR"
+check "nested: perf's refusal of a state not set up adds that the run's checks fixture names no gate, so the cockpit is laid out without the checks tile, only when it does: not for a state whose gate is installed, the unreadable state, a run without a checks fixture, or a state set up (needs jq)" \
+  "$perf_no_gate_summary" \
+  "no-gate: 2/1/0 gate-installed: 2/0/0 unreadable: 2/0/0 no-checks-fixture: 2/0/0 set-up: 0/0/1 set-in-perf=1"
+
 # The harness's known card ids are the extension's own (lib/constants.js COCKPIT_DRAWN_CARD_IDS), in its order: a card
 # the extension starts to draw that the harness does not know would be left out of every list perf and check judge.
 EXTENSION_CONSTANTS_FILE="$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/constants.js"
@@ -2257,7 +2301,7 @@ check "nested: perf's exit rests the pointer at its rest point (one more request
   "moved=3/1/0/0 not-moved=2/0/0/0 counting=4/1/1/0"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=67
+EXPECTED_ROWS=68
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

@@ -345,8 +345,9 @@ check "nested: check cockpit, every request answered ok, prints one ok line per 
 # What check cockpit judges the composition by comes from the run's fixture as the services serve it when the check
 # starts (read_check_composition_options), among the harness's known cards: a run with no --checks as before; one
 # with the checks tile laid out (both copies, as start lays it out) with that tile; the same run with the tile dropped
-# from both copies before the check starts, without it; and a served layout that is not the one start wrote (which
-# every step puts back) is no options, so the check refuses it before it asks anything. This row runs the real jq.
+# from both copies before the check starts, without it; and a served layout that is not the start copy's as it is
+# then (which every step puts back) is no options, so the check refuses it before it asks anything. This row runs the
+# real jq.
 CHECK_LIST_RUN="$WIRING_TMP/check-list-run"
 if ! mkdir -p "$CHECK_LIST_RUN/state" || ! : >"$CHECK_LIST_RUN/state/run.values" ||
   ! nested_call write_run_cockpit_fixture "$CHECK_LIST_RUN" 3600 1800000000000000; then
