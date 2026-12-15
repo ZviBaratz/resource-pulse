@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 ### Added
 
 - A click on the cockpit goes to what shows more of the thing clicked. A row of Heaviest brings its app's window
@@ -40,12 +42,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   tells the extension only of a change the cockpit would draw, so a heartbeat, or a load that moves less than a whole
   number, sends nothing. A machine checks-gate has not set up costs two looks a watched tick, and nothing is read while
   no watch is held.
-- The update restarts the cockpit service once, since its layout reader in `lib/constants.js` now takes `checks`.
 - The nested-shell harness draws the checks queue's tile: `start --checks fixture` serves the queue from a file of the
   run's own, which `checks <state>` rewrites with one of nine states (running, held, idle, no checks-gate and more),
   through the sampler or, with `--replay`, through the replay service; `start --checks gate` has the sampler read
   checks-gate's folders inside the run, made empty for tickets to be copied in. `perf` and `check cockpit` judge the
   tiles the run's fixture lays out, the checks queue's among them.
+- The sampler takes `--sessions-fixture <file>`: it serves that file's sessions with no worker and no herdr, answers a
+  focus at once with the file's reply, and follows a rewrite of the file at its next tick. The nested-shell harness
+  starts its sampler on the run's fixture, so a nested shell still draws sessions without `--replay`.
 
 ### Changed
 
@@ -58,7 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   no sessions, so log in again after the update. The sampler asks herdr nothing until the cockpit service runs, so
   nothing at all on a machine without the cockpit.
 - An update restarts the sampler once, and its histories fill again within five minutes, and the cockpit service
-  once.
+  once, since the cockpit service no longer samples the sessions and its layout reader in `lib/constants.js` now
+  takes `checks`.
 - The status report judges whether the Claude Code sessions are stale from the sampler alone, while it serves them,
   and its cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves
   the sessions tile empty until it is rebuilt and restarted, and says to do both; for a sampler that does not answer
@@ -70,6 +75,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The nested-shell harness's `perf`, `check cockpit` and supervisor keep their clean-up whole when a signal lands at a
+  bad moment: a TERM while a child process held the script's exit trap no longer runs the put-back twice; a second
+  TERM to a run whose time is up no longer ends the supervisor's sweep early, leaving windows open and the run not
+  marked ended; and a signal between the start of `check cockpit`'s perf pass and the line that records its pid no
+  longer leaves perf running.
 - The guide names the template's least work area as the cockpit computes it, 1280 × 662 side by side or 648 × 982
   stacked at the default text size, where it said 1229 × 664 and 619 × 984, and the monitor's small form from 662 px of
   height, where it said 664.
@@ -676,7 +686,8 @@ The first public release.
   them all with the sampler's `cargo fmt`, `clippy` and `doc` checks, every pre-commit hook and gitleaks.
 - The README and the user guide, `docs/guide.md`. The licence is GPL-2.0-or-later.
 
-[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/ZviBaratz/resource-pulse/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/ZviBaratz/resource-pulse/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ZviBaratz/resource-pulse/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.7...v0.4.0
 [0.3.7]: https://github.com/ZviBaratz/resource-pulse/compare/v0.3.6...v0.3.7
