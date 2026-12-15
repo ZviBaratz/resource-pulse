@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy to ~/.config/resource-pulse/cockpit.json; see docs/guide.md. With no \"monitor\" the cockpit takes the only monitor, else the largest that is not primary; to name one, add \"monitor\": {\"vendor\": \"…\", \"product\": \"…\"} as the guide's \"Where\" says.",
+  "_comment": "Copy to ~/.config/resource-pulse/cockpit.json; see docs/guide.md. With no \"monitor\" the cockpit takes the only monitor, else the largest that is not primary; to name one, add \"monitor\": {\"vendor\": \"…\", \"product\": \"…\"} as the guide's \"Where\" says. To have a click on the Connections tile's VPN open its app, add \"vpnApp\": \"<app>.desktop\" (its desktop id); with none it opens Network settings.",
   "version": 1,
   "groups": [
     {"id": "machine", "caption": "MACHINE", "columns": 2, "cards": ["system", "apps", "connections"]},

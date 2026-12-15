@@ -117,6 +117,8 @@ function plateDrawingMethods() {
             ['cellActors', '{shape, shapeStyleClass}', '{mayFade, isLiveDraw}'], scope),
         _followCellClickable: compiledMethodOf(PLATE_SOURCE_FILE, '_followCellClickable(cellActors) {',
             ['cellActors'], scope),
+        // No app is installed: only "Waiting on you" takes a click, which the fades do not read.
+        _litCaptionDestinationNow: () => null,
     };
 }
 

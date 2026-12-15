@@ -138,7 +138,8 @@ function placeChip(chip, place) {
  * @property {function(): Array<import('./lib/agentsTrack.js').AgentsCell>} agentsCellsNow - The agents track's cells
  *     as last drawn.
  * @property {function(): boolean} isShowableNow - The tile takes the pointer, is not frozen and is mapped.
- * @property {boolean} isActivatable - A click on the tile opens the system monitor.
+ * @property {function(): boolean} isActivatableNow - A click on the tile opens the system monitor now: one is
+ *     installed.
  */
 
 export class MonitorPlotMoment {
@@ -301,7 +302,7 @@ export class MonitorPlotMoment {
      * @returns {import('./lib/plotMoment.js').PlotMomentReadings} What it shows.
      */
     _readingsNow() {
-        const {client, monitorLayout, drawnTraceLag, agentsCellsNow, isActivatable} = this._plotMomentTile;
+        const {client, monitorLayout, drawnTraceLag, agentsCellsNow, isActivatableNow} = this._plotMomentTile;
         const {cpuHistory, memoryHistory, latestSnapshot, newestHistoryChange} = client;
         const hasPressureHistory = monitorLayout.layoutState()?.hasPressureHistory === true;
         return plotMomentReadings({
@@ -310,7 +311,8 @@ export class MonitorPlotMoment {
             newestSampledAtUsec: newestHistoryChange?.sampledAtUsec ?? null, cpuHistory, memoryHistory,
             memoryTotalBytes: latestSnapshot?.memory?.totalBytes ?? null,
             pressureHistories: hasPressureHistory ? client.pressureHistories : null,
-            agentsCells: monitorLayout.geometry().agentsTrack.isShown ? agentsCellsNow() : null, isActivatable,
+            agentsCells: monitorLayout.geometry().agentsTrack.isShown ? agentsCellsNow() : null,
+            isActivatable: isActivatableNow(),
         });
     }
 

@@ -561,13 +561,15 @@ check "no shell-side file overrides vfunc_paint or vfunc_paint_node: a planted o
 # card left behind would show frozen numbers as live, the indicator, then the
 # lengths measurer the indicator's Sessions tile was handed, the anchor that
 # measurer builds its hidden labels under (after it, since the measurer follows
-# the anchor's destroy), the checks queue's source, and last the two clients.
+# the anchor's destroy), the destination opener (after the layer and the
+# indicator, whose clicks call it), the checks queue's source, and last the two
+# clients.
 EXTENSION_JS="$EXT_DIR/extension.js"
 teardown_destroy_order="$(grep -E "run: \(\) => [A-Za-z]+\?\.destroy\(\)" "$EXTENSION_JS" 2>/dev/null \
   | sed -E 's/.*=> ([A-Za-z]+)\?\.destroy.*/\1/' | tr '\n' ' ')"
-check "extension.js tears down in guarded steps (runEveryStep): the DisplayConfig read, the layer, the card, the indicator, the lengths measurer, its anchor, the checks queue's source, the cockpit client, then the client" \
+check "extension.js tears down in guarded steps (runEveryStep): the DisplayConfig read, the layer, the card, the indicator, the lengths measurer, its anchor, the destination opener, the checks queue's source, the cockpit client, then the client" \
   "$teardown_destroy_order|$(grep -c -F 'runEveryStep([' "$EXTENSION_JS" 2>/dev/null)" \
-  "displayConfigReader layer card indicator lengthsMeasurer lengthsAnchor checksSource cockpitClient client |1"
+  "displayConfigReader layer card indicator lengthsMeasurer lengthsAnchor destinationOpener checksSource cockpitClient client |1"
 # The client's own failures (a StartUnit refused, a call timed out) heal by
 # themselves, so they stay warnings; the extension's teardown failures are
 # errors. Each kind has one limiter that outlives every enable.
@@ -915,7 +917,8 @@ sorted_closure() {
 # with lib/plateCells.js and lib/hoveredCaptionTooltip.js; and lib/cockpitLayerParts.js, which says what each is
 # handed. A click's destination is lib/clickDestinations.js's, found on the
 # monitor by lib/monitorLanes.js and for a Heaviest row by groupWindows.js, with
-# activatableWindows.js and lib/appGroups.js. The extension brings what composes the cockpit: lib/cockpitComposition.js
+# activatableWindows.js and lib/appGroups.js, and opened by the extension's one
+# opener, destinations.js. The extension brings what composes the cockpit: lib/cockpitComposition.js
 # with its arrangements, column and checks tile modules, lib/keptCockpitComposition.js with
 # lib/sessionsColumnCount.js, and lib/cockpitHeldBackLine.js with
 # lib/cockpitLeastWorkAreas.js; and lib/captionTooltipReadings.js, what a caption's
@@ -929,7 +932,7 @@ sorted_closure() {
 EXPECTED_SHELL_CLOSURE='activatableWindows.js busReplies.js card.js checksHourStrip.js checksTile.js '
 EXPECTED_SHELL_CLOSURE+='cockpitCaptionPlate.js cockpitChecksSource.js cockpitClient.js cockpitLayer.js '
 EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
-EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
+EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js destinations.js displayConfig.js '
 EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js groupWindows.js heaviestTile.js '
 EXPECTED_SHELL_CLOSURE+='indicator.js '
 EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/appGroups.js lib/captionTooltipReadings.js lib/cardRepaint.js '

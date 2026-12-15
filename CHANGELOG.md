@@ -7,6 +7,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The Connections tile takes a click. The uplink opens Wi-Fi settings on a Wi-Fi link, or with no link while offline,
+  and Network settings otherwise; the VPN opens the app the layout names, else Network settings; a mount that answers
+  opens its folder in the default app for folders, handed the folder's address alone, so the shell never reads the
+  mount. The SSH masters and a mount that does not answer take no click and no longer light under the pointer. A lit
+  "Offline", on a plate or in the dropdown, opens Wi-Fi settings, or Network settings while the uplink is wired.
+- The cockpit config may name the VPN's app, `"vpnApp": "<app>.desktop"`, by its desktop id; a value that is not one
+  is a config error. A version older than the field ignores it, as any key it does not know, so an older cockpit
+  service reads the same file. The template names none.
+
+### Changed
+
+- A part whose place no installed app opens takes no click: with no system monitor installed, the monitor, a lit wait
+  or "Swapping", and a Heaviest row with no window show no hand and name no place, where they had pointed at
+  Resources. A default app for folders that is a Flatpak or a Snap opens no mount, since its sandbox would read the
+  path.
+- The update restarts the cockpit service once, since `lib/cockpitConfig.js` and `lib/cockpitProtocol.js` now read
+  `vpnApp`.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
