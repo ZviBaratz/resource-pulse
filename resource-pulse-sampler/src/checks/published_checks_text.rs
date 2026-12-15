@@ -3,6 +3,7 @@
 //! double sends for the same checks, byte for byte.
 
 use super::published_checks::{PublishedCheck, PublishedChecks, PublishedHold, PublishedLatest};
+use super::published_machines_text::push_published_machines;
 use crate::js_number::js_json_number_text;
 use crate::json_text::{
     push_array, push_boolean, push_null, push_optional_string, push_string, ObjectWriter,
@@ -36,6 +37,8 @@ pub fn push_published_checks(text: &mut String, checks: Option<&PublishedChecks>
     push_optional_string(object.text, checks.hour.as_deref());
     object.key("hourLastMinuteUsec");
     push_number(object.text, checks.hour_last_minute_usec);
+    object.key("machines");
+    push_published_machines(object.text, &checks.machines);
     object.close();
 }
 

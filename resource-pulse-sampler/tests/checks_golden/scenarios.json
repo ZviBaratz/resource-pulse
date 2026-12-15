@@ -113,7 +113,8 @@
           "endedAtUsec": 1765649380000000
         },
         "hour": "............................................rrrrerrrrrrrrrrr",
-        "hourLastMinuteUsec": 1765650000000000
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": []
       },
       "runtimeFolder": true
     },
@@ -162,7 +163,8 @@
           "endedAtUsec": 1765649610000000
         },
         "hour": "..................................................rre.......",
-        "hourLastMinuteUsec": 1765650000000000
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": []
       },
       "processes": [],
       "runtimeFolder": true
@@ -211,7 +213,8 @@
         "hold": null,
         "latest": null,
         "hour": "..........................................................rr",
-        "hourLastMinuteUsec": 1765650000000000
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": []
       },
       "runtimeFolder": true
     },
@@ -260,7 +263,8 @@
           "endedAtUsec": 1765649820000000
         },
         "hour": "...................................................rrrrre...",
-        "hourLastMinuteUsec": 1765650000000000
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": []
       },
       "processes": [],
       "runtimeFolder": true
@@ -300,7 +304,8 @@
         },
         "latest": null,
         "hour": "............................................................",
-        "hourLastMinuteUsec": 1765650000000000
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": []
       },
       "processes": [],
       "runtimeFolder": true
@@ -335,7 +340,8 @@
           "endedAtUsec": 1765648200000000
         },
         "hour": "........................rrrrre..............................",
-        "hourLastMinuteUsec": 1765650000000000
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": []
       },
       "runtimeFolder": true
     },
@@ -355,7 +361,8 @@
           "endedAtUsec": 1765648800000000
         },
         "hour": ".....................................rre....................",
-        "hourLastMinuteUsec": 1765650000000000
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": []
       },
       "processes": []
     },
@@ -372,9 +379,677 @@
         "hold": null,
         "latest": null,
         "hour": null,
-        "hourLastMinuteUsec": null
+        "hourLastMinuteUsec": null,
+        "machines": []
       },
       "processes": []
+    },
+    {
+      "name": "another machine runs one job",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[{\"label\":\"vitest\",\"project\":\"web\",\"started_at\":1765649790,\"source\":\"other\",\"remote_run\":\"\"}]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1765649790000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "pid": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "another machine runs two jobs, the earliest started first",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":false,\"refuses_because\":\"slots\",\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[{\"label\":\"cargo test\",\"project\":\"api\",\"started_at\":1765649970,\"source\":\"other\",\"remote_run\":\"\"},{\"label\":\"vitest\",\"project\":\"web\",\"started_at\":1765649790,\"source\":\"other\",\"remote_run\":\"\"}]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": false,
+            "refusesBecause": "slots",
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1765649790000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "pid": null
+              },
+              {
+                "label": "cargo test",
+                "project": "api",
+                "startedAtUsec": 1765649970000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "pid": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "another machine idle: no job, and it would take a check",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":0.49,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":63488,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 0,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 62,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "another machine busy: no job, and it would take no check for its load",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":false,\"refuses_because\":\"load\",\"load1\":15.5,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": false,
+            "refusesBecause": "load",
+            "load": 16,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a check sent there and preparing, with no job on the machine yet",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        },
+        {
+          "path": "run/checks/remote-runs/4100-912345",
+          "text": "format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\ncheckout=/home/me/src/web\nmachine=build-box\nremote_run=r-17\nouter_pid=4100\nouter_start=912345\nphase=preparing\nphase_since=1765650010\nclaimed_at=1765650000\nstarted_at=\nlast_contact_at=1765650025\n"
+        }
+      ],
+      "processes": [
+        [
+          4100,
+          912345
+        ]
+      ],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "npm test",
+                "project": "web",
+                "startedAtUsec": null,
+                "isSentByChecks": true,
+                "phase": "preparing",
+                "pid": 4100
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a check sent there whose connection is being made again, joined to its job",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[{\"label\":\"npm\",\"project\":\"web\",\"started_at\":1765649790,\"source\":\"checks\",\"remote_run\":\"r-17\"}]}"
+        },
+        {
+          "path": "run/checks/remote-runs/4100-912345",
+          "text": "format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\ncheckout=/home/me/src/web\nmachine=build-box\nremote_run=r-17\nouter_pid=4100\nouter_start=912345\nphase=reconnecting\nphase_since=1765650010\nclaimed_at=1765650000\nstarted_at=1765649830\nlast_contact_at=1765650025\n"
+        }
+      ],
+      "processes": [
+        [
+          4100,
+          912345
+        ]
+      ],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "npm",
+                "project": "web",
+                "startedAtUsec": 1765649790000000,
+                "isSentByChecks": true,
+                "phase": "reconnecting",
+                "pid": 4100
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "another machine silent, its link without a connection: no answer since its values arrived",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650025,\"reachable\":false,\"state_at\":1765649730,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[{\"label\":\"vitest\",\"project\":\"web\",\"started_at\":1765649790,\"source\":\"other\",\"remote_run\":\"\"}]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": false,
+            "lastAnswerAtUsec": 1765649730000000,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1765649790000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "pid": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "another machine silent, unheard for 151 s",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765649879,\"reachable\":true,\"state_at\":1765649879,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": false,
+            "lastAnswerAtUsec": 1765649879000000,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "another machine answering, heard from exactly 150 s ago",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765649880,\"reachable\":true,\"state_at\":1765649880,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a job the machine cannot name",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[{\"label\":\"\",\"project\":\"\",\"started_at\":null,\"source\":\"other\",\"remote_run\":\"\"}]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": null,
+                "project": null,
+                "startedAtUsec": null,
+                "isSentByChecks": false,
+                "phase": null,
+                "pid": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a remote run whose checks is gone is passed over",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[{\"label\":\"npm\",\"project\":\"web\",\"started_at\":1765649790,\"source\":\"checks\",\"remote_run\":\"r-17\"}]}"
+        },
+        {
+          "path": "run/checks/remote-runs/4100-912345",
+          "text": "format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\ncheckout=/home/me/src/web\nmachine=build-box\nremote_run=r-17\nouter_pid=4100\nouter_start=912345\nphase=running\nphase_since=1765650010\nclaimed_at=1765650000\nstarted_at=1765649790\nlast_contact_at=1765650025\n"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "npm",
+                "project": "web",
+                "startedAtUsec": 1765649790000000,
+                "isSentByChecks": true,
+                "phase": null,
+                "pid": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a remote run to a machine with no file is not shown",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        },
+        {
+          "path": "run/checks/remote-runs/4100-912345",
+          "text": "format=1\nkind=heavy\nlabel=npm test\nneed_mib=1536\ncheckout=/home/me/src/web\nmachine=ci-box\nremote_run=r-17\nouter_pid=4100\nouter_start=912345\nphase=running\nphase_since=1765650010\nclaimed_at=1765650000\nstarted_at=\nlast_contact_at=1765650025\n"
+        }
+      ],
+      "processes": [
+        [
+          4100,
+          912345
+        ]
+      ],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a file of another format and a half-written one are left alone, a value of the wrong type is not known",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":\"six\",\"load_limit\":14,\"cpus\":\"16\",\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        },
+        {
+          "path": "run/checks/machines/old-box",
+          "text": "{\"format\":2,\"machine\":\"old-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        },
+        {
+          "path": "run/checks/machines/.tmp-4321",
+          "text": "{\"format\":1,\"machine\":\"half-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": null,
+            "loadLimit": 14.0,
+            "cpuCount": null,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a job's source: sent through checks, started there, or a word not known",
+      "runtimeFolder": true,
+      "files": [
+        {
+          "path": "run/checks/machines/build-box",
+          "text": "{\"format\":1,\"machine\":\"build-box\",\"checked_at\":1765650020,\"reachable\":true,\"state_at\":1765650020,\"accepting\":true,\"refuses_because\":null,\"load1\":6.2,\"load_limit\":14,\"cpus\":16,\"mem_available_mib\":21504,\"slots_total\":2,\"waiting\":0,\"jobs\":[{\"label\":\"npm\",\"project\":\"web\",\"started_at\":1765649730,\"source\":\"checks\",\"remote_run\":\"\"},{\"label\":\"vitest\",\"project\":\"web\",\"started_at\":1765649790,\"source\":\"other\",\"remote_run\":\"\"},{\"label\":\"make\",\"project\":\"web\",\"started_at\":1765649930,\"source\":\"cron\",\"remote_run\":\"\"}]}"
+        }
+      ],
+      "processes": [],
+      "journal": "",
+      "expected": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1765650000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14.0,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "npm",
+                "project": "web",
+                "startedAtUsec": 1765649730000000,
+                "isSentByChecks": true,
+                "phase": null,
+                "pid": null
+              },
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1765649790000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "pid": null
+              },
+              {
+                "label": "make",
+                "project": "web",
+                "startedAtUsec": 1765649930000000,
+                "isSentByChecks": null,
+                "phase": null,
+                "pid": null
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

@@ -947,6 +947,319 @@
       "earlier": null,
       "later": null,
       "isSame": true
+    },
+    {
+      "name": "a machine's heartbeat a minute later: its file's times are never sent, so the machine reads the same",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000060000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "isSame": true
+    },
+    {
+      "name": "a machine's load from 6.2 to 6.4: sent as the whole number 6 both times, the same",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "isSame": true
+    },
+    {
+      "name": "a job added on a machine differs",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              },
+              {
+                "label": "cargo test",
+                "project": "web",
+                "startedAtUsec": 1794000000000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "isSame": false
+    },
+    {
+      "name": "a machine gone silent differs",
+      "earlier": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000000000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": true,
+            "lastAnswerAtUsec": null,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "later": {
+        "isGateInstalled": true,
+        "running": [],
+        "waiting": [],
+        "waitingCount": 0,
+        "hold": null,
+        "latest": null,
+        "hour": "............................................................",
+        "hourLastMinuteUsec": 1794000060000000,
+        "machines": [
+          {
+            "name": "build-box",
+            "isAnswering": false,
+            "lastAnswerAtUsec": 1793999820000000,
+            "isAccepting": true,
+            "refusesBecause": null,
+            "load": 6,
+            "loadLimit": 14,
+            "cpuCount": 16,
+            "availableMemoryGib": 21,
+            "slotCount": 2,
+            "waitingCount": 0,
+            "jobs": [
+              {
+                "label": "vitest",
+                "project": "web",
+                "startedAtUsec": 1793999760000000,
+                "isSentByChecks": false,
+                "phase": null,
+                "sessionId": null,
+                "sessionName": null
+              }
+            ]
+          }
+        ]
+      },
+      "isSame": false
     }
   ]
 }

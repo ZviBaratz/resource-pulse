@@ -77,6 +77,10 @@ pub const CHECKS_REASON_MAX_CHARS: usize = 300;
 pub const CUT_MARK: char = '…';
 /// The most waiting checks listed, the first in the gate's order; the waiting count counts them all.
 pub const CHECKS_WAITING_MOST_LISTED: usize = 40;
+/// The most other machines listed, the first by their file's name.
+pub const CHECKS_MACHINES_MOST_LISTED: usize = 8;
+/// The most jobs listed for one machine, the earliest started first.
+pub const CHECKS_MACHINE_JOBS_MOST_LISTED: usize = 16;
 /// How many minutes the queue's last hour holds, a letter a minute.
 pub const CHECKS_HOUR_CELLS: u64 = 60;
 /// The hour's letters, one a minute.
@@ -250,6 +254,8 @@ pub fn constant_lines() -> Vec<String> {
         format!("CHECKS_REASON_MAX_CHARS={CHECKS_REASON_MAX_CHARS}"),
         format!("CUT_MARK={CUT_MARK}"),
         format!("CHECKS_WAITING_MOST_LISTED={CHECKS_WAITING_MOST_LISTED}"),
+        format!("CHECKS_MACHINES_MOST_LISTED={CHECKS_MACHINES_MOST_LISTED}"),
+        format!("CHECKS_MACHINE_JOBS_MOST_LISTED={CHECKS_MACHINE_JOBS_MOST_LISTED}"),
         format!("CHECKS_HOUR_CELLS={CHECKS_HOUR_CELLS}"),
         format!("CHECKS_HOUR_LETTERS={}", checks_hour_letters_json()),
         format!("SESSION_STATE_HISTORY_CELLS={SESSION_STATE_HISTORY_CELLS}"),

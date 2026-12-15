@@ -7,7 +7,8 @@ use super::*;
 use crate::checks::checks_origin::{ChecksOrigin, GateLook, GateOrigin, MakeGateLook};
 use crate::checks::checks_state::{Checks, WaitingCheck};
 use crate::checks::gate_files::RealGateFiles;
-use crate::checks::gate_reader::TickOutcome;
+use crate::checks::gate_reader::{ChecksGateReader, TickOutcome};
+use crate::checks::test_support::{LoggedFiles, TestRoot};
 use crate::constants::{
     CHECKS_INTERFACE_NAME, GET_CHECKS_METHOD_NAME, UNWATCH_CHECKS_METHOD_NAME,
     WATCH_CHECKS_METHOD_NAME,
@@ -94,7 +95,6 @@ struct ChecksService {
 impl ChecksService {
     /// The service over a gate with one check waiting.
     fn new() -> ChecksService {
-        let mut test = TestService::at_fixture("root-a", &[]);
         let script = Rc::new(RefCell::new(GateScript {
             waiting_count: 1,
             ..GateScript::default()
@@ -108,6 +108,12 @@ impl ChecksService {
                 checks: Checks::without_gate(),
             })
         });
+        ChecksService::over(make_look, script)
+    }
+
+    /// The service over the readers `make_look` makes, and the script of the scripted ones.
+    fn over(make_look: MakeGateLook, script: Rc<RefCell<GateScript>>) -> ChecksService {
+        let mut test = TestService::at_fixture("root-a", &[]);
         let fs_root = fixture_root("root-a");
         let gate_origin = GateOrigin::new(make_look, Box::new(RealGateFiles), fs_root);
         test.service
@@ -177,6 +183,44 @@ fn ticks_with_no_watch_read_nothing_of_the_gate() {
     assert_eq!(
         (checks.tick_count(), checks.events_but_samples()),
         (0, Vec::<String>::new())
+    );
+}
+
+/// With no watch held, ticks look at no file of a real gate, its other machines' folders and files
+/// included; the first watch then looks at them all.
+#[test]
+fn ticks_with_no_watch_look_at_no_file_of_the_gate_or_of_its_other_machines() {
+    let root = TestRoot::new();
+    root.make_gate_folders();
+    root.write(
+        "run/checks/machines/build-box",
+        r#"{"format":1,"checked_at":1,"reachable":false,"jobs":[]}"#,
+    );
+    root.write("run/checks/remote-runs/.keep", "");
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (paths, shared_log) = (root.gate_paths(), Rc::clone(&log));
+    let make_look: MakeGateLook = Box::new(move || {
+        let files = LoggedFiles {
+            log: Rc::clone(&shared_log),
+        };
+        Box::new(ChecksGateReader::new(paths.clone(), files))
+    });
+    let mut checks = ChecksService::over(make_look, Rc::default());
+    for _ in 0..3 {
+        checks.tick();
+    }
+    let looks_unwatched = log.borrow().len();
+    checks.call(FIRST_CALLER, WATCH_CHECKS_METHOD_NAME);
+    let looks_watched = log.borrow().clone();
+    let has_looked_at = |look: &str| looks_watched.iter().any(|logged| logged == look);
+    assert_eq!(
+        (
+            looks_unwatched,
+            has_looked_at("time machines"),
+            has_looked_at("span build-box"),
+            has_looked_at("list remote-runs"),
+        ),
+        (0, true, true, true)
     );
 }
 

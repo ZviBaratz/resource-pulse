@@ -1,10 +1,13 @@
-//! The checks queue as the tile reads it (the extension's `lib/checksProtocol.js`, `Checks`), and
-//! the gate's own words for what holds a call. Times are wall-clock microseconds since 1970: a
+//! The checks queue as the tile reads it (the extension's `lib/checksProtocol.js`, `Checks`), with
+//! the other machines beside it ([`super::machines_state`]), and the gate's own words for what holds
+//! a call. Times are wall-clock microseconds since 1970: a
 //! message carries when each check arrived or started, never an age.
 
 /// The most waiting checks listed, the first in the gate's order; [`Checks::waiting_count`] counts
 /// them all. Defined with the constants both languages hold.
 pub use crate::constants::CHECKS_WAITING_MOST_LISTED;
+
+use super::machines_state::Machine;
 
 /// What a waiting call waits on, as the gate's ticket says it in `waits_on`: the first thing in
 /// the way, in this order.
@@ -99,7 +102,7 @@ pub struct LatestCheck {
 }
 
 /// The checks queue, as last read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Checks {
     /// Whether the gate is installed: its runtime folder or its journal exists.
     pub is_gate_installed: bool,
@@ -118,6 +121,8 @@ pub struct Checks {
     pub hour: Option<String>,
     /// When the last letter's minute starts; `None` with no gate.
     pub hour_last_minute_usec: Option<u64>,
+    /// The other machines, by their file's name; none with no gate.
+    pub machines: Vec<Machine>,
 }
 
 impl Checks {
@@ -132,6 +137,21 @@ impl Checks {
             latest: None,
             hour: None,
             hour_last_minute_usec: None,
+            machines: Vec::new(),
         }
+    }
+
+    /// The `checks` processes of every check listed, running or waiting, and of every job on
+    /// another machine that one sent: what their sessions are found from.
+    pub fn listed_process_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        let machine_job_pids = self
+            .machines
+            .iter()
+            .flat_map(|machine| machine.jobs.iter().filter_map(|job| job.pid));
+        self.running
+            .iter()
+            .map(|check| check.pid)
+            .chain(self.waiting.iter().map(|check| check.pid))
+            .chain(machine_job_pids)
     }
 }

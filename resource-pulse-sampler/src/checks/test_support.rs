@@ -1,13 +1,17 @@
 //! What the checks modules' tests share: a fixture root of the test's own, made under the system's
-//! temporary directory and removed when it is dropped, and a stat line of a process. Compiled for
-//! tests only.
+//! temporary directory and removed when it is dropped, a stat line of a process, and the real files
+//! with each look at them logged. Compiled for tests only.
 
+use std::cell::RefCell;
 use std::fs::{self, File, FileTimes};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+use super::gate_files::{FileSpan, GateFiles, RealGateFiles, SpanStart};
 use super::gate_paths::GatePaths;
+use crate::ports::ReadFailure;
 
 /// Tells apart the roots one test process makes.
 static ROOT_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -73,4 +77,48 @@ pub(crate) fn set_modified_usec(path: &Path, usec: u64) {
     let file = File::open(path).unwrap();
     let time = UNIX_EPOCH + Duration::from_micros(usec);
     file.set_times(FileTimes::new().set_modified(time)).unwrap();
+}
+
+/// The real files, with each time, listing, read and span named in a log the test keeps, by the
+/// last part of its path: `time queue`, `list machines`, `read stat`, `span build-box`.
+pub(crate) struct LoggedFiles {
+    pub(crate) log: Rc<RefCell<Vec<String>>>,
+}
+
+impl LoggedFiles {
+    /// Logs one look at `path`, of the kind `kind`.
+    fn note(&self, kind: &str, path: &Path) {
+        self.log
+            .borrow_mut()
+            .push(format!("{kind} {}", file_name(path)));
+    }
+}
+
+impl GateFiles for LoggedFiles {
+    fn modified_nsec(&self, path: &Path) -> Result<u64, ReadFailure> {
+        self.note("time", path);
+        RealGateFiles.modified_nsec(path)
+    }
+    fn entry_names(&self, folder_path: &Path) -> Result<Vec<String>, ReadFailure> {
+        self.note("list", folder_path);
+        RealGateFiles.entry_names(folder_path)
+    }
+    fn read_to_text(&self, path: &Path) -> Result<String, ReadFailure> {
+        self.note("read", path);
+        RealGateFiles.read_to_text(path)
+    }
+    fn read_span(
+        &self,
+        path: &Path,
+        start: SpanStart,
+        most_bytes: u64,
+    ) -> Result<FileSpan, ReadFailure> {
+        self.note("span", path);
+        RealGateFiles.read_span(path, start, most_bytes)
+    }
+}
+
+/// The last part of a path.
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
 }

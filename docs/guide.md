@@ -521,10 +521,11 @@ the queue on the same bus name and object, as `io.github.zvibaratz.ResourcePulse
 `lib/checksProtocol.js`), for the cockpit's `checks` tile ([The checks queue](#how-it-runs)):
 
 - `GetChecks`: when the sampler started, when it last sent the checks, and the `checks` object: what runs, what waits
-  and how many, the hold, the latest check to end and the gate's last hour; null for checks it could not read. On a
-  machine without the gate it says so (`isGateInstalled` false) and the rest is empty.
-- `ChecksChanged`: the checks, when a look at the gate changed what the tile draws. A ticket's heartbeat, or a ticket
-  rewritten with nothing drawn changed, sends nothing.
+  and how many, the hold, the latest check to end, the gate's last hour and its other machines; null for checks it
+  could not read. On a machine without the gate it says so (`isGateInstalled` false) and the rest is empty.
+- `ChecksChanged`: the checks, when a look at the gate changed what the tile draws. A ticket's heartbeat, a ticket
+  rewritten with nothing drawn changed, or a machine's file rewritten with only its times or a load within the same
+  whole number, sends nothing.
 - `WatchChecks` / `UnwatchChecks`: held while the tile or its plate's "Checks held" is seen, counted per caller apart
   from the other watches, and dropped with them when the caller leaves the bus.
 
@@ -534,6 +535,31 @@ the checks last read and reads nothing, and each tick looks at the gate after it
 program's one thread: no thread, timer or file watch of its own. A look reads only what changed since the last: the
 queue folder's time, the head ticket, a new ticket's name. The gate's folders are found as checks-gate finds them,
 under `$XDG_RUNTIME_DIR/checks` and `$XDG_STATE_HOME/checks` (`~/.local/state` without it).
+
+**Other machines.** checks-gate can send a check to another machine over ssh, and keeps one file for each such machine,
+`machines/<name>`, which the machine's link replaces whole each time it hears from it, about every 10 s, and one for
+each check sent, `remote-runs/<pid>-<start>`, while its `checks` lives. `machines` lists at most 8 of them, by file
+name, each with:
+
+- `name`, guarded and cut as a label is; `isAnswering`, false once its link has no connection or has not heard from it
+  for over 150 s, and `lastAnswerAtUsec`, null while it answers, else when its figures last arrived;
+- `isAccepting` and `refusesBecause`, `slots`, `load` or `memory` (`MachineRefusal`), why it would take no check now;
+- `load`, its load over the last minute rounded to a whole number, beside `loadLimit` and `cpuCount`;
+  `availableMemoryGib`, whole GiB rounded down; `slotCount` and `waitingCount`;
+- `jobs`, at most 16, the earliest started first: `label` and `project`, null when not given, `startedAtUsec`,
+  `isSentByChecks`, true for a check sent through `checks` and false for one started on the machine directly, and for a
+  check sent from here its `phase` (`sending`, `preparing`, `running` or `reconnecting`, `RemoteRunPhase`) and its
+  session, `sessionId` and `sessionName`, found as a check's is from its `checks` process. A check sent there that the
+  machine does not list yet is a job of its own, made from what the gate knows of it.
+
+A value of the wrong type is null; a file of another format, a half-written one (its name starts with `.`) or one over
+16 KiB is left alone. Files are read in name order until 8 could be or 16 were tried, so up to 8 files left alone hide
+no good one after them. A check sent to a machine with no file is not shown, and a sent check's file over 8 KiB is left
+alone. The figures are kept as coarse as they are sent, so the file's rewrite at each heartbeat is read once and sends
+nothing until a figure the cockpit draws moves. A change of machines looks at the runtime folder again, to decide
+whether the gate is still there. A look at the machines adds two calls to each watched tick, the times of `machines/`
+and `remote-runs/`, there or not; with neither changed it looks at each sent check's process, as for a check running
+here, and works out a machine's silence from its age with no call.
 
 A label and the gate's reason pass the free-text guard first, so one holding a control character, a line separator, a
 bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64
@@ -657,18 +683,18 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (810 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (835 checks): each `cargo test` as a row (the golden files' among them),
   the program's build, and its flags and exit statuses.
-- `scripts/test-resource-pulse-sampler-constants.sh` (66 checks): the constants against the extension's
+- `scripts/test-resource-pulse-sampler-constants.sh` (68 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,
   `lib/checksProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
   taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (57 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (58 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
   sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, the checks
-  queue it serves from a checks-gate of the row's own or from a fixture file, the row holding their double to it and
-  the row counting its threads, its lines under the journal, and
+  queue it serves from a checks-gate of the row's own or from a fixture file, another machine's file in that gate, the
+  row holding their double to it and the row counting its threads, its lines under the journal, and
   the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
   built with cargo between edits.
@@ -680,10 +706,11 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   stats and herdr requests, its system calls, which of its two threads makes them, and the processes and threads it
   starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace`, `gjs` (the fake herdr) and util-linux's
   `script`.
-- `scripts/test-resource-pulse-sampler-checks-work.sh` (23 checks): what the reader of
+- `scripts/test-resource-pulse-sampler-checks-work.sh` (37 checks): what the reader of
   [checks-gate](https://github.com/ZviBaratz/checks-gate)'s files does on one tick, counted under `strace`: the files it
   opens, the folders it lists, its other looks at a path and its system calls, at the first read, with nothing changed,
-  after a ticket's heartbeat and after a check ended ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
+  after a ticket's heartbeat, after a check ended, and after another machine's file was written and its link's
+  heartbeat replaced it ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
 - `scripts/test-resource-pulse-sampler-memory.sh` (4 checks): the program's anonymous memory over 1900 sessions samples
   of a changing 42-session desk, with its unit's allocator settings and with glibc's defaults
   ([The sampler's memory](#the-samplers-memory)). It needs `gjs`, and runs for about five minutes.
@@ -2542,13 +2569,20 @@ counts are the reader's own and no bus is needed:
 
 | The tick | Files opened | Folders listed | Other looks at a path | System calls |
 |---|---|---|---|---|
-| the first read | 6 | 2 | 7 | 51 (the bound is 61) |
-| nothing changed, a check running | 0 | 0 | 3 | 3 |
-| after the first ticket's heartbeat | 0 | 0 | 3 | 3 |
-| after the check ended | 2 | 2 | 6 | 29 (the bound is 32) |
-| nothing changed, nothing running | 0 | 0 | 2 | 2 |
+| the first read | 6 | 2 | 9 | 50 (the bound is 63) |
+| nothing changed, a check running | 0 | 0 | 5 | 5 |
+| after the first ticket's heartbeat | 0 | 0 | 5 | 5 |
+| after the check ended | 2 | 2 | 8 | 29 (the bound is 34) |
+| nothing changed, nothing running | 0 | 0 | 4 | 4 |
+| after another machine's file was written | 1 | 1 | 5 | 16 (the bound is 18) |
+| nothing changed, the machine's file there | 0 | 0 | 4 | 4 |
+| after the machine's heartbeat | 1 | 1 | 4 | 15 (the bound is 17) |
 
-- **A tick looks at the gate's two folders, `queue/` and `runs/`, and reads nothing unless one changed.** A folder's
+Through the fifth tick the gate has no folder of other machines, nor one of checks sent to them, as on a machine with
+none set up; each tick looks at both all the same.
+
+- **A tick looks at the gate's four folders, `queue/` and `runs/`, `machines/` and `remote-runs/`, and reads nothing
+  unless one changed;** a folder that is not there is one look that finds nothing. A folder's
   time changes when the gate makes, replaces or removes a file in it, and not when a waiting call touches its ticket,
   about every 10 s, to say it is still there: that touch costs nothing.
 - **Two changes leave both folders as they were,** so a tick with no folder changed looks a little further. A check
@@ -2562,6 +2596,10 @@ counts are the reader's own and no bus is needed:
   gate's notes beside them are not read) with its process's `stat` line, looks at each running check's scope folder,
   and reads what the journal gained since the last read. The first read takes the journal's last 64 KiB, or up to
   512 KiB when those hold less than the hour or no check's end.
+- **A machine's link replaces its file about every 10 s,** so a machine that answers has its file read that often:
+  one listing and one read, and nothing is sent while what the cockpit draws of it stays the same. Its silence, once
+  unheard for 150 s, is worked out from its age with no call, and a check sent to it whose `checks` was killed is seen
+  by its process's `stat` line, as for a run here.
 - **A folder changed twice within one step of the kernel's coarse clock** keeps the time of the first change, so a
   folder whose time is within 20 ms before the tick is read again at the next one. Such a change is read one tick late,
   never missed.
@@ -2649,7 +2687,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1911 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1915 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
