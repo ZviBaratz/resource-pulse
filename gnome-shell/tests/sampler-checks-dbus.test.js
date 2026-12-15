@@ -61,7 +61,6 @@ const NESTED_CHECKS_STATES_URI = GLib.uri_resolve_relative(import.meta.url, './f
 const SECONDS_AGO_KEY_SUFFIX = 'SecondsAgo';
 const USEC_KEY_SUFFIX = 'Usec';
 const MINUTE_START_SECONDS_AGO_KEY = `hourLastMinute${SECONDS_AGO_KEY_SUFFIX}`;
-const MICROSECONDS_PER_SECOND = 1_000_000;
 /** The modification time of the first state's file, in whole seconds; each next state's is a second later. */
 const FIRST_STATE_MODIFIED_SECONDS = 1_794_000_000;
 /** The folder of a process's threads, one entry each. */
