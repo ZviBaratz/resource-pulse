@@ -1309,9 +1309,12 @@ CHECK_FIXTURE_NOT_RESTORED_NOTE=""
 CHECK_LAYER_NOT_BACK_NOTE=""
 # check cockpit's perf pass while it runs in the background (end_check_perf ends it on a signal).
 CHECK_PERF_PID=""
-# The exit status of the first TERM (143) or INT (130) that reached check cockpit while it held them, between perf's
-# fork and the recording of perf's pid; empty when none did.
-CHECK_HELD_SIGNAL_STATUS=""
+# While hold_term_and_int holds TERM and INT across a fork and the recording of its pid: the first of them that
+# arrived (its name, TERM or INT; empty while none did), and the handler of each that the hold put aside, as
+# `trap -p` prints it (empty for the default action), which take_held_signal puts back.
+HELD_SIGNAL_NAME=""
+HELD_SIGNAL_SAVED_TERM_TRAP=""
+HELD_SIGNAL_SAVED_INT_TRAP=""
 # The window perf opened over the card, by pid and start time (end_perf_window ends only that process, and only
 # while it is still perf's own child); the start time stays empty when it could not be read.
 PERF_WINDOW_PID=""
@@ -1407,6 +1410,65 @@ exit_with_signals_ignored() {
     trap '' TERM INT
     [[ -n "${2:-}" ]] && "$2"
     exit "$1"
+}
+
+#######################################
+# Hold TERM and INT from a background job's fork until its pid is recorded
+# where the caller's exit finds it (take_held_signal ends the hold). Bash runs
+# a pending trap before the next command, so one arriving between the `&` and
+# the recording would run the caller's exit with nothing recorded to end, and
+# leave the job running. Held, not ignored: an ignored signal would be lost,
+# and a background job keeps a signal its parent ignores, which it then could
+# never trap. The handlers in place are put aside, the first signal's name kept.
+# A job forked meanwhile holds this handler too until it has reset its own, so
+# a signal to the whole process group just then may not end it: this shell
+# holds that signal too, and takes it once the hold ends. Where the handlers
+# put back are an exit's (perf, check cockpit), that exit ends the job by what
+# was recorded; where they are the default actions (`window`), the shell dies
+# with the job recorded, for stop to end.
+# One hold at a time: its state is global, so a second before
+# take_held_signal would lose the handlers the first put aside.
+#######################################
+hold_term_and_int() {
+    HELD_SIGNAL_SAVED_TERM_TRAP="$(trap -p TERM)"
+    HELD_SIGNAL_SAVED_INT_TRAP="$(trap -p INT)"
+    HELD_SIGNAL_NAME=""
+    trap '[[ -n "$HELD_SIGNAL_NAME" ]] || HELD_SIGNAL_NAME=TERM' TERM
+    trap '[[ -n "$HELD_SIGNAL_NAME" ]] || HELD_SIGNAL_NAME=INT' INT
+}
+
+#######################################
+# End the hold of hold_term_and_int: put back the handlers it put aside (none:
+# the default actions), then send this shell the first signal held, if one
+# was, which those handlers take as if it had arrived just now. Each signal
+# goes from the hold straight to its own handler, never through the default
+# action, and the held one is read once both are back: a signal arriving
+# meanwhile is either held or taken by its handler, never lost.
+#######################################
+take_held_signal() {
+    local held_signal_name
+    restore_held_signal_trap TERM "$HELD_SIGNAL_SAVED_TERM_TRAP"
+    restore_held_signal_trap INT "$HELD_SIGNAL_SAVED_INT_TRAP"
+    held_signal_name="$HELD_SIGNAL_NAME"
+    HELD_SIGNAL_NAME=""
+    HELD_SIGNAL_SAVED_TERM_TRAP=""
+    HELD_SIGNAL_SAVED_INT_TRAP=""
+    [[ -z "$held_signal_name" ]] || kill -s "$held_signal_name" "$BASHPID"
+}
+
+#######################################
+# Put back one signal's handler as hold_term_and_int saved it, in one trap
+# command: the default action when it saved none.
+# Arguments:
+#   $1 - signal name
+#   $2 - its saved handler, as `trap -p` printed it (empty: the default)
+#######################################
+restore_held_signal_trap() {
+    if [[ -z "$2" ]]; then
+        trap - "$1"
+    else
+        eval "$2"
+    fi
 }
 
 #######################################
@@ -4025,7 +4087,8 @@ perf_probe_answer_boolean() {
 # the nested shell only, through the run's isolated environment plus its
 # Wayland display (a socket in the run's runtime dir), the Wayland backend and
 # the run's private bus; logged to log/gnome-calculator.log. Records it in
-# PERF_WINDOW_PID and PERF_WINDOW_STARTTIME for end_perf_window.
+# PERF_WINDOW_PID and PERF_WINDOW_STARTTIME for end_perf_window, with TERM
+# and INT held until the pid is (hold_term_and_int).
 # Arguments:
 #   $1 - run directory
 #   $2 - verified private bus address
@@ -4035,9 +4098,11 @@ start_perf_window() {
     local run_dir="$1" address="$2" window_command_path="$3"
     local window_log_path="$run_dir/log/$PERF_WINDOW_COMMAND_NAME.log"
     build_isolated_env_command "$run_dir" || die "cannot build the isolated environment"
+    hold_term_and_int
     "${ISOLATED_ENV_COMMAND[@]}" "WAYLAND_DISPLAY=$NESTED_WAYLAND_DISPLAY" "GDK_BACKEND=$PERF_WINDOW_GDK_BACKEND" \
         "DBUS_SESSION_BUS_ADDRESS=$address" "$window_command_path" </dev/null >"$window_log_path" 2>&1 &
     PERF_WINDOW_PID=$!
+    take_held_signal
     PERF_WINDOW_STARTTIME="$(starttime_of_process /proc "$PERF_WINDOW_PID")" || PERF_WINDOW_STARTTIME=""
 }
 
@@ -4235,9 +4300,12 @@ measure_perf_window() {
     local shell_log_path="$run_dir/log/shell.log" cpu_percent_path="$run_dir/$PERF_CPU_PERCENT_RELATIVE_PATH"
     local -a cost_command=(env "GNOME_SHELL_PID=$shell_pid" PROC_ROOT=/proc bash "$COST_SCRIPT_PATH")
     window_start_offset="$(stat -c %s "$shell_log_path")" || die "cannot read the size of $shell_log_path"
+    # Kept where perf's exit finds it: a failure below, or a signal, ends the job (end_perf_cost_job). A signal
+    # before then is held until it is.
+    hold_term_and_int
     "${cost_command[@]}" --cpu-percent "$PERF_WINDOW_SECONDS" >"$cpu_percent_path" &
-    # Kept where perf's exit finds it: a failure below, or a signal, ends the job (end_perf_cost_job).
     PERF_COST_JOB_PID=$!
+    take_held_signal
     if ! PERF_WINDOW_TICK_MEDIAN_MS="$("${cost_command[@]}" --tick-median "$PERF_WINDOW_SECONDS")"; then
         die "the cost script could not read the nested shell's main thread"
     fi
@@ -6346,7 +6414,9 @@ end_recorded_windows() {
 # environment plus its Wayland display, the Wayland backend and the run's
 # private bus; in a session of its own, so the caller's terminal closing never
 # ends it; logged to log/window-<title>.log. Records it by pid and start time
-# under state/windows/, and sets OPENED_WINDOW_PID.
+# under state/windows/, and sets OPENED_WINDOW_PID. TERM and INT are held
+# until it is recorded, or ended for want of a record (hold_term_and_int):
+# an exit finds a window only by its record.
 # Arguments:
 #   $1 - run directory
 #   $2 - verified private bus address
@@ -6354,9 +6424,10 @@ end_recorded_windows() {
 #   $4 - gjs's path
 #######################################
 start_probe_window() {
-    local run_dir="$1" address="$2" window_title="$3" gjs_path="$4" window_starttime
+    local run_dir="$1" address="$2" window_title="$3" gjs_path="$4" window_starttime is_window_recorded=true
     build_isolated_env_command "$run_dir" || return 1
     (umask "$PRIVATE_UMASK" && mkdir -p "$run_dir/$WINDOWS_RELATIVE_DIR") || return 1
+    hold_term_and_int
     "${ISOLATED_ENV_COMMAND[@]}" "WAYLAND_DISPLAY=$NESTED_WAYLAND_DISPLAY" "GDK_BACKEND=$PROBE_WINDOW_GDK_BACKEND" \
         "DBUS_SESSION_BUS_ADDRESS=$address" setsid "$gjs_path" -m "$PROBE_WINDOW_SCRIPT_PATH" "$window_title" \
         </dev/null >"$run_dir/log/window-$window_title.log" 2>&1 &
@@ -6366,8 +6437,10 @@ start_probe_window() {
         ! printf '%s\n' "$window_starttime" >"$(window_record_path "$run_dir" "$window_title" \
             "$WINDOW_STARTTIME_SUFFIX")"; then
         end_unrecorded_window "$window_starttime"
-        return 1
+        is_window_recorded=false
     fi
+    take_held_signal
+    [[ "$is_window_recorded" == true ]]
 }
 
 #######################################
@@ -8134,7 +8207,8 @@ end_check_perf() {
 # collections than the disabled shell's; perf's lines pass through. perf runs
 # in the background and the check waits for it, so that a signal to the check
 # is taken at once (end_check_perf ends perf from the check's exit); one that
-# lands between perf's fork and the recording of its pid is held until then.
+# lands between perf's fork and the recording of its pid is held until then
+# (hold_term_and_int).
 #######################################
 check_cockpit_count_budgets_step() {
     local perf_output_path="$CHECK_RUN_DIR/$CHECK_PERF_OUTPUT_RELATIVE_PATH" perf_output perf_status verdict_lines
@@ -8152,18 +8226,11 @@ check_cockpit_count_budgets_step() {
         return 0
     fi
     # A TERM or INT taken between the fork and the assignment would begin the check's exit with no pid to end: perf
-    # left running, unwaited, beneath a check that puts the run back. So across those two they are held, and taken
-    # once the pid is set. Held, not ignored: an ignored signal would be lost, and a background job keeps a signal
-    # its parent ignores, which perf could then never trap.
-    CHECK_HELD_SIGNAL_STATUS=""
-    trap '[[ -n "$CHECK_HELD_SIGNAL_STATUS" ]] || CHECK_HELD_SIGNAL_STATUS=143' TERM
-    trap '[[ -n "$CHECK_HELD_SIGNAL_STATUS" ]] || CHECK_HELD_SIGNAL_STATUS=130' INT
+    # left running, unwaited, beneath a check that puts the run back.
+    hold_term_and_int
     run_perf_for_check_cockpit >"$perf_output_path" &
     CHECK_PERF_PID=$!
-    install_check_cockpit_signal_traps
-    if [[ -n "$CHECK_HELD_SIGNAL_STATUS" ]]; then
-        exit_with_signals_ignored "$CHECK_HELD_SIGNAL_STATUS" note_check_cockpit_stopping
-    fi
+    take_held_signal
     wait "$CHECK_PERF_PID"
     perf_status=$?
     CHECK_PERF_PID=""

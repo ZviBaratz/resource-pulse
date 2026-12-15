@@ -2787,7 +2787,7 @@ CI's steps, to every table.
   the run start prepares: its buses, environment, services, build, fixture, checks queue and monitor config.
 - `scripts/test-resource-pulse-nested-check.sh` (52 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
-- `scripts/test-resource-pulse-nested-signals.sh` (11 checks): what ends `check cockpit` and the stand-ins, and when:
+- `scripts/test-resource-pulse-nested-signals.sh` (13 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
 - The compiled sampler's eight tables, each with its total under [The state tables](#the-state-tables).
 
