@@ -51,10 +51,11 @@ check "nested: no subcommand and an unknown one both exit 2, say why, and create
 # The usage block, as a usage error prints it: whole lines, so a line that merely mentions an option is not enough.
 nested_run
 usage_summary="start=$(grep -c -x -F 'usage: scripts/resource-pulse-nested.sh start [--gc-log] [--replay] [--monitor-size <width>x<height>]' <<<"$NESTED_OUTPUT")"
-usage_summary+=" start-scale=$(grep -c -x -F '           [--monitor-scale <scale>] [--no-cockpit]' <<<"$NESTED_OUTPUT")"
+usage_summary+=" start-scale=$(grep -c -x -F '           [--monitor-scale <scale>] [--no-cockpit] [--checks <fixture|gate>]' <<<"$NESTED_OUTPUT")"
 usage_summary+=" scenario=$(grep -c -x -F '       scripts/resource-pulse-nested.sh scenario <idle|light|busy|strained>' <<<"$NESTED_OUTPUT")"
-check "nested: the usage lists start's --gc-log, --replay, --monitor-size, --monitor-scale and --no-cockpit, and the scenario request" "$usage_summary" \
-  "start=1 start-scale=1 scenario=1"
+usage_summary+=" checks=$(grep -c -x -F '       scripts/resource-pulse-nested.sh checks <state>' <<<"$NESTED_OUTPUT")"
+check "nested: the usage lists start's --gc-log, --replay, --monitor-size, --monitor-scale, --no-cockpit and --checks, and the scenario and checks requests" "$usage_summary" \
+  "start=1 start-scale=1 scenario=1 checks=1"
 
 nested_run eval '1 + 1'
 check "nested: eval with no run refuses (exit 2) and never calls busctl" \
@@ -237,6 +238,117 @@ check "nested: scenario refuses a run without replay=1, one not live and one who
   "$scenario_run_summary" \
   "no-replay=2/1/none not-live=2/1/none service-gone=2/1/none live=0/1/idle+token again=0/idle+token/new-request staging-left=0"
 rm -rf "$SCENARIO_RUN"
+# `checks <state>`: the state's name is checked against the checks states file (the real jq, so these runs put no stub
+# first on PATH; nothing they reach starts a shell), before any run is looked for: with none live, a name the file
+# holds goes on to "no live run", and any other word is a usage error naming the states.
+CHECKS_STATES_FILE="$REPO_ROOT/gnome-shell/tests/fixtures/checks/nested-states.json"
+# checks_request_run <args...> runs the script's `checks` with the real tools; leaves CHECKS_OUTPUT and CHECKS_EXIT.
+checks_request_run() {
+  CHECKS_OUTPUT="$(env -u RESOURCE_PULSE_NESTED_DIR "${LIVE_SETTINGS_BARRIER[@]}" \
+    ${NESTED_RUN_DIR:+RESOURCE_PULSE_NESTED_DIR="$NESTED_RUN_DIR"} RESOURCE_PULSE_NESTED_BASE="$NESTED_BASE" \
+    bash "$NESTED_SCRIPT" checks "$@" 2>&1)"
+  CHECKS_EXIT=$?
+}
+# checks_word_verdict <needle> <words...> prints exit/needle count/whether it looked for a run.
+checks_word_verdict() {
+  local checks_needle="$1"
+  shift
+  checks_request_run "$@"
+  printf '%s/%s/%s' "$CHECKS_EXIT" "$(grep -c -F -e "$checks_needle" <<<"$CHECKS_OUTPUT")" \
+    "$(grep -c -F 'no live run' <<<"$CHECKS_OUTPUT")"
+}
+checks_word_summary="running=$(checks_word_verdict 'no live run' running)"
+checks_word_summary+=" unreadable=$(checks_word_verdict 'no live run' unreadable)"
+checks_word_summary+=" unknown=$(checks_word_verdict "not a checks state: 'busy' (one of: running running-long-label two-running between held held-long idle no-gate unreadable)" busy)"
+checks_word_summary+=" upper-case=$(checks_word_verdict "not a checks state: 'RUNNING'" RUNNING)"
+checks_word_summary+=" filter=$(checks_word_verdict "not a checks state: '.running'" .running)"
+checks_word_summary+=" two-words=$(checks_word_verdict 'checks takes one word' running idle)"
+checks_word_summary+=" no-word=$(checks_word_verdict 'checks takes one word')"
+checks_word_summary+=" states=[$(jq -r 'keys_unsorted | join(" ")' "$CHECKS_STATES_FILE")]"
+check "nested: checks takes a state the checks states file names (running, running-long-label, two-running, between, held, held-long, idle, no-gate or unreadable), and refuses any other word (exit 2) before looking for a run" \
+  "$checks_word_summary" \
+  "running=2/1/1 unreadable=2/1/1 unknown=2/1/0 upper-case=2/1/0 filter=2/1/0 two-words=2/1/0 no-word=2/1/0 states=[running running-long-label two-running between held held-long idle no-gate unreadable]"
+
+# `checks held` on a run recorded with the given values; each case defeats one requirement: checks=fixture recorded,
+# the run live, and its service running. The last meets them all and so rewrites the run's checks fixture in one
+# rename (no staging file left), stamped from now, and prints what it wrote.
+CHECKS_RUN="$NESTED_BASE/rpn.ChecksR1"
+CHECKS_RUN_FIXTURE="$CHECKS_RUN/state/checks-fixture.json"
+CHECKS_RUN_FIRST_TEXT='{"isGateInstalled": false}'
+CHECKS_REQUEST_OUTPUT_FILE="$WIRING_TMP/checks-request-output"
+# checks_run_verdict <needle> <run values...> prints exit/needle count/whether the fixture was rewritten.
+checks_run_verdict() {
+  local checks_needle="$1"
+  shift
+  rm -rf "$CHECKS_RUN"
+  make_run_dir "$CHECKS_RUN" "$@"
+  printf '%s\n' "$CHECKS_RUN_FIRST_TEXT" >"$CHECKS_RUN_FIXTURE"
+  NESTED_RUN_DIR="$CHECKS_RUN" checks_request_run held
+  printf '%s\n' "$CHECKS_OUTPUT" >"$CHECKS_REQUEST_OUTPUT_FILE"
+  printf '%s/%s/%s' "$CHECKS_EXIT" "$(grep -c -F "$checks_needle" <<<"$CHECKS_OUTPUT")" \
+    "$([[ "$(cat "$CHECKS_RUN_FIXTURE")" == "$CHECKS_RUN_FIRST_TEXT" ]] && printf kept || printf rewritten)"
+}
+checks_run_summary="no-checks=$(checks_run_verdict 'was not started with --checks fixture' \
+  "${live_supervisor_values[@]}" "${live_shell_values[@]}" "${live_service_values[@]}" replay=1)"
+checks_run_summary+=" gate=$(checks_run_verdict 'was not started with --checks fixture' \
+  "${live_supervisor_values[@]}" "${live_shell_values[@]}" "${live_service_values[@]}" checks=gate)"
+checks_run_summary+=" not-live=$(checks_run_verdict 'is not live' "supervisor=$NEVER_RUNNING_PID" \
+  "${live_shell_values[@]}" "${live_service_values[@]}" checks=fixture)"
+checks_run_summary+=" service-gone=$(checks_run_verdict 'service is not running' \
+  "${live_supervisor_values[@]}" "${live_shell_values[@]}" "service=$NEVER_RUNNING_PID" checks=fixture)"
+checks_before_usec="$(nested_call current_time_usec)"
+checks_run_summary+=" live=$(checks_run_verdict 'the service takes it at its next tick' \
+  "${live_supervisor_values[@]}" "${live_shell_values[@]}" "${live_service_values[@]}" checks=fixture)"
+checks_after_usec="$(nested_call current_time_usec)"
+# The hold's start, 180 s before a now between the two clocks read around the request; the state's other fields as
+# the states file has them, with no offset left; and the file printed as written.
+checks_run_summary+=" hold-stamped=$(jq --argjson before "$checks_before_usec" --argjson after "$checks_after_usec" \
+  '.hold.sinceUsec >= $before - 180000000 and .hold.sinceUsec <= $after - 180000000' "$CHECKS_RUN_FIXTURE" 2>&1)"
+checks_run_summary+=" rest-as-file=$(jq -n --slurpfile written "$CHECKS_RUN_FIXTURE" --slurpfile states "$CHECKS_STATES_FILE" \
+  '($written[0] | del(.. | .sinceUsec?, .arrivedAtUsec?, .startedAtUsec?, .endedAtUsec?, .hourLastMinuteUsec?))
+    == ($states[0].held | del(.. | .sinceSecondsAgo?, .arrivedAtSecondsAgo?, .startedAtSecondsAgo?,
+      .endedAtSecondsAgo?, .hourLastMinuteSecondsAgo?))' 2>&1)"
+checks_run_summary+=" offsets-left=$(grep -c 'SecondsAgo' "$CHECKS_RUN_FIXTURE")"
+checks_run_summary+=" printed=$(jq -n --argjson printed "$(sed -n '/^{/,/^}/p' "$CHECKS_REQUEST_OUTPUT_FILE")" \
+  --slurpfile written "$CHECKS_RUN_FIXTURE" '$printed == $written[0]' 2>&1)"
+checks_run_summary+=" staging-left=$(find "$CHECKS_RUN/state" -mindepth 1 -name 'checks-fixture.json.*' | wc -l)"
+checks_run_summary+=" private=$(stat -c %a "$CHECKS_RUN_FIXTURE")"
+check "nested: checks refuses a run without checks=fixture (none, or gate), one not live and one whose service is gone (exit 2), writing nothing; a live --checks fixture run gets the state's checks stamped from now in one rename, printed" \
+  "$checks_run_summary" \
+  "no-checks=2/1/kept gate=2/1/kept not-live=2/1/kept service-gone=2/1/kept live=0/1/rewritten hold-stamped=true rest-as-file=true offsets-left=0 printed=true staging-left=0 private=600"
+rm -rf "$CHECKS_RUN"
+
+# The stamp, at a fixed now, for every kind of offset: each <name>SecondsAgo becomes <name>Usec, now less that many
+# seconds, at any depth; the hour's last minute is floored to the start of its minute; a null offset stays null; the
+# unreadable state is null; a name the file does not hold writes nothing and leaves the file as it was.
+STAMP_RUN="$WIRING_TMP/stamp-run"
+# A whole minute, and a time 25.5 s into the same minute.
+STAMP_NOW_USEC=1800000000000000
+STAMP_MID_MINUTE_NOW_USEC=1800000025500000
+mkdir -p "$STAMP_RUN/state" || fatal "cannot lay out $STAMP_RUN"
+# stamped_state_field <state> <jq path> [now] writes the state at now (STAMP_NOW_USEC by default) and prints the field.
+stamped_state_field() {
+  nested_call write_run_checks_fixture "$STAMP_RUN" "$1" "${3:-$STAMP_NOW_USEC}" || { printf 'exit-%s' "$?"; return; }
+  jq -c "$2" "$STAMP_RUN/state/checks-fixture.json" 2>&1
+}
+stamp_summary="started=$(stamped_state_field running '.running[0].startedAtUsec')"
+stamp_summary+=" arrived=$(stamped_state_field running '.waiting[0].arrivedAtUsec')"
+stamp_summary+=" ended=$(stamped_state_field idle '.latest.endedAtUsec')"
+stamp_summary+=" hold=$(stamped_state_field held-long '.hold.sinceUsec')"
+stamp_summary+=" minute=$(stamped_state_field between '.hourLastMinuteUsec')"
+stamp_summary+=" mid-minute=$(stamped_state_field between '.hourLastMinuteUsec' "$STAMP_MID_MINUTE_NOW_USEC")"
+stamp_summary+="/$(stamped_state_field between '.latest.endedAtUsec' "$STAMP_MID_MINUTE_NOW_USEC")"
+stamp_summary+=" null-minute=$(stamped_state_field no-gate '.hourLastMinuteUsec')"
+stamp_summary+=" unreadable=$(stamped_state_field unreadable '.')"
+stamped_state_field held '.' >/dev/null
+held_text="$(cat "$STAMP_RUN/state/checks-fixture.json")"
+stamp_summary+=" unknown=$(nested_call write_run_checks_fixture "$STAMP_RUN" busy "$STAMP_NOW_USEC" && printf written || printf refused)"
+stamp_summary+="/$([[ "$(cat "$STAMP_RUN/state/checks-fixture.json")" == "$held_text" ]] && printf kept || printf changed)"
+stamp_summary+=" staging-left=$(find "$STAMP_RUN/state" -mindepth 1 -name 'checks-fixture.json.*' | wc -l)"
+check "nested: the checks fixture's stamp turns each offset in seconds of a state (running, waiting, ended, held, the hour's last minute) into its time in microseconds before now, the hour's last minute floored to the start of its minute and no other time, keeps a null one null and the unreadable state null, and refuses a name the file does not hold, leaving the fixture as it was (needs jq)" \
+  "$stamp_summary" \
+  "started=1799999905000000 arrived=1799999660000000 ended=1799999580000000 hold=1799999640000000 minute=1800000000000000 mid-minute=1800000000000000/1800000005500000 null-minute=null unreadable=null unknown=refused/kept staging-left=0"
+rm -rf "$STAMP_RUN"
 
 # `perf` acts only on a live run started with --gc-log and --replay whose
 # replay service runs, with gnome-calculator on PATH, and a shell log holding a
@@ -274,6 +386,21 @@ PERF_SILENT_LOG="$(printf 'gnome-shell started\nMajorGC:   %s 0x5f2aea7ebe60  10
   "$NEVER_RUNNING_PID")"
 # The words perf_refusal_verdict passes `perf` after its name: none, unless a row sets them for its own calls.
 PERF_REFUSAL_ARGUMENTS=()
+# The cockpit fixture perf_refusal_verdict's run gets, as start writes one, whose layout perf reads as each pass
+# starts; and one with no layout, which perf refuses. Perf reads it with the real jq, so a case that must get past
+# that read puts it before the stubs (PERF_REAL_JQ_PATH): the stubbed busctl still fails the first Eval.
+PERF_FIXTURE_TEMPLATE_RUN="$WIRING_TMP/perf-fixture-template"
+PERF_REAL_JQ_BIN="$WIRING_TMP/perf-real-jq-bin"
+if ! mkdir -p "$PERF_FIXTURE_TEMPLATE_RUN/state" "$PERF_REAL_JQ_BIN" ||
+  ! : >"$PERF_FIXTURE_TEMPLATE_RUN/state/run.values" ||
+  ! nested_call write_run_cockpit_fixture "$PERF_FIXTURE_TEMPLATE_RUN" 3600 1800000000000000 ||
+  ! jq '.state.layout = null' "$PERF_FIXTURE_TEMPLATE_RUN/state/cockpit-fixture.json" \
+    >"$PERF_FIXTURE_TEMPLATE_RUN/state/no-layout.json" ||
+  ! ln -sf "$(command -v jq)" "$PERF_REAL_JQ_BIN/jq"; then
+  fatal "cannot lay out $PERF_FIXTURE_TEMPLATE_RUN"
+fi
+PERF_REAL_JQ_PATH="$PERF_CALCULATOR_STUB_BIN:$PERF_REAL_JQ_BIN:$NESTED_STUB_BIN:$PATH"
+PERF_RUN_FIXTURE_SOURCE="$PERF_FIXTURE_TEMPLATE_RUN/state/cockpit-fixture.json"
 # perf_refusal_verdict <needle> <PATH> <shell log> [run values...] prints exit/needle count/busctl
 # calls/gnome-calculator calls for `perf` (with PERF_REFUSAL_ARGUMENTS) on the fixture run made with these values,
 # named; with no values there is no run, and none is named.
@@ -288,6 +415,7 @@ perf_refusal_verdict() {
     mkdir -p "$PERF_RUN/log" "$PERF_RUN/run" || fatal "cannot lay out $PERF_RUN"
     printf '%s\n' "unix:path=$PERF_RUN/bus/session.sock,guid=0123456789abcdef" >"$PERF_RUN/state/session.addr"
     printf '%s\n' "$perf_shell_log" >"$PERF_RUN/log/shell.log"
+    cp -- "$PERF_RUN_FIXTURE_SOURCE" "$PERF_RUN/state/cockpit-fixture.json" || fatal "cannot lay out $PERF_RUN"
   fi
   perf_output="$(env -u RESOURCE_PULSE_NESTED_DIR "${LIVE_SETTINGS_BARRIER[@]}" \
     ${1:+RESOURCE_PULSE_NESTED_DIR="$PERF_RUN"} PATH="$perf_path" NESTED_STUB_CALLS="$NESTED_STUB_CALLS" \
@@ -315,12 +443,16 @@ perf_refusal_summary+=" no-jq=$(perf_refusal_verdict 'jq is required' "$PERF_WIT
   "$PERF_COLLECTING_LOG" "${perf_live_run_values[@]}" gc-log=1 replay=1)"
 perf_refusal_summary+=" gc-log-silent=$(perf_refusal_verdict 'holds no collection line' "$PERF_STUBBED_PATH" \
   "$PERF_SILENT_LOG" "${perf_live_run_values[@]}" gc-log=1 replay=1)"
-perf_refusal_summary+=" all-met=$(perf_refusal_verdict 'the Eval call failed' "$PERF_STUBBED_PATH" \
+PERF_RUN_FIXTURE_SOURCE="$PERF_FIXTURE_TEMPLATE_RUN/state/no-layout.json"
+perf_refusal_summary+=" no-layout=$(perf_refusal_verdict "refusing: cannot read the cards the run's fixture lays out" \
+  "$PERF_REAL_JQ_PATH" "$PERF_COLLECTING_LOG" "${perf_live_run_values[@]}" gc-log=1 replay=1)"
+PERF_RUN_FIXTURE_SOURCE="$PERF_FIXTURE_TEMPLATE_RUN/state/cockpit-fixture.json"
+perf_refusal_summary+=" all-met=$(perf_refusal_verdict 'the Eval call failed' "$PERF_REAL_JQ_PATH" \
   "$PERF_COLLECTING_LOG" "${perf_live_run_values[@]}" gc-log=1 replay=1)"
 perf_refusal_summary+=" usage=$(grep -c -x -F '       scripts/resource-pulse-nested.sh perf [--pointer]' <<<"$NESTED_OUTPUT")"
-check "nested: perf refuses (exit 2), before busctl and without starting gnome-calculator, a run that is not live, one without gc-log=1 or replay=1, a stopped replay service, no gnome-calculator or jq on PATH and a silent GC log" \
+check "nested: perf refuses (exit 2), before busctl and without starting gnome-calculator, a run that is not live, one without gc-log=1 or replay=1, a stopped replay service, no gnome-calculator or jq on PATH, a silent GC log and a fixture with no layout to read its cards from" \
   "$perf_refusal_summary" \
-  "extra-argument=2/1 no-run=2/1/0/0 not-live=2/1/0/0 no-gc-log=2/1/0/0 no-replay=2/1/0/0 service-gone=2/1/0/0 no-calculator=2/1/0/0 no-jq=2/1/0/0 gc-log-silent=2/1/0/0 all-met=2/1/1/0 usage=1"
+  "extra-argument=2/1 no-run=2/1/0/0 not-live=2/1/0/0 no-gc-log=2/1/0/0 no-replay=2/1/0/0 service-gone=2/1/0/0 no-calculator=2/1/0/0 no-jq=2/1/0/0 gc-log-silent=2/1/0/0 no-layout=2/1/0/0 all-met=2/1/1/0 usage=1"
 
 # perf --pointer adds the pointer states, which point at the cockpit's monitor tile: it is perf's one option, taken
 # once and alone (anything else is a usage error before any run is looked for), and a run started with --no-cockpit
@@ -338,7 +470,7 @@ PERF_REFUSAL_ARGUMENTS=(--pointer)
 perf_pointer_usage_summary+=" card-alone=$(perf_refusal_verdict \
   "refusing: perf --pointer points at the cockpit's monitor tile, and the run started no cockpit service (--no-cockpit)" \
   "$PERF_STUBBED_PATH" "$PERF_COLLECTING_LOG" "${perf_live_run_values[@]}" gc-log=1 replay=1 no-cockpit=1)"
-perf_pointer_usage_summary+=" all-met=$(perf_refusal_verdict 'the Eval call failed' "$PERF_STUBBED_PATH" \
+perf_pointer_usage_summary+=" all-met=$(perf_refusal_verdict 'the Eval call failed' "$PERF_REAL_JQ_PATH" \
   "$PERF_COLLECTING_LOG" "${perf_live_run_values[@]}" gc-log=1 replay=1)"
 PERF_REFUSAL_ARGUMENTS=()
 check "nested: perf takes one option, --pointer, once and alone (a second word, a second --pointer or another option is a usage error, exit 2, before any run is looked for); --pointer refuses a run started with --no-cockpit before busctl and gnome-calculator, and reaches the nested shell in a run that meets every need" \
@@ -928,6 +1060,119 @@ perf_cockpit_setup_summary+=" fixture-cards=$(perf_fixture_drawn_cards_word)"
 check "nested: perf takes an enabled state's cockpit as set up only when the layer draws the fixture's cards (no layer, or a part of them, is not the cockpit drawn), no tile of it can be seen in the covered states and every one in visible-busy (none seen there is an uncover that did not land); a mismatch, or facts not of their types, is exit 2 naming the state and what was expected (needs jq)" \
   "$perf_cockpit_setup_summary" \
   "set-up: 0/0/1 0/0/1 0/0/1 0/0/1 tile-seen-while-covered: 2/1/0 partly-covered: 2/1/0 none-seen: 2/1/0 no-layer: 2/1/0 2/1/0 part-drawn: 2/1/0 2/1/0 not-of-types: 2/1/0 2/1/0 2/1/0 fixture-cards=same"
+# What a perf pass expects the layer to draw comes from the run's fixture as it is when the pass starts
+# (load_perf_fixture_cards): a run started with no --checks (its fixture written by start from the checkout's) expects
+# what it always did; one started with --checks the checks tile too; and the same run's fixture, edited to drop the
+# tile between two passes, has the second pass expect it no more. Each pass is a bash of its own, as each perf is.
+PERF_LIST_RUN="$WIRING_TMP/perf-list-run"
+if ! mkdir -p "$PERF_LIST_RUN/state" || ! : >"$PERF_LIST_RUN/state/run.values"; then
+  fatal "cannot lay out $PERF_LIST_RUN"
+fi
+nested_call write_run_cockpit_fixture "$PERF_LIST_RUN" 3600 1800000000000000 || fatal "cannot write $PERF_LIST_RUN's fixture"
+# perf_pass_lists <state for check_perf_cockpit_setup's drawn word> prints the pass's word, tiles, plates and parts,
+# then whether a visible-busy state drawing and showing that word is taken as set up; or how the load failed.
+perf_pass_lists() {
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  bash -c '
+    source "$1" || exit 99
+    load_perf_fixture_cards "$2" || { printf "load-failed"; exit 0; }
+    printf "word=%s tiles=[%s] plates=[%s] parts=[%s]" "$PERF_FIXTURE_DRAWN_CARD_IDS_WORD" "${PERF_TILE_CARD_IDS[*]}" \
+      "${PERF_FIXTURE_PLATE_PART_NAMES[*]}" "${PERF_REDIRECT_PART_NAMES[*]}"
+    check_perf_cockpit_setup visible-busy "$3" "$3" >/dev/null && printf " %s:set-up" "$3" || printf " %s:not" "$3"
+  ' perf-lists "$NESTED_SCRIPT" "$PERF_LIST_RUN" "$1"
+}
+# The lists a sourced script holds before any pass sets them: the run without --checks's, as a row below holds.
+# shellcheck disable=SC2016  # Expanded by the child bash.
+perf_source_lists="$(bash -c 'source "$1" || exit 99
+  printf "word=%s tiles=[%s] plates=[%s] parts=[%s]" "$PERF_FIXTURE_DRAWN_CARD_IDS_WORD" "${PERF_TILE_CARD_IDS[*]}" \
+    "${PERF_FIXTURE_PLATE_PART_NAMES[*]}" "${PERF_REDIRECT_PART_NAMES[*]}"' source-lists "$NESTED_SCRIPT")"
+WITHOUT_CHECKS_WORD='apps,connections,sessions,system'
+WITH_CHECKS_WORD='apps,checks,connections,sessions,system'
+no_checks_lists="$(perf_pass_lists "$WITHOUT_CHECKS_WORD")"
+perf_lists_summary="no-checks: $no_checks_lists"
+perf_lists_summary+=" as-sourced=$([[ "$no_checks_lists" == "$perf_source_lists "* ]] && printf same || printf "[%s]" "$perf_source_lists")"
+printf 'checks=fixture\n' >>"$PERF_LIST_RUN/state/run.values"
+nested_call add_checks_card_to_run_cockpit_fixture "$PERF_LIST_RUN" || fatal "cannot lay the checks tile out in $PERF_LIST_RUN"
+perf_lists_summary+=" checks: $(perf_pass_lists "$WITH_CHECKS_WORD")"
+perf_lists_summary+=" checks-old-word: $(perf_pass_lists "$WITHOUT_CHECKS_WORD")"
+if ! jq '(.state.layout.groups[] | select(.id == "agents") | .cards) -= ["checks"]' \
+  "$PERF_LIST_RUN/state/cockpit-fixture.json" >"$PERF_LIST_RUN/state/dropped.json" ||
+  ! mv "$PERF_LIST_RUN/state/dropped.json" "$PERF_LIST_RUN/state/cockpit-fixture.json"; then
+  fatal "cannot drop the checks tile from $PERF_LIST_RUN's fixture"
+fi
+perf_lists_summary+=" dropped: $(perf_pass_lists "$WITH_CHECKS_WORD")"
+jq '.state.layout = null' "$PERF_LIST_RUN/state/cockpit-fixture.start.json" >"$PERF_LIST_RUN/state/cockpit-fixture.json" \
+  || fatal "cannot write a fixture with no layout in $PERF_LIST_RUN"
+perf_lists_summary+=" no-layout: $(perf_pass_lists "$WITHOUT_CHECKS_WORD")"
+# perf loads them in a run with a cockpit, after its refusals and before it acts on the run (read from its definition,
+# whole lines), and says in its header what it judges by.
+perf_definition="$(nested_call declare -f perf_subcommand)"
+# shellcheck disable=SC2016  # Needles: the script's own lines, read as text.
+perf_load_line="$(grep -n -F '        load_perf_fixture_cards "$run_dir" || die' <<<"$perf_definition" | cut -d: -f1)"
+perf_traps_line="$(grep -n -x -F '    install_perf_exit_traps;' <<<"$perf_definition" | cut -d: -f1)"
+perf_lists_summary+=" loaded-before-acting=$([[ -n "$perf_load_line" && -n "$perf_traps_line" ]] && (( perf_load_line < perf_traps_line )) && printf yes || printf no)"
+# shellcheck disable=SC2016  # A needle: the script's own line, read as text.
+perf_lists_summary+=" only-with-a-cockpit=$(grep -c -x -F '    if [[ "$PERF_IS_CARD_ALONE" != true ]]; then' <<<"$perf_definition")"
+perf_lists_summary+=" header=[$(PERF_FIXTURE_DRAWN_CARD_IDS_WORD="$WITH_CHECKS_WORD" bash -c 'source "$1" || exit 99
+  PERF_FIXTURE_DRAWN_CARD_IDS_WORD="$2"; perf_fixture_cards_clause' header "$NESTED_SCRIPT" "$WITH_CHECKS_WORD")]"
+check "nested: each perf pass takes the cards to judge from the run's fixture as the pass starts: without --checks as before, with it the checks tile among the tiles (its old word then not set up), and after the tile is dropped from the fixture the second pass judges without it; a fixture with no layout is no list; perf loads them before acting, in a run with a cockpit, and names them in its header (needs jq)" \
+  "$perf_lists_summary" \
+  "no-checks: word=apps,connections,sessions,system tiles=[system apps connections sessions] plates=[plate-0 plate-1] parts=[layer system apps connections sessions plate-0 plate-1] apps,connections,sessions,system:set-up as-sourced=same checks: word=apps,checks,connections,sessions,system tiles=[system apps connections sessions checks] plates=[plate-0 plate-1] parts=[layer system apps connections sessions checks plate-0 plate-1] apps,checks,connections,sessions,system:set-up checks-old-word: word=apps,checks,connections,sessions,system tiles=[system apps connections sessions checks] plates=[plate-0 plate-1] parts=[layer system apps connections sessions checks plate-0 plate-1] apps,connections,sessions,system:not dropped: word=apps,connections,sessions,system tiles=[system apps connections sessions] plates=[plate-0 plate-1] parts=[layer system apps connections sessions plate-0 plate-1] apps,checks,connections,sessions,system:not no-layout: load-failed loaded-before-acting=yes only-with-a-cockpit=1 header=[; the cockpit is judged by the cards the run's fixture lays out as this pass starts: apps,checks,connections,sessions,system]"
+rm -rf "$PERF_LIST_RUN"
+
+# A perf pass that expects the checks tile and finds a state not set up says why when the run's checks fixture names
+# no gate (checks no-gate), which the extension draws without the tile the fixture names; it adds nothing for a state
+# whose gate is installed, the unreadable state, a run without --checks fixture (no fixture path), or a state that is
+# set up. Each case prints exit/the note's count/the state's cockpit lines. The states are the states file's own, as
+# start or `checks <state>` stamps them; this row runs the real jq.
+PERF_NO_GATE_NOTE="perf: the run's checks fixture names no gate (checks no-gate), so the cockpit is laid out without"
+PERF_NO_GATE_NOTE+=" the checks tile its fixture names: serve a state whose gate is installed, or drop the tile from"
+PERF_NO_GATE_NOTE+=" state/cockpit-fixture.json to judge without it"
+PERF_NO_GATE_DIR="$WIRING_TMP/perf-no-gate"
+mkdir -p "$PERF_NO_GATE_DIR" || fatal "cannot lay out $PERF_NO_GATE_DIR"
+for checks_state_name in no-gate running unreadable; do
+  nested_call stamped_checks_state "$checks_state_name" 1800000000000000 >"$PERF_NO_GATE_DIR/$checks_state_name.json" \
+    || fatal "cannot stamp the checks state $checks_state_name"
+done
+PERF_WITH_CHECKS_DRAWN_JSON='["apps","checks","connections","sessions","system"]'
+# perf_no_gate_verdict <checks fixture path, or empty> <layerCardIds JSON, also the ids seen> prints the case, for
+# visible-busy in a pass that expects the checks tile.
+perf_no_gate_verdict() {
+  local no_gate_answer no_gate_output no_gate_exit
+  no_gate_answer="{\"mode\":\"enabled\",\"visibleCardIds\":$2,\"layerCardIds\":$2,"
+  no_gate_answer+="\"cockpitRedirects\":$PERF_COCKPIT_DESIGNED_REDIRECTS_JSON,\"armedCockpitTimers\":[]}"
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  no_gate_output="$(bash -c 'source "$1" || exit 99
+    PERF_FIXTURE_DRAWN_CARD_IDS_WORD="$2"
+    PERF_CHECKS_FIXTURE_PATH="$3"
+    record_perf_cockpit_state visible-busy "$4"' no-gate "$NESTED_SCRIPT" "$WITH_CHECKS_WORD" "$1" "$no_gate_answer" 2>&1)"
+  no_gate_exit=$?
+  printf '%s/%s/%s' "$no_gate_exit" "$(grep -c -x -F "$PERF_NO_GATE_NOTE" <<<"$no_gate_output")" \
+    "$(grep -c -F "visible-busy: cockpit " <<<"$no_gate_output")"
+}
+perf_no_gate_summary="no-gate: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/no-gate.json" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" gate-installed: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/running.json" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" unreadable: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/unreadable.json" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" no-checks-fixture: $(perf_no_gate_verdict "" "$PERF_DRAWN_CARD_IDS_JSON")"
+perf_no_gate_summary+=" set-up: $(perf_no_gate_verdict "$PERF_NO_GATE_DIR/no-gate.json" "$PERF_WITH_CHECKS_DRAWN_JSON")"
+# perf sets the path only in a run with a cockpit whose checks are served from its checks fixture (its own lines).
+# shellcheck disable=SC2016  # A needle: the script's own line, read as text.
+perf_no_gate_summary+=" set-in-perf=$(grep -A1 -x -F '        if is_checks_fixture_run "$run_dir"; then' <<<"$perf_definition" \
+  | grep -c -x -F '            PERF_CHECKS_FIXTURE_PATH="$run_dir/$CHECKS_FIXTURE_RELATIVE_PATH";')"
+rm -rf "$PERF_NO_GATE_DIR"
+check "nested: perf's refusal of a state not set up adds that the run's checks fixture names no gate, so the cockpit is laid out without the checks tile, only when it does: not for a state whose gate is installed, the unreadable state, a run without a checks fixture, or a state set up (needs jq)" \
+  "$perf_no_gate_summary" \
+  "no-gate: 2/1/0 gate-installed: 2/0/0 unreadable: 2/0/0 no-checks-fixture: 2/0/0 set-up: 0/0/1 set-in-perf=1"
+
+# The harness's known card ids are the extension's own (lib/constants.js COCKPIT_DRAWN_CARD_IDS), in its order: a card
+# the extension starts to draw that the harness does not know would be left out of every list perf and check judge.
+EXTENSION_CONSTANTS_FILE="$REPO_ROOT/gnome-shell/extensions/resource-pulse@zvibaratz.github.io/lib/constants.js"
+extension_drawn_ids_json="$(sed -n "s/^export const COCKPIT_DRAWN_CARD_IDS = \(\[.*\]\);$/\1/p" "$EXTENSION_CONSTANTS_FILE" \
+  | tr "'" '"' | jq -c . 2>&1)"
+harness_known_ids_json="$(nested_constant_text COCKPIT_KNOWN_CARD_IDS_JSON | jq -c . 2>&1)"
+check "nested: the harness's known card ids (COCKPIT_KNOWN_CARD_IDS_JSON) are the extension's COCKPIT_DRAWN_CARD_IDS, in its order, the checks card among them (needs jq)" \
+  "harness=$harness_known_ids_json same=$([[ -n "$extension_drawn_ids_json" && "$extension_drawn_ids_json" == "$harness_known_ids_json" ]] && printf yes || printf 'no: %s' "$extension_drawn_ids_json")" \
+  'harness=["system","apps","connections","sessions","checks"] same=yes'
 
 # perf on a card-alone run (--no-cockpit): an enabled state is set up as named only with no layer, and a layer is exit
 # 2 naming the state and what it draws. Its end judges the counts and the one cockpit budget the card has with no
@@ -2056,7 +2301,7 @@ check "nested: perf's exit rests the pointer at its rest point (one more request
   "moved=3/1/0/0 not-moved=2/0/0/0 counting=4/1/1/0"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=62
+EXPECTED_ROWS=68
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

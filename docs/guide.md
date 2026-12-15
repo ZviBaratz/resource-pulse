@@ -690,11 +690,12 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   `lib/checksProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
   taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (58 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (59 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
   sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, the checks
-  queue it serves from a checks-gate of the row's own or from a fixture file, another machine's file in that gate, the
-  row holding their double to it and the row counting its threads, its lines under the journal, and
+  queue it serves from a checks-gate of the row's own or from a fixture file (every state of the nested harness's
+  among them), another machine's file in that gate, the row holding their double to it and the row counting its
+  threads, its lines under the journal, and
   the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
   built with cargo between edits.
@@ -1616,9 +1617,11 @@ scripts/resource-pulse-nested.sh start --gc-log --replay   # or: collections log
 scripts/resource-pulse-nested.sh start --replay --monitor-size 1536x960   # or: a monitor of another size
 scripts/resource-pulse-nested.sh start --replay --monitor-size 3840x2160 --monitor-scale 2   # or: a scaled one
 scripts/resource-pulse-nested.sh start --gc-log --replay --no-cockpit   # or: no cockpit service, the card alone
+scripts/resource-pulse-nested.sh start --replay --checks fixture   # or: the checks queue's tile, from a fixture
 scripts/resource-pulse-nested.sh eval 'Main.extensionManager.lookup("resource-pulse@zvibaratz.github.io").state'
 scripts/resource-pulse-nested.sh screenshot card.png 2600 40 470 200   # x y width height, optional
 scripts/resource-pulse-nested.sh scenario idle   # with --replay: idle, light, busy or strained (busy until asked)
+scripts/resource-pulse-nested.sh checks held   # with --checks fixture: another state of the checks queue
 RESOURCE_PULSE_NESTED_LIFETIME_SECONDS=3600 scripts/resource-pulse-nested.sh start --gc-log --replay   # for check cockpit
 nohup scripts/resource-pulse-nested.sh check cockpit >check.txt 2>&1   # with --gc-log --replay and no window yet
 scripts/resource-pulse-nested.sh window herdr-probe   # a small window, the cockpit's one window candidate
@@ -1708,6 +1711,45 @@ refuses the run before either service starts.
   template's: at the default text size, at least 1229 × 664 with its groups side by side or 619 × 984 stacked,
   [Drawing the cockpit](#drawing-the-cockpit)); on a smaller one the cockpit is held back, `perf` stops with exit 2
   and `check cockpit` finds no layer.
+
+**The checks queue's tile.** The fixture's layout names no `checks` tile, so a run draws none unless
+`start --checks <fixture|gate>` asks for it, once, and only with the cockpit (`--no-cockpit` with it is a usage
+error). Either mode lays the tile out right after `sessions` in the agents group, in the served fixture and in the
+copy kept as written, and records `checks=<mode>` in `state/run.values`; a run without it is laid out, and its
+sampler started, exactly as before.
+- **`--checks fixture`** serves the queue from the run's `state/checks-fixture.json`, written at the start from the
+  `running` state of `gnome-shell/tests/fixtures/checks/nested-states.json`, its times stamped then. Without
+  `--replay` the sampler is started with `--checks-fixture` naming that file too
+  ([The checks queue the sampler serves](#the-checks-queue-the-sampler-serves)); with `--replay` the replay service
+  serves `Checks1` from it, under the sampler's rules: it reads the file only while a watch is held, or once for a
+  `GetChecks` with none, looks at the file's time once a tick, right after its `Sample`, reads it again only when that
+  time changed, and sends one `ChecksChanged` when the checks differ by the rule of `lib/checksHour.js`. It takes the
+  payloads from the run's copy of the extension, with no timer of its own. Without `--checks fixture` it serves no
+  `Checks1`.
+- **`checks <state>`** rewrites that file in one rename from another state of the states file, its times stamped
+  now, and prints what it wrote; the service takes it at its next tick. The states: `running` (one check running, 18
+  waiting, five listed), `running-long-label` (a 64-character label), `two-running`, `between` (nothing running, the
+  latest ended 20 s ago, checks waiting), `held` (held for 3 minutes, "waiting for memory"), `held-long` (6 minutes),
+  `idle` (nothing running or waiting, the latest ended 7 minutes ago), `no-gate` (no checks-gate) and `unreadable`
+  (the queue could not be read). Any other word is a usage error, and a run not started with `--checks fixture`, not
+  live, or whose service is not running is refused (exit 2), with nothing written.
+- **`--checks gate`** gives the sampler no checks fixture: it reads checks-gate's own folders, as it would on the
+  desktop, from the run's environment, which are the run's own: `run/checks` under its runtime dir and
+  `home/.local/state/checks` under its HOME. `start` makes both empty and 0700, records them (`checks-runtime-dir=`,
+  `checks-state-dir=`) and names them on stderr, for tickets to be copied in; checks-gate's files are read only
+  from these folders. The sampler still follows each ticket's pid through `/proc`, as it reads `/proc` in every run
+  with the real service, so a ticket copied from a live gate leads it to that live process. The replay service reads
+  no gate, so `--checks gate` with `--replay` is a usage error.
+- `perf` and `check cockpit` judge the cards the run's fixture lays out among those the extension draws: `perf` reads
+  them as each pass starts, so a tile dropped from the fixture between two passes is not judged in the second, and
+  `check cockpit` when it starts. Every step of `check cockpit` puts back `state/cockpit-fixture.start.json`, so the
+  served layout must equal that copy's, or the check refuses the run: to judge another layout, one without the checks
+  tile say, edit both `state/cockpit-fixture.json` and `state/cockpit-fixture.start.json` before the check starts.
+  The checks tile is judged as every tile is, drawn through its own texture.
+- Both need a checks state whose gate is installed, any state but `no-gate`. With `no-gate` the extension lays the
+  cockpit out without the checks tile while the fixture still names it, so `perf` stops at its first enabled state as
+  not set up (its refusal names the `no-gate` state) and `check cockpit` would look for a tile that is not drawn. To
+  judge without the tile, drop it from the fixture instead (from both copies for `check cockpit`).
 
 **Driving the cockpit.** Three requests act on the drawn cockpit, each only in a live run:
 
@@ -1904,7 +1946,8 @@ scripts/resource-pulse-nested.sh stop
   whether St's animations are on in the nested shell: with them off, no fade is drawn or counted. It needs
   `gnome-calculator` and `jq`; a count it could not take is exit 2, never a pass.
   A nested run whose monitor holds the cockpit draws it from its fixture, so in the covered states every tile is
-  covered and in the visible state every tile is visible; after each enabled state's counts `perf`
+  covered and in the visible state every tile is visible (the tiles the fixture lays out as the pass starts, the
+  checks queue's with `--checks`); after each enabled state's counts `perf`
   reads the cockpit (a line a state, beginning `<state>: cockpit`), and a second verdict line names each broken
   cockpit budget, the last
   three rows above. A state not set up as it is named stops it with exit 2.
@@ -2687,16 +2730,16 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1915 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1916 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (30 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
-- `scripts/test-resource-pulse-bus.sh` (83 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
+- `scripts/test-resource-pulse-bus.sh` (86 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
   sessions' and its checks queue's among them), the cockpit's D-Bus face and entry point, the clients of both, and
-  where the extension takes the sessions from.
+  where the extension takes the sessions from, and the checks queue the nested harness's replay service serves.
 - `scripts/test-resource-pulse-cockpit-memory.sh` (8 checks): the cockpit service's memory over 1900 network samples
   with a watch held, in a copy of the service whose scheduler runs a hundred times faster: with its unit's allocator
   settings, with those and without the JS engine's compilers, where growth is judged, and with glibc's defaults as the
@@ -2710,11 +2753,12 @@ CI's steps, to every table.
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (67 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (62 checks): the nested-shell harness before anything starts: its usage,
-  eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
-- `scripts/test-resource-pulse-nested-runs.sh` (70 checks): the harness's stop and start, the supervisor's exit, and
-  the run start prepares: its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (51 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested.sh` (68 checks): the nested-shell harness before anything starts: its usage,
+  eval's run lookup, scenario, `checks <state>` and perf, the cards each pass judges, `perf --pointer`'s states and
+  their verdict included.
+- `scripts/test-resource-pulse-nested-runs.sh` (73 checks): the harness's stop and start, the supervisor's exit, and
+  the run start prepares: its buses, environment, services, build, fixture, checks queue and monitor config.
+- `scripts/test-resource-pulse-nested-check.sh` (52 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (11 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

@@ -6,8 +6,10 @@
 //   every `start --replay` run publishes, the same in every run of every version of the extension, and when a
 //   `scenario` request restarts it; and the apps its snapshots carry, read as the extension reads them, ranked
 //   afresh as often as the real sampler scans them (ReplayAppScanner, and replay-service.js's use of it, read as text:
-//   the service runs at import, so no row can load it); strained's cycle of pressure and swap; and the histories it
-//   publishes (ReplayHistories), the pressure histories included, read as the extension reads them.
+//   the service runs at import, so no row can load it); strained's cycle of pressure and swap; the histories it
+//   publishes (ReplayHistories), the pressure histories included, read as the extension reads them; and its checks
+//   queue (`--checks fixture`), whose wiring is read as text here and whose serving has rows on a private bus
+//   (replay-checks-dbus.test.js).
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {isNestedRunRuntimeDir} from './nested/resource-pulse-nested-unsafe-mode@local/nestedRun.js';
@@ -427,6 +429,35 @@ test('replay service: each scenario\'s snapshots take their apps from one Replay
         rankedEverySnapshot: countOf(serviceText, 'replayApps('),
     }, {
         imported: 1, intervalFromTheExtension: 1, scannerPerScenario: 1, appsFromTheScanner: 1, rankedEverySnapshot: 0,
+    });
+});
+
+test('replay service: it serves Checks1 only when given a checks fixture, by the double\'s own class over that file ' +
+    '(ChecksServer over ChecksFileGate), with the given extension\'s checks protocol and rule of a change, and looks ' +
+    'at the file once a tick, right after the Sample is sent, with no timer of its own', () => {
+    const serviceText = replayServiceTextOnOneLine();
+    const sampleThenChecksLook = 'this._exportedObject.emit_signal(this._protocol.SAMPLE_SIGNAL_NAME, ' +
+        'sampleParameters); // The checks queue\'s one look a tick, right after the Sample, as the sampler takes it: ' +
+        'nothing with no watch. this._checksServer?.tick(); }';
+    assertEqual({
+        imported: countOf(serviceText, "import {ChecksFileGate} from './checksFileGate.js'; " +
+            "import {ChecksServer} from './checksServer.js';"),
+        madeOnlyWithAFixture: countOf(serviceText, 'if (this._checksFixturePath !== null) this._startServingChecks();'),
+        serverMade: countOf(serviceText, 'new ChecksServer('),
+        overTheFile: countOf(serviceText, 'const checksGate = new ChecksFileGate(this._checksFixturePath,'),
+        modulesOnlyWithAFixture: countOf(serviceText,
+            'if (!isServingChecks) return {constants, protocol, checksModules: null};'),
+        fromTheExtension: countOf(serviceText, 'const checksProtocol = await ' +
+            'import(moduleUri(EXTENSION_CHECKS_PROTOCOL_RELATIVE_PATH)); const {isSameChecks} = await ' +
+            'import(moduleUri(EXTENSION_CHECKS_HOUR_RELATIVE_PATH));'),
+        fixtureIsTheSecondArgument: countOf(serviceText,
+            'const [extensionDirectoryPath, checksFixturePath = null] = argv;'),
+        lookAfterTheSample: countOf(serviceText, sampleThenChecksLook),
+        looks: countOf(serviceText, '_checksServer?.tick('),
+        timers: countOf(serviceText, 'timeout_add'),
+    }, {
+        imported: 1, madeOnlyWithAFixture: 1, serverMade: 1, overTheFile: 1, modulesOnlyWithAFixture: 1,
+        fromTheExtension: 1, fixtureIsTheSecondArgument: 1, lookAfterTheSample: 1, looks: 1, timers: 1,
     });
 });
 
