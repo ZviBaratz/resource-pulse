@@ -678,6 +678,147 @@ check "nested: a TERM or an INT to check cockpit alone, landing after perf's for
   "TERM=$(check_perf_fork_gap_run TERM) INT=$(check_perf_fork_gap_run INT)" \
   "TERM=143/restored/resourcePulseCockpitCheck:dropdown-close order=[put-back returned ] perf=ended INT=130/restored/resourcePulseCockpitCheck:dropdown-close order=[put-back returned ] perf=ended"
 
+# The same gap at the script's other background jobs: perf's window and its
+# cost job, each ended by perf's exit by the pid it recorded, and a probe
+# window, which an exit (check cockpit's, stop) finds only by its record under
+# state/windows/, written after the pid. A signal there is sent as above, by
+# the process to itself from a DEBUG trap: at the pid's assignment, and for a
+# probe window also between the pid and its record. The job is a stand-in
+# that registers itself (so the table's exit ends one a stopped table leaves)
+# and waits FORK_GAP_JOB_LIFETIME_SECONDS unless signalled, far above the
+# STAND_IN_GONE_WAIT_TENTHS stand_in_fate waits for it to be gone: ended can
+# only be the TERM of an exit, left-running only a job no exit could find.
+FORK_GAP_JOB_LIFETIME_SECONDS=30
+FORK_GAP_JOB_BIN="$WIRING_TMP/fork-gap-job-bin"
+FORK_GAP_JOB_RECORDS="$WIRING_TMP/fork-gap-job"
+FORK_GAP_JOB_PID_RECORD="$WIRING_TMP/fork-gap-job-pid"
+install_stub "$FORK_GAP_JOB_BIN" job "$(check_window_stand_in_source "$FORK_GAP_JOB_RECORDS.launches" \
+  "$FORK_GAP_JOB_RECORDS.env-names" "$FORK_GAP_JOB_RECORDS.env-values" "$CHECK_WINDOW_BLOCK" \
+  "$FORK_GAP_JOB_LIFETIME_SECONDS" "$TABLE_STAND_IN_REGISTRY")"
+FORK_GAP_JOB_SCRIPT_PATH="$(readlink -f -- "$FORK_GAP_JOB_BIN/job")" || fatal "cannot resolve $FORK_GAP_JOB_BIN/job"
+CHECK_STUB_WINDOW_SCRIPT_PATH="$(readlink -f -- "$CHECK_STUB_BIN/gjs")" || fatal "cannot resolve $CHECK_STUB_BIN/gjs"
+# The definitions a fork-gap case's bash evaluates: a DEBUG trap (functrace) that, once, in the script's own process,
+# at the command FORK_GAP_COMMAND names, records `$!` (the job's pid already) and sends FORK_GAP_SIGNAL to itself.
+# shellcheck disable=SC2016  # Evaluated by the case's bash.
+FORK_GAP_SIGNAL_DEFINITIONS='
+  signal_at_fork_gap() {
+    [[ -z "${FORK_GAP_SIGNAL_SENT:-}" && "$BASH_COMMAND" == $FORK_GAP_COMMAND ]] && (( BASHPID == $$ )) || return 0
+    FORK_GAP_SIGNAL_SENT=1
+    printf "%s\n" "$!" >"$FORK_GAP_JOB_PID_RECORD"
+    kill -s "$FORK_GAP_SIGNAL" "$$"
+  }
+  arm_fork_gap_signal() {
+    set -o functrace
+    trap signal_at_fork_gap DEBUG
+  }'
+# fork_gap_job_fate <script's canonical path> prints what became of the job whose pid the DEBUG trap recorded.
+fork_gap_job_fate() {
+  local job_pid=""
+  read -r job_pid 2>/dev/null <"$FORK_GAP_JOB_PID_RECORD"
+  stand_in_fate "$job_pid" "$1"
+}
+# perf_fork_gap_run <window or cost-job> <TERM or INT> prints <perf's exit>/<the job's fate>: perf's own exit
+# handling (install_perf_exit_traps, end_perf_run) on the check's run, with no bus, so its put-back ends its window
+# and its cost job alone. The job is the stand-in: as the window's command, and as the cost script (its `env` then
+# the stand-in), which a signal at its pid's assignment keeps from ever running its tick median.
+perf_fork_gap_run() {
+  local perf_exit_status
+  make_check_run yes gc-log=1 replay=1
+  : >"$FORK_GAP_JOB_PID_RECORD"
+  # shellcheck disable=SC2016  # Expanded by the case's bash.
+  env --default-signal=INT "${LIVE_SETTINGS_BARRIER[@]}" FORK_GAP_SIGNAL="$2" \
+    FORK_GAP_JOB_PID_RECORD="$FORK_GAP_JOB_PID_RECORD" FORK_GAP_JOB_STAND_IN="$FORK_GAP_JOB_BIN/job" bash -c '
+      source "$1" || exit 99
+      eval "$2"
+      install_perf_exit_traps
+      case "$3" in
+        window)
+          FORK_GAP_COMMAND="PERF_WINDOW_PID=\$!"
+          arm_fork_gap_signal
+          start_perf_window "$4" "" "$FORK_GAP_JOB_STAND_IN" ;;
+        cost-job)
+          env() { exec "$FORK_GAP_JOB_STAND_IN"; }
+          FORK_GAP_COMMAND="PERF_COST_JOB_PID=\$!"
+          arm_fork_gap_signal
+          measure_perf_window "$4" "$$" ;;
+      esac
+      exit 99
+    ' perf-fork-gap "$NESTED_SCRIPT" "$FORK_GAP_SIGNAL_DEFINITIONS" "$1" "$CHECK_RUN" >/dev/null 2>&1
+  perf_exit_status=$?
+  printf '%s/%s' "$perf_exit_status" "$(fork_gap_job_fate "$FORK_GAP_JOB_SCRIPT_PATH")"
+}
+perf_fork_gap_summary=""
+for fork_gap_job in window cost-job; do
+  for fork_gap_signal in TERM INT; do
+    perf_fork_gap_summary+="$fork_gap_job-$fork_gap_signal=$(perf_fork_gap_run "$fork_gap_job" "$fork_gap_signal") "
+  done
+done
+check "nested: a TERM or an INT to perf, landing after the fork of its window or of its cost job and before perf records that job's pid, still has perf's exit end the job, and exit 143 or 130" \
+  "$perf_fork_gap_summary" \
+  "window-TERM=143/ended window-INT=130/ended cost-job-TERM=143/ended cost-job-INT=130/ended "
+
+# check_window_fork_gap_run <pid or record> <TERM or INT> prints exit/fixture/the check's last in-shell request
+# window=<the first probe window's fate>: the signal lands in the check's windows step, at that window's pid's
+# assignment (pid) or between the pid and its record (record).
+check_window_fork_gap_run() {
+  local fork_gap_command='OPENED_WINDOW_PID=$!'
+  [[ "$1" == record ]] && fork_gap_command='window_starttime=*'
+  : >"$FORK_GAP_JOB_PID_RECORD"
+  # shellcheck disable=SC2016  # Evaluated by the check's bash.
+  FORK_GAP_SIGNAL="$2" FORK_GAP_COMMAND="$fork_gap_command" FORK_GAP_JOB_PID_RECORD="$FORK_GAP_JOB_PID_RECORD" \
+    CHECK_STUB_OVERRIDES="$FORK_GAP_SIGNAL_DEFINITIONS"'
+      eval "script_$(declare -f start_probe_window)"
+      start_probe_window() {
+        arm_fork_gap_signal
+        script_start_probe_window "$@"
+      }' check_cockpit_stubbed "$CHECK_ANSWERS"
+  printf '%s/%s/%s window=%s' "$CHECK_STUB_EXIT" "$(cmp -s "$CHECK_RUN_FIXTURE" \
+    "$CHECK_RUN/state/cockpit-fixture.start.json" && printf restored || printf changed)" \
+    "$(tail -n 1 "$CHECK_CALLS" | tr ' ' ':')" "$(fork_gap_job_fate "$CHECK_STUB_WINDOW_SCRIPT_PATH")"
+  nested_call end_recorded_windows "$CHECK_RUN" >/dev/null 2>&1
+}
+# window_fork_gap_run <pid or record> <TERM or INT> prints <window's exit>/<the window's fate once stop's
+# end_recorded_windows has run>: `window`, which keeps the default actions, is signalled at its window's pid's
+# assignment (pid) or between the pid and its record (record); it must leave the window recorded, so that stop can
+# end it.
+window_fork_gap_run() {
+  local window_exit_status fork_gap_command='OPENED_WINDOW_PID=$!'
+  [[ "$1" == record ]] && fork_gap_command='window_starttime=*'
+  make_check_run yes
+  : >"$FORK_GAP_JOB_PID_RECORD"
+  # shellcheck disable=SC2016  # Expanded by the case's bash.
+  env --default-signal=INT "${LIVE_SETTINGS_BARRIER[@]}" RESOURCE_PULSE_NESTED_DIR="$CHECK_RUN" \
+    PATH="$CHECK_STUB_BIN:$PATH" CHECK_STUB_ANSWERS="$CHECK_ANSWERS" CHECK_STUB_CALLS="$CHECK_CALLS" \
+    CHECK_STUB_SHELL_LOG="$CHECK_RUN/log/shell.log" FORK_GAP_SIGNAL="$2" FORK_GAP_COMMAND="$fork_gap_command" \
+    FORK_GAP_JOB_PID_RECORD="$FORK_GAP_JOB_PID_RECORD" bash -c '
+      source "$1" || exit 99
+      sleep() { :; }
+      eval "$2"
+      arm_fork_gap_signal
+      window_subcommand fork-gap
+      exit 99
+    ' window-fork-gap "$NESTED_SCRIPT" "$FORK_GAP_SIGNAL_DEFINITIONS" >/dev/null 2>&1
+  window_exit_status=$?
+  nested_call end_recorded_windows "$CHECK_RUN" >/dev/null 2>&1
+  printf '%s/%s' "$window_exit_status" "$(fork_gap_job_fate "$CHECK_STUB_WINDOW_SCRIPT_PATH")"
+}
+window_fork_gap_summary=""
+for fork_gap_point in pid record; do
+  for fork_gap_signal in TERM INT; do
+    window_fork_gap_summary+="check-$fork_gap_point-$fork_gap_signal=$(check_window_fork_gap_run "$fork_gap_point" \
+      "$fork_gap_signal") "
+  done
+done
+for fork_gap_point in pid record; do
+  for fork_gap_signal in TERM INT; do
+    window_fork_gap_summary+="window-$fork_gap_point-$fork_gap_signal=$(window_fork_gap_run "$fork_gap_point" \
+      "$fork_gap_signal") "
+  done
+done
+check "nested: a TERM or an INT landing after a probe window's fork and before its record is written still has the window ended: check cockpit's exit ends it, puts the run's fixture back, closes the dropdown and exits 143 or 130; \`window\` records it before it dies, so stop ends it" \
+  "$window_fork_gap_summary" \
+  "check-pid-TERM=143/restored/resourcePulseCockpitCheck:dropdown-close window=ended check-pid-INT=130/restored/resourcePulseCockpitCheck:dropdown-close window=ended check-record-TERM=143/restored/resourcePulseCockpitCheck:dropdown-close window=ended check-record-INT=130/restored/resourcePulseCockpitCheck:dropdown-close window=ended window-pid-TERM=143/ended window-pid-INT=130/ended window-record-TERM=143/ended window-record-INT=130/ended "
+
 # A child bash forks for a background job or a pipeline holds its parent's EXIT
 # trap for a moment, and a TERM to the process group just then ends the child
 # through it. Only the process that installed the trap may put the run back. No
@@ -774,7 +915,7 @@ check "a row's own stand-ins none of its endings reached end by their own lifeti
   "$abandoned_summary" "exit-case=ended session-window=ended session=ended"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=11
+EXPECTED_ROWS=13
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
