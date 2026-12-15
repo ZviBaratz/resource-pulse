@@ -36,6 +36,9 @@ function sessionRow(name, state, cells = {}) {
     };
 }
 
+/** Names the app that opens each destination, as the shell would with Resources and Settings installed. */
+const EVERY_APP_INSTALLED = destination => (destination.kind === 'resources' ? 'Resources' : 'Settings');
+
 /**
  * @param {object} [overrides] - The readings that differ from a quiet machine with every source live.
  * @returns {object} The readings a caption's tooltip is built from.
@@ -43,9 +46,10 @@ function sessionRow(name, state, cells = {}) {
 function captionReadings(overrides = {}) {
     return {
         litCaptions: [], sessionRows: [], pressureAvg10: {cpu: 0, memory: 0, io: 0}, lastSampleClockLabel: '14:02',
-        swapOnDisk: {diskBytes: 0, growthBytes: 0}, connectivity: 'full', mountRows: [], staleSourceIds: [],
+        swapOnDisk: {diskBytes: 0, growthBytes: 0}, connectivity: 'full', uplinkKind: 'wifi', mountRows: [],
+        staleSourceIds: [],
         lastAnswerClockLabelBySourceId: {sampler: '14:02', sessions: '14:01', network: '14:00', mounts: '13:59'},
-        isCockpitServiceGone: false, ...overrides,
+        isCockpitServiceGone: false, destinationOpenerNameOf: EVERY_APP_INSTALLED, ...overrides,
     };
 }
 
@@ -199,6 +203,33 @@ test('cockpitTooltipLines: Offline says what NetworkManager reports and that it 
         ['Offline: NetworkManager reports unknown; lights at none'],
         ['Offline: no reading from NetworkManager'],
     ]));
+
+test('cockpitTooltipLines: Offline lit says last where a click goes: Wi-Fi settings, or Network settings while the ' +
+    'uplink is wired; a lit wait or Swapping says Resources; with no app installed to open it, none says a ' +
+    'destination', () => {
+    const offlineLit = {connectivity: 'none', litCaptions: [CockpitCaption.OFFLINE]};
+    const noAppInstalled = {destinationOpenerNameOf: () => null};
+    const lastLineOf = (caption, overrides) => tooltipLines.captionTooltipLines(caption, captionReadings(overrides))
+        .at(-1);
+    assertEqual([
+        lastLineOf(CockpitCaption.OFFLINE, {...offlineLit, uplinkKind: 'wifi'}),
+        lastLineOf(CockpitCaption.OFFLINE, {...offlineLit, uplinkKind: 'wired'}),
+        lastLineOf(CockpitCaption.OFFLINE, {...offlineLit, uplinkKind: null}),
+        lastLineOf(CockpitCaption.OFFLINE, {...offlineLit, ...noAppInstalled}),
+        lastLineOf(MachineCaption.SWAPPING, {
+            swapOnDisk: {diskBytes: GIB, growthBytes: 12 * MIB}, litCaptions: [MachineCaption.SWAPPING],
+            ...noAppInstalled,
+        }),
+        lastLineOf(MachineCaption.CPU_WAIT, {
+            pressureAvg10: {cpu: 40, memory: 0, io: 0}, litCaptions: [MachineCaption.CPU_WAIT], ...noAppInstalled,
+        }),
+    ], [
+        '↗ Wi-Fi settings', '↗ Network settings', '↗ Wi-Fi settings',
+        'Offline: NetworkManager reports none; lights at none',
+        'Swapping: swap on disk grew 12M in the last 10 s, now 1.0G; lights while it grows 1M or more in 10 s',
+        'CPU wait: stalled 40% of the last 10 s; lights from 25%',
+    ]);
+});
 
 test('cockpitTooltipLines: Mount names each mount whose size query failed or did not answer, at most ' +
     'MOUNT_TOOLTIP_LIMIT, and its rule; an automount point is no fault; with none, and with no live reading, it ' +

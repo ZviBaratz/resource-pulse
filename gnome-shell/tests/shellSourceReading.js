@@ -1,6 +1,6 @@
 // Reading the shell modules' own code under plain gjs, which cannot load St: a file's text, one of its functions or
-// methods compiled from that text onto a stand-in, one of its module constants evaluated from its text, and a
-// stylesheet's rules.
+// methods compiled from that text onto a stand-in, its exported functions or classes, one of its module constants
+// evaluated from its text, and a stylesheet's rules.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -126,6 +126,8 @@ export function stylesheetRulesOf(stylesheetText) {
 const MODULE_IMPORT_PATTERN = /^import\s[\s\S]*?;$/gm;
 /** What opens an exported function's declaration. */
 const EXPORTED_FUNCTION_PATTERN = /^export (?:async )?function (\w+)\(/gm;
+/** What opens an exported class's declaration. */
+const EXPORTED_CLASS_PATTERN = /^export class (\w+) /gm;
 
 /**
  * A shell module's exported functions, its own text run whole with its import statements taken out and the names they
@@ -144,4 +146,24 @@ export function exportedFunctionsOf(sourceFile, scope) {
     // eslint-disable-next-line no-new-func
     const makeFunctions = new Function(...scopeNames, `${moduleText}\nreturn {${functionNames.join(', ')}};`);
     return makeFunctions(...scopeNames.map(name => scope[name]));
+}
+
+/**
+ * A shell module's exported classes, its own text run whole with its import statements taken out and the names they
+ * bound handed in instead, as exportedFunctionsOf does. A name it reads and is not handed fails the call that reads
+ * it.
+ *
+ * @param {string} sourceFile - Path relative to the extension directory.
+ * @param {Object<string, *>} scope - What stands for each name the module imports, and for the shell's globals.
+ * @returns {Object<string, Function>} Its exported classes, by name.
+ */
+export function exportedClassesOf(sourceFile, scope) {
+    const sourceText = readExtensionFile(sourceFile);
+    const classNames = [...sourceText.matchAll(EXPORTED_CLASS_PATTERN)].map(([, className]) => className);
+    const moduleText = sourceText.replace(MODULE_IMPORT_PATTERN, '').replace(/^export /gm, '');
+    const scopeNames = Object.keys(scope);
+    // The extension's own module, read from this repository's file and bound to the given names.
+    // eslint-disable-next-line no-new-func
+    const makeClasses = new Function(...scopeNames, `${moduleText}\nreturn {${classNames.join(', ')}};`);
+    return makeClasses(...scopeNames.map(name => scope[name]));
 }

@@ -64,6 +64,7 @@ import './hoveredCaptionTooltip.test.js';
 import './cockpitPointerGlue.test.js';
 import './clickDestinations.test.js';
 import './clickDestinationsGlue.test.js';
+import './destinations.test.js';
 import './plateCaptions.test.js';
 import './plateCells.test.js';
 import './measuredLengths.test.js';

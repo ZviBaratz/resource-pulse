@@ -67,6 +67,9 @@
 // path for the session that has waited longest, resolved from the sessions the client holds at the click
 // (lib/sessionOrder.js longestWaitingSessionOf); with none waiting by then it does nothing. A caption's tooltip is
 // built when it is hovered, from what the indicator lights and both clients hold then (_captionTooltipLinesNow).
+// Every other click goes to a place (Resources, a settings panel, an app, a folder) through one opener made at enable
+// (destinations.js DestinationOpener), which also says what an installed app opens, so a part whose app is not
+// installed takes no click; a lit caption's place is resolved at the click (_litCaptionDestinationNow).
 //
 // This runs inside gnome-shell, the Wayland compositor, so a mistake here destabilises the whole desktop. Without
 // the unlock-dialog session mode the shell disables the extension whenever that mode is pushed and enables it
@@ -111,13 +114,14 @@ import {CockpitClient} from './cockpitClient.js';
 import {CockpitLayer} from './cockpitLayer.js';
 import {CockpitLengthsMeasurer} from './cockpitLengthsMeasurer.js';
 import {formatClockLabel} from './cockpitSourceDrawing.js';
+import {DestinationOpener} from './destinations.js';
 import {DisplayConfigReader} from './displayConfig.js';
 import {PulseIndicator} from './indicator.js';
 import {PulseClient} from './pulseClient.js';
 import {
     AgentsTrackRecorder, cockpitClientSessionsReading, cockpitClientSessionsSource, presentWorkingCount,
 } from './lib/agentsTrack.js';
-import {captionTooltipReadingsOf} from './lib/captionTooltipReadings.js';
+import {captionTooltipReadingsOf, litCaptionReachableDestinationOf} from './lib/captionTooltipReadings.js';
 import {isChecksWatchWanted} from './lib/checksPresence.js';
 import {
     COCKPIT_SYSTEM_CARD_ID, COVER_FALLBACK_INTERVAL_SECONDS, CockpitClientEventType,
@@ -260,6 +264,9 @@ export default class ResourcePulseExtension extends Extension {
         // the checks only while the layout names the card.
         this._checksSource = null;
         this._indicator = null;
+        // Where a cockpit click goes, and what an installed app opens (destinations.js): made at enable, destroyed at
+        // disable, as it follows the installed apps.
+        this._destinationOpener = null;
         this._lengthsMeasurer = null;
         // The actor the measurer builds its hidden labels under, kept on the cockpit monitor (_newLengthsAnchor).
         this._lengthsAnchor = null;
@@ -390,6 +397,7 @@ export default class ResourcePulseExtension extends Extension {
             this._followOverviewWithDetailWatch();
             this._followHistoriesForAgentsTrack();
             this._lengthsMeasurer = this._newLengthsMeasurer();
+            this._destinationOpener = new DestinationOpener({errorLog: this._errorLog});
             this._indicator = new PulseIndicator(this._client, {
                 cockpitClient: this._cockpitClient, errorLog: this._errorLog,
                 onSessionActivated: sessionId => this._activateSession(sessionId),
@@ -397,6 +405,8 @@ export default class ResourcePulseExtension extends Extension {
                 onLitCaptionsChanged: (litCaptions, {mayFade}) => this._layer?.setLights(litCaptions, {mayFade}),
                 onWaitingActivated: () => this._activateLongestWait(),
                 captionTooltipLinesNow: caption => this._captionTooltipLinesNow(caption),
+                litCaptionDestinationNow: caption => this._litCaptionDestinationNow(caption),
+                onDestinationActivated: destination => this._destinationOpener?.open(destination),
             });
             Main.panel.addToStatusArea(this.uuid, this._indicator, systemMenuPanelIndex(), PANEL_BOX);
             this._followDropdown();
@@ -1927,6 +1937,8 @@ export default class ResourcePulseExtension extends Extension {
             onWaitingActivated: () => this._activateLongestWait(),
             captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
                 this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
+            litCaptionDestinationNow: plateCaption => this._litCaptionDestinationNow(plateCaption),
+            destinationOpener: this._destinationOpener,
             sessionsSidePaddingPx: sheet.sessions.sidePaddingPx, layout,
             checksSourceNow: () => this._checksSource,
         });
@@ -2015,6 +2027,7 @@ export default class ResourcePulseExtension extends Extension {
             const readings = captionTooltipReadingsOf({
                 litCaptions: this._indicator?.litCaptions ?? null, pulseClient: this._client,
                 cockpitClient: this._cockpitClient, formatClockLabel,
+                destinationOpenerNameOf: destination => this._destinationOpenerNameOf(destination),
             });
             return plateCaptionTooltipLines(caption, readings, standsForSourceIds) ?? [];
         } catch (error) {
@@ -2023,6 +2036,33 @@ export default class ResourcePulseExtension extends Extension {
                 CAPTION_TOOLTIP_FAILURE_LOG_KEY);
             return [];
         }
+    }
+
+    /**
+     * Where a click on a lit caption goes now, other than "Waiting on you": its place, Offline's by the live uplink
+     * (lib/captionTooltipReadings.js litCaptionReachableDestinationOf), where an installed app opens it. Read at the
+     * draw, at an enter and at the click, so a click goes where the caption's tooltip says.
+     *
+     * @param {string} caption - The caption: a PlateCaption value, or a caption's id.
+     * @returns {import('./lib/clickDestinations.js').ReachableDestination|null} The place and its words; null for a
+     *     caption that goes nowhere, or whose app is not installed.
+     */
+    _litCaptionDestinationNow(caption) {
+        return litCaptionReachableDestinationOf(caption, {
+            cockpitClient: this._cockpitClient,
+            destinationOpenerNameOf: destination => this._destinationOpenerNameOf(destination),
+        });
+    }
+
+    /**
+     * Names the installed app that opens a place, through the opener of this enable.
+     *
+     * @param {import('./lib/clickDestinations.js').Destination} destination - The place.
+     * @returns {string|null} The app's name; null where none opens it, and with no opener (before enable, after
+     *     disable).
+     */
+    _destinationOpenerNameOf(destination) {
+        return this._destinationOpener?.openerNameOf(destination) ?? null;
     }
 
     /**
@@ -2092,7 +2132,8 @@ export default class ResourcePulseExtension extends Extension {
      * recorder across the disable (it is kept, not cleared), removes the pending cover check, the fallback timeout and
      * a pending placement, and cancels the DisplayConfig read; then destroys the layer, the card (which also takes it
      * out of the background group), the indicator, the measurer (after the indicator, which reads it), the
-     * measurer's anchor (after the measurer, which follows its destroy) and the clients. Each step runs under its own
+     * measurer's anchor (after the measurer, which follows its destroy), the destination opener (after the layer and
+     * the indicator, whose clicks call it), the checks queue's source and the clients. Each step runs under its own
      * guard
      * (lib/teardown.js runEveryStep): one that throws is logged, rate-limited, and the rest still run.
      *
@@ -2102,6 +2143,7 @@ export default class ResourcePulseExtension extends Extension {
         const card = this._card;
         const layer = this._layer;
         const indicator = this._indicator;
+        const destinationOpener = this._destinationOpener;
         const lengthsMeasurer = this._lengthsMeasurer;
         const lengthsAnchor = this._lengthsAnchor;
         const client = this._client;
@@ -2140,6 +2182,7 @@ export default class ResourcePulseExtension extends Extension {
         this._card = null;
         this._layer = null;
         this._indicator = null;
+        this._destinationOpener = null;
         this._lengthsMeasurer = null;
         this._lengthsAnchor = null;
         this._measuredGroups = null;
@@ -2204,6 +2247,7 @@ export default class ResourcePulseExtension extends Extension {
             {name: 'destroy the indicator', run: () => indicator?.destroy()},
             {name: 'destroy the lengths measurer', run: () => lengthsMeasurer?.destroy()},
             {name: 'destroy the lengths anchor', run: () => lengthsAnchor?.destroy()},
+            {name: 'destroy the destination opener', run: () => destinationOpener?.destroy()},
             {name: 'destroy the checks queue\'s source', run: () => checksSource?.destroy()},
             {name: 'destroy the cockpit client', run: () => cockpitClient?.destroy()},
             {name: 'destroy the client', run: () => client?.destroy()},

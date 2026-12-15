@@ -12,8 +12,13 @@
 //   a hidden twin, so its room never falls short of the line drawn.
 // - A mount with no sizes has a dashed rule in place of its bar: an St.DrawingArea, since St draws no dashed border,
 //   painted from its own surface's size and its theme node's colour.
-// - A row or link lights on hover and shows its link's tooltip; nothing takes a click. A link of the line
-//   pushed along by a wider one before it hides the tooltip if it is under the pointer, as does a form's box hidden.
+// - A row or link shows its link's tooltip on hover. One with a destination (lib/connectionsLinks.js: the uplink's
+//   settings panel, the VPN's app, a mount's folder, each where an installed app opens it) lights on hover, shows the
+//   hand and takes a click, which goes where the link drawn there goes (onDestinationActivated): its hover row's id is
+//   the link's own, by what it shows, so a mount sorted to another place keeps its id. One with none (the SSH masters,
+//   a mount that does not answer, a destination whose app is not installed) takes no click, shows no hand and does not
+//   light: it carries the inert class, whose rule outweighs the link's :hover. A link of the line pushed along by a
+//   wider one before it hides the tooltip if it is under the pointer, as does a form's box hidden.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -53,6 +58,8 @@ const MOUNT_BAR_STYLE_CLASS = 'rp-connections-mount-bar';
 const UNKNOWN_SIZE_STYLE_CLASS = 'rp-connections-unknown-size';
 const RULE_STYLE_CLASS = 'rp-connections-rule';
 const MORE_STYLE_CLASS = `${LineKind.DETAIL} rp-connections-more`;
+/** A row or link that takes no click: its rule keeps the link's :hover from lighting it (stylesheet.css). */
+const INERT_LINK_STYLE_CLASS = 'rp-connections-link-inert';
 /** What a slot reads of a link in each form: its detail and its name's ink. */
 const LINK_FIELDS_BY_FORM = Object.freeze({
     [ConnectionsForm.LIST]: Object.freeze({detailKey: 'listDetail', nameInkKey: 'listNameInk'}),
@@ -90,6 +97,8 @@ const COLOUR_CHANNEL_MOST = 255;
  * @property {St.Label} detailLabel - Its detail.
  * @property {{icon: string|null, name: string|null, detail: string|null}} inkStyleClasses - The ink classes each
  *     part carries now.
+ * @property {string|null} inertStyleClass - INERT_LINK_STYLE_CLASS while the row or link takes no click; null while it
+ *     takes one.
  * @property {MountBar|null} mountBar - A list mount row's bar; null for any other slot.
  * @property {number|null} lineWidthPx - A link of the line: its width as last drawn; null until drawn, and for a list
  *     row.
@@ -129,10 +138,27 @@ class ConnectionsTile extends CockpitTileBase {
      *
      * @param {object} options - The tile's options.
      * @param {import('./cockpitTooltip.js').CockpitTooltip} options.tooltip - The tooltip every tile shares.
+     * @param {function(): (string|null)} options.vpnAppIdNow - The layout's VPN app now (lib/cockpitConfig.js
+     *     vpnApp); null for none.
+     * @param {import('./lib/clickDestinations.js').OpenerNameOf} options.openerNameOf - Names the installed app that
+     *     opens a destination, or null.
+     * @param {function(import('./lib/clickDestinations.js').Destination): void} options.onDestinationActivated -
+     *     Called with where a link goes when it is clicked.
      * @returns {void}
      */
-    _init({tooltip}) {
-        super._init({tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS});
+    _init({tooltip, vpnAppIdNow, openerNameOf, onDestinationActivated}) {
+        super._init({
+            tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS,
+            onRowActivated: linkId => this._onLinkActivated(linkId),
+        });
+        this._vpnAppIdNow = vpnAppIdNow;
+        this._openerNameOf = openerNameOf;
+        this._onDestinationActivated = onDestinationActivated;
+        /**
+         * @type {Map<string, import('./lib/clickDestinations.js').Destination>} Where each link drawn last goes, by its
+         *     id; a link that goes nowhere is not in it.
+         */
+        this._destinationsByLinkId = new Map();
         this._form = ConnectionsForm.LIST;
         this._layout = null;
         this._titleLabel = this._addTitleLabel(TITLE_TEXT, TITLE_STYLE_CLASS);
@@ -178,8 +204,10 @@ class ConnectionsTile extends CockpitTileBase {
     }
 
     /**
-     * Draws the network and mounts sources, or the no-data line when either cannot be drawn. Frozen, it is only
-     * recorded.
+     * Draws the network and mounts sources, each link with where a click goes, or the no-data line when either cannot
+     * be drawn. Frozen, it is only recorded. Where each link goes (the layout's VPN app, and which installed app opens
+     * what) is read at each draw of it, the reveal's and a new layout's too, so an app installed or removed shows at
+     * the tile's next draw; a click on an app removed since does nothing (destinations.js).
      *
      * @param {object|null} network - The network source.
      * @param {object|null} mounts - The mounts source.
@@ -192,7 +220,30 @@ class ConnectionsTile extends CockpitTileBase {
             this.showNoData(connectionsNoDataText());
             return;
         }
-        this._renderUnlessFrozen(() => this._renderLinks(connectionsLinks(network, mounts)));
+        this._renderUnlessFrozen(() =>
+            this._renderLinks(connectionsLinks(network, mounts, this._linkDestinationsNow())));
+    }
+
+    /**
+     * What the links' destinations are read with, now.
+     *
+     * @returns {import('./lib/connectionsLinks.js').LinkDestinations} The layout's VPN app and the opener's names.
+     */
+    _linkDestinationsNow() {
+        return {vpnAppId: this._vpnAppIdNow(), openerNameOf: this._openerNameOf};
+    }
+
+    /**
+     * A link was clicked: goes where the link drawn under it goes, by its id. An id drawn with no destination since
+     * does nothing.
+     *
+     * @param {string} linkId - The link's id (lib/connectionsLinks.js).
+     * @returns {void}
+     */
+    _onLinkActivated(linkId) {
+        const destination = this._destinationsByLinkId.get(linkId);
+        if (destination !== undefined)
+            this._onDestinationActivated(destination);
     }
 
     /**
@@ -294,7 +345,8 @@ class ConnectionsTile extends CockpitTileBase {
             linkActor.add_child(linkPart);
         return {
             hoverRow: this._addHoverRow(linkActor), icon, nameLabel, detailLabel,
-            inkStyleClasses: {icon: null, name: null, detail: null}, mountBar: null, lineWidthPx: null,
+            inkStyleClasses: {icon: null, name: null, detail: null}, inertStyleClass: null, mountBar: null,
+            lineWidthPx: null,
         };
     }
 
@@ -346,12 +398,13 @@ class ConnectionsTile extends CockpitTileBase {
     }
 
     /**
-     * Draws every link in the tile's form, and shows that form's box alone.
+     * Draws every link in the tile's form, and shows that form's box alone; a click then goes where these links go.
      *
      * @param {ReturnType<typeof connectionsLinks>} links - The tile's links.
      * @returns {void}
      */
     _renderLinks(links) {
+        this._recordDestinations(links);
         this._setDataShown(true);
         if (this._layout === null)
             return;
@@ -360,6 +413,35 @@ class ConnectionsTile extends CockpitTileBase {
             this._renderLine(links);
         else
             this._renderList(links);
+    }
+
+    /**
+     * Keeps where each link goes, by its id, for the clicks until the next render.
+     *
+     * @param {ReturnType<typeof connectionsLinks>} links - The tile's links.
+     * @returns {void}
+     */
+    _recordDestinations(links) {
+        this._destinationsByLinkId.clear();
+        for (const link of [links.uplink, links.vpn, links.ssh, ...links.mounts]) {
+            if (link.destination !== null)
+                this._destinationsByLinkId.set(link.linkId, link.destination);
+        }
+    }
+
+    /**
+     * Shows a row or link with its tooltip and, where it goes somewhere, its id, so it takes a click and shows the
+     * hand; one that goes nowhere takes the inert class, which keeps it from lighting, only where that changed.
+     *
+     * @param {LinkSlot} slot - The row or link.
+     * @param {import('./lib/connectionsLinks.js').ConnectionsLink} link - The link.
+     * @returns {void}
+     */
+    _showLinkRow(slot, link) {
+        const isInert = link.destination === null;
+        slot.inertStyleClass = swapStyleClass(slot.hoverRow.actor, slot.inertStyleClass,
+            isInert ? INERT_LINK_STYLE_CLASS : null);
+        this._showHoverRow(slot.hoverRow, link.tooltipLines, isInert ? null : link.linkId);
     }
 
     /**
@@ -429,11 +511,10 @@ class ConnectionsTile extends CockpitTileBase {
             lineWidthPx: this._layout.contentWidthPx, linkWidthsPx, mountWidthsPx, mountCount: links.mounts.length,
             moreWidthPx: labelTextWidthPx(this._lineMoreTwinLabel), gapPx: CONNECTIONS_LINE_LINK_GAP_PX,
         });
-        this._lineLinkSlots.forEach((slot, slotIndex) =>
-            this._showHoverRow(slot.hoverRow, linkRows[slotIndex].tooltipLines));
+        this._lineLinkSlots.forEach((slot, slotIndex) => this._showLinkRow(slot, linkRows[slotIndex]));
         this._lineMountSlots.forEach((slot, slotIndex) => {
             if (slotIndex < namedCount)
-                this._showHoverRow(slot.hoverRow, links.mounts[slotIndex].tooltipLines);
+                this._showLinkRow(slot, links.mounts[slotIndex]);
             else
                 this._hideHoverRow(slot.hoverRow);
         });
@@ -463,7 +544,8 @@ class ConnectionsTile extends CockpitTileBase {
     }
 
     /**
-     * Shows a link in a list row: its content, then the row with its tooltip; a mount row's widths from its text.
+     * Shows a link in a list row: its content, then the row with its tooltip and its click; a mount row's widths from
+     * its text.
      *
      * @param {LinkSlot} slot - The row.
      * @param {import('./lib/connectionsLinks.js').ConnectionsLink} link - The link.
@@ -480,7 +562,7 @@ class ConnectionsTile extends CockpitTileBase {
             setActorStyle(slot.mountBar.barSlot, pixelLengthStyle('width', barWidthPx));
             slot.mountBar.barWidthPx = barWidthPx;
         }
-        this._showHoverRow(slot.hoverRow, link.tooltipLines);
+        this._showLinkRow(slot, link);
     }
 
     /**

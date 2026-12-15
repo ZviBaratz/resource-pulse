@@ -353,7 +353,7 @@ function stripsChipPieces(pressureHistories, agentsCells, ageSlots) {
  *
  * @param {number} ageSlots - The moment's age.
  * @param {number|null} newestSampledAtUsec - The newest Sample's wall clock, in microseconds; null when not known.
- * @param {boolean} isActivatable - A click on the tile opens the system monitor.
+ * @param {boolean} isActivatable - A click on the tile opens the system monitor: one is installed.
  * @returns {ChipPiece[]} '1m 54s ago · 14:00:42  ↗ Resources' as pieces.
  */
 function timeChipPieces(ageSlots, newestSampledAtUsec, isActivatable) {
@@ -387,7 +387,7 @@ function timeChipPieces(ageSlots, newestSampledAtUsec, isActivatable) {
  *     the strips have no room (no pressure history).
  * @param {import('./agentsTrack.js').AgentsCell[]|null} moment.agentsCells - The agents track's cells as last drawn;
  *     null where the track is not drawn (the medium and small forms, or no sessions card).
- * @param {boolean} moment.isActivatable - A click on the tile opens the system monitor.
+ * @param {boolean} moment.isActivatable - A click on the tile opens the system monitor: one is installed.
  * @returns {PlotMomentReadings} What it shows.
  */
 export function plotMomentReadings({

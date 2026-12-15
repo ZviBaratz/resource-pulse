@@ -8,7 +8,9 @@ import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {compiledMethodOf, exportedFunctionsOf, readExtensionFile} from './shellSourceReading.js';
 import * as appGroups from '../extensions/resource-pulse@zvibaratz.github.io/lib/appGroups.js';
-import {resourcesPageOfGroup} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
+import {
+    resourcesDestination, resourcesPageOfGroup,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
 import {pickWindowToActivate} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitInteraction.js';
 import {RESOURCES_APP_IDS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 import {describeErrorWithStack} from '../extensions/resource-pulse@zvibaratz.github.io/lib/errorLog.js';
@@ -141,7 +143,8 @@ function groupWindowsOn({windowsByAppId = {}, openWindows = [], appLookupError =
     });
     const {isTaskbarWindow} = exportedFunctionsOf('activatableWindows.js', {Meta: {WindowType: WINDOW_TYPE}});
     const {hasWindowOfGroup, goToGroup} = exportedFunctionsOf('groupWindows.js', {
-        ...appGroups, resourcesPageOfGroup, pickWindowToActivate, isTaskbarWindow, describeErrorWithStack,
+        ...appGroups, resourcesDestination, resourcesPageOfGroup, pickWindowToActivate, isTaskbarWindow,
+        describeErrorWithStack,
         GLib: {Error: GLib.Error}, Gio: {File: {new_for_path: cgroupFileAt}},
         Shell: {
             AppSystem: {
@@ -166,18 +169,19 @@ function groupWindowsOn({windowsByAppId = {}, openWindows = [], appLookupError =
             windows: openWindows.map(({pid}, stackIndex) =>
                 ({pid, stackIndex, isOnActiveWorkspace: true, isMinimized: false})),
         }),
-        openResourcesApp: (page, timestamp) => {
-            calls.push(`open Resources on ${page}`);
-            activationTimesMs.push(timestamp);
-        },
     });
+    // The opener's half (destinations.js), which a click with no window hands Resources to.
+    const openDestination = (destination, timestamp) => {
+        calls.push(`open ${destination.kind} on ${destination.page}`);
+        activationTimesMs.push(timestamp);
+    };
     return {
         activationTimesMs, calls, readPaths, loggedContexts,
         hasWindowOfGroup: groupKey => hasWindowOfGroup(groupKey, errorLog),
         goToGroup: groupKey => {
             // As the shell does: the event's time is known only until its handler returns.
             eventTimeMs = CLICK_TIME_MS;
-            const going = goToGroup(groupKey, errorLog);
+            const going = goToGroup(groupKey, errorLog, openDestination);
             eventTimeMs = NO_EVENT_TIME_MS;
             return going;
         },
@@ -236,8 +240,8 @@ test('groupWindows.js: an app the shell does not know by that id, one it knows w
     });
 });
 
-test('groupWindows.js: with no window an app\'s row opens Resources on its applications, and a service\'s, the ' +
-    'containers\' and the kernel\'s on its processes', async () => {
+test('groupWindows.js: with no window an app\'s row hands the opener Resources on its applications, and a ' +
+    'service\'s, the containers\' and the kernel\'s on its processes', async () => {
     const {goToGroup, hasWindowOfGroup, calls} = groupWindowsOn({
         openWindows: [{name: 'a terminal', pid: 21, cgroupLeaf: 'terminal-server.service'}],
     });
@@ -247,8 +251,8 @@ test('groupWindows.js: with no window an app\'s row opens Resources on its appli
         calls, hasWindow: [await hasWindowOfGroup('unit:terminal-server'), await hasWindowOfGroup('pseudo:kernel')],
     }, {
         calls: [
-            'open Resources on applications', 'open Resources on processes', 'open Resources on processes',
-            'open Resources on processes',
+            'open resources on applications', 'open resources on processes', 'open resources on processes',
+            'open resources on processes',
         ],
         hasWindow: [true, false],
     });
@@ -300,7 +304,7 @@ test('groupWindows.js: a lookup that throws goes to the error log by its own con
  *     rows whose lines were built again; the rows lit
  *     as a counterpart; and what moves the pointer.
  */
-function heaviestTileStandIn() {
+function heaviestTileStandIn({isResourcesOpenable = true, hasWindow = true} = {}) {
     const askedGroups = [];
     const refreshedRows = [];
     const slotShowing = (slotName, groupKey, name) => {
@@ -325,7 +329,11 @@ function heaviestTileStandIn() {
         _memoryColumn: {rowSlots: [slots.memoryFirst, slots.memorySecond]},
         _hasWindowOfGroup: groupKey => {
             askedGroups.push(groupKey);
-            return Promise.resolve(true);
+            return Promise.resolve(hasWindow);
+        },
+        _isResourcesOpenableNow: () => isResourcesOpenable,
+        _setRowId: (hoverRow, rowId) => {
+            hoverRow.rowId = rowId;
         },
         _refreshHoveredRow: ({actor}) => refreshedRows.push(actor.slotName),
     };
@@ -333,7 +341,7 @@ function heaviestTileStandIn() {
     for (const [declarationLine, parameterNames] of [
         ['_rowTooltipLinesNow({row}) {', ['{row}']], ['async _lookForWindowOf(hoveredGroup) {', ['hoveredGroup']],
         ['_onSlotHoverChanged(rowSlot) {', ['rowSlot']],
-        ['_lightCounterpart() {', []], ['_counterpartOfHoveredSlot() {', []],
+        ['_lightCounterpart() {', []], ['_counterpartOfHoveredSlot() {', []], ['_rowIdOf(row) {', ['row']],
     ]) {
         const [methodName] = declarationLine.replace('async ', '').split('(');
         tile[methodName] = compiledMethodOf(HEAVIEST_TILE_SOURCE_FILE, declarationLine, parameterNames, scope);
@@ -406,6 +414,50 @@ test('heaviestTile.js: whether a row\'s app has a window is asked once while the
     });
 });
 
+test('heaviestTile.js: with no system monitor installed a row takes a click, and shows the hand, only once its ' +
+    'app\'s window is found under the pointer, until the pointer leaves it, in either ranking, and one with no ' +
+    'window names no destination; with one installed every row takes a click', async () => {
+    const rowIdsAndLines = async ({isResourcesOpenable, hasWindow}) => {
+        const {tile, slots, hover} = heaviestTileStandIn({isResourcesOpenable, hasWindow});
+        const rowIdBeforeTheAnswer = tile._rowIdOf(slots.cpuFirst.row);
+        tile._rowTooltipLinesNow(slots.cpuFirst);
+        hover(slots.cpuFirst, true);
+        await Promise.resolve();
+        await Promise.resolve();
+        const rowIdAfterTheAnswer = slots.cpuFirst.hoverRow.rowId ?? null;
+        const linesAfterTheAnswer = tile._rowTooltipLinesNow(slots.cpuFirst);
+        // A redraw while the row is hovered gives the same app's row in the other ranking the same id.
+        slots.memorySecond.hoverRow.rowId = rowIdAfterTheAnswer;
+        hover(slots.cpuFirst, false);
+        return {
+            rowIdBeforeTheAnswer, rowIdAfterTheAnswer, linesAfterTheAnswer,
+            rowIdAfterTheLeave: slots.cpuFirst.hoverRow.rowId ?? null,
+            otherRankingRowIdAfterTheLeave: slots.memorySecond.hoverRow.rowId ?? null,
+        };
+    };
+    assertEqual({
+        noMonitorWithAWindow: await rowIdsAndLines({isResourcesOpenable: false, hasWindow: true}),
+        noMonitorNoWindow: await rowIdsAndLines({isResourcesOpenable: false, hasWindow: false}),
+        aMonitorNoWindow: await rowIdsAndLines({isResourcesOpenable: true, hasWindow: false}),
+    }, {
+        noMonitorWithAWindow: {
+            rowIdBeforeTheAnswer: null, rowIdAfterTheAnswer: 'app:editor',
+            linesAfterTheAnswer: ['Editor', '4% CPU', '↗ its window'], rowIdAfterTheLeave: null,
+            otherRankingRowIdAfterTheLeave: null,
+        },
+        noMonitorNoWindow: {
+            rowIdBeforeTheAnswer: null, rowIdAfterTheAnswer: null,
+            linesAfterTheAnswer: ['Editor', '4% CPU · no window'], rowIdAfterTheLeave: null,
+            otherRankingRowIdAfterTheLeave: null,
+        },
+        aMonitorNoWindow: {
+            rowIdBeforeTheAnswer: 'app:editor', rowIdAfterTheAnswer: 'app:editor',
+            linesAfterTheAnswer: ['Editor', '4% CPU · no window', '↗ Resources'], rowIdAfterTheLeave: 'app:editor',
+            otherRankingRowIdAfterTheLeave: 'app:editor',
+        },
+    });
+});
+
 test('heaviestTile.js: each row drawn takes its group\'s key as what a click on it goes to, with its lines built ' +
     'again where it is hovered, and a slot with no row is hidden and forgets its app; new rows under a hovered one ' +
     'move its counterpart\'s light', () => {
@@ -415,6 +467,8 @@ test('heaviestTile.js: each row drawn takes its group\'s key as what a click on 
     const scope = {setLabelText: () => {}, heaviestRankingRows: () => ({byCpu: [], byMemory: []})};
     const tile = {
         _cpuColumn: column, _memoryColumn: {rowSlots: []}, _rankingRowCount: 2, _hoveredSlot: column.rowSlots[0],
+        _hoveredGroup: null, _isResourcesOpenableNow: () => true,
+        _rowIdOf: compiledMethodOf(HEAVIEST_TILE_SOURCE_FILE, '_rowIdOf(row) {', ['row'], {}),
         _setDataShown: () => {}, _showBar: () => {}, _lightCounterpart: () => calls.push('light the counterpart'),
         _hideHoverRow: ({slotName}) => calls.push(`hide ${slotName}`),
         _showHoverRow: ({slotName}, lines, rowId) => calls.push(`show ${slotName} (${lines.join()}) for ${rowId}`),

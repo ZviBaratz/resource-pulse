@@ -33,9 +33,12 @@
 //   while it stays hovered, never for a cell nobody hovers, and shown only when they changed. A frozen plate shows
 //   none, one that freezes hides it, and the reveal shows it again at once. Unmapped (the overview hides the
 //   cockpit), it forgets its hovered cell, since no leave-event is promised there.
-//   A cell drawn lit whose click goes somewhere (lib/clickDestinations.js isLitCaptionClickable) shows a hand, which
-//   is no part of its style. A primary release on it calls onWaitingActivated for "Waiting on you", or
-//   onResourcesPageActivated with its page for a wait or Swapping; any other release goes on.
+//   A cell drawn lit whose click goes somewhere (lib/clickDestinations.js isLitCaptionClickable: "Waiting on you", or
+//   a caption whose destination an installed app opens, which litCaptionDestinationNow says) shows a hand, which is
+//   no part of its style; it follows that as the cell's shape changes and as the pointer enters it, when the hand is
+//   seen. A primary release on it calls onWaitingActivated for "Waiting on you", or onDestinationActivated with where
+//   it goes now (a wait or Swapping its page of Resources, Offline Wi-Fi or Network settings); any other release goes
+//   on.
 //
 // After destroy every call does nothing.
 import Clutter from 'gi://Clutter';
@@ -44,7 +47,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {pixelLengthStyle, setActorOpaque, setActorStyle, setHandCursor, setLabelText} from './cockpitTileBase.js';
-import {isLitCaptionClickable, resourcesPageOfCaption} from './lib/clickDestinations.js';
+import {isLitCaptionClickable} from './lib/clickDestinations.js';
 import {FROZEN_CONTENT_OPACITY} from './lib/drawingConstants.js';
 import {FadeLighting, WAITING_FADE_IN_STYLE_CLASS, waitingLightingOf} from './lib/fadeIn.js';
 import {HoveredCaptionTooltip} from './lib/hoveredCaptionTooltip.js';
@@ -157,11 +160,17 @@ class CockpitCaptionPlate extends St.BoxLayout {
      * @param {function(string, string[]): string[]} options.captionTooltipLinesNow - A caption's tooltip lines now,
      *     given its PlateCaption value and the sources the plate's Stale stands for; called only for a cell hovered.
      * @param {function(): void} options.onWaitingActivated - Called at a click on "Waiting on you" drawn lit.
-     * @param {function(string): void} options.onResourcesPageActivated - Called at a click on a wait or Swapping drawn
-     *     lit, with the page that shows more of it (lib/clickDestinations.js ResourcesPage).
+     * @param {function(string): (import('./lib/clickDestinations.js').ReachableDestination|null)}
+     *     options.litCaptionDestinationNow - Where a click on a lit caption goes now, given its PlateCaption value,
+     *     where an installed app opens it; null for none ("Waiting on you" included, which goes to a session).
+     * @param {function(import('./lib/clickDestinations.js').Destination): void} options.onDestinationActivated -
+     *     Called at a click on any other caption drawn lit, with where it goes.
      * @returns {void}
      */
-    _init({plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated, onResourcesPageActivated}) {
+    _init({
+        plateCaptions, tooltip, captionTooltipLinesNow, onWaitingActivated, litCaptionDestinationNow,
+        onDestinationActivated,
+    }) {
         super._init({
             style_class: PLATE_ROOT_STYLE_CLASS,
             style: PLATE_ROOT_STYLE,
@@ -173,7 +182,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
         this._isDestroyed = false;
         this._plateCaptions = plateCaptions;
         this._onWaitingActivated = onWaitingActivated;
-        this._onResourcesPageActivated = onResourcesPageActivated;
+        this._litCaptionDestinationNow = litCaptionDestinationNow;
+        this._onDestinationActivated = onDestinationActivated;
         /** The sources its Stale stands for, by CaptionSource id, which a Stale tooltip names. */
         this._standsForSourceIds = plateSourceIdsOf(plateCaptions.drawnCardIds);
         this._isInteractive = false;
@@ -220,7 +230,7 @@ class CockpitCaptionPlate extends St.BoxLayout {
         });
         const cellActors = {cell, label, plateCaption, shape, isClickable: false};
         cell.connectObject(
-            'enter-event', () => this._onCellEntered(plateCaption, cell),
+            'enter-event', () => this._onCellEntered(cellActors),
             'leave-event', () => this._onCellLeft(),
             'button-release-event', (_actor, event) => this._onCellReleased(cellActors, event),
             this);
@@ -259,13 +269,15 @@ class CockpitCaptionPlate extends St.BoxLayout {
 
     /**
      * The pointer entered a cell: it is the hovered one, and its tooltip shows, except on a frozen plate, whose
-     * recorded lights are not drawn.
+     * recorded lights are not drawn. Its hand follows the installed apps, which may have changed since the last draw.
      *
-     * @param {string} plateCaption - The cell's PlateCaption value.
-     * @param {St.Bin} cell - The cell.
+     * @param {PlateCellActors} cellActors - The cell.
      * @returns {boolean} Clutter.EVENT_PROPAGATE.
      */
-    _onCellEntered(plateCaption, cell) {
+    _onCellEntered(cellActors) {
+        const {plateCaption, cell} = cellActors;
+        if (!this._isDestroyed)
+            this._followCellClickable(cellActors);
         this._captionHover.enter({
             caption: plateCaption, cell, standsForSourceIds: this._standsForSourceIds,
             isShown: !this._isDestroyed && !this._renderGate.isFrozen,
@@ -285,8 +297,8 @@ class CockpitCaptionPlate extends St.BoxLayout {
 
     /**
      * A release on a cell: the primary button on one the last draw drew lit and clickable. "Waiting on you" goes to the
-     * session that has waited longest (onWaitingActivated, which resolves it now), a wait or Swapping to its page of
-     * Resources. Any other release goes on.
+     * session that has waited longest (onWaitingActivated, which resolves it now), any other caption where it goes now
+     * (litCaptionDestinationNow), where an installed app still opens it. Any other release goes on.
      *
      * @param {PlateCellActors} cellActors - The cell.
      * @param {Clutter.Event} event - The release.
@@ -296,10 +308,14 @@ class CockpitCaptionPlate extends St.BoxLayout {
         const isActivation = !this._isDestroyed && isClickable && event.get_button() === Clutter.BUTTON_PRIMARY;
         if (!isActivation)
             return Clutter.EVENT_PROPAGATE;
-        if (plateCaption === PlateCaption.WAITING_ON_YOU)
+        if (plateCaption === PlateCaption.WAITING_ON_YOU) {
             this._onWaitingActivated();
-        else
-            this._onResourcesPageActivated(resourcesPageOfCaption(plateCaption));
+            return Clutter.EVENT_STOP;
+        }
+        const reachableDestination = this._litCaptionDestinationNow(plateCaption);
+        if (reachableDestination === null)
+            return Clutter.EVENT_PROPAGATE;
+        this._onDestinationActivated(reachableDestination.destination);
         return Clutter.EVENT_STOP;
     }
 
@@ -467,13 +483,16 @@ class CockpitCaptionPlate extends St.BoxLayout {
     }
 
     /**
-     * Gives a cell the hand while it is drawn lit and a click on it goes somewhere, only where that changed.
+     * Gives a cell the hand while it is drawn lit and a click on it goes somewhere (an installed app opens where it
+     * goes), only where that changed.
      *
      * @param {PlateCellActors} cellActors - The cell, its shape set.
      * @returns {void}
      */
     _followCellClickable(cellActors) {
-        const isClickable = cellActors.shape !== CellShape.UNLIT && isLitCaptionClickable(cellActors.plateCaption);
+        const {plateCaption} = cellActors;
+        const isClickable = cellActors.shape !== CellShape.UNLIT &&
+            isLitCaptionClickable(plateCaption, this._litCaptionDestinationNow(plateCaption));
         if (isClickable === cellActors.isClickable)
             return;
         cellActors.isClickable = isClickable;

@@ -73,7 +73,7 @@ const CARD_ITEM_CAPTIONS_STYLE_CLASS = 'rp-menu-card-item-captions';
 const COCKPIT_CAPTIONS_FAILURE_CONTEXT = 'the top bar\'s captions could not follow the cockpit';
 /** What a failed step of a click on one of the dropdown's captions is logged under, before "could not <step>". */
 const WAITING_CLICK_FAILURE_PREFIX = 'the dropdown\'s "waiting on you" click';
-const RESOURCES_CLICK_FAILURE_PREFIX = 'the dropdown\'s click on a wait';
+const DESTINATION_CLICK_FAILURE_PREFIX = 'the dropdown\'s click on a lit caption';
 const GRAPH_BOX_STYLE_CLASS = 'resource-pulse-graphs';
 const HOVER_LABEL_STYLE_CLASS = 'resource-pulse-hover-label';
 /** The stylesheet's gap between the indicator's bottom edge and the label's top, as the dash's labels use. */
@@ -140,19 +140,27 @@ class PulseIndicator extends PanelMenu.Button {
      *     clicked, once the menu is closed: the extension's path to the session that has waited longest.
      * @param {function(string): string[]} cockpit.captionTooltipLinesNow - A dropdown caption's tooltip lines now,
      *     given its id: the extension's, read from what the clients hold at the call.
+     * @param {function(string): (import('./lib/clickDestinations.js').ReachableDestination|null)}
+     *     cockpit.litCaptionDestinationNow - Where a click on a lit caption goes now, given its id, where an installed
+     *     app opens it: the extension's.
+     * @param {function(import('./lib/clickDestinations.js').Destination): void} cockpit.onDestinationActivated -
+     *     Opens where a lit caption goes, once the menu is closed: the extension's opener.
      * @returns {void}
      */
     _init(client, {
         cockpitClient, errorLog, onSessionActivated, lengthsMeasurer, onLitCaptionsChanged = () => {},
-        onWaitingActivated, captionTooltipLinesNow,
+        onWaitingActivated, captionTooltipLinesNow, litCaptionDestinationNow, onDestinationActivated,
     }) {
         super._init(MENU_ALIGNMENT, ACCESSIBLE_NAME);
         // Every field _onDestroy reads is set before anything below can throw.
         this._client = client;
         this._onLitCaptionsChanged = onLitCaptionsChanged;
-        // The dropdown's caption line is built with these: its waiting click, then its tooltips' lines.
+        // The dropdown's caption line is built with these: its waiting click, its tooltips' lines, and where any other
+        // lit caption's click goes.
         this._onWaitingActivated = onWaitingActivated;
         this._captionTooltipLinesNow = captionTooltipLinesNow;
+        this._litCaptionDestinationNow = litCaptionDestinationNow;
+        this._openDestination = onDestinationActivated;
         // The captions' follower reads the cockpit client and logs to the error log; the dropdown's cockpit part
         // is handed both too.
         this._cockpitClient = cockpitClient;
@@ -243,7 +251,8 @@ class PulseIndicator extends PanelMenu.Button {
         this._captionsRow = new MachineCaptionsRow({
             captionTooltipLinesNow: this._captionTooltipLinesNow,
             onWaitingActivated: () => this._onWaitingCaptionActivated(),
-            onResourcesPageActivated: page => this._onResourcesCaptionActivated(page),
+            litCaptionDestinationNow: caption => this._litCaptionDestinationNow(caption),
+            onDestinationActivated: destination => this._onCaptionDestinationActivated(destination),
         });
         cardItem.add_child(this._captionsRow);
         this._dropdownCard = new PulseCard(this._client);
@@ -327,16 +336,17 @@ class PulseIndicator extends PanelMenu.Button {
     }
 
     /**
-     * A wait or Swapping lit in the dropdown was clicked: the menu closes first, as for "N waiting on you", then
-     * Resources opens on the page that shows more of it (resourcesApp.js). Neither step throws into the cell's release
-     * handler.
+     * A wait, Swapping or Offline lit in the dropdown was clicked: the menu closes first, as for "N waiting on you",
+     * then where it goes opens (Resources on the page that shows more of it, or a settings panel), through the
+     * extension's opener (destinations.js). Neither step throws into the cell's release handler.
      *
-     * @param {string} page - A ResourcesPage value (lib/clickDestinations.js).
+     * @param {import('./lib/clickDestinations.js').Destination} destination - Where it goes.
      * @returns {void}
      */
-    _onResourcesCaptionActivated(page) {
-        this._runCaptionClickStep(RESOURCES_CLICK_FAILURE_PREFIX, 'close the menu', () => this.menu.itemActivated());
-        this._runCaptionClickStep(RESOURCES_CLICK_FAILURE_PREFIX, 'open Resources', () => openResourcesApp(page));
+    _onCaptionDestinationActivated(destination) {
+        this._runCaptionClickStep(DESTINATION_CLICK_FAILURE_PREFIX, 'close the menu', () => this.menu.itemActivated());
+        this._runCaptionClickStep(DESTINATION_CLICK_FAILURE_PREFIX, 'open where it goes',
+            () => this._openDestination(destination));
     }
 
     /**

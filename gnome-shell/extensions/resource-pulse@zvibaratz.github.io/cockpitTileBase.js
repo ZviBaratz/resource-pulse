@@ -504,6 +504,19 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
+     * Gives a row a new id, or none, between renders (a lookup that settles while the row is hovered, say), and the
+     * hand with it.
+     *
+     * @param {HoverRow} hoverRow - The row.
+     * @param {string|null} rowId - What a click on it activates; null for none.
+     * @returns {void}
+     */
+    _setRowId(hoverRow, rowId) {
+        hoverRow.rowId = rowId;
+        this._followRowClickable(hoverRow);
+    }
+
+    /**
      * Gives a row the hand while a click on it goes somewhere, only where that changed.
      *
      * @param {HoverRow} hoverRow - The row.
