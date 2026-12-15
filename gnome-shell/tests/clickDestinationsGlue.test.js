@@ -517,7 +517,7 @@ test('cockpitTileBase.js: a row shows a hand while it has an id and its tile tak
                 cursorsSet.push(cursorType);
             },
         };
-        const hoverRow = {actor, rowId: null, isClickable: false};
+        const hoverRow = {actor, rowId: null, rowAction: null, isClickable: false};
         for (const rowId of rowIds) {
             hoverRow.rowId = rowId;
             followRowClickable.call({_onRowActivated: onRowActivated}, hoverRow);

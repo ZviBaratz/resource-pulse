@@ -25,10 +25,13 @@
 //   labels row's strip axis) does so by opacity, with no room while absent (sessionsTileCells.js).
 // - A shown row whose place changes hides the shared tooltip if it is hovered (the base's _hideTooltipIfHovered,
 //   called after the row is shown), since no leave-event is promised for it; the row keeps showing.
-// - Each group's "+N more" line is a hover row too, hover-tracked, with a builder and no id, so it takes no click:
-//   hovered, it names the sessions it stands for (lib/cockpitTooltipLines.js moreLineTooltipLines), built from the
-//   rows as last placed at the enter and at each placement while it stays hovered, never for a line nobody hovers. It
-//   is hidden through the base's _hideHoverRow, and a shown line that moves hides the tooltip as a row does.
+// - Each group's "+N more" line is a hover row too, hover-tracked, with a builder and no id: hovered, it names the
+//   sessions it stands for (lib/cockpitTooltipLines.js moreLineTooltipLines), built from the rows as last placed at the
+//   enter and at each placement while it stays hovered, never for a line nobody hovers. Where the tile is handed a
+//   menu opener (the desktop's tile, never the dropdown's, which is a menu itself), the line lights on hover, its
+//   tooltip ends with where a click goes, and a click opens a menu of those same sessions (moreMenu.js), built at the
+//   click from the rows as last placed (lib/moreMenuEntries.js). It is hidden through the base's _hideHoverRow, and a
+//   shown line that moves hides the tooltip as a row does.
 // - Where the tile says the waiting bay fades in, each waiting row shown takes its before-fade look, is shown, and
 //   only then takes its fading look (sessionsTileRow.js): St styles a row shown again from no earlier style, so
 //   fading it before it is shown would draw it at once.
@@ -42,6 +45,7 @@ import {
 } from './lib/drawingConstants.js';
 import {moreLineTooltipLines} from './lib/cockpitTooltipLines.js';
 import {LineKind} from './lib/measuredLengths.js';
+import {MORE_LINE_DESTINATION_LINE, hiddenItems, sessionMoreMenuEntries} from './lib/moreMenuEntries.js';
 import {SESSION_GROUP_ORDER} from './lib/sessionOrder.js';
 import {SESSIONS_FLOW_ITEM_KIND} from './lib/sessionsFlow.js';
 import {
@@ -61,6 +65,8 @@ const PRESENT_STRIP_AXIS_STYLE = LABEL_GAP_STYLE + pixelLengthStyle('width', SES
 const COLUMN_LABEL_STYLE_CLASS = `${LineKind.SCALE} rp-sessions-column-label`;
 const CONTINUED_HEADING_STYLE_CLASS = `${LineKind.GROUP_HEADING} rp-sessions-group-heading-continued`;
 const MORE_LINE_STYLE_CLASS = `${LineKind.DETAIL} rp-sessions-more-line`;
+/** A "+N more" line that opens a menu: lit while the pointer is over it. */
+const MORE_LINK_STYLE_CLASS = 'rp-sessions-more-link';
 
 /**
  * @typedef {object} PlacedSlot An actor the area places, with the place it was last given.
@@ -182,13 +188,17 @@ export class SessionsTileColumns {
      * @param {function(object, function(): string[]): void} tile.setTooltipLinesWhenHovered - Gives a hover row a
      *     builder for its lines, called only while it is hovered.
      * @param {function(object): void} tile.refreshHoveredRow - Builds a hovered row's lines again and shows them.
+     * @param {function(object, (function(Clutter.Event): void)): void} tile.setRowAction - Gives a hover row an action
+     *     of its own on a click.
+     * @param {(function({sourceActor: Clutter.Actor, entries: object[], releaseTimeMs: number}): void)|null}
+     *     [tile.openMoreMenu] - Opens a "+N more" line's menu of its entries; null for a tile whose lines open none.
      * @returns {void}
      */
     constructor({addHoverRow, showHoverRow, hideHoverRow, hideTooltipIfHovered, setTooltipLinesWhenHovered,
-        refreshHoveredRow}) {
+        refreshHoveredRow, setRowAction, openMoreMenu = null}) {
         this._tile = {
             addHoverRow, showHoverRow, hideHoverRow, hideTooltipIfHovered, setTooltipLinesWhenHovered,
-            refreshHoveredRow,
+            refreshHoveredRow, setRowAction, openMoreMenu,
         };
         this.actor = new Clutter.Actor({
             clip_to_allocation: true, x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.START,
@@ -211,6 +221,10 @@ export class SessionsTileColumns {
         for (const [state, slot] of Object.entries(this._moreSlotByState)) {
             slot.hoverRow = this._tile.addHoverRow(slot.actor);
             this._tile.setTooltipLinesWhenHovered(slot.hoverRow, () => this._moreLineTooltipLinesNow(state));
+            if (openMoreMenu !== null) {
+                slot.actor.add_style_class_name(MORE_LINK_STYLE_CLASS);
+                this._tile.setRowAction(slot.hoverRow, event => this._openMoreMenuOf(state, slot, event));
+            }
         }
         this._textWidthsPx = null;
         this._areaSize = {widthPx: null, heightPx: null};
@@ -386,9 +400,33 @@ export class SessionsTileColumns {
      * @returns {string[]} The lines (lib/cockpitTooltipLines.js moreLineTooltipLines); none before any placement.
      */
     _moreLineTooltipLinesNow(state) {
-        const groupRows = this._rowsByState?.[state] ?? [];
-        const hiddenCount = this._hiddenCountByState[state] ?? 0;
-        return moreLineTooltipLines(groupRows.slice(groupRows.length - hiddenCount));
+        const namingLines = moreLineTooltipLines(this._hiddenRowsOf(state));
+        return this._tile.openMoreMenu === null ? namingLines : [...namingLines, MORE_LINE_DESTINATION_LINE];
+    }
+
+    /**
+     * The sessions a group's "+N more" line stands for now, from the rows as last placed.
+     *
+     * @param {string} state - The group's state.
+     * @returns {Array<object>} The group's rows past those listed, in its order; none before any placement.
+     */
+    _hiddenRowsOf(state) {
+        return hiddenItems(this._rowsByState?.[state] ?? [], this._hiddenCountByState[state] ?? 0);
+    }
+
+    /**
+     * Opens the menu of the sessions a group's "+N more" line stands for, as last placed.
+     *
+     * @param {string} state - The group's state.
+     * @param {PlacedSlot} slot - The line's slot, which the menu points at.
+     * @param {Clutter.Event} event - The release that clicked it.
+     * @returns {void}
+     */
+    _openMoreMenuOf(state, slot, event) {
+        this._tile.openMoreMenu({
+            sourceActor: slot.actor, entries: sessionMoreMenuEntries(this._hiddenRowsOf(state)),
+            releaseTimeMs: event.get_time(),
+        });
     }
 
     /**

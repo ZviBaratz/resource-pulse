@@ -14,6 +14,7 @@ import {DEFAULT_COCKPIT_LENGTHS} from '../extensions/resource-pulse@zvibaratz.gi
 import {
     captionTooltipLines, laneTooltipLines, moreLineTooltipLines, sessionTooltipLines,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
+import {MORE_LINE_DESTINATION_LINE} from '../extensions/resource-pulse@zvibaratz.github.io/lib/moreMenuEntries.js';
 import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/lib/machineCaptions.js';
 import {sessionsByUrgency} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionOrder.js';
@@ -2746,8 +2747,9 @@ function pointThenShowTooltip(target, text, {
 
 test('cockpit check: part-tooltip is ok while the pointed part\'s tooltip shows the extension\'s own words for it ' +
     'now (lib/cockpitTooltipLines.js, for what the clients hold), above the part, and the hover restyled the part in ' +
-    'nothing; a session row\'s is judged by its words alone, since a row lights on hover; bad when not shown, with ' +
-    'other lines, under the part, or the part restyled; could-not-judge with no part, or another, pointed at first',
+    'nothing, but for a "+N more" line, which opens a menu and so lights; a session row\'s is judged by its words ' +
+    'alone, since a row lights on hover; bad when not shown, with other lines, under the part, the part restyled, or ' +
+    'a "+N more" line not lit; could-not-judge with no part, or another, pointed at first',
 async () => {
     const readings = {
         litCaptions: [WAITING_CAPTION_ID, OFFLINE_CAPTION_ID], sessionRows: LISTED_SESSION_ROWS,
@@ -2760,13 +2762,17 @@ async () => {
         values: [...CPU_HISTORY_FRACTIONS], isLive: true, lastGoodClockLabel: LAST_GOOD_CLOCK_LABEL,
         isActivatable: true, snapshot: CPU_NOW,
     }));
-    const moreLineText = textOf(moreLineTooltipLines(sessionsByUrgency(UNLISTED_SESSION_ROWS)));
+    const moreLineText =
+        textOf([...moreLineTooltipLines(sessionsByUrgency(UNLISTED_SESSION_ROWS)), MORE_LINE_DESTINATION_LINE]);
     const sessionRowText = textOf(sessionTooltipLines(LISTED_SESSION_ROWS[0]));
     const layerTarget = part => ({surface: 'layer', part});
     const dropdownWaiting = {surface: 'dropdown', part: 'waiting'};
     const showMoreLineOverUnlisted = shell => {
         giveClientSessions(shell, [...LISTED_SESSION_ROWS, ...UNLISTED_SESSION_ROWS]);
         showMoreLine(shell, 'idle', UNLISTED_SESSION_ROWS.length);
+    };
+    const lightMoreLine = shell => {
+        layerTileOf(shell, 'sessions')._columns._moreSlotByState.idle.hoverRow.actor.paintKey = 'hover';
     };
     assertEqual(await verdictsOfCases('part-tooltip', {
         waiting: {breakShell: pointThenShowTooltip(layerTarget('waiting'), waitingText),
@@ -2776,7 +2782,10 @@ async () => {
         'cpu-lane': {breakShell: pointThenShowTooltip(layerTarget('cpu-lane'), cpuLaneText),
             options: layerTarget('cpu-lane')},
         more: {breakShell: pointThenShowTooltip(layerTarget('more'), moreLineText,
-            {prepare: showMoreLineOverUnlisted}), options: layerTarget('more')},
+            {prepare: showMoreLineOverUnlisted, afterPoint: lightMoreLine}), options: layerTarget('more')},
+        'more-unlit': {breakShell: pointThenShowTooltip(layerTarget('more'), moreLineText,
+            {prepare: showMoreLineOverUnlisted}), options: layerTarget('more'),
+        needle: 'the hover did not light the "+N more" line'},
         'dropdown-waiting': {breakShell: pointThenShowTooltip(dropdownWaiting, waitingText, {
             prepare: openDropdown, tooltipOf: shell => shell.stateObj._indicator._captionsTooltip,
         }), options: dropdownWaiting},
@@ -2811,7 +2820,8 @@ async () => {
     }), {
         waiting: OK, 'cpu-wait': OK, 'cpu-lane': OK, more: OK, 'dropdown-waiting': OK, 'session-row': OK,
         'not-shown': `${BAD}+needle`, 'other-lines': `${BAD}+needle`, 'under-the-plate': `${BAD}+needle`,
-        restyled: `${BAD}+needle`, 'nothing-pointed': COULD_NOT_JUDGE, 'another-pointed': COULD_NOT_JUDGE,
+        restyled: `${BAD}+needle`, 'more-unlit': `${BAD}+needle`, 'nothing-pointed': COULD_NOT_JUDGE,
+        'another-pointed': COULD_NOT_JUDGE,
     });
 });
 

@@ -21,8 +21,9 @@
 //   waited, or what did not change, and are not live.
 // - Interactive (setInteractive) only while nothing covers the desktop: its hover rows then take the pointer, light on
 //   hover (their :hover rule, where they have one) and show their tooltip; a row given an id takes a primary-button
-//   click, which calls the tile's onRowActivated with that id, and shows a hand while it does (setHandCursor). A row
-//   whose lines would cost a tick to keep (a lane of the monitor) is given a builder instead
+//   click, which calls the tile's onRowActivated with that id, and shows a hand while it does (setHandCursor); a row
+//   given an action of its own (_setRowAction: a "+N more" line, which opens its menu) takes the click in its place. A
+//   row whose lines would cost a tick to keep (a lane of the monitor) is given a builder instead
 //   (_setTooltipLinesWhenHovered): it is called at the enter, and by _refreshHoveredRow, which a render calls, only
 //   while the row is hovered, so nothing is built for a row nobody hovers. Frozen, an enter shows no tooltip, since a
 //   recorded render is not drawn and its lines could be old; a tile that freezes hides the tooltip of a row hovered
@@ -203,7 +204,10 @@ export function pixelLengthStyle(property, lengthPx) {
  * @property {St.Widget} actor - The row.
  * @property {string[]} tooltipLines - Its tooltip's lines; none shows no tooltip.
  * @property {string|null} rowId - What a click on it activates; null for a row that takes no click.
- * @property {boolean} isClickable - It shows a hand: it has an id, and the tile takes its rows' clicks.
+ * @property {(function(Clutter.Event): void)|null} rowAction - Its own action on a click, run in place of the tile's
+ *     onRowActivated (_setRowAction); null for none.
+ * @property {boolean} isClickable - It shows a hand: it has an action of its own, or an id while the tile takes its
+ *     rows' clicks.
  * @property {(function(): string[])|null} tooltipLinesWhenHovered - Builds its lines, called only while it is hovered
  *     (_setTooltipLinesWhenHovered); null for a row whose lines are given at each render.
  */
@@ -469,7 +473,9 @@ class CockpitTileBase extends St.BoxLayout {
      * @returns {HoverRow} The row, with no tooltip lines and no id yet.
      */
     _addHoverRow(actor) {
-        const hoverRow = {actor, tooltipLines: [], rowId: null, isClickable: false, tooltipLinesWhenHovered: null};
+        const hoverRow = {
+            actor, tooltipLines: [], rowId: null, rowAction: null, isClickable: false, tooltipLinesWhenHovered: null,
+        };
         actor.reactive = this._isInteractive;
         actor.connectObject(
             'enter-event', () => this._onHoverRowEntered(hoverRow),
@@ -517,13 +523,27 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
+     * Gives a row an action of its own, or none, which a primary-button click on it runs in place of the tile's
+     * onRowActivated, and the hand with it.
+     *
+     * @param {HoverRow} hoverRow - The row.
+     * @param {(function(Clutter.Event): void)|null} rowAction - Called with the release that clicked the row; null for
+     *     none.
+     * @returns {void}
+     */
+    _setRowAction(hoverRow, rowAction) {
+        hoverRow.rowAction = rowAction;
+        this._followRowClickable(hoverRow);
+    }
+
+    /**
      * Gives a row the hand while a click on it goes somewhere, only where that changed.
      *
      * @param {HoverRow} hoverRow - The row.
      * @returns {void}
      */
     _followRowClickable(hoverRow) {
-        const isClickable = hoverRow.rowId !== null && this._onRowActivated !== null;
+        const isClickable = hoverRow.rowAction !== null || (hoverRow.rowId !== null && this._onRowActivated !== null);
         if (isClickable === hoverRow.isClickable)
             return;
         hoverRow.isClickable = isClickable;
@@ -647,14 +667,18 @@ class CockpitTileBase extends St.BoxLayout {
     }
 
     /**
-     * Activates the row's id on a primary-button release; a row with no id, a tile with no handler, or any other
-     * button does nothing.
+     * Runs the row's own action, or else activates its id, on a primary-button release; a row with neither, a tile
+     * with no handler, or any other button does nothing.
      *
      * @param {HoverRow} hoverRow - The row released over.
      * @param {Clutter.Event} event - The release.
      * @returns {boolean} Clutter.EVENT_STOP once the row is activated, else Clutter.EVENT_PROPAGATE.
      */
     _onHoverRowReleased(hoverRow, event) {
+        if (hoverRow.rowAction !== null && event.get_button() === Clutter.BUTTON_PRIMARY) {
+            hoverRow.rowAction(event);
+            return Clutter.EVENT_STOP;
+        }
         const isActivation = hoverRow.rowId !== null && this._onRowActivated !== null &&
             event.get_button() === Clutter.BUTTON_PRIMARY;
         if (!isActivation)

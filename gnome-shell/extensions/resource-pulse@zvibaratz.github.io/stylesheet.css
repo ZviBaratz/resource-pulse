@@ -822,3 +822,22 @@
 .rp-connections-link.rp-connections-link-inert:hover {
   background-color: transparent;
 }
+
+/* Added with the "+N more" menus. Every block above stays byte for byte as it was. */
+
+/* A "+N more" line that opens a menu of what it stands for: lit while the pointer is over it, as a row that takes a
+   click is. */
+.rp-sessions-more-link,
+.rp-connections-more-link {
+  border-radius: 4px;
+}
+.rp-sessions-more-link:hover,
+.rp-connections-more-link:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+/* The menu's rows: a mark, a name, then its details, each after a gap. Their inks are the shell's own menu's, light
+   or dark as the shell is; a row that goes nowhere is dimmed by the shell's own class for a row that takes no click. */
+.rp-more-menu-row {
+  spacing: 12px;
+}
