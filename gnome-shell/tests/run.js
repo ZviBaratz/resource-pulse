@@ -86,6 +86,8 @@ import './sessionsTileSlots.test.js';
 import './checksHour.test.js';
 import './checksTileWords.test.js';
 import './checksTileFit.test.js';
+import './checksMachineWords.test.js';
+import './checksMachinesFit.test.js';
 import './cockpitChecksSource.test.js';
 import './dropdownSessionsLayout.test.js';
 import './network.test.js';

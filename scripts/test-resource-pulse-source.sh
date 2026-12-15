@@ -923,17 +923,20 @@ sorted_closure() {
 # names it: cockpitChecksSource.js with lib/checksPresence.js, the client of the
 # sampler's queue (samplerChecksClient.js, with lib/checksProtocol.js and through it
 # lib/nameGuard.js), and the tile (checksTile.js, with checksHourStrip.js,
-# lib/checksHour.js, lib/checksTileFit.js and lib/checksTileWords.js).
+# lib/checksHour.js, lib/checksTileFit.js and lib/checksTileWords.js, and for
+# other machines checksMachineParts.js with lib/checksMachineWords.js and
+# lib/checksMachinesFit.js).
 # The card reaches lib/cardRepaint.js and, with compactCardLayout.js, the
 # monitor tile's trace rule: lib/traceRaster.js and lib/halfResolutionTrace.js.
-EXPECTED_SHELL_CLOSURE='activatableWindows.js busReplies.js card.js checksHourStrip.js checksTile.js '
+EXPECTED_SHELL_CLOSURE='activatableWindows.js busReplies.js card.js checksHourStrip.js checksMachineParts.js checksTile.js '
 EXPECTED_SHELL_CLOSURE+='cockpitCaptionPlate.js cockpitChecksSource.js cockpitClient.js cockpitLayer.js '
 EXPECTED_SHELL_CLOSURE+='cockpitLengthsMeasurer.js cockpitSourceDrawing.js cockpitTileBase.js '
 EXPECTED_SHELL_CLOSURE+='cockpitTooltip.js compactCardLayout.js connectionsTile.js displayConfig.js '
 EXPECTED_SHELL_CLOSURE+='dropdownSessions.js extension.js graph.js groupWindows.js heaviestTile.js '
 EXPECTED_SHELL_CLOSURE+='indicator.js '
 EXPECTED_SHELL_CLOSURE+='lib/agentsTrack.js lib/appGroups.js lib/captionTooltipReadings.js lib/cardRepaint.js '
-EXPECTED_SHELL_CLOSURE+='lib/checksHour.js lib/checksPresence.js lib/checksProtocol.js lib/checksTileFit.js '
+EXPECTED_SHELL_CLOSURE+='lib/checksHour.js lib/checksMachineWords.js lib/checksMachinesFit.js lib/checksPresence.js '
+EXPECTED_SHELL_CLOSURE+='lib/checksProtocol.js lib/checksTileFit.js '
 EXPECTED_SHELL_CLOSURE+='lib/checksTileWords.js lib/chipMarkup.js lib/clickDestinations.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitCaptions.js '
 EXPECTED_SHELL_CLOSURE+='lib/cockpitComposition.js lib/cockpitCompositionArrangements.js lib/cockpitCompositionChecks.js '

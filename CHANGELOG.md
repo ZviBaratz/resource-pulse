@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The checks queue's tile says what the other machines run, after the laptop's own checks in its first line, so the
+  tile keeps its size: each machine's jobs and their ages, or that it is idle, busy, or has not answered since a time,
+  then its load and free memory. Where the line is short, the machines' figures give way first, then the rest in a
+  fixed order, until the machines can give no more room; only then is the laptop's own label cut. A machine's
+  tooltip says its slots, its load against its cores, its free memory and whether it would take another check now; a
+  job's says its project and the session that sent it, which a click goes to.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

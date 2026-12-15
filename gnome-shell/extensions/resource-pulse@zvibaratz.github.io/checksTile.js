@@ -18,20 +18,26 @@
 // - Each named check, "+1", "+N more" and the lead while it has a tooltip ("held", "next:") is a hover row with its
 //   tooltip. A check a session queued takes a click, "next:" too where it names one, which goes to that session's
 //   pane as a Sessions row does (onSessionActivated), with the hand; the others take none. The strip has no tooltip.
+// - Other machines checks-gate links to stand after the laptop's own part, each after a thin rule
+//   (checksMachineParts.js). With any, what the line names is decided as one: things give way in a fixed order, and the
+//   laptop's own label is the last to be cut (lib/checksMachinesFit.js). With none, the line is fitted as above.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {newChecksHourStrip, showChecksHour} from './checksHourStrip.js';
+import {ChecksMachineParts} from './checksMachineParts.js';
 import {formatClockLabel} from './cockpitSourceDrawing.js';
 import {
-    CockpitTileBase, labelTextWidthPx, pixelLengthStyle, setActorOpaque, setActorStyle, setLabelText, swapStyleClass,
+    CockpitTileBase, labelTextWidthPx, pixelLengthStyle, setActorOpaque, setActorStyle, setActorVisible, setLabelText,
+    swapStyleClass,
 } from './cockpitTileBase.js';
 import {
     checksFirstRunningLabelMostPx, checksHourBlockWidthPx, checksItemWidthPx, checksLabelLineRoomPx,
     checksNamedCountThatFits, checksTileContentWidthPx,
 } from './lib/checksTileFit.js';
+import {MACHINES_GIVE_WAY_STEPS, checksMachinesGiveWay} from './lib/checksMachinesFit.js';
 import {
     ChecksTileState, MOST_RUNNING_NAMED, MOST_WAITING_NAMED, checksTilePointerWords, checksTileWords,
 } from './lib/checksTileWords.js';
@@ -68,8 +74,28 @@ const ITEM_GAP_STYLE = pixelLengthStyle('margin-left', CHECKS_TILE_ITEM_GAP_PX);
 const WORD_GAP_STYLE = pixelLengthStyle('margin-left', CHECKS_TILE_WORD_GAP_PX);
 const NO_GAP_STYLE = pixelLengthStyle('margin-left', NO_GAP_PX);
 const STRIP_GAP_STYLE = pixelLengthStyle('margin-left', CHECKS_TILE_STRIP_GAP_PX);
+/** Which of the lead's details gives way beside other machines, by state (lib/checksMachinesFit.js). */
+const DETAIL_KIND_BY_STATE = Object.freeze({[ChecksTileState.IDLE]: 'latest', [ChecksTileState.HELD]: 'held'});
+/** What has given way before the tile has a width: nothing. */
+const MACHINES_NOTHING_GIVEN_WAY = MACHINES_GIVE_WAY_STEPS[0];
 /** How the tile reads the checks before its first update: none known, from a sampler not yet silent. */
 const READING_BEFORE_ANY_UPDATE = Object.freeze({nowUsec: 0, isSamplerSilent: false, samplerHeardAtUsec: null});
+
+/** The step at which each kind of the lead's detail gives way beside other machines (lib/checksMachinesFit.js). */
+const GIVE_WAY_STEP_BY_DETAIL_KIND = Object.freeze({latest: 'hidesLatestDetail', held: 'hidesHeldDetail'});
+
+/**
+ * Whether the lead's detail has given way beside other machines: "last …, 7m ago" or the words after "held", each at
+ * its step.
+ *
+ * @param {{state: string}} words - The words.
+ * @param {import('./lib/checksMachinesFit.js').MachinesGiveWay} giveWay - What has given way.
+ * @returns {boolean} True where it is left out.
+ */
+function isDetailGivenWay({state}, giveWay) {
+    const stepName = GIVE_WAY_STEP_BY_DETAIL_KIND[DETAIL_KIND_BY_STATE[state]];
+    return stepName !== undefined && giveWay[stepName];
+}
 
 /**
  * A label whose text is never cut, centred in its line.
@@ -204,9 +230,11 @@ class ChecksTile extends CockpitTileBase {
         this._runningSlots = Array.from({length: MOST_RUNNING_NAMED}, (_, slotIndex) =>
             this._buildCheckSlot(this._labelLine, {isFirstOnLine: slotIndex === 0, isLabelCut: slotIndex === 0}));
         this._moreRunning = this._buildMoreRow(this._labelLine, MORE_STYLE_CLASS);
-        // Measures "+1" for this line; never shown.
+        // Measure "+1" for this line, after one check named and, beside other machines, after two; never shown.
         this._moreRunningTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
         this._labelLine.add_child(this._moreRunningTwinLabel);
+        this._moreRunningUnfoldedTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
+        this._labelLine.add_child(this._moreRunningUnfoldedTwinLabel);
         // It follows the hover only while it has a tooltip (_showLead).
         const leadActor = new St.BoxLayout({style_class: ITEM_STYLE_CLASS, track_hover: false, visible: false});
         this._leadLabel = newCutLabel(LABEL_STYLE_CLASS);
@@ -216,6 +244,12 @@ class ChecksTile extends CockpitTileBase {
         leadActor.add_child(this._detailLabel);
         this._labelLine.add_child(leadActor);
         this._leadRow = this._addHoverRow(leadActor);
+        this._leadLabelMostPx = null;
+        this._machineParts = new ChecksMachineParts(this._labelLine, {
+            add: actor => this._addHoverRow(actor),
+            show: (hoverRow, tooltipLines, rowId) => this._showHoverRow(hoverRow, tooltipLines, rowId),
+            hide: hoverRow => this._hideHoverRow(hoverRow),
+        });
         this._labelLine.add_child(new St.Widget({x_expand: true}));
         this._hourBox = new St.BoxLayout({style: STRIP_GAP_STYLE, y_align: Clutter.ActorAlign.CENTER});
         this._scaleStartLabel = newUncutLabel(SCALE_STYLE_CLASS, {text: SESSIONS_TILE_COLUMN_LABELS.stripStart});
@@ -322,6 +356,15 @@ class ChecksTile extends CockpitTileBase {
         const mostWords = checksTileWords(shownChecks, {
             ...reading, mostRunningNamed: MOST_RUNNING_NAMED, mostWaitingNamed: MOST_WAITING_NAMED,
         });
+        const machines = mostWords.state === ChecksTileState.NO_DATA ? [] : shownChecks?.machines ?? [];
+        if (machines.length > 0) {
+            this._renderChecksBesideMachines(shownChecks, reading, mostWords);
+            return;
+        }
+        this._machineParts.hide();
+        this._uncapLeadLabel();
+        setActorVisible(this._detailLabel, true);
+        setActorVisible(this._hourBox, true);
         const {runningNamed, waitingNamed} = this._namedCountsThatFit(shownChecks, reading, mostWords);
         const words = checksTileWords(shownChecks, {
             ...reading, mostRunningNamed: runningNamed, mostWaitingNamed: waitingNamed,
@@ -329,6 +372,111 @@ class ChecksTile extends CockpitTileBase {
         const pointerWords = checksTilePointerWords(shownChecks, words, reading.nowUsec);
         this._showLabelLine(words, pointerWords);
         this._showWaitingLine(words, pointerWords);
+    }
+
+    /**
+     * Draws checks with other machines beside them: works out from the measured texts what gives way on the label
+     * line (lib/checksMachinesFit.js), then shows the laptop's own part, the machines' parts and the waiting line.
+     *
+     * @param {import('./lib/checksProtocol.js').Checks} checks - The checks, with at least one other machine.
+     * @param {object} reading - How they are read.
+     * @param {ReturnType<typeof checksTileWords>} mostWords - The words with as many named as the slots hold.
+     * @returns {void}
+     */
+    _renderChecksBesideMachines(checks, reading, mostWords) {
+        const machineReading = {nowUsec: reading.nowUsec, formatClock: reading.formatClock};
+        const fit = this._contentWidthPx === null
+            ? {giveWay: MACHINES_NOTHING_GIVEN_WAY, machineLabelMostPx: null, localLabelMostPx: null}
+            : this._machinesGiveWay(checks, reading, mostWords, machineReading);
+        const {giveWay} = fit;
+        const waitingNamed = this._contentWidthPx === null ? MOST_WAITING_NAMED
+            : this._waitingNamedThatFits(checks, reading, mostWords);
+        const words = checksTileWords(checks, {
+            ...reading, mostRunningNamed: giveWay.foldsLocalRunning ? 1 : MOST_RUNNING_NAMED,
+            mostWaitingNamed: waitingNamed,
+        });
+        const pointerWords = checksTilePointerWords(checks, words, reading.nowUsec);
+        this._showLabelLine(words, pointerWords);
+        // The detail keeps its text where it gives way, so the next Sample's measure sets none. The detail and the
+        // hour are hidden by visibility, not opacity (cockpitTileBase.js), since what gives way must give up its room.
+        setActorVisible(this._detailLabel, !isDetailGivenWay(words, giveWay));
+        // With no hour the fit counts no block (_machinesGiveWay), so the box takes no room either.
+        setActorVisible(this._hourBox, !giveWay.hidesHour && mostWords.hour !== null);
+        this._capLocalLabel(words, fit.localLabelMostPx);
+        this._machineParts.show(checks.machines, {
+            giveWay, machineLabelMostPx: fit.machineLabelMostPx, reading: machineReading,
+        });
+        this._showWaitingLine(words, pointerWords);
+    }
+
+    /**
+     * What gives way on the label line beside other machines, from the words at their most, each text set on its
+     * slot and measured.
+     *
+     * @param {import('./lib/checksProtocol.js').Checks} checks - The checks.
+     * @param {object} reading - How they are read.
+     * @param {ReturnType<typeof checksTileWords>} mostWords - The words with as many named as the slots hold.
+     * @param {{nowUsec: number, formatClock: function(number): string}} machineReading - How the machines are read.
+     * @returns {ReturnType<typeof checksMachinesGiveWay>} What gives way, and where the labels left are cut.
+     */
+    _machinesGiveWay(checks, reading, mostWords, machineReading) {
+        const runningItemsPx = mostWords.running.map((runningWords, slotIndex) =>
+            this._setCheckSlotText(this._runningSlots[slotIndex], runningWords));
+        const fewestRunningWords = checksTileWords(checks, {...reading, mostRunningNamed: 1});
+        setLabelText(this._leadLabel, mostWords.leadText ?? '');
+        setLabelText(this._detailLabel, mostWords.detailText ?? '');
+        const hasRunning = runningItemsPx.length > 0;
+        const leadPx = labelTextWidthPx(this._leadLabel);
+        const local = {
+            runningItemsPx, runningCount: checks.running.length,
+            moreRunningPx: this._twinTextWidthPx(this._moreRunningTwinLabel, fewestRunningWords.moreRunningText),
+            moreRunningUnfoldedPx: this._twinTextWidthPx(this._moreRunningUnfoldedTwinLabel,
+                mostWords.moreRunningText),
+            leadPx, detailPx: labelTextWidthPx(this._detailLabel),
+            detailKind: DETAIL_KIND_BY_STATE[mostWords.state] ?? null,
+        };
+        const machineWidths = this._machineParts.measure(checks.machines, machineReading);
+        const hourBlockPx = mostWords.hour === null ? 0 : checksHourBlockWidthPx({
+            startPx: labelTextWidthPx(this._scaleStartLabel), endPx: labelTextWidthPx(this._scaleEndLabel),
+        });
+        return checksMachinesGiveWay({
+            local, ...machineWidths, hourBlockPx, contentWidthPx: this._contentWidthPx,
+            localLabelPx: hasRunning ? labelTextWidthPx(this._runningSlots[0].labelLabel) : leadPx,
+        });
+    }
+
+    /**
+     * Gives the laptop's first label, its first running check's or the lead's, the most width it may take beside
+     * other machines; null takes the most away. A style is set only where it changed.
+     *
+     * @param {ReturnType<typeof checksTileWords>} words - The words drawn.
+     * @param {number|null} labelMostPx - The most; null for none.
+     * @returns {void}
+     */
+    _capLocalLabel(words, labelMostPx) {
+        if (words.running.length > 0) {
+            this._uncapLeadLabel();
+            const firstLabel = this._runningSlots[0].labelLabel;
+            const mostPx = labelMostPx ?? labelTextWidthPx(firstLabel);
+            setActorStyle(firstLabel, pixelLengthStyle('max-width', mostPx));
+            return;
+        }
+        if (labelMostPx === this._leadLabelMostPx)
+            return;
+        this._leadLabelMostPx = labelMostPx;
+        setActorStyle(this._leadLabel, labelMostPx === null ? '' : pixelLengthStyle('max-width', labelMostPx));
+    }
+
+    /**
+     * Takes away any most width the lead was given beside other machines.
+     *
+     * @returns {void}
+     */
+    _uncapLeadLabel() {
+        if (this._leadLabelMostPx === null)
+            return;
+        this._leadLabelMostPx = null;
+        setActorStyle(this._leadLabel, '');
     }
 
     /**
@@ -357,17 +505,29 @@ class ChecksTile extends CockpitTileBase {
             totalCount: checks.running.length, moreWidthPx: moreRunningWidthPx, leastNamedCount: 1,
         });
         this._capFirstRunningLabel(labelLineRoomPx, runningNamed === 1 ? moreRunningWidthPx : 0);
+        return {runningNamed, waitingNamed: this._waitingNamedThatFits(checks, reading, mostWords)};
+    }
+
+    /**
+     * How many waiting checks the waiting line has room for, from the words at their most, each text set on its slot
+     * and measured.
+     *
+     * @param {import('./lib/checksProtocol.js').Checks} checks - The checks.
+     * @param {object} reading - How they are read.
+     * @param {ReturnType<typeof checksTileWords>} mostWords - The words with as many named as the slots hold.
+     * @returns {number} The count.
+     */
+    _waitingNamedThatFits(checks, reading, mostWords) {
         this._setWaitingLeadText(mostWords);
         const waitingLeadWidthPx = labelTextWidthPx(this._countLabel) + labelTextWidthPx(this._waitingWordsLabel);
         const waitingWidthsPx = mostWords.waiting.map((waitingWords, slotIndex) =>
             this._setCheckSlotText(this._waitingSlots[slotIndex], waitingWords));
         const noneNamedWords = checksTileWords(checks, {...reading, mostWaitingNamed: 0});
-        const waitingNamed = checksNamedCountThatFits({
+        return checksNamedCountThatFits({
             lineWidthPx: this._contentWidthPx, leadWidthPx: waitingLeadWidthPx, itemWidthsPx: waitingWidthsPx,
             totalCount: Math.max(checks.waitingCount ?? 0, checks.waiting.length),
             moreWidthPx: this._twinTextWidthPx(this._moreWaitingTwinLabel, noneNamedWords.moreWaitingText),
         });
-        return {runningNamed, waitingNamed};
     }
 
     /**
