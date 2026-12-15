@@ -11,6 +11,9 @@ import {MachineCaption} from '../extensions/resource-pulse@zvibaratz.github.io/l
 import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {LineSlotKind, lineSlotOf} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileSlots.js';
 import {moreLineText} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsTileContent.js';
+import {
+    MORE_LINE_DESTINATION_LINE, hiddenItems,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/moreMenuEntries.js';
 import {CellShape} from '../extensions/resource-pulse@zvibaratz.github.io/lib/plateCells.js';
 import {
     isLitCaptionClickable, isResourcesOpenable, litCaptionDestination, reachableDestinationOf, resourcesDestination,
@@ -247,7 +250,7 @@ function enteredCellAsInTheShell(cell, enterHandler) {
  */
 function hoverRowStandIn(name, {isHovered = false, isVisible = true, tooltipLines = []} = {}) {
     return {
-        actor: {name, hover: isHovered, visible: isVisible}, tooltipLines, rowId: null,
+        actor: {name, hover: isHovered, visible: isVisible}, tooltipLines, rowId: null, rowAction: null,
         isClickable: false, tooltipLinesWhenHovered: null,
     };
 }
@@ -780,41 +783,66 @@ function listedSessionRow(name) {
 }
 
 test('sessionsTileColumns.js: "+N more" names the group\'s sessions past the ones listed, from the rows as last ' +
-    'placed, built only when asked (its row\'s builder)', () => {
+    'placed, built only when asked (its row\'s builder); where the tile opens menus, its last line says where a ' +
+    'click goes', () => {
     const moreLineTooltipLinesNow = compiledMethodOf(SESSIONS_COLUMNS_SOURCE_FILE, '_moreLineTooltipLinesNow(state) {',
-        ['state'], {moreLineTooltipLines});
-    const columnsStandIn = {
-        _rowsByState: {working: ['w0', 'w1', 'w2', 'w3'].map(listedSessionRow), idle: [listedSessionRow('i0')]},
-        _hiddenCountByState: {working: 2},
+        ['state'], {moreLineTooltipLines, MORE_LINE_DESTINATION_LINE});
+    const hiddenRowsOf = compiledMethodOf(SESSIONS_COLUMNS_SOURCE_FILE, '_hiddenRowsOf(state) {', ['state'],
+        {hiddenItems});
+    const columnsStandIn = ({rowsByState, hiddenCountByState, openMoreMenu = null}) => ({
+        _rowsByState: rowsByState, _hiddenCountByState: hiddenCountByState, _tile: {openMoreMenu},
+        _hiddenRowsOf: hiddenRowsOf,
+    });
+    const placedColumns = {
+        rowsByState: {working: ['w0', 'w1', 'w2', 'w3'].map(listedSessionRow), idle: [listedSessionRow('i0')]},
+        hiddenCountByState: {working: 2},
     };
+    const dropdownColumns = columnsStandIn(placedColumns);
+    const desktopColumns = columnsStandIn({...placedColumns, openMoreMenu: () => {}});
     assertEqual({
-        working: moreLineTooltipLinesNow.call(columnsStandIn, 'working'),
-        idleNeverCut: moreLineTooltipLinesNow.call(columnsStandIn, 'idle'),
-        beforeAnyPlacement: moreLineTooltipLinesNow.call({_rowsByState: null, _hiddenCountByState: {}}, 'done'),
-    }, {working: ['w2 · pane p1', 'w3 · pane p1'], idleNeverCut: [], beforeAnyPlacement: []});
+        working: moreLineTooltipLinesNow.call(dropdownColumns, 'working'),
+        idleNeverCut: moreLineTooltipLinesNow.call(dropdownColumns, 'idle'),
+        beforeAnyPlacement:
+            moreLineTooltipLinesNow.call(columnsStandIn({rowsByState: null, hiddenCountByState: {}}), 'done'),
+        workingOpeningAMenu: moreLineTooltipLinesNow.call(desktopColumns, 'working'),
+    }, {
+        working: ['w2 · pane p1', 'w3 · pane p1'], idleNeverCut: [], beforeAnyPlacement: [],
+        workingOpeningAMenu: ['w2 · pane p1', 'w3 · pane p1', MORE_LINE_DESTINATION_LINE],
+    });
 });
 
 test('sessionsTileColumns.js: each group\'s "+N more" line is hover-tracked and made one of the tile\'s hover rows ' +
-    'as the columns are built, with a builder and no id, so it takes no click; the tile hands the columns the ' +
-    'base\'s builder and refresh', () => {
+    'as the columns are built, with a builder and no id; only where the tile is handed a menu opener is it styled as ' +
+    'a link and given an action of its own, which opens its menu; the tile hands the columns the base\'s builder, ' +
+    'refresh and row action, and an opener only where it was handed one, whose entries activate a session', () => {
     const constructorStatements = methodStatements(SESSIONS_COLUMNS_SOURCE_FILE,
         'constructor({addHoverRow, showHoverRow, hideHoverRow, hideTooltipIfHovered, setTooltipLinesWhenHovered,');
     const tileInitStatements = methodStatements(SESSIONS_TILE_SOURCE_FILE, '_init({');
     assertEqual({
         moreSlots: constructorStatements.filter(statement => statement.includes('MORE_LINE_STYLE_CLASS')),
-        madeHoverRows: constructorStatements.filter(statement => /hoverRow/.test(statement)),
-        handedByTheTile: tileInitStatements.filter(statement => /setTooltipLinesWhenHovered|refreshHoveredRow/
-            .test(statement)),
+        madeHoverRows: constructorStatements.filter(statement =>
+            /hoverRow|openMoreMenu|MORE_LINK_STYLE_CLASS/.test(statement)),
+        handedByTheTile: tileInitStatements.filter(statement =>
+            /setTooltipLinesWhenHovered|refreshHoveredRow|setRowAction|openMoreMenu/.test(statement)),
     }, {
         moreSlots: ['[state, newLineSlot(MORE_LINE_STYLE_CLASS, {isHoverTracked: true})]));'],
         madeHoverRows: [
+            'refreshHoveredRow, setRowAction, openMoreMenu = null}) {',
+            'refreshHoveredRow, setRowAction, openMoreMenu,',
             'slot.hoverRow = this._tile.addHoverRow(slot.actor);',
             'this._tile.setTooltipLinesWhenHovered(slot.hoverRow, () => this._moreLineTooltipLinesNow(state));',
+            'if (openMoreMenu !== null) {',
+            'slot.actor.add_style_class_name(MORE_LINK_STYLE_CLASS);',
+            'this._tile.setRowAction(slot.hoverRow, event => this._openMoreMenuOf(state, slot, event));',
         ],
         handedByTheTile: [
+            'tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX, openMoreMenu = null,',
             'setTooltipLinesWhenHovered: (hoverRow, tooltipLinesWhenHovered) =>',
             'this._setTooltipLinesWhenHovered(hoverRow, tooltipLinesWhenHovered),',
             'refreshHoveredRow: hoverRow => this._refreshHoveredRow(hoverRow),',
+            'setRowAction: (hoverRow, rowAction) => this._setRowAction(hoverRow, rowAction),',
+            'openMoreMenu: openMoreMenu === null ? null',
+            ': click => openMoreMenu({...click, onEntryActivated: onSessionActivated}),',
         ],
     });
 });

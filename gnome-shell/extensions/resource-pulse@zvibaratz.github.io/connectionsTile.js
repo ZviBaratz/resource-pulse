@@ -275,7 +275,7 @@ class ConnectionsTile extends CockpitTileBase {
         // Visible and transparent until a render names mounts left out (setActorOpaque): it is empty while none are.
         this._listMoreLabel = newUncutLabel(MORE_STYLE_CLASS, {opacity: 0, y_align: Clutter.ActorAlign.START});
         this._listBox.add_child(this._listMoreLabel);
-        this._listMoreRow = this._addMoreRow(this._listMoreLabel);
+        this._listMoreRow = this._buildMoreRow(this._listMoreLabel);
         this._dataBox.add_child(this._listBox);
     }
 
@@ -323,7 +323,7 @@ class ConnectionsTile extends CockpitTileBase {
         this._lineMoreTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
         this._lineBox.add_child(this._lineMoreLabel);
         this._lineBox.add_child(this._lineMoreTwinLabel);
-        this._lineMoreRow = this._addMoreRow(this._lineMoreLabel);
+        this._lineMoreRow = this._buildMoreRow(this._lineMoreLabel);
         this._dataBox.add_child(this._lineBox);
     }
 
@@ -334,7 +334,7 @@ class ConnectionsTile extends CockpitTileBase {
      * @returns {import('./cockpitTileBase.js').HoverRow} Its hover row, with no lines and no action until a draw
      *     gives them.
      */
-    _addMoreRow(moreLabel) {
+    _buildMoreRow(moreLabel) {
         moreLabel.track_hover = true;
         if (this._openMoreMenu !== null)
             moreLabel.add_style_class_name(MORE_LINK_STYLE_CLASS);

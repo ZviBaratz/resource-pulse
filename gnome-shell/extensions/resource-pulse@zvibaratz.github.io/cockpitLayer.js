@@ -886,9 +886,10 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Removes everything the layer added outside itself, each step guarded (lib/teardown.js runEveryStep): both client
-     * listeners and the pacing (its pending sources and its fallback timeout) first, after any "+N more" menu open, then
-     * the tiles, the plates and last the tooltip. Runs on 'destroy', before Clutter destroys the children, however the layer is destroyed.
+     * Removes everything the layer added outside itself, each step guarded (lib/teardown.js runEveryStep): any "+N
+     * more" menu open, then both client listeners and the pacing (its pending sources and its fallback timeout), then
+     * the tiles, the plates and last the tooltip. Runs on 'destroy', before Clutter destroys the children, however the
+     * layer is destroyed.
      *
      * @returns {void}
      */

@@ -21,6 +21,8 @@ const SOURCE_FILES = [TILE_SOURCE_FILE, COLUMNS_SOURCE_FILE, ROW_SOURCE_FILE, ST
 const BASE_SOURCE_FILE = 'cockpitTileBase.js';
 const CONNECTIONS_SOURCE_FILE = 'connectionsTile.js';
 const SESSIONS_BLOCK_MARKER = 'Added with the Sessions tile.';
+/** The "+N more" menus' block, which lights a group's "+N more" line where it opens a menu. */
+const MORE_MENUS_BLOCK_MARKER = 'Added with the "+N more" menus.';
 const TEXT_BLOCK_MARKER = 'Added with the cockpit\'s text sizes.';
 /** The opening of a later block's comment, which ends this one. */
 const BLOCK_OPENING = '/* Added with ';
@@ -212,18 +214,28 @@ function statementsOf(bodyText) {
 }
 
 /**
- * The Sessions tile's block of the stylesheet, from its opening comment to the next block's or the file's end,
+ * One block of the stylesheet, from the opening comment that holds its marker to the next block's or the file's end,
  * comments removed.
+ *
+ * @param {string} blockMarker - The words its opening comment starts with.
+ * @returns {string} Its rules.
+ */
+function stylesheetBlockText(blockMarker) {
+    const stylesheet = readExtensionFile(STYLESHEET_FILE);
+    // From the opening of the comment that holds the marker, so that the whole comment is removed.
+    const blockStart = stylesheet.lastIndexOf(COMMENT_OPENING, stylesheet.indexOf(blockMarker));
+    const nextBlockStart = stylesheet.indexOf(BLOCK_OPENING, blockStart + BLOCK_OPENING.length);
+    const blockEnd = nextBlockStart < 0 ? stylesheet.length : nextBlockStart;
+    return stylesheet.slice(blockStart, blockEnd).replace(CSS_COMMENT_PATTERN, '');
+}
+
+/**
+ * The Sessions tile's block of the stylesheet, comments removed.
  *
  * @returns {string} Its rules.
  */
 function sessionsBlockText() {
-    const stylesheet = readExtensionFile(STYLESHEET_FILE);
-    // From the opening of the comment that holds the marker, so that the whole comment is removed.
-    const blockStart = stylesheet.lastIndexOf(COMMENT_OPENING, stylesheet.indexOf(SESSIONS_BLOCK_MARKER));
-    const nextBlockStart = stylesheet.indexOf(BLOCK_OPENING, blockStart + BLOCK_OPENING.length);
-    const blockEnd = nextBlockStart < 0 ? stylesheet.length : nextBlockStart;
-    return stylesheet.slice(blockStart, blockEnd).replace(CSS_COMMENT_PATTERN, '');
+    return stylesheetBlockText(SESSIONS_BLOCK_MARKER);
 }
 
 /**
@@ -427,11 +439,18 @@ test('the Sessions tile: no actor moves to another parent and no parent reorders
         inserts: SOURCE_FILES.map(fileName => occurrenceCount(codeOf(fileName), '.insert_child_at_index(')),
     }, {reparenting: [[], [], [], [], []], headerAdded: 1, titlesAdded: [1, 0, 0, 0, 0], inserts: [0, 0, 0, 0, 0]}));
 
-test('stylesheet.css and the Sessions tile: every class of the tile\'s own its code names is selected in its block, ' +
-    'and every class its block selects is one the code names', () => {
+test('stylesheet.css and the Sessions tile: every class of the tile\'s own its code names is selected in its block ' +
+    'or, among the tile\'s own, in the "+N more" menus\' (a "+N more" line that opens one), and every class those ' +
+    'select is one the code names', () => {
     const namedInCode = classesNamedInCode();
-    const selectedInBlock = [...new Set([...sessionsBlockText().matchAll(SELECTOR_CLASS_PATTERN)]
-        .map(([, className]) => className))].sort();
+    // The "+N more" menus' block styles the Connections tile's "+N more" and the menu's rows too, which are not the
+    // tile's.
+    const tileOwnInMoreMenusBlock =
+        stylesheetBlockText(MORE_MENUS_BLOCK_MARKER).match(SESSIONS_OWN_CLASS_PATTERN) ?? [];
+    const selectedInBlock = [...new Set([
+        ...[...sessionsBlockText().matchAll(SELECTOR_CLASS_PATTERN)].map(([, className]) => className),
+        ...tileOwnInMoreMenusBlock,
+    ])].sort();
     assertEqual({selectedInBlock, isMany: selectedInBlock.length > 20}, {selectedInBlock: namedInCode, isMany: true});
 });
 

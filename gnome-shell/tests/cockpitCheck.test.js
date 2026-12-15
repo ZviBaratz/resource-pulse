@@ -2783,9 +2783,6 @@ async () => {
             options: layerTarget('cpu-lane')},
         more: {breakShell: pointThenShowTooltip(layerTarget('more'), moreLineText,
             {prepare: showMoreLineOverUnlisted, afterPoint: lightMoreLine}), options: layerTarget('more')},
-        'more-unlit': {breakShell: pointThenShowTooltip(layerTarget('more'), moreLineText,
-            {prepare: showMoreLineOverUnlisted}), options: layerTarget('more'),
-        needle: 'the hover did not light the "+N more" line'},
         'dropdown-waiting': {breakShell: pointThenShowTooltip(dropdownWaiting, waitingText, {
             prepare: openDropdown, tooltipOf: shell => shell.stateObj._indicator._captionsTooltip,
         }), options: dropdownWaiting},
@@ -2811,6 +2808,9 @@ async () => {
                 plateCellOf(shell, 'plate:1', CockpitCaption.WAITING).paintKey = 'hover';
             },
         }), options: layerTarget('waiting'), needle: 'the hover restyled the plate\'s "Waiting on you" cell'},
+        'more-unlit': {breakShell: pointThenShowTooltip(layerTarget('more'), moreLineText,
+            {prepare: showMoreLineOverUnlisted}), options: layerTarget('more'),
+        needle: 'the hover did not light the "+N more" line'},
         'nothing-pointed': {breakShell: shell => {
             giveClientSessions(shell);
             showPartTooltip(shell.stateObj._layer._tooltip, waitingText);
