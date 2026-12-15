@@ -3,13 +3,16 @@
 // the user's, so that no row ever reads the live gate's files. Its tickets are written as checks-gate writes them
 // (https://github.com/ZviBaratz/checks-gate): one file per waiting call in `queue/`, named `<arrival>-<pid>`, replaced
 // whole, and touched by its waiting call to say it is still there; and one file per other machine in `machines/`, one
-// line of JSON, replaced whole by the machine's link at each line it hears. It registers no rows.
+// line of JSON, replaced whole by the machine's link at each line it hears. Each file is replaced as the gate and the
+// link replace it: written whole under `.tmp-<writer's pid>` in the same folder, then renamed over its own name, so the
+// only name it leaves besides its own is that one. It registers no rows.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {removeTree} from './fixtureTrees.js';
 
 const DIRECTORY_MODE = 0o700;
+const FILE_MODE = 0o600;
 const RUNTIME_DIRECTORY_VARIABLE = 'XDG_RUNTIME_DIR';
 const STATE_DIRECTORY_VARIABLE = 'XDG_STATE_HOME';
 /** The gate's folder in the runtime directory, and its two folders. */
@@ -20,6 +23,10 @@ const MACHINES_FOLDER_NAME = 'machines';
 /** What every row's waiting call asks for, in MiB. */
 const NEEDED_MIB = 1536;
 const MICROSECONDS_PER_SECOND = 1_000_000;
+/** What the gate and the link name a file they are still writing, before the writer's pid. */
+const HALF_WRITTEN_NAME_PREFIX = '.tmp-';
+/** The writer's pid, as the gate's shell writers give theirs: this process's. */
+const WRITER_PID = new Gio.Credentials().get_unix_pid();
 
 /** What every row's other machine reports beside its load: its limits, size and free memory, as its link writes. */
 const MACHINE_FIGURES = Object.freeze({
@@ -57,6 +64,23 @@ function ticketText({pid, label, reason}) {
         `reason=${reason}\nwaits_on=memory\nsince=1\nhead_waits_since=\n`;
 }
 
+/**
+ * Writes a file whole under its writer's half-written name in its folder, and leaves it there.
+ *
+ * @param {string} filePath - The file it is to become.
+ * @param {string} fileText - What it holds.
+ * @returns {() => void} Renames the half-written file over `filePath`, as the gate does once it is whole.
+ */
+function writeHalfWritten(filePath, fileText) {
+    const halfWrittenPath = GLib.build_filenamev([GLib.path_get_dirname(filePath),
+        `${HALF_WRITTEN_NAME_PREFIX}${WRITER_PID}`]);
+    // Straight to that name: file_set_contents would write under a temporary name of its own first, `<name>.XXXXXX`,
+    // which is a name a link could give a machine, so the program would serve it as one.
+    GLib.file_set_contents_full(halfWrittenPath, fileText, GLib.FileSetContentsFlags.NONE, FILE_MODE);
+    return () => Gio.File.new_for_path(halfWrittenPath).move(Gio.File.new_for_path(filePath),
+        Gio.FileCopyFlags.OVERWRITE, null, null);
+}
+
 /** A gate under a temporary directory, until remove(). */
 export class TemporaryGate {
     /** Makes the directories, and the gate's folders in the runtime one. */
@@ -88,7 +112,8 @@ export class TemporaryGate {
      */
     writeTicket({arrivalUsec, pid, label, reason}) {
         const ticketPath = GLib.build_filenamev([this.queuePath, `${arrivalUsec}-${pid}`]);
-        GLib.file_set_contents(ticketPath, ticketText({pid, label, reason}));
+        const renameIntoPlace = writeHalfWritten(ticketPath, ticketText({pid, label, reason}));
+        renameIntoPlace();
         return ticketPath;
     }
 
@@ -116,9 +141,23 @@ export class TemporaryGate {
      *   rewrite of one machine, as a job's start is.
      * @returns {void}
      */
-    writeMachine({name, checkedAtSeconds, load1, jobStartedAtSeconds}) {
+    writeMachine(machine) {
+        const renameIntoPlace = this.writeHalfWrittenMachine(machine);
+        renameIntoPlace();
+    }
+
+    /**
+     * Writes another machine's file as its link does up to the rename, and leaves it half-written: whole under the
+     * link's half-written name, beside the machine's own file if it has one. Makes the gate's folder of machines the
+     * first time, as the link does. One file at a time: every file is half-written under the same name, as one link
+     * writes one at a time, so rename it before the next.
+     *
+     * @param {object} machine - The machine, as writeMachine takes it.
+     * @returns {() => void} Renames it over the machine's own file, as the link does next.
+     */
+    writeHalfWrittenMachine({name, checkedAtSeconds, load1, jobStartedAtSeconds}) {
         GLib.mkdir_with_parents(this.machinesPath, DIRECTORY_MODE);
-        GLib.file_set_contents(GLib.build_filenamev([this.machinesPath, name]),
+        return writeHalfWritten(GLib.build_filenamev([this.machinesPath, name]),
             machineText({name, checkedAtSeconds, load1, jobStartedAtSeconds}));
     }
 

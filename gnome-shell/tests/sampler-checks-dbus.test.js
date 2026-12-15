@@ -262,7 +262,7 @@ test('program: while a watch is held, a ticket touched or a later ticket rewritt
 
 test('program: while a watch is held, another machine\'s file added sends one ChecksChanged with the machine in it, ' +
     'its figures coarse; the same file rewritten by its link with only its times and its load from 6.2 to 6.3 moved ' +
-    'sends nothing', () =>
+    'sends nothing; its link\'s half-written file, held for some ticks alone and then beside it, is never served', () =>
     withServedChecks(async ({ownerName, openClient, writeTicket, gate}) => {
         writeTicket('npm test');
         const record = await startChecksRecord(openClient(), ownerName);
@@ -270,18 +270,31 @@ test('program: while a watch is held, another machine\'s file added sends one Ch
         await delay(QUIET_WAIT_MS);
         const heardAtSeconds = Math.floor(GLib.get_real_time() / MICROSECONDS_PER_SECOND);
         const jobStartedAtSeconds = heardAtSeconds - MACHINE_JOB_AGE_SECONDS;
-        gate.writeMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds, load1: 6.2, jobStartedAtSeconds});
+        const addMachine = gate.writeHalfWrittenMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds,
+            load1: 6.2, jobStartedAtSeconds});
+        await delay(QUIET_WAIT_MS);
+        const changeCountWhileHalfWritten = record.changes.length;
+        addMachine();
         await awaitProgram('send the added machine', () => record.changes.length > 0);
         await delay(QUIET_WAIT_MS);
-        gate.writeMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds + 1, load1: 6.3, jobStartedAtSeconds});
+        const rewriteMachine = gate.writeHalfWrittenMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds + 1,
+            load1: 6.3, jobStartedAtSeconds});
+        await delay(QUIET_WAIT_MS);
+        rewriteMachine();
         await delay(QUIET_WAIT_MS);
         record.stop();
         const describe = ({name, isAnswering, lastAnswerAtUsec, load, availableMemoryGib, jobs}) =>
             ({name, isAnswering, lastAnswerAtUsec, load, availableMemoryGib, jobLabels: jobs.map(job => job.label)});
-        assertEqual(record.changes.map(change => change.checks.machines.map(describe)), [[{
-            name: MACHINE_NAME, isAnswering: true, lastAnswerAtUsec: null, load: 6, availableMemoryGib: 21,
-            jobLabels: ['vitest'],
-        }]]);
+        assertEqual({
+            changeCountWhileHalfWritten,
+            machines: record.changes.map(change => change.checks.machines.map(describe)),
+        }, {
+            changeCountWhileHalfWritten: 0,
+            machines: [[{
+                name: MACHINE_NAME, isAnswering: true, lastAnswerAtUsec: null, load: 6, availableMemoryGib: 21,
+                jobLabels: ['vitest'],
+            }]],
+        });
     }));
 
 test('program: with no watch held, ticks send nothing as the gate changes; GetChecks then reads it for its answer', () =>

@@ -387,3 +387,76 @@ fn a_remote_run_file_longer_than_the_bound_is_left_alone() {
     );
     assert_eq!((job.phase, job.pid), (None, None));
 }
+
+/// A link's half-written `.tmp-<pid>` beside a machine's file, and one of that form beside a remote
+/// run's, is never read, so never served: a link writes its file whole under that name, then
+/// renames it into place.
+#[test]
+fn a_half_written_file_beside_a_machines_or_a_remote_runs_is_never_read() {
+    let mut gate = Gate::new(true);
+    gate.root.write(
+        MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.2", SENT_JOB),
+    );
+    gate.root.write(
+        "run/checks/machines/.tmp-4200",
+        &machine_text(NOW_SECONDS - 5, "6.3", SENT_JOB),
+    );
+    gate.write_remote_run("running");
+    gate.root.write(
+        "run/checks/remote-runs/.tmp-4100",
+        &remote_run_text("preparing"),
+    );
+    gate.date_folders(EARLIER_USEC);
+    let (outcome, looks) = gate.tick(NOW_USEC);
+    let names: Vec<&str> = gate
+        .machines()
+        .iter()
+        .map(|machine| machine.name.as_str())
+        .collect();
+    assert_eq!(outcome, TickOutcome::Read);
+    assert!(
+        !looks.iter().any(|look| look.contains(".tmp-")),
+        "{looks:?}"
+    );
+    assert_eq!(names, ["build-box"]);
+    assert_eq!(
+        gate.machines()[0].jobs[0].phase,
+        Some(RemoteRunPhase::Running)
+    );
+}
+
+/// Only a name a link gives a machine's file is read: an ssh name of ASCII letters, digits, `.`,
+/// `_` and `-`, starting with a letter or digit, at most 64 bytes.
+#[test]
+fn only_names_a_link_gives_a_machines_file_are_read() {
+    let mut gate = Gate::new(true);
+    let longest_name = "b".repeat(MACHINE_NAME_MOST_BYTES);
+    let too_long_name = "c".repeat(MACHINE_NAME_MOST_BYTES + 1);
+    let read_names = ["box.local", "Box_2", longest_name.as_str()];
+    let unread_names = [
+        "_box",
+        "-box",
+        "box~",
+        "box local",
+        "bóx",
+        too_long_name.as_str(),
+    ];
+    for name in read_names.iter().chain(&unread_names) {
+        gate.root.write(
+            &format!("run/checks/machines/{name}"),
+            &machine_text(NOW_SECONDS - 10, "6.2", ""),
+        );
+    }
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    let mut names: Vec<&str> = gate
+        .machines()
+        .iter()
+        .map(|machine| machine.name.as_str())
+        .collect();
+    names.sort_unstable();
+    let mut expected_names = read_names.to_vec();
+    expected_names.sort_unstable();
+    assert_eq!(names, expected_names);
+}
