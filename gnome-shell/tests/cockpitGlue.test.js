@@ -7313,7 +7313,8 @@ test('connectionsTile.js: a mount\'s bar track and dashed rule, and "+N more", s
     const source = codeOf(CONNECTIONS_TILE_SOURCE_FILE);
     assertEqual({
         byVisibility: [
-            'setActorVisible(barTrack', 'setActorVisible(unknownSizeRule', 'setActorVisible(moreRow',
+            'setActorVisible(barTrack', 'setActorVisible(unknownSizeRule', 'setActorVisible(moreLabel',
+            'setActorVisible(moreRow',
             'this._listMoreLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false',
             'this._lineMoreLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false',
             'y_align: Clutter.ActorAlign.CENTER, visible: false,', 'setActorVisible(slot.detailLabel',
@@ -7328,15 +7329,15 @@ test('connectionsTile.js: a mount\'s bar track and dashed rule, and "+N more", s
         ].map(text => occurrenceCount(source, text)),
         mountBar: tileMethodStatements(CONNECTIONS_TILE_SOURCE_FILE, '_showMountBar(slot, usedFraction) {')
             .filter(statement => statement.startsWith('setActorOpaque(')),
-        moreLabel: tileMethodStatements(CONNECTIONS_TILE_SOURCE_FILE, '_showMoreRow(moreRow, hiddenMountLinks) {')
+        moreRow: tileMethodStatements(CONNECTIONS_TILE_SOURCE_FILE, '_showMoreRow(moreRow, hiddenMountLinks) {')
             .filter(statement => /^(?:const hasHiddenMount|setLabelText|setActorOpaque)\b/.test(statement)),
         opaqueHelper: tileMethodStatements(TILE_BASE_SOURCE_FILE, 'export function setActorOpaque(actor, isOpaque) {')
             .slice(1, -1),
     }, {
-        byVisibility: [0, 0, 0, 0, 0, 0, 0, 0],
+        byVisibility: [0, 0, 0, 0, 0, 0, 0, 0, 0],
         lineGaps: [1, 1, 1, 1, 1],
         mountBar: ['setActorOpaque(barTrack, areSizesKnown);', 'setActorOpaque(unknownSizeRule, !areSizesKnown);'],
-        moreLabel: [
+        moreRow: [
             'const hasHiddenMount = hiddenMountLinks.length > 0;',
             'setLabelText(moreRow.actor, moreLineText(hiddenMountLinks.length));',
             'setActorOpaque(moreRow.actor, hasHiddenMount);',
