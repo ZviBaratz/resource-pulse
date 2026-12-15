@@ -174,8 +174,8 @@ export class MoreMenu {
     }
 
     /**
-     * Closes and destroys the menu open, if any, at once: its line is hidden or moved, the desktop stops taking the
-     * pointer, or the layer goes.
+     * Closes and destroys the menu open, if any, at once: the desktop stops taking the pointer, or the layer goes. A
+     * line hidden needs no call: the shell's menu closes by itself as its line unmaps, and is destroyed as it closes.
      *
      * @returns {void}
      */
