@@ -32,9 +32,11 @@ It has two parts, and an optional third ([The cockpit service](#the-cockpit-serv
   sampler: it replaced an earlier one written in gjs.
 - **The extension**, which only draws: the top-bar graphs, the desktop card, the dropdown and, where the
   cockpit is configured, the cockpit's plates and tiles. It
-  starts no process but Resources, at a click, and reads no file but, for a Heaviest row pointed at or clicked, which
-  control group each window's process is in (`/proc/<pid>/cgroup`). Those reads and its D-Bus calls are asynchronous,
-  each call with a 2 s timeout, so the shell never waits on the service.
+  starts no process but the app a click opens (Resources, a Settings panel, a VPN's app, the folder app), and reads no
+  file but, for a Heaviest row pointed at or clicked, which control group each window's process is in
+  (`/proc/<pid>/cgroup`), read asynchronously, and, to name the default app for folders, the desktop's own local app
+  lists, read synchronously, once until the installed apps change. Its D-Bus calls are asynchronous, each with a 2 s
+  timeout, so the shell never waits on the service.
 
 **Started on demand, never enabled.** The unit has no `[Install]` section, so nothing can enable it.
 The extension's `enable()` asks systemd to start it (`StartUnit`, which is idempotent). A start counts
@@ -204,7 +206,8 @@ an **Open Resources** button (Resources, else System Monitor; hidden when neithe
 pointer on the graphs shows a one-line summary, and the lit captions after it separated by commas, never while
 the dropdown is open. In the dropdown, resting it on a caption shows what the caption means and its reading, as on
 a cockpit plate ([The caption plates](#drawing-the-cockpit)). A click on **N waiting on you** closes the dropdown
-and takes you to the session that has waited longest, and one on a wait or **Swapping** closes it and opens Resources
+and takes you to the session that has waited longest, one on a wait or **Swapping** closes it and opens Resources,
+and one on **Offline** closes it and opens Wi-Fi settings, or Network settings while the uplink is wired
 ([Take me there](#drawing-the-cockpit)).
 
 **The mark.** Left of the graphs, in a slot 20 pixels wide that keeps its width lit or not, an amber ring shows
@@ -809,6 +812,12 @@ id is a config error (`groups[0].cards[0]: unknown card id 'weather'`). The grou
 `columns` is still read and checked so, and arranges nothing ([The composition](#drawing-the-cockpit)).
 `version` must be 1. Keys it does not know, such as the template's `_comment`, are ignored.
 
+The file may also name the app a click on the Connections tile's VPN opens (`vpnApp`), by its desktop id, as
+`"vpnApp": "org.example.Vpn.desktop"`: a name ending in `.desktop` with no `/`. Anything else is a config error
+(`vpnApp: expected a desktop id ending in .desktop with no /, got 'vpn'`). With none, or with that app not installed,
+the VPN opens Network settings ([Take me there](#drawing-the-cockpit)). The template names none. A cockpit service
+older than the field ignores it, as any key it does not know.
+
 The service watches the file. An edit, a save that renames into place, a move or a delete is read again
 200 ms after its first event, with no restart. A malformed file publishes no layout, and a `configError`
 that names its first fault (`config: malformed JSON` for text that is not JSON at all); a deleted one
@@ -1061,7 +1070,8 @@ line of Sessions, and a check, "+N more" or "held" on the checks queue.
 
 - **The monitor** stands for the desktop card: CPU and memory over five minutes, the pressure under them and the
   agents working ("The monitor tile", below). A click on it opens Resources (else System Monitor) on the page that
-  shows more of the lane it lands on ("Take me there", below); the desktop card itself takes no click. Pointing at
+  shows more of the lane it lands on ("Take me there", below); with neither installed it takes no click. The desktop
+  card itself takes no click. Pointing at
   its plots reads the moment under the pointer, in every lane at once ("The moment under the pointer", below). Each
   lane's tooltip, on its present in the now column (CPU's or memory's figure and the lines under it, a meter's row
   while the sampler publishes a pressure history, the agents line), first spells out the short forms shown there,
@@ -1103,6 +1113,10 @@ line of Sessions, and a check, "+N more" or "held" on the checks queue.
   - A mount has its icon (a disk for a local disk, a remote folder for a network share, a removable drive for a
     removable disk), and its mount point, filesystem type and size in its tooltip, a line too long for the tooltip
     cut at its end. One whose sizes are not known has a dashed rule in place of its bar.
+  - The uplink, the VPN and a mount that answers take a click, which opens their settings panel, the VPN's app or
+    the mount's folder ([Take me there](#drawing-the-cockpit)); each lights under the pointer, shows the hand and
+    ends its tooltip with where it goes. The SSH masters, a mount that does not answer, and a link whose app is not
+    installed take no click and do not light.
 - **Sessions** (`sessionsTile.js`) has a header ("Sessions 42", each state's mark with its count, and the memory of them
   all), then the sessions in groups by what each needs from you, each group under a heading with its count: "Waiting on
   you" (a session herdr says is blocked, one whose pane carries `need_since`, or one whose session file says it waits,
@@ -1333,8 +1347,9 @@ is lit (`litCaptionsOf`), as the extension hands it on at each change. Two are t
   lists the sessions waiting, longest first, each with its wait and its `ask` where its pane publishes one (`api ·
   pane p2, 12m: Pick A or B?`), else its `waitingFor`, then `↗ the first, which has waited longest`; a Stale names
   the sources it stands for on that plate and when each stopped. The group's own caption has none. A lit "Waiting
-  on you", wait or "Swapping" takes a click ("Take me there", below) and says so in its tooltip's last line; no
-  other cell does. A covered plate shows no tooltip, and one covered under the pointer hides it.
+  on you", wait, "Swapping" or "Offline" takes a click ("Take me there", below) and says so in its tooltip's last
+  line, where an app is installed to open it; no other cell does. A covered plate shows no tooltip, and one covered
+  under the pointer hides it.
 
 **The tiles' widths that hold text.** Heaviest's, Connections', the monitor's and the Sessions tile's
 (`sessionsTile.js`, which the dropdown draws too) are fixed parts with the widths the measurer reads of each tile's
@@ -1374,14 +1389,28 @@ Other clicks open what shows more of the thing clicked. None stops, changes or r
 | Any other app's row of Heaviest | Resources, its applications page |
 | Any other row of Heaviest: a service, the containers, the kernel, "short jobs" | Resources, its processes page |
 | A check running or waiting on the checks queue, that a session queued | that session's pane, as a session row does |
+| A lit "Offline", on a plate or in the dropdown | Wi-Fi settings; Network settings while the uplink is wired |
+| Connections' uplink on Wi-Fi, or "Offline" with no link | Wi-Fi settings |
+| Connections' uplink on a wired link, "Online" or "Uplink unknown" | Network settings |
+| Connections' VPN | the app the config's `vpnApp` names, where it is installed; else Network settings |
+| A mount of Connections that answers | its folder, in the default app for folders, such as Files |
 
 What takes a click shows a hand under the pointer, and its tooltip ends with a line that starts with `↗` and says
-where the click goes. An unlit caption, and "Offline", "Mount", "Stale" and "Checks held" lit or not, take none.
+where the click goes: `↗ Resources`, `↗ Wi-Fi settings`, `↗ Network settings`, or the name of the app that opens it
+(`↗ Files`). An unlit caption, "Mount", "Stale" and "Checks held" lit or not, Connections' SSH masters and a mount
+that does not answer take none. Nor does a part whose place no installed app opens: it shows no hand, its tooltip
+names no place, and a Connections link of it does not light. Settings' panels are GNOME Settings'.
 
 - **The page** can be asked for only as Resources starts. Resources already open comes forward on the page it was on,
   and System Monitor, which these clicks open where Resources is not installed, is given no page. With neither
-  installed they do nothing. From a sampler that publishes no pressure history the monitor draws no strips, and a
-  click on its three meters, side by side then, opens the applications page.
+  installed nothing that goes to Resources takes a click: the monitor, a lit wait or "Swapping", and a Heaviest row
+  until its app's window is found under the pointer, show no hand and name no place. From a sampler that publishes
+  no pressure history the monitor draws no strips, and a click on its three meters, side by side then, opens the
+  applications page.
+- **A folder** is handed to the default app for folders as its `file://` address, built from the mount point's text:
+  the shell never reads the mount, since a share that does not answer would hold the whole desktop. A default folder
+  app that is a Flatpak or a Snap opens no mount (its sandbox's document portal would read the path), so with one a
+  mount takes no click. A mount that does not answer is not opened at all.
 - **A row's window** is the one you used last of the app it names, this workspace's first. An app the shell knows by
   another name, or one that runs as a service, is found by its processes: a window whose process is in the row's
   group, preferring one on the active workspace, then the topmost (`groupWindows.js`). Apps started over D-Bus can
@@ -2757,7 +2786,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1951 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1979 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

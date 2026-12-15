@@ -39,17 +39,135 @@ test('clickDestinations: each lane of the monitor opens its page of Resources: C
         agents: 'applications', null: 'applications',
     }));
 
-test('clickDestinations: of the captions, lit, the three waits and Swapping open a page of Resources and "Waiting on ' +
-    'you" goes to a session; Offline, Mount, every Stale and "Checks held" take no click', () => {
+/** Names the app that opens each kind of destination, as the shell would with every one installed. */
+const EVERY_APP_INSTALLED = destination => ({
+    resources: 'Resources', app: destination.appId === 'org.example.Vpn.desktop' ? 'Example VPN' : 'Settings',
+    folder: 'Files',
+})[destination.kind];
+/** Names none: nothing that opens a destination is installed. */
+const NO_APP_INSTALLED = () => null;
+
+/**
+ * @param {Array<object|null>} candidates - A part's destinations, in order.
+ * @param {function(object): (string|null)} openerNameOf - Names the installed app that opens one.
+ * @returns {{destination: object, line: string}|null} Where it goes, with the destination's frozen fields spread.
+ */
+function reachableOf(candidates, openerNameOf) {
+    const reachable = clickDestinations.reachableDestinationOf(candidates, openerNameOf);
+    return reachable === null ? null : {destination: {...reachable.destination}, line: reachable.line};
+}
+
+test('clickDestinations: of the captions, lit, the three waits and Swapping open a page of Resources, Offline the ' +
+    'Wi-Fi settings (Network settings while the uplink is wired), and "Waiting on you" goes to a session; Mount, ' +
+    'every Stale and "Checks held" take no click; with no app installed only "Waiting on you" does', () => {
     const captions = [...new Set([
         ...Object.values(MachineCaption), ...Object.values(CockpitCaption), ...Object.values(PlateCaption),
     ])];
-    const pagesByClickableCaption = Object.fromEntries(captions.filter(clickDestinations.isLitCaptionClickable)
-        .map(caption => [caption, clickDestinations.resourcesPageOfCaption(caption)]));
-    assertEqual(pagesByClickableCaption, {
-        [MachineCaption.CPU_WAIT]: 'cpu', [MachineCaption.MEM_WAIT]: 'memory',
-        [MachineCaption.IO_WAIT]: 'applications', [MachineCaption.SWAPPING]: 'memory',
-        [CockpitCaption.WAITING]: null,
+    const clickableLines = (uplinkKind, openerNameOf) => Object.fromEntries(captions.flatMap(caption => {
+        const destination = clickDestinations.litCaptionDestination(caption, uplinkKind);
+        const reachable = clickDestinations.reachableDestinationOf([destination], openerNameOf);
+        if (!clickDestinations.isLitCaptionClickable(caption, reachable))
+            return [];
+        return [[caption, reachable?.line ?? null]];
+    }));
+    const pagesOf = Object.fromEntries(captions.map(caption =>
+        [caption, clickDestinations.litCaptionDestination(caption, 'wifi')?.page]).filter(([, page]) => page));
+    assertEqual({
+        onWifi: clickableLines('wifi', EVERY_APP_INSTALLED), wired: clickableLines('wired', EVERY_APP_INSTALLED),
+        noUplinkKnown: clickableLines(null, EVERY_APP_INSTALLED)[CockpitCaption.OFFLINE],
+        noAppInstalled: clickableLines('wifi', NO_APP_INSTALLED), pagesOf,
+    }, {
+        onWifi: {
+            [MachineCaption.CPU_WAIT]: '↗ Resources', [MachineCaption.MEM_WAIT]: '↗ Resources',
+            [MachineCaption.IO_WAIT]: '↗ Resources', [MachineCaption.SWAPPING]: '↗ Resources',
+            [CockpitCaption.WAITING]: null, [CockpitCaption.OFFLINE]: '↗ Wi-Fi settings',
+        },
+        wired: {
+            [MachineCaption.CPU_WAIT]: '↗ Resources', [MachineCaption.MEM_WAIT]: '↗ Resources',
+            [MachineCaption.IO_WAIT]: '↗ Resources', [MachineCaption.SWAPPING]: '↗ Resources',
+            [CockpitCaption.WAITING]: null, [CockpitCaption.OFFLINE]: '↗ Network settings',
+        },
+        noUplinkKnown: '↗ Wi-Fi settings',
+        noAppInstalled: {[CockpitCaption.WAITING]: null},
+        pagesOf: {
+            [MachineCaption.CPU_WAIT]: 'cpu', [MachineCaption.MEM_WAIT]: 'memory',
+            [MachineCaption.IO_WAIT]: 'applications', [MachineCaption.SWAPPING]: 'memory',
+        },
+    });
+});
+
+test('clickDestinations: the uplink goes to Wi-Fi settings on a Wi-Fi link, to Network settings on a wired one, ' +
+    'Offline with no link to Wi-Fi settings, and any other uplink with no link, or none known, to Network settings; ' +
+    'each said in the panel\'s own words', () =>
+    assertEqual([
+        {kind: 'wifi', connectivity: 'full'}, {kind: 'wifi', connectivity: 'none'},
+        {kind: 'wired', connectivity: 'none'}, {kind: 'wired', connectivity: 'full'}, {kind: null, connectivity: 'none'}, {kind: 'none', connectivity: 'none'},
+        {kind: null, connectivity: 'full'}, {kind: null, connectivity: null}, null,
+    ].map(uplink => reachableOf([clickDestinations.uplinkDestination(uplink)], EVERY_APP_INSTALLED)), [
+        ...Array(2).fill({
+            destination: {kind: 'app', appId: 'gnome-wifi-panel.desktop', fixedWords: 'Wi-Fi settings'},
+            line: '↗ Wi-Fi settings',
+        }),
+        ...Array(2).fill({
+            destination: {kind: 'app', appId: 'gnome-network-panel.desktop', fixedWords: 'Network settings'},
+            line: '↗ Network settings',
+        }),
+        ...Array(2).fill({
+            destination: {kind: 'app', appId: 'gnome-wifi-panel.desktop', fixedWords: 'Wi-Fi settings'},
+            line: '↗ Wi-Fi settings',
+        }),
+        ...Array(3).fill({
+            destination: {kind: 'app', appId: 'gnome-network-panel.desktop', fixedWords: 'Network settings'},
+            line: '↗ Network settings',
+        }),
+    ]));
+
+test('clickDestinations: the VPN goes to the app the layout names, said by that app\'s own name, where it is ' +
+    'installed; with none named, or one not installed, to Network settings; with neither installed, nowhere', () => {
+    const vpnOf = (vpnAppId, openerNameOf) =>
+        reachableOf(clickDestinations.vpnDestinationCandidates(vpnAppId), openerNameOf);
+    const onlySettings = destination => (destination.appId === 'gnome-network-panel.desktop' ? 'Settings' : null);
+    const networkSettings = {
+        destination: {kind: 'app', appId: 'gnome-network-panel.desktop', fixedWords: 'Network settings'},
+        line: '↗ Network settings',
+    };
+    assertEqual({
+        configuredAndInstalled: vpnOf('org.example.Vpn.desktop', EVERY_APP_INSTALLED),
+        noneConfigured: vpnOf(null, EVERY_APP_INSTALLED),
+        configuredNotInstalled: vpnOf('org.example.Vpn.desktop', onlySettings),
+        nothingInstalled: vpnOf('org.example.Vpn.desktop', NO_APP_INSTALLED),
+    }, {
+        configuredAndInstalled: {
+            destination: {kind: 'app', appId: 'org.example.Vpn.desktop', fixedWords: null}, line: '↗ Example VPN',
+        },
+        noneConfigured: networkSettings, configuredNotInstalled: networkSettings, nothingInstalled: null,
+    });
+});
+
+test('clickDestinations: a mount that answers goes to its folder, said by the name of the app that opens folders; ' +
+    'one at fault, and one whose folder no installed app opens, go nowhere', () =>
+    assertEqual([
+        [{mountPoint: '/mnt/nas share', noSizesReason: null}, EVERY_APP_INSTALLED],
+        [{mountPoint: '/mnt/nas', noSizesReason: 'no-answer'}, EVERY_APP_INSTALLED],
+        [{mountPoint: '/mnt/nas share', noSizesReason: null}, NO_APP_INSTALLED],
+    ].map(([mountRow, openerNameOf]) => reachableOf([clickDestinations.mountDestination(mountRow)], openerNameOf)), [
+        {destination: {kind: 'folder', mountPoint: '/mnt/nas share'}, line: '↗ Files'}, null, null,
+    ]));
+
+test('clickDestinations: every destination is frozen, Resources is said "Resources" on any page, and a system ' +
+    'monitor is openable only while one is installed', () => {
+    const destinations = [
+        clickDestinations.resourcesDestination('memory'), clickDestinations.appDestination('x.desktop'),
+        clickDestinations.folderDestination('/mnt'), clickDestinations.WIFI_SETTINGS_DESTINATION,
+        clickDestinations.NETWORK_SETTINGS_DESTINATION,
+    ];
+    assertEqual({
+        frozen: destinations.map(Object.isFrozen),
+        resourcesLines: ['cpu', 'processes'].map(page =>
+            clickDestinations.destinationLine(clickDestinations.resourcesDestination(page), 'System Monitor')),
+        openable: [EVERY_APP_INSTALLED, NO_APP_INSTALLED].map(clickDestinations.isResourcesOpenable),
+    }, {
+        frozen: [true, true, true, true, true], resourcesLines: ['↗ Resources', '↗ Resources'], openable: [true, false],
     });
 });
 
@@ -117,8 +235,8 @@ test('appGroups: a process\'s group is read from the last part of its unified li
     ].map(appGroups.groupKeyOfCgroupText), ['app:google-chrome', 'snap:slack', 'unit:cron', null, null, null]));
 
 test('heaviestTooltip: a row says its app\'s whole name, its readings in both rankings (or in the one that lists ' +
-    'it), that it has no window where it has none, and where a click goes; neither while ' +
-    'that is not known', () => {
+    'it), that it has no window where it has none, and where a click goes; neither while that is not known; with no ' +
+    'system monitor installed a row with no window names no destination', () => {
     const apps = {
         cpuRanking: [
             {groupKey: 'app:chromium', name: 'Chromium', cpuPercent: 4.2},
@@ -129,21 +247,25 @@ test('heaviestTooltip: a row says its app\'s whole name, its readings in both ra
             {groupKey: 'snap:chat', name: 'Chat', memoryBytes: 415 * MIB},
         ],
     };
-    const linesOf = (groupKey, name, hasWindow) => heaviestRowTooltipLines({apps, groupKey, name, hasWindow});
+    const linesOf = (groupKey, name, hasWindow, isResourcesOpenable = true) =>
+        heaviestRowTooltipLines({apps, groupKey, name, hasWindow, isResourcesOpenable});
     assertEqual([
         linesOf('app:chromium', 'Chromium', true),
         linesOf('unit:nightly-backup-verify', 'nightly-backup-verify', false),
         linesOf('snap:chat', 'Chat', false), linesOf('snap:chat', 'Chat', null),
         heaviestRowTooltipLines({
             apps: {cpuRanking: null, memoryRanking: apps.memoryRanking}, groupKey: 'snap:chat', name: 'Chat',
-            hasWindow: true,
+            hasWindow: true, isResourcesOpenable: true,
         }),
+        linesOf('snap:chat', 'Chat', false, false), linesOf('app:chromium', 'Chromium', true, false),
     ], [
         ['Chromium', '4% CPU · 3.3 GiB memory', '↗ its window'],
         ['nightly-backup-verify', '13% CPU · no window', '↗ Resources'],
         ['Chat', '415 MiB memory · no window', '↗ Resources'],
         ['Chat', '415 MiB memory'],
         ['Chat', '415 MiB memory', '↗ its window'],
+        ['Chat', '415 MiB memory · no window'],
+        ['Chromium', '4% CPU · 3.3 GiB memory', '↗ its window'],
     ]);
 });
 

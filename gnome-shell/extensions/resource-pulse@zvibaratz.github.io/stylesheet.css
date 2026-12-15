@@ -812,3 +812,13 @@
 .rp-checks-rule {
   background-color: rgba(255, 255, 255, 0.2);
 }
+
+/* Added with the clicks on Connections. Every block above stays byte for byte as it was, and a table pins each one: an
+   older copy of the code sets none of these classes. */
+
+/* A link that takes no click (the SSH masters, a mount that does not answer, a place whose app is not installed): it
+   does not light while the pointer is over it, so only a link a click takes somewhere lights. Two classes outweigh
+   the tiles' block's .rp-connections-link:hover. */
+.rp-connections-link.rp-connections-link-inert:hover {
+  background-color: transparent;
+}

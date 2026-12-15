@@ -10,7 +10,9 @@
 //   (lib/heaviestTooltip.js), and takes a click, which goes to its app's window or, with none, to Resources; where it
 //   goes is its maker's (onGroupActivated). Whether the app has a window is asked (hasWindowOfGroup) once for each app
 //   that comes under the pointer, with the pointer's move or as the rows change under it, and never for a row nobody
-//   points at. The tooltip keeps the answer while the pointer stays; the click looks again.
+//   points at. The tooltip keeps the answer while the pointer stays; the click looks again. With no system monitor
+//   installed (isResourcesOpenableNow, asked at each render) a row takes a click and shows the hand only once its
+//   app's window is found, and one with no window names no destination.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -79,14 +81,17 @@ class HeaviestTile extends CockpitTileBase {
      * @param {function(string): Promise<boolean>} options.hasWindowOfGroup - Whether a group, by its key, has a window
      *     now; never rejects.
      * @param {function(string): void} options.onGroupActivated - Called with a row's group key when it is clicked.
+     * @param {function(): boolean} options.isResourcesOpenableNow - Whether a system monitor is installed now, which
+     *     a click on an app with no window goes to.
      * @returns {void}
      */
-    _init({tooltip, hasWindowOfGroup, onGroupActivated}) {
+    _init({tooltip, hasWindowOfGroup, onGroupActivated, isResourcesOpenableNow}) {
         super._init({
             tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS,
             onRowActivated: onGroupActivated,
         });
         this._hasWindowOfGroup = hasWindowOfGroup;
+        this._isResourcesOpenableNow = isResourcesOpenableNow;
         /** The scan the rows were last drawn from, which a hovered row's tooltip reads. */
         this._drawnApps = null;
         /** @type {RankingRowSlot|null} The slot under the pointer. */
@@ -226,12 +231,25 @@ class HeaviestTile extends CockpitTileBase {
         }
         return heaviestRowTooltipLines({
             apps: this._drawnApps, groupKey, name, hasWindow: this._hoveredGroup.hasWindow,
+            isResourcesOpenable: this._isResourcesOpenableNow(),
         });
     }
 
     /**
+     * What a click on a row activates: its group, where a click goes somewhere, which is its app's window where it was
+     * found under the pointer, or Resources where a system monitor is installed.
+     *
+     * @param {import('./lib/heaviestRankings.js').RankingRow} row - The row drawn.
+     * @returns {string|null} Its group key; null for a row that takes no click.
+     */
+    _rowIdOf(row) {
+        const isWindowFound = this._hoveredGroup?.groupKey === row.groupKey && this._hoveredGroup.hasWindow === true;
+        return isWindowFound || this._isResourcesOpenableNow() ? row.groupKey : null;
+    }
+
+    /**
      * Asks whether a hovered app has a window, and has the row's tooltip say so once that is known, where the pointer
-     * is still on the app.
+     * is still on the app, and the row take a click where it now goes somewhere.
      *
      * @param {{groupKey: string, hasWindow: boolean|null}} hoveredGroup - The app, as it came under the pointer.
      * @returns {Promise<void>} Settles once the tooltip says it, or need not.
@@ -241,8 +259,12 @@ class HeaviestTile extends CockpitTileBase {
         if (this._isDestroyed || this._hoveredGroup !== hoveredGroup)
             return;
         hoveredGroup.hasWindow = hasWindow;
-        if (this._hoveredSlot !== null)
-            this._refreshHoveredRow(this._hoveredSlot.hoverRow);
+        if (this._hoveredSlot === null)
+            return;
+        const {hoverRow, row} = this._hoveredSlot;
+        if (row !== null)
+            this._setRowId(hoverRow, this._rowIdOf(row));
+        this._refreshHoveredRow(hoverRow);
     }
 
     /**
@@ -260,6 +282,13 @@ class HeaviestTile extends CockpitTileBase {
         } else if (this._hoveredSlot === rowSlot) {
             this._hoveredSlot = null;
             this._hoveredGroup = null;
+            // A window found under the pointer is forgotten with it: every row of that app, in both rankings (a
+            // redraw while it was hovered gave the other ranking's row the click too), takes a click again only where
+            // it goes somewhere without one, until the next hover finds the window again.
+            for (const shownSlot of [...this._cpuColumn.rowSlots, ...this._memoryColumn.rowSlots]) {
+                if (shownSlot.row !== null)
+                    this._setRowId(shownSlot.hoverRow, this._rowIdOf(shownSlot.row));
+            }
         }
         this._lightCounterpart();
     }
@@ -355,7 +384,7 @@ class HeaviestTile extends CockpitTileBase {
             setLabelText(rowSlot.valueLabel, row.valueText);
             rowSlot.barFraction = row.barFraction;
             this._showBar(rowSlot);
-            this._showHoverRow(rowSlot.hoverRow, rowSlot.hoverRow.tooltipLines, row.groupKey);
+            this._showHoverRow(rowSlot.hoverRow, rowSlot.hoverRow.tooltipLines, this._rowIdOf(row));
             this._refreshHoveredRow(rowSlot.hoverRow);
         });
     }

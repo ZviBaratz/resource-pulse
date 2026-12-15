@@ -42,7 +42,7 @@ function clockLabelOf(sampledAtUsec) {
  */
 function cockpitClientStandIn({clientState = CockpitClientState.LIVE, staleSourceNames = [], sourcesByName = {
     sessions: {sampledAtUsec: SESSIONS_SAMPLED_AT_USEC, rows: SESSION_ROWS},
-    network: {sampledAtUsec: NETWORK_SAMPLED_AT_USEC, uplink: {connectivity: 'full'}},
+    network: {sampledAtUsec: NETWORK_SAMPLED_AT_USEC, uplink: {kind: 'wifi', connectivity: 'full'}},
     mounts: {sampledAtUsec: MOUNTS_SAMPLED_AT_USEC, rows: MOUNT_ROWS},
 }} = {}) {
     return {
@@ -87,7 +87,7 @@ test('caption tooltip readings: with both clients live, every reading is given: 
         litCaptions: [CockpitCaption.WAITING], sessionRows: SESSION_ROWS, pressureAvg10: PRESSURE_AVG10,
         lastSampleClockLabel: LAST_SAMPLE_CLOCK_LABEL,
         swapOnDisk: {diskBytes: SWAP_ON_DISK_BYTES, growthBytes: SWAP_GROWTH_BYTES},
-        connectivity: 'full', mountRows: MOUNT_ROWS, staleSourceIds: [],
+        connectivity: 'full', uplinkKind: 'wifi', mountRows: MOUNT_ROWS, staleSourceIds: [],
         lastAnswerClockLabelBySourceId: LAST_ANSWERS, isCockpitServiceGone: false,
     }));
 
@@ -129,7 +129,8 @@ test('caption tooltip readings: with the cockpit service gone no cockpit source 
 test('caption tooltip readings: with no clients and no lights, nothing is read and nothing is lit', () =>
     assertEqual(readingsOf({litCaptions: null, pulseClient: null, cockpitClient: null}), {
         litCaptions: [], sessionRows: null, pressureAvg10: null, lastSampleClockLabel: null,
-        swapOnDisk: {diskBytes: null, growthBytes: null}, connectivity: null, mountRows: null, staleSourceIds: [],
+        swapOnDisk: {diskBytes: null, growthBytes: null}, connectivity: null, uplinkKind: null, mountRows: null,
+        staleSourceIds: [],
         lastAnswerClockLabelBySourceId: {sampler: null, sessions: null, network: null, mounts: null},
         isCockpitServiceGone: false,
     }));
@@ -146,5 +147,55 @@ test('caption tooltip readings: what they gather is what the tooltips read: the 
         ['Offline: no reading from NetworkManager'],
         ['Mount: every mount answered; lights while one does not'],
         ['Machine stale: no network reading since 14:01'],
+    ]);
+});
+
+/** Names the app that opens each destination, as the shell would with Resources and Settings installed. */
+const EVERY_APP_INSTALLED = destination => (destination.kind === 'resources' ? 'Resources' : 'Settings');
+/** Names none: nothing that opens a destination is installed. */
+const NO_APP_INSTALLED = () => null;
+
+/**
+ * @param {object|null} uplink - The live network source's uplink; null for a stale network source.
+ * @returns {object} A cockpit client whose network source holds it.
+ */
+function cockpitClientWithUplink(uplink) {
+    return cockpitClientStandIn({
+        staleSourceNames: uplink === null ? [CaptionSource.NETWORK] : [],
+        sourcesByName: {network: {sampledAtUsec: NETWORK_SAMPLED_AT_USEC, uplink: uplink ?? {kind: 'wired'}}},
+    });
+}
+
+test('caption tooltip readings: a lit Offline goes to Wi-Fi settings, or to Network settings while the live uplink ' +
+    'is wired, and its tooltip says the same last; a wait goes to Resources; Mount goes nowhere; with no app ' +
+    'installed none goes anywhere and no tooltip names a destination', () => {
+    const clickAndLastLine = (plateCaption, uplink, openerNameOf) => {
+        const cockpitClient = cockpitClientWithUplink(uplink);
+        const reachable = captionTooltipReadings.litCaptionReachableDestinationOf(plateCaption,
+            {cockpitClient, destinationOpenerNameOf: openerNameOf});
+        const readings = readingsOf({
+            litCaptions: {captions: [plateCaption], staleSourceIds: []}, pulseClient: pulseClientStandIn(),
+            cockpitClient, destinationOpenerNameOf: openerNameOf,
+        });
+        const lines = plateCaptionTooltipLines(plateCaption, readings, MACHINE_PLATE_SOURCE_IDS);
+        return [reachable?.line ?? null, lines.at(-1)];
+    };
+    const wifiUplink = {kind: 'wifi', connectivity: 'none'};
+    const offlineWired = {kind: 'wired', connectivity: 'none'};
+    const offlineNoLink = {kind: 'none', connectivity: 'none'};
+    assertEqual([
+        clickAndLastLine(PlateCaption.OFFLINE, wifiUplink, EVERY_APP_INSTALLED),
+        clickAndLastLine(PlateCaption.OFFLINE, offlineWired, EVERY_APP_INSTALLED),
+        clickAndLastLine(PlateCaption.OFFLINE, offlineNoLink, EVERY_APP_INSTALLED),
+        clickAndLastLine(PlateCaption.OFFLINE, null, EVERY_APP_INSTALLED)[0],
+        clickAndLastLine(PlateCaption.CPU_WAIT, wifiUplink, EVERY_APP_INSTALLED)[0],
+        clickAndLastLine(PlateCaption.MOUNT, wifiUplink, EVERY_APP_INSTALLED)[0],
+        clickAndLastLine(PlateCaption.OFFLINE, offlineWired, NO_APP_INSTALLED),
+        clickAndLastLine(PlateCaption.CPU_WAIT, wifiUplink, NO_APP_INSTALLED),
+    ], [
+        ['↗ Wi-Fi settings', '↗ Wi-Fi settings'], ['↗ Network settings', '↗ Network settings'],
+        ['↗ Wi-Fi settings', '↗ Wi-Fi settings'], '↗ Wi-Fi settings', '↗ Resources', null,
+        [null, 'Offline: NetworkManager reports none; lights at none'],
+        [null, 'held lit for 10 s after it falls under 25%'],
     ]);
 });

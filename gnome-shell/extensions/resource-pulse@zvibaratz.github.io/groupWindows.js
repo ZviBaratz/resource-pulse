@@ -8,7 +8,7 @@
 //    its processes in the other), be named by an id the shell does not know, be a snap, or run as a service (a
 //    terminal's server, an app started over D-Bus). Where several apps share one service's group, as those that
 //    dbus.service started do, it is the topmost window of any of them.
-// With none, its row goes to Resources.
+// With none, its row goes to Resources, where a system monitor is installed; with neither it goes nowhere.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
@@ -17,10 +17,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {activatableWindowsByStacking, isTaskbarWindow} from './activatableWindows.js';
 import {appIdOfGroupKey, groupKeyOfCgroupText} from './lib/appGroups.js';
-import {resourcesPageOfGroup} from './lib/clickDestinations.js';
+import {resourcesDestination, resourcesPageOfGroup} from './lib/clickDestinations.js';
 import {pickWindowToActivate} from './lib/cockpitInteraction.js';
 import {describeErrorWithStack} from './lib/errorLog.js';
-import {openResourcesApp} from './resourcesApp.js';
 
 const DESKTOP_FILE_SUFFIX = '.desktop';
 /** What a failure is logged under, which is also what limits its rate (lib/errorLog.js). */
@@ -120,19 +119,22 @@ export async function hasWindowOfGroup(groupKey, errorLog) {
 
 /**
  * Takes the user to a group: its window, brought forward as a dock click does (Main.activateWindow), or with none,
- * Resources on the page that lists it. Called in the click's handler, whose time it keeps for the activation.
+ * Resources on the page that lists it, handed to the opener, which does nothing where no system monitor is installed.
+ * Called in the click's handler, whose time it keeps for the activation.
  *
  * @param {string} groupKey - A ranked group's key.
  * @param {import('./lib/errorLog.js').RateLimitedLogger} errorLog - Where a failure goes.
+ * @param {function(import('./lib/clickDestinations.js').Destination, number): void} openDestination - Opens a
+ *     destination, given the click's time (destinations.js DestinationOpener open).
  * @returns {Promise<void>} Settles once the user is there; never rejects.
  */
-export async function goToGroup(groupKey, errorLog) {
+export async function goToGroup(groupKey, errorLog, openDestination) {
     // Read while the click is still being handled: after the lookup the shell no longer knows when it was.
     const clickTimeMs = global.get_current_time();
     try {
         const groupWindow = await windowOfGroup(groupKey);
         if (groupWindow === null)
-            openResourcesApp(resourcesPageOfGroup(groupKey), clickTimeMs);
+            openDestination(resourcesDestination(resourcesPageOfGroup(groupKey)), clickTimeMs);
         else
             Main.activateWindow(groupWindow, clickTimeMs);
     } catch (error) {
