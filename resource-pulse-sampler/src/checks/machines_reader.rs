@@ -10,11 +10,12 @@
 //!   sent to a machine can still end, when its `checks` is killed. So each live remote run's
 //!   process is looked at, and each machine's silence is worked out from the `checked_at` kept at
 //!   the read, with no call.
-//! - **The read.** Both folders are listed; in `machines/` names not starting with `.` are read in
-//!   name order, at most [`MACHINE_FILE_MOST_BYTES`] of each, until [`CHECKS_MACHINES_MOST_LISTED`]
-//!   could be read or [`MACHINE_FILES_MOST_READ`] were tried; in `remote-runs/`
-//!   each name that is a run's, at most [`REMOTE_RUN_FILE_MOST_BYTES`] of it, with
-//!   its process's `stat` line. A folder that is not there holds nothing, and is not listed.
+//! - **The read.** Both folders are listed; in `machines/` the names a link gives a machine's file
+//!   (`is_machine_file_name`) are read in name order, at most [`MACHINE_FILE_MOST_BYTES`] of
+//!   each, until [`CHECKS_MACHINES_MOST_LISTED`] could be read or [`MACHINE_FILES_MOST_READ`]
+//!   were tried; in `remote-runs/` each name that is a run's, at most
+//!   [`REMOTE_RUN_FILE_MOST_BYTES`] of it, with its process's `stat` line. A folder that is not
+//!   there holds nothing, and is not listed.
 //! - **The join.** A live remote run naming machine M and run R is the job of M's file whose
 //!   `remote_run` is R, which then gains the run's phase and its `checks` process. With no such
 //!   job the run is one more job of M's, made from the run. A run whose machine has no file is not
@@ -43,8 +44,10 @@ pub const MACHINE_FILES_MOST_READ: usize = 2 * CHECKS_MACHINES_MOST_LISTED;
 /// The most bytes of a remote run's file read: a dozen short lines and a checkout's path, with
 /// room to spare. A longer file is left alone.
 pub const REMOTE_RUN_FILE_MOST_BYTES: u64 = 8_192;
-/// What a machine's file name that is not to be read starts with: a half-written file, or a note.
-const HIDDEN_NAME_PREFIX: char = '.';
+/// The longest name a link gives a machine's file, in bytes: its machine's ssh name.
+const MACHINE_NAME_MOST_BYTES: usize = 64;
+/// The bytes a machine's name may hold after its first, beside ASCII letters and digits.
+const MACHINE_NAME_PUNCTUATION: &[u8] = b"._-";
 
 /// The other machines' part of the reader, and what it keeps between ticks.
 #[derive(Debug, Default)]
@@ -140,7 +143,7 @@ fn read_machine_files(files: &impl GateFiles, machines_folder: &Path) -> Vec<Gat
         .entry_names(machines_folder)
         .unwrap_or_default()
         .into_iter()
-        .filter(|name| !name.starts_with(HIDDEN_NAME_PREFIX))
+        .filter(|name| is_machine_file_name(name))
         .collect();
     names.sort_unstable();
     names
@@ -154,6 +157,22 @@ fn read_machine_files(files: &impl GateFiles, machines_folder: &Path) -> Vec<Gat
         // Lazily: no file is read once as many as are published could be.
         .take(CHECKS_MACHINES_MOST_LISTED)
         .collect()
+}
+
+/// Whether `name` is one a link gives a machine's file: its ssh name, an ASCII letter or digit then
+/// at most 63 more of those or `.`, `_` and `-`, the only names a link takes. What else a link
+/// leaves in the folder is its half-written `.tmp-<pid>`, which is not one, nor is anything another
+/// program left there.
+fn is_machine_file_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let Some((first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    bytes.len() <= MACHINE_NAME_MOST_BYTES
+        && first.is_ascii_alphanumeric()
+        && rest
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || MACHINE_NAME_PUNCTUATION.contains(byte))
 }
 
 /// A whole file as text, every byte that is not UTF-8 replaced; `None` when it cannot be read, or

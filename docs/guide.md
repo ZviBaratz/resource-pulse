@@ -552,14 +552,16 @@ name, each with:
   session, `sessionId` and `sessionName`, found as a check's is from its `checks` process. A check sent there that the
   machine does not list yet is a job of its own, made from what the gate knows of it.
 
-A value of the wrong type is null; a file of another format, a half-written one (its name starts with `.`) or one over
-16 KiB is left alone. Files are read in name order until 8 could be or 16 were tried, so up to 8 files left alone hide
-no good one after them. A check sent to a machine with no file is not shown, and a sent check's file over 8 KiB is left
-alone. The figures are kept as coarse as they are sent, so the file's rewrite at each heartbeat is read once and sends
-nothing until a figure the cockpit draws moves. A change of machines looks at the runtime folder again, to decide
-whether the gate is still there. A look at the machines adds two calls to each watched tick, the times of `machines/`
-and `remote-runs/`, there or not; with neither changed it looks at each sent check's process, as for a check running
-here, and works out a machine's silence from its age with no call.
+Only a file named as a link names one is read: the machine's ssh name, a letter or digit then at most 63 letters,
+digits, `.`, `_` or `-`. So the link's half-written `.tmp-<pid>`, which it renames into place once whole, is never read.
+A value of the wrong type is null; a file of another format or one over 16 KiB is left alone. Files are read in name
+order until 8 could be or 16 were tried, so up to 8 files left alone hide no good one after them. A check sent to a
+machine with no file is not shown, and a sent check's file over 8 KiB is left alone. The figures are kept as coarse as
+they are sent, so the file's rewrite at each heartbeat is read once and sends nothing until a figure the cockpit draws
+moves. A change of machines looks at the runtime folder again, to decide whether the gate is still there. A look at the
+machines adds two calls to each watched tick, the times of `machines/` and `remote-runs/`, there or not; with neither
+changed it looks at each sent check's process, as for a check running here, and works out a machine's silence from its
+age with no call.
 
 A label and the gate's reason pass the free-text guard first, so one holding a control character, a line separator, a
 bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64
