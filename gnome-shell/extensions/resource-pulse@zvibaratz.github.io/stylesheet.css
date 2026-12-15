@@ -805,3 +805,10 @@
 .rp-checks-amber {
   color: #f0b429;
 }
+
+/* Added with the other machines in the checks queue's tile. Every block above stays byte for byte as it was. */
+
+/* The thin rule before another machine's part of the label line, as faint as the hour strip's baseline. */
+.rp-checks-rule {
+  background-color: rgba(255, 255, 255, 0.2);
+}

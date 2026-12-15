@@ -1166,6 +1166,26 @@ line of Sessions, and a check, "+N more" or "held" on the checks queue.
     click. "+N more" names the checks it stands for, up to 20, then `and 3 more`; "held" says the gate's own sentence,
     whole. Neither takes a click. `next: billing tables` has the tooltip and the click of the check it names, as that
     check has them on the second line. The idle and "no data" words have no tooltip, and the strip has none.
+  - Other machines ([The checks queue the sampler serves](#the-checks-queue-the-sampler-serves)) stand after the
+    laptop's own part, each after a thin rule, in the same first line, so the tile keeps its size: `buildbox ▶ vitest
+    4m load 6, 21G free`; both jobs where two run; `idle`; `busy` where it would take no check with none of its slots
+    in use; `▶ 1 of 2 slots` for jobs it cannot name; `preparing` in place of the age of a check on its way, and
+    `reconnecting` after the age of one whose connection dropped; `no answer since 13:41` once it stops answering.
+    Nothing about another machine is amber. The first two machines have a part each, and the rest are counted in `+1
+    machine`.
+  - Where the line is short, things give way in this order: each machine's load and free memory; the laptop's `last
+    just check, 7m ago`; the hour strip; each machine's second job, which becomes `+1`; the laptop's second running
+    check; the words after `held 12m`; every machine but the first; the ages and the words after them of the first
+    machine's jobs, which their tooltips still say. Then the first machine's first job label is cut, to a letter and an
+    ellipsis at the least; where that is not enough, the first machine too is counted in `+N machines`, if that
+    leaves more room than its part. Only then is the laptop's own label cut. With short labels, at 892 px a job and its
+    figures fit beside the strip, and at 564 px both jobs fit once the strip has given way.
+  - A machine's name, state and figures share its tooltip: `buildbox, 1 of 2 slots in use`, `load 6 of 16, 21 GiB
+    free`, and `takes another check now` or why not (`takes no check now: its load is over 14`), then how many jobs
+    wait for a slot there, where some do. A job's tooltip is `vitest on buildbox, running 4m`, its project, then `↗`
+    and the session that sent it through `checks`, which a click goes to, or `not sent through checks` for work
+    started there directly. A job whose session is not known names none and takes no click. `+1` names the jobs it
+    stands for, and `+1 machine` each machine with its first tooltip line.
 - **All of them** are built once, with every actor any form shows; an update sets a text, a class or a length only where
   it changed. The Sessions tile's rows are the one exception: as the tile is handed sessions or placed, it builds a row
   for each session the render lists past the rows it has, never past the bound on what its placement can list, and no
@@ -2737,7 +2757,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1923 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1951 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

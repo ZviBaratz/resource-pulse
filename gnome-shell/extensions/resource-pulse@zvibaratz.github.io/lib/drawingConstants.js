@@ -280,6 +280,12 @@ export const CHECKS_TILE_MARK_SIZE_PX = 14;
 export const CHECKS_TILE_MARK_GAP_PX = 8;
 /** The room between the hour strip and its "1 h" and "now", and before the strip's block on the label line. */
 export const CHECKS_TILE_STRIP_GAP_PX = 10;
+/** The thin rule before another machine's part of the label line, and the room on each side of it. */
+export const CHECKS_TILE_RULE_WIDTH_PX = 1;
+export const CHECKS_TILE_RULE_HEIGHT_PX = 14;
+export const CHECKS_TILE_RULE_GAP_PX = 14;
+/** The room between the parts of another machine's part: its name, each job, "+N" and its figures. */
+export const CHECKS_TILE_MACHINE_GAP_PX = 10;
 
 /**
  * The Sessions tile above its columns of groups, less its title line and its strips' scale line: the room above and

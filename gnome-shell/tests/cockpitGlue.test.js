@@ -191,6 +191,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'f5493d96c80082f497456190ed407ed9fb023af463f48a4487839adc1b805396'},
     {block: 'the checks queue\'s tile', length: 30531,
         sha256: 'cd43b23e37ca5b755212848186aec7499f689d387f9eb585d48bce66a0b09c5f'},
+    {block: 'the other machines in the checks queue\'s tile', length: 30820,
+        sha256: '0113046e492903d6bba9f99a1faac01c3d124437ee4abfa07f6336964f5583d9'},
 ];
 /** The length the first pin covers: the block from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -6852,7 +6854,8 @@ test('checksTile.js: a running or a waiting check is a hover row given its sessi
     });
 });
 
-test('checksTile.js: each "+N" is measured on a hidden twin of its own line, so a Sample where neither count changed ' +
+test('checksTile.js: each "+N" is measured on a hidden twin of its own line, and "+1" after two named checks on a ' +
+    'second, so a Sample where neither count changed ' +
     'sets no text on either; the first running check\'s label is cut with an ellipsis at the room its line leaves it ' +
     '(lib/checksTileFit.js checksFirstRunningLabelMostPx), its most width set as a style only where it changed, so ' +
     'a long label gives way before the hour strip; the lead takes the hover only while it has tooltip ' +
@@ -6877,9 +6880,10 @@ test('checksTile.js: each "+N" is measured on a hidden twin of its own line, so 
     }, {
         twinsBuilt: [
             'this._moreRunningTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});',
+            'this._moreRunningUnfoldedTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});',
             'this._moreWaitingTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});',
         ],
-        twinsMeasured: 2, twinsSetByEachMeasure: 1, labelCutWhereAsked: 1, firstRunningCut: 1, mostWidthSet: 1,
+        twinsMeasured: 4, twinsSetByEachMeasure: 1, labelCutWhereAsked: 1, firstRunningCut: 1, mostWidthSet: 1,
         leadHoverOnBeforeItsLines: 1,
     });
 });
