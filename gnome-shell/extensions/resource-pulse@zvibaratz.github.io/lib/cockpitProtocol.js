@@ -29,6 +29,10 @@ import {
     stringOrNull,
 } from './jsonFields.js';
 
+/** What an app's desktop id ends with: the layout's VPN app is one (isDesktopAppId). */
+export const DESKTOP_ID_SUFFIX = '.desktop';
+/** What a desktop id never holds: one with it would name a path. */
+const DESKTOP_ID_PATH_SEPARATOR = '/';
 /** The `protocol` field of GetState's JSON. Within Cockpit1 it stays 1: changes there are additive. */
 export const COCKPIT_PROTOCOL_VERSION = 1;
 /** The well-known session bus name the cockpit service owns. */
@@ -311,19 +315,38 @@ export function parseMountsSource(value) {
 }
 
 /**
- * Reads the layout: which monitor the cockpit draws on, and its groups of cards.
+ * Whether a value is an app's desktop id: a string of at most COCKPIT_ID_MAX_CHARS characters, a name and then
+ * DESKTOP_ID_SUFFIX, with no '/' in it, so it names an app and never a path.
+ *
+ * @param {*} value - A parsed JSON value.
+ * @returns {boolean} True for a desktop id.
+ */
+export function isDesktopAppId(value) {
+    const text = boundedStringOrNull(value, COCKPIT_ID_MAX_CHARS);
+    return text !== null && text.length > DESKTOP_ID_SUFFIX.length && text.endsWith(DESKTOP_ID_SUFFIX) &&
+        !text.includes(DESKTOP_ID_PATH_SEPARATOR);
+}
+
+/**
+ * Reads the layout: which monitor the cockpit draws on, its groups of cards, and the VPN's app.
  *
  * @param {*} value - A parsed JSON value, or the layout lib/cockpitConfig.js read.
  * @returns {{monitor: {vendor: string|null, product: string|null},
- *     groups: Array<{id: string, caption: string, columns: number, cards: string[]}>}|null} The layout; null unless
- *     the value is an object with a `groups` list (a layout without groups draws nothing). A missing or mistyped
- *     monitor reads as both fields null; a group without an id, a caption, a whole number of columns or a list of
- *     card ids that are all strings is dropped.
+ *     groups: Array<{id: string, caption: string, columns: number, cards: string[]}>,
+ *     vpnAppId?: string}|null} The layout; null unless the value is an object with a `groups` list (a layout
+ *     without groups draws nothing). A missing or mistyped monitor reads as both fields null; a group without an id,
+ *     a caption, a whole number of columns or a list of card ids that are all strings is dropped. `vpnAppId` is a
+ *     desktop id (isDesktopAppId), and absent where it is missing (a service older than the field publishes none) or
+ *     is not one.
  */
 export function parseLayout(value) {
     if (!isPlainObject(value) || !Array.isArray(value.groups))
         return null;
-    return {monitor: parseMonitorRule(value.monitor), groups: parseAcceptedEntries(value.groups, parseLayoutGroup)};
+    return {
+        monitor: parseMonitorRule(value.monitor), groups: parseAcceptedEntries(value.groups, parseLayoutGroup),
+        // Only where it is one, so a layout without it compares equal to one a release before it published.
+        ...(isDesktopAppId(value.vpnAppId) ? {vpnAppId: value.vpnAppId} : {}),
+    };
 }
 
 /**

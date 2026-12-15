@@ -1,10 +1,12 @@
-// The cockpit layout config: the personal, opt-in file that names the cockpit monitor and lays out its card groups.
+// The cockpit layout config: the personal, opt-in file that names the cockpit monitor, lays out its card groups and
+// may name the app a click on the Connections tile's VPN opens (`vpnApp`, a desktop id).
 // This module turns the file's text into a layout or into the first error found, and knows where the file lives;
 // reading the file and watching it are the service's job. Pure: no Gio and no Shell import, so it runs under plain gjs.
 //
 // The layout it returns is exactly the shape cockpitProtocol.parseLayout rebuilds, so what the service publishes is
 // what the config said. Keys the parser does not know are ignored, `_`-prefixed ones (the template's `_comment`)
 // included, so the format can grow additively like the protocol.
+import {DESKTOP_ID_SUFFIX, isDesktopAppId} from './cockpitProtocol.js';
 import {COCKPIT_CARD_IDS, COCKPIT_CONFIG_RELATIVE_PATH, COCKPIT_GRID_COLUMNS} from './constants.js';
 import {isPlainObject, stringOrNull} from './jsonFields.js';
 import {guardDisplayName} from './nameGuard.js';
@@ -44,6 +46,8 @@ function describeConfigVersion(version) {
  * @typedef {object} CockpitLayout
  * @property {{vendor: string|null, product: string|null}} monitor - Which monitor is the cockpit's.
  * @property {Array<{id: string, caption: string, columns: number, cards: string[]}>} groups - The card groups.
+ * @property {string} [vpnAppId] - The desktop id of the app a click on the VPN opens; absent where the config names
+ *     none.
  */
 
 /**
@@ -100,7 +104,7 @@ export function cockpitConfigPath(configHome) {
 
 /**
  * @param {object} config - The parsed config object.
- * @returns {string|null} The first error, checking version, monitor, groups in that order; null when valid.
+ * @returns {string|null} The first error, checking version, monitor, groups, vpnApp in that order; null when valid.
  */
 function firstConfigError(config) {
     if (config.version !== SUPPORTED_CONFIG_VERSION)
@@ -108,7 +112,20 @@ function firstConfigError(config) {
     const monitorError = firstMonitorError(config.monitor);
     if (monitorError !== null)
         return monitorError;
-    return firstGroupsError(config.groups);
+    return firstGroupsError(config.groups) ?? firstVpnAppError(config.vpnApp);
+}
+
+/**
+ * @param {*} vpnApp - The config's `vpnApp`, which may be absent.
+ * @returns {string|null} The error for a value that is no desktop id (lib/cockpitProtocol.js isDesktopAppId): a
+ *     string guarded for display, anything else by its type; null when absent or valid.
+ */
+function firstVpnAppError(vpnApp) {
+    if (vpnApp === undefined || isDesktopAppId(vpnApp))
+        return null;
+    const expectedText = `expected a desktop id ending in ${DESKTOP_ID_SUFFIX} with no /`;
+    const describedValue = typeof vpnApp === 'string' ? `'${describeConfigValue(vpnApp)}'` : typeof vpnApp;
+    return `vpnApp: ${expectedText}, got ${describedValue}`;
 }
 
 /**
@@ -221,5 +238,7 @@ function buildLayout(config) {
     return {
         monitor: {vendor: stringOrNull(monitor.vendor), product: stringOrNull(monitor.product)},
         groups: config.groups.map(({id, caption, columns, cards}) => ({id, caption, columns, cards: [...cards]})),
+        // Only where the config names one, so a layout without it is the same object a release before it built.
+        ...(config.vpnApp === undefined ? {} : {vpnAppId: config.vpnApp}),
     };
 }

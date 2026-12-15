@@ -6,7 +6,9 @@ import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {CHECKS_LAYOUTS, TEMPLATE_GROUPS, layoutOf} from './cockpitCompositionFixtures.js';
 import {makeChecks, minutesAgoUsec} from './checksFixtures.js';
-import {resourcesPageOfLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
+import {
+    resourcesDestination, resourcesPageOfLane,
+} from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
 import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {CockpitClient} from '../extensions/resource-pulse@zvibaratz.github.io/cockpitClient.js';
 import {
@@ -193,6 +195,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: 'cd43b23e37ca5b755212848186aec7499f689d387f9eb585d48bce66a0b09c5f'},
     {block: 'the other machines in the checks queue\'s tile', length: 30820,
         sha256: '0113046e492903d6bba9f99a1faac01c3d124437ee4abfa07f6336964f5583d9'},
+    {block: 'the clicks on Connections', length: 31376,
+        sha256: 'fa2d1c08ffbc9dec4dfe699f0b60465e3c5d7b73e195f4611fd260700dec8952'},
 ];
 /** The length the first pin covers: the block from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -222,6 +226,8 @@ const RELATIVE_SPECIFIER_PREFIX = './';
 const RESOURCES_APP_SOURCE_FILE = 'resourcesApp.js';
 const RESOURCES_APP_IMPORT_SPECIFIER = './resourcesApp.js';
 const RESOURCES_HELPER_NAMES = ['findResourcesApp', 'openResourcesApp'];
+/** Where a cockpit click goes, in the shell: the one opener the extension makes at enable. */
+const DESTINATIONS_SOURCE_FILE = 'destinations.js';
 
 /**
  * Reads a file of the extension as text.
@@ -678,8 +684,9 @@ test('stylesheet.css: the opacity guard sees a bare opacity but not -rp-graph-op
 test('COCKPIT_LONG_IDLE_ROW_OPACITY: an alpha of 0.55 on the 0-255 scale', () =>
     assertEqual(COCKPIT_LONG_IDLE_ROW_OPACITY, Math.round(LONG_IDLE_OPACITY_FRACTION * OPAQUE_OPACITY)));
 
-test('indicator.js and cockpitLayer.js take the Resources helpers from resourcesApp.js, which holds the two, each ' +
-    'once, and imports only the shared constants; neither keeps a copy of one', () => {
+test('indicator.js and destinations.js take the Resources helpers from resourcesApp.js, which holds the two, each ' +
+    'once, and imports only the shared constants; cockpitLayer.js takes neither (its clicks open through the ' +
+    'extension\'s opener, destinations.js), and neither it nor the indicator keeps a copy of one', () => {
     const resourcesAppSource = readExtensionFile(RESOURCES_APP_SOURCE_FILE);
     const namesTheIndicatorTakes =
         importedNames(readExtensionFile(INDICATOR_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER);
@@ -691,13 +698,14 @@ test('indicator.js and cockpitLayer.js take the Resources helpers from resources
             .filter(specifier => specifier.startsWith(RELATIVE_SPECIFIER_PREFIX)),
         indicatorImportsThem: RESOURCES_HELPER_NAMES.filter(name => namesTheIndicatorTakes.includes(name)),
         layerTakes: importedNames(readExtensionFile(LAYER_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER),
+        openerTakes: importedNames(readExtensionFile(DESTINATIONS_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER),
         indicatorCopies: copyNeedles.filter(needle => codeOf(INDICATOR_SOURCE_FILE).includes(needle)),
         layerCopies: copyNeedles.filter(needle => codeOf(LAYER_SOURCE_FILE).includes(needle)),
     }, {
         helpersInTheirModule: [1, 1],
         helpersModuleImports: ['./lib/constants.js'],
         indicatorImportsThem: RESOURCES_HELPER_NAMES,
-        layerTakes: ['openResourcesApp'],
+        layerTakes: [], openerTakes: RESOURCES_HELPER_NAMES,
         indicatorCopies: [],
         layerCopies: [],
     });
@@ -991,7 +999,7 @@ test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit
         classDeclared: occurrenceCount(source, '\nclass CockpitLayer extends St.Widget {\n'),
         styleClassDefined: occurrenceCount(source, "const LAYER_STYLE_CLASS = 'rp-cockpit-layer';"),
         superInit: occurrenceCount(source, 'super._init({style_class: LAYER_STYLE_CLASS, reactive: false});'),
-        handed: statementsOf(layerMethodBody('_init(')).slice(0, 4),
+        handed: statementsOf(layerMethodBody('_init(')).slice(0, 5),
         built: tryIndex < 0 || catchIndex < 0 ? [] : initStatements.slice(tryIndex + 1, catchIndex),
         onFailure: catchIndex < 0 ? [] : initStatements.slice(catchIndex + 1, catchIndex + 3),
         backgroundGroupAdds: occurrenceCount(source, '_backgroundGroup.add_child('),
@@ -1000,7 +1008,8 @@ test('cockpitLayer.js: the layer is a non-reactive St.Widget of class rp-cockpit
         classDeclared: 1, styleClassDefined: 1, superInit: 1,
         handed: [
             '_init({', 'cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, onWaitingActivated,',
-            'captionTooltipLinesNow, sessionsSidePaddingPx, layout, checksSourceNow,', '}) {',
+            'captionTooltipLinesNow, litCaptionDestinationNow, destinationOpener, sessionsSidePaddingPx, layout,',
+            'checksSourceNow,', '}) {',
         ],
         built: [
             'this._tooltip = new CockpitTooltip();',
@@ -1088,9 +1097,10 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
     'those it no longer names, each forgotten first, and makes only the missing ones, each recorded as it is made ' +
     'and given the layer\'s interactivity, which setInteractive forwards to every tile and every plate on a ' +
     'change; tiles are made for exactly COCKPIT_DRAWN_CARD_IDS: the monitor with the recorder and a click that ' +
-    'opens Resources on a page (resourcesApp.js), Heaviest with what finds and goes to an app\'s window ' +
-    '(groupWindows.js), Sessions with the session\'s click and the side padding the layer was handed, and the checks ' +
-    'queue\'s with the session\'s click', () => {
+    'opens Resources on a page through the extension\'s opener (destinations.js), Heaviest with what finds and goes ' +
+    'to an app\'s window (groupWindows.js), Connections with the layout\'s VPN app and the opener, Sessions with the ' +
+    'session\'s click and the side padding the layer was handed, and the checks queue\'s with the session\'s click',
+() => {
     const source = codeOf(LAYER_SOURCE_FILE);
     const makersBlock = source.split('const TILE_MAKERS_BY_ID = Object.freeze({')[1]?.split('\n});')[0] ?? '';
     assertEqual({
@@ -1098,16 +1108,24 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
         add: layerMethodStatements('_addTile('),
         setInteractive: layerMethodStatements('setInteractive('),
         makerIds: [...makersBlock.matchAll(/^ {4}(\w+): /gm)].map(([, cardId]) => cardId),
-        monitorMaker: occurrenceCount(makersBlock, 'new MonitorTile({tooltip, client: pulseClient, agentsRecorder, ' +
-            'onActivated: page => openResourcesApp(page)}),'),
+        monitorMaker: occurrenceCount(makersBlock, [
+            'system: ({tooltip, pulseClient, agentsRecorder, destinationOpener}) => new MonitorTile({',
+            '    tooltip, client: pulseClient, agentsRecorder, onActivated: destination => ' +
+                'destinationOpener.open(destination),',
+            '    openerNameOf: destination => destinationOpener.openerNameOf(destination),',
+        ].join('\n    ')),
         sessionsMaker: occurrenceCount(makersBlock,
             'new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),'),
         checksMaker: occurrenceCount(makersBlock,
             'checks: ({tooltip, onSessionActivated}) => new ChecksTile({tooltip, onSessionActivated}),'),
-        otherMakers: ['apps: ({tooltip, errorLog}) => new HeaviestTile({',
+        otherMakers: ['apps: ({tooltip, errorLog, destinationOpener}) => new HeaviestTile({',
             'tooltip, hasWindowOfGroup: groupKey => hasWindowOfGroup(groupKey, errorLog),',
-            'onGroupActivated: groupKey => goToGroup(groupKey, errorLog),',
-            'connections: ({tooltip}) => new ConnectionsTile({tooltip}),']
+            'onGroupActivated: groupKey => goToGroup(groupKey, errorLog,',
+            '(destination, clickTimeMs) => destinationOpener.open(destination, clickTimeMs)),',
+            'isResourcesOpenable(destination => destinationOpener.openerNameOf(destination)),',
+            'connections: ({tooltip, destinationOpener, vpnAppIdNow}) => new ConnectionsTile({',
+            'tooltip, vpnAppIdNow, openerNameOf: destination => destinationOpener.openerNameOf(destination),',
+            'onDestinationActivated: destination => destinationOpener.open(destination),']
             .map(needle => occurrenceCount(makersBlock, needle)),
         opensResourcesWith: importedNames(readExtensionFile(LAYER_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER),
     }, {
@@ -1132,6 +1150,7 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
             'tooltip: this._tooltip, pulseClient: this._pulseClient, agentsRecorder: this._agentsRecorder,',
             'onSessionActivated: sessionId => this._onSessionActivated(sessionId),',
             'sessionsSidePaddingPx: this._sessionsSidePaddingPx, errorLog: this._errorLog,',
+            'destinationOpener: this._destinationOpener, vpnAppIdNow: () => this._layout?.vpnAppId ?? null,',
             '});',
             'this._partsById.set(cardId, tile);',
             'this._tileCardIds.push(cardId);',
@@ -1146,8 +1165,8 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
             'for (const {plateId} of this._plates)', 'this._partsById.get(plateId).setInteractive(isInteractive);',
         ],
         makerIds: COCKPIT_DRAWN_CARD_IDS,
-        monitorMaker: 1, sessionsMaker: 1, checksMaker: 1, otherMakers: [1, 1, 1, 1],
-        opensResourcesWith: ['openResourcesApp'],
+        monitorMaker: 1, sessionsMaker: 1, checksMaker: 1, otherMakers: [1, 1, 1, 1, 1, 1, 1, 1],
+        opensResourcesWith: [],
     });
 });
 
@@ -1416,7 +1435,8 @@ test('cockpitLayer.js: a layout\'s plates are built anew: the old ones destroyed
             'captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>',
             'this._captionTooltipLinesNow(plateCaption, standsForSourceIds),',
             'onWaitingActivated: () => this._onWaitingActivated(),',
-            'onResourcesPageActivated: page => openResourcesApp(page),',
+            'litCaptionDestinationNow: plateCaption => this._litCaptionDestinationNow(plateCaption),',
+            'onDestinationActivated: destination => this._destinationOpener.open(destination),',
             '});',
             'this._partsById.set(layerPlate.plateId, plate);',
             'this._plates.splice(plateIndex, 0, layerPlate);',
@@ -2614,6 +2634,8 @@ test('extension.js: a layer that cannot be built or rebuilt never takes the exte
             'onWaitingActivated: () => this._activateLongestWait(),',
             'captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>',
             'this._captionTooltipLinesNow(plateCaption, standsForSourceIds),',
+            'litCaptionDestinationNow: plateCaption => this._litCaptionDestinationNow(plateCaption),',
+            'destinationOpener: this._destinationOpener,',
             'sessionsSidePaddingPx: sheet.sessions.sidePaddingPx, layout,',
             'checksSourceNow: () => this._checksSource,',
             '});',
@@ -4504,8 +4526,9 @@ test('extension.js, its own methods on a stand-in: as the layer is added, the v2
     assertEqual({addCalls, holdWithALayer, holdWithNoLayer: calls}, {
         addCalls: [
             'card width no longer followed', 'card frozen true', 'card taken out of its parent',
-            'layer made with the recorder, padding 20, captionTooltipLinesNow checksSourceNow cockpitClient errorLog ' +
-                'layout onSessionActivated onWaitingActivated pulseClient',
+            'layer made with the recorder, padding 20, captionTooltipLinesNow checksSourceNow cockpitClient ' +
+                'destinationOpener errorLog layout litCaptionDestinationNow onSessionActivated onWaitingActivated ' +
+                'pulseClient',
             'layer seen true', 'layer lights what is lit', 'sessions working told',
             'DisplayConfig asked again if its read failed',
         ],
@@ -4775,13 +4798,14 @@ test('extension.js: each tick, after the cover and the frozen repaint, hands the
 test('extension.js: a session row\'s click, on the layer\'s tile or the dropdown\'s, reaches _activateSession; the ' +
     'indicator is made with the cockpit client, the shared error log and the lengths measurer, tells the ' +
     'layer\'s plates what is lit whenever that changes, if a layer is shown, with whether the change may fade, and ' +
-    'is handed the longest wait\'s path and the captions\' tooltip lines for its caption line', () => {
+    'is handed the longest wait\'s path, the captions\' tooltip lines, and where a lit caption goes and the opener ' +
+    'that opens it, for its caption line', () => {
     const enableStatements = extensionMethodStatements('enable() {');
     const indicatorIndex = enableStatements.indexOf('this._indicator = new PulseIndicator(this._client, {');
     assertEqual({
         handedToTheLayer: extensionMethodStatements('_addCockpitLayer() {')
             .includes('errorLog: this._errorLog, onSessionActivated: sessionId => this._activateSession(sessionId),'),
-        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 8),
+        handedToTheIndicator: indicatorIndex < 0 ? [] : enableStatements.slice(indicatorIndex, indicatorIndex + 10),
     }, {
         handedToTheLayer: true,
         handedToTheIndicator: [
@@ -4792,6 +4816,8 @@ test('extension.js: a session row\'s click, on the layer\'s tile or the dropdown
             'onLitCaptionsChanged: (litCaptions, {mayFade}) => this._layer?.setLights(litCaptions, {mayFade}),',
             'onWaitingActivated: () => this._activateLongestWait(),',
             'captionTooltipLinesNow: caption => this._captionTooltipLinesNow(caption),',
+            'litCaptionDestinationNow: caption => this._litCaptionDestinationNow(caption),',
+            'onDestinationActivated: destination => this._destinationOpener?.open(destination),',
             '});',
         ],
     });
@@ -4833,7 +4859,7 @@ test('extension.js: one CockpitLengthsMeasurer on the shell side, the extension\
         madeOnce: 1,
         madeBetween: [
             'this._followHistoriesForAgentsTrack();', 'this._lengthsMeasurer = this._newLengthsMeasurer();',
-            'this._indicator = new PulseIndicator(this._client, {',
+            'this._destinationOpener = new DestinationOpener({errorLog: this._errorLog});',
         ],
         make: [
             'try {',
@@ -5132,11 +5158,13 @@ test('activatableWindows.js: the windows are read as pickWindowToActivate takes 
 
 // The one .activate_full( this row allows in resourcesApp.js is openResourcesApp's: visibility.test.js's "Open Resources"
 // row pins resourcesApp.activate_full( in openResourcesApp's body (launchActivates), and this row allows no second one.
+// destinations.js's one is its _openApp's, which a click on a settings panel or a VPN app makes.
 test('extension.js and groupWindows.js: Main.activateWindow is the shell side\'s one call that brings a window ' +
     'forward: exactly one in each, a session\'s click and a Heaviest row\'s, and no file outside service/ ' +
     'otherwise activates (Meta.Window.activate included), focuses, ' +
-    'raises or unminimizes one; the one other activation is resourcesApp.js openResourcesApp\'s ' +
-    'resourcesApp.activate_full(), which launches or raises the Resources app', () => {
+    'raises or unminimizes one; the other activations are resourcesApp.js openResourcesApp\'s ' +
+    'resourcesApp.activate_full(), which launches or raises the Resources app, and destinations.js\'s, which ' +
+    'launches or raises the app a click goes to', () => {
     const activationCallsByFile = {};
     for (const fileName of shellSideFileNames()) {
         const code = codeOf(fileName);
@@ -5147,8 +5175,8 @@ test('extension.js and groupWindows.js: Main.activateWindow is the shell side\'s
             activationCallsByFile[fileName] = Object.fromEntries(callCounts);
     }
     assertEqual(activationCallsByFile, {
-        'extension.js': {'activateWindow(': 1}, 'groupWindows.js': {'activateWindow(': 1},
-        'resourcesApp.js': {'.activate_full(': 1},
+        'destinations.js': {'.activate_full(': 1}, 'extension.js': {'activateWindow(': 1},
+        'groupWindows.js': {'activateWindow(': 1}, 'resourcesApp.js': {'.activate_full(': 1},
     });
 });
 
@@ -5905,14 +5933,15 @@ test('indicator.js, its own method on a stand-in: whoever follows what is lit is
 
 test('indicator.js: the dropdown\'s first item holds the lit captions above the card, in one column, so the menu\'s ' +
     'items keep their order', () =>
-    assertEqual(indicatorMethodStatements('_buildDropdown() {').slice(0, 10), [
+    assertEqual(indicatorMethodStatements('_buildDropdown() {').slice(0, 11), [
         'const cardItem = new PopupMenu.PopupBaseMenuItem(CARD_ITEM_PROPERTIES);',
         'cardItem.orientation = Clutter.Orientation.VERTICAL;',
         'cardItem.add_style_class_name(CARD_ITEM_CAPTIONS_STYLE_CLASS);',
         'this._captionsRow = new MachineCaptionsRow({',
         'captionTooltipLinesNow: this._captionTooltipLinesNow,',
         'onWaitingActivated: () => this._onWaitingCaptionActivated(),',
-        'onResourcesPageActivated: page => this._onResourcesCaptionActivated(page),',
+        'litCaptionDestinationNow: caption => this._litCaptionDestinationNow(caption),',
+        'onDestinationActivated: destination => this._onCaptionDestinationActivated(destination),',
         '});',
         'cardItem.add_child(this._captionsRow);',
         'this._dropdownCard = new PulseCard(this._client);',
@@ -6608,6 +6637,8 @@ test('cockpitLengthsMeasurer.js: the tiles\' samples are read in the same read, 
 const TILES_BLOCK_MARKER = 'Added with the Heaviest and Connections tiles.';
 const TILES_BLOCK_NAME = 'the Heaviest and Connections tiles';
 const CLICK_DESTINATIONS_BLOCK_NAME = 'what a click goes to';
+/** The block of the Connections links that take no click, which keeps them from lighting. */
+const CONNECTIONS_CLICKS_BLOCK_NAME = 'the clicks on Connections';
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
 const HEAVIEST_TILE_SOURCE_FILE = 'heaviestTile.js';
 const CONNECTIONS_TILE_SOURCE_FILE = 'connectionsTile.js';
@@ -6757,11 +6788,14 @@ test('stylesheet.css: the tiles block opens with a comment naming the Heaviest a
 });
 
 test('stylesheet.css and the tiles: every class of the tiles\' own that their code names is selected in the tiles ' +
-    'block or the click destinations\' (the counterpart row), and every class those select is one their code ' +
-    'names', () => {
+    'block, the click destinations\' (the counterpart row) or the clicks on Connections\' (a link that takes no ' +
+    'click), and every class those select is one their code names', () => {
     const namedInCode = [...new Set(TILE_SOURCE_FILES.flatMap(fileName =>
         codeOf(fileName).match(TILES_OWN_CLASS_PATTERN) ?? []))].sort();
-    const blocksText = `${tilesStylesheetBlockText()}${pinnedBlockText(CLICK_DESTINATIONS_BLOCK_NAME)}`;
+    const blocksText = [
+        tilesStylesheetBlockText(), pinnedBlockText(CLICK_DESTINATIONS_BLOCK_NAME),
+        pinnedBlockText(CONNECTIONS_CLICKS_BLOCK_NAME),
+    ].join('');
     const selectedInBlock = [...new Set([...blocksText.matchAll(SELECTOR_CLASS_PATTERN)]
         .map(([, className]) => className))].sort();
     assertEqual({selectedInBlock, count: selectedInBlock.length > 20}, {selectedInBlock: namedInCode, count: true});
@@ -7316,6 +7350,8 @@ function tileUpdateCalls({update, renderName, updateArguments, isFrozen = false,
                 render();
         },
         [renderName]: () => calls.push('rendered'),
+        // What the Connections tile reads its links' destinations from: no VPN app named and no app installed.
+        _vpnAppIdNow: () => null, _openerNameOf: () => null,
     };
     update.apply(standIn, updateArguments);
     return calls;
@@ -7813,9 +7849,9 @@ test('monitorTile.js: a change of the tile\'s resource scale draws the latest re
     assertEqual(occurrenceCount(codeOf(MONITOR_TILE_SOURCE_FILE),
         'this.connect(\'resource-scale-changed\', () => this._redrawLatestRender());'), 1));
 
-test('monitorTile.js: a primary-button release on the tile calls what its maker handed it (onActivated), with the ' +
-    'page of the lane it lands on, stopping the event; any other button, a tile destroyed or one made ' +
-    'with no click passes it on; the handler is ' +
+test('monitorTile.js: a primary-button release on the tile calls what its maker handed it (onActivated), with ' +
+    'Resources on the page of the lane it lands on, stopping the event; any other button, a tile destroyed, one made ' +
+    'with no click, or one with no system monitor installed (openerNameOf) passes it on; the handler is ' +
     'connected once, in the constructor, and the tile names no app and imports nothing of the Shell\'s, so what a ' +
     'click opens is its maker\'s', () => {
     const tileCode = codeOf(MONITOR_TILE_SOURCE_FILE);
@@ -7825,12 +7861,13 @@ test('monitorTile.js: a primary-button release on the tile calls what its maker 
     const onReleased = compiledMethodOf(MONITOR_TILE_SOURCE_FILE, '_onReleased(event) {', ['event'],
         {
             Clutter: {BUTTON_PRIMARY: primaryButton, EVENT_STOP: eventStop, EVENT_PROPAGATE: eventPropagate},
-            resourcesPageOfLane,
+            resourcesDestination, resourcesPageOfLane,
         });
     const releaseOn = (tile, button) => {
         const openedPages = [];
         const standIn = {
-            _isDestroyed: false, _onActivated: page => openedPages.push(page), _laneOfEvent: () => MonitorLane.MEMORY,
+            _isDestroyed: false, _onActivated: destination => openedPages.push(destination.page),
+            _openerNameOf: () => 'Resources', _laneOfEvent: () => MonitorLane.MEMORY,
             ...tile,
         };
         return [onReleased.call(standIn, {get_button: () => button}), openedPages];
@@ -7839,6 +7876,7 @@ test('monitorTile.js: a primary-button release on the tile calls what its maker 
         primary: releaseOn({}, primaryButton),
         secondary: releaseOn({}, primaryButton + 2),
         destroyed: releaseOn({_isDestroyed: true}, primaryButton),
+        noMonitorInstalled: releaseOn({_openerNameOf: () => null}, primaryButton),
         madeWithNoClick:
             onReleased.call({_isDestroyed: false, _onActivated: null}, {get_button: () => primaryButton}),
         released: tileMethodStatements(MONITOR_TILE_SOURCE_FILE, '_onReleased(event) {').slice(1, -1),
@@ -7852,17 +7890,20 @@ test('monitorTile.js: a primary-button release on the tile calls what its maker 
             .filter(specifier => specifier.startsWith('resource:///') || specifier === 'gi://Shell'),
     }, {
         primary: [eventStop, ['memory']], secondary: [eventPropagate, []], destroyed: [eventPropagate, []],
-        madeWithNoClick: eventPropagate,
+        noMonitorInstalled: [eventPropagate, []], madeWithNoClick: eventPropagate,
         released: [
-            'const isActivation = !this._isDestroyed && this._onActivated !== null &&',
+            'const isActivation = !this._isDestroyed && this._onActivated !== null && this._openerNameOf !== null &&',
             'event.get_button() === Clutter.BUTTON_PRIMARY;',
             'if (!isActivation)',
             'return Clutter.EVENT_PROPAGATE;',
-            'this._onActivated(resourcesPageOfLane(this._laneOfEvent(event)));',
+            'const destination = resourcesDestination(resourcesPageOfLane(this._laneOfEvent(event)));',
+            'if (this._openerNameOf(destination) === null)',
+            'return Clutter.EVENT_PROPAGATE;',
+            'this._onActivated(destination);',
             'return Clutter.EVENT_STOP;',
         ],
         connected: 1,
-        handed: '_init({tooltip, client, agentsRecorder = null, onActivated = null}) {',
+        handed: '_init({tooltip, client, agentsRecorder = null, onActivated = null, openerNameOf = null}) {',
         kept: 1,
         appsNamed: [],
         shellImports: [],

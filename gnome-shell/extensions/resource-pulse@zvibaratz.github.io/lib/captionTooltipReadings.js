@@ -7,6 +7,10 @@
 //   reading its card would draw as "no data".
 // - The Sample's own readings (its pressure, its swap) are given only while the sampler is live, for the same reason.
 // - Each source's last answer is given whatever its state, for "no sample since HH:MM".
+// - Which installed app opens a lit caption's destination is the shell's answer, handed in as a function, so a lit
+//   caption whose app is not installed names no destination. Where its click goes is read here too
+//   (litCaptionReachableDestinationOf), from the same live uplink, so its words and its click agree.
+import {litCaptionDestination, reachableDestinationOf} from './clickDestinations.js';
 import {CaptionSource} from './cockpitCaptions.js';
 import {CockpitClientState} from './constants.js';
 
@@ -59,10 +63,15 @@ function lastAnswerClockLabels(pulseClient, cockpitClient, formatClockLabel) {
  * @param {object|null} reading.cockpitClient - The cockpit client: state, sourcesByName and sourceFreshness; null
  *     for none.
  * @param {function(number): string} reading.formatClockLabel - Writes a wall-clock stamp as 'HH:MM'.
+ * @param {import('./clickDestinations.js').OpenerNameOf} reading.destinationOpenerNameOf - Names the installed app
+ *     that opens a destination, or null.
  * @returns {import('./cockpitTooltipLines.js').CaptionTooltipReadings} The readings.
  */
-export function captionTooltipReadingsOf({litCaptions, pulseClient, cockpitClient, formatClockLabel}) {
+export function captionTooltipReadingsOf({
+    litCaptions, pulseClient, cockpitClient, formatClockLabel, destinationOpenerNameOf,
+}) {
     const liveSnapshot = pulseClient?.isLive ? pulseClient.latestSnapshot ?? null : null;
+    const liveUplink = liveCockpitSourceOf(cockpitClient, CaptionSource.NETWORK)?.uplink ?? null;
     const swapOnDisk = {
         diskBytes: liveSnapshot?.swap?.diskBytes ?? null,
         growthBytes: liveSnapshot === null ? null : pulseClient.swapGrowthBytes ?? null,
@@ -73,10 +82,30 @@ export function captionTooltipReadingsOf({litCaptions, pulseClient, cockpitClien
         pressureAvg10: liveSnapshot?.pressureAvg10 ?? null,
         lastSampleClockLabel: pulseClient?.lastGoodClockLabel ?? null,
         swapOnDisk,
-        connectivity: liveCockpitSourceOf(cockpitClient, CaptionSource.NETWORK)?.uplink?.connectivity ?? null,
+        connectivity: liveUplink?.connectivity ?? null,
+        uplinkKind: liveUplink?.kind ?? null,
         mountRows: liveCockpitSourceOf(cockpitClient, CaptionSource.MOUNTS)?.rows ?? null,
         staleSourceIds: litCaptions?.staleSourceIds ?? [],
         lastAnswerClockLabelBySourceId: lastAnswerClockLabels(pulseClient, cockpitClient, formatClockLabel),
         isCockpitServiceGone: cockpitClient?.state === CockpitClientState.VANISHED,
+        destinationOpenerNameOf,
     };
+}
+
+/**
+ * Where a click on a lit caption goes now, other than "Waiting on you": its destination (lib/clickDestinations.js
+ * litCaptionDestination, Offline's by the live uplink's kind), where an installed app opens it.
+ *
+ * @param {string} caption - A caption's id, or a plate's PlateCaption value, lit.
+ * @param {object} reading - What to read.
+ * @param {object|null} reading.cockpitClient - The cockpit client: state, sourcesByName and sourceFreshness; null
+ *     for none.
+ * @param {import('./clickDestinations.js').OpenerNameOf} reading.destinationOpenerNameOf - Names the installed app
+ *     that opens a destination, or null.
+ * @returns {import('./clickDestinations.js').ReachableDestination|null} The destination and its words; null for a
+ *     caption that goes nowhere, or whose app is not installed.
+ */
+export function litCaptionReachableDestinationOf(caption, {cockpitClient, destinationOpenerNameOf}) {
+    const uplinkKind = liveCockpitSourceOf(cockpitClient, CaptionSource.NETWORK)?.uplink?.kind ?? null;
+    return reachableDestinationOf([litCaptionDestination(caption, uplinkKind)], destinationOpenerNameOf);
 }

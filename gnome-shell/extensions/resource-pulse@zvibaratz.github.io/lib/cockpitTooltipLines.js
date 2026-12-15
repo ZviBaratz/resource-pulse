@@ -13,8 +13,10 @@
 //
 // Pure: no Shell, St, Clutter or GLib import, so it runs under plain gjs.
 import {AGENTS_TRACK_SAMPLES_PER_CELL} from './agentsTrack.js';
-import {LONGEST_WAIT_DESTINATION_LINE, RESOURCES_DESTINATION_LINE, SESSION_DESTINATION_LINE}
-    from './clickDestinations.js';
+import {
+    LONGEST_WAIT_DESTINATION_LINE, RESOURCES_DESTINATION_LINE, SESSION_DESTINATION_LINE, litCaptionDestination,
+    reachableDestinationOf,
+} from './clickDestinations.js';
 import {CaptionSource, CockpitCaption, OFFLINE_CONNECTIVITY} from './cockpitCaptions.js';
 import {idleText, sessionStateWord} from './cockpitFormat.js';
 import {CARD_HISTORY_SAMPLES, PRESSURE_BAND_THRESHOLDS_PERCENT, SAMPLE_INTERVAL_SECONDS, SECONDS_PER_MINUTE}
@@ -127,6 +129,10 @@ const LANE_SUBJECT_BY_LANE = Object.freeze({
  * @property {{diskBytes: number|null, growthBytes: number|null}} swapOnDisk - Swap on disk now, and its growth over
  *     the span Swapping is judged over (null until the swap window holds that span).
  * @property {string|null} connectivity - NetworkManager's connectivity, from a live network source; null otherwise.
+ * @property {string|null} uplinkKind - The uplink's kind, from a live network source; null otherwise. Offline's
+ *     destination follows it (lib/clickDestinations.js litCaptionDestination).
+ * @property {import('./clickDestinations.js').OpenerNameOf} destinationOpenerNameOf - Names the installed app that
+ *     opens a destination, or null: a lit caption whose destination no app opens names none.
  * @property {Array<object>|null} mountRows - A live mounts source's rows; null otherwise.
  * @property {readonly string[]} staleSourceIds - The stale sources (CaptionsLit.staleSourceIds).
  * @property {Object<string, string|null>} lastAnswerClockLabelBySourceId - Each source's last answer, 'HH:MM', by
@@ -300,7 +306,7 @@ export function captionTooltipLines(caption, readings) {
     case MachineCaption.SWAPPING:
         return swappingTooltipLines(readings);
     case CockpitCaption.OFFLINE:
-        return offlineTooltipLines(readings.connectivity);
+        return [...offlineTooltipLines(readings.connectivity), ...destinationLinesWhileLit(caption, readings)];
     case CockpitCaption.MOUNT:
         return mountTooltipLines(readings.mountRows);
     case MachineCaption.MACHINE_STALE:
@@ -355,18 +361,22 @@ function stalledPercentText(avg10Percent) {
 }
 
 /**
- * @param {string} caption - A wait, or Swapping.
+ * @param {string} caption - A wait, Swapping or Offline.
  * @param {CaptionTooltipReadings} readings - What the clients hold now.
- * @returns {string[]} Where a click on it goes, as its last line: to Resources while it is lit; none while it is not,
- *     when it takes no click.
+ * @returns {string[]} Where a click on it goes, as its last line, while it is lit and an installed app opens it
+ *     (lib/clickDestinations.js litCaptionDestination); none otherwise, when it takes no click.
  */
-function resourcesLinesWhileLit(caption, readings) {
-    return readings.litCaptions.includes(caption) ? [RESOURCES_DESTINATION_LINE] : [];
+function destinationLinesWhileLit(caption, readings) {
+    if (!readings.litCaptions.includes(caption))
+        return [];
+    const destination = litCaptionDestination(caption, readings.uplinkKind);
+    const reachableDestination = reachableDestinationOf([destination], readings.destinationOpenerNameOf);
+    return reachableDestination === null ? [] : [reachableDestination.line];
 }
 
 /**
  * A wait's tooltip: the share of the last 10 s stalled and the threshold it lights at; while it is held lit after it
- * clears, that it is; and while it is lit, where a click goes.
+ * clears, that it is; and while it is lit, where a click goes, where an app opens it.
  *
  * @param {string} caption - CPU wait, Mem wait or IO wait.
  * @param {CaptionTooltipReadings} readings - What the clients hold now.
@@ -374,7 +384,7 @@ function resourcesLinesWhileLit(caption, readings) {
  */
 function waitTooltipLines(caption, readings) {
     const avg10Percent = readings.pressureAvg10?.[PRESSURE_RESOURCE_BY_WAIT_CAPTION[caption]] ?? null;
-    const destinationLines = resourcesLinesWhileLit(caption, readings);
+    const destinationLines = destinationLinesWhileLit(caption, readings);
     if (!Number.isFinite(avg10Percent))
         return [`${caption}: ${noReadingText(readings.lastSampleClockLabel)}`, ...destinationLines];
     const stalledText = stalledPercentText(avg10Percent);
@@ -388,14 +398,15 @@ function waitTooltipLines(caption, readings) {
 
 /**
  * Swapping's tooltip: how much swap on disk grew over the span it is judged over and what it holds now, or that it is
- * not growing; while it is held lit after it stops, that it is; and while it is lit, where a click goes.
+ * not growing; while it is held lit after it stops, that it is; and while it is lit, where a click goes, where an app
+ * opens it.
  *
  * @param {CaptionTooltipReadings} readings - What the clients hold now.
  * @returns {string[]} The lines.
  */
 function swappingTooltipLines(readings) {
     const {diskBytes, growthBytes} = readings.swapOnDisk;
-    const destinationLines = resourcesLinesWhileLit(MachineCaption.SWAPPING, readings);
+    const destinationLines = destinationLinesWhileLit(MachineCaption.SWAPPING, readings);
     if (!Number.isFinite(diskBytes))
         return [`${MachineCaption.SWAPPING}: ${noReadingText(readings.lastSampleClockLabel)}`, ...destinationLines];
     const isGrowing = Number.isFinite(growthBytes) && growthBytes >= SWAP_GROWTH_THRESHOLD_BYTES;
@@ -611,7 +622,8 @@ function agentsStripLine(subject, workingCounts) {
  * @param {number|null} [history.memoryTotalBytes] - The memory installed, for memory's lane; null when not known.
  * @param {boolean} [history.isLive] - Whether the pulse client draws Samples now (pulseClient.js isLive).
  * @param {string|null} [history.lastGoodClockLabel] - 'HH:MM' of its last sample with data; null for none.
- * @param {boolean} [history.isActivatable] - Whether the tile takes a click, which the last line then says.
+ * @param {boolean} [history.isActivatable] - Whether the tile takes a click (a system monitor is installed), which
+ *     the last line then says.
  * @param {import('./pulseSnapshots.js').Snapshot|null} [history.snapshot] - The snapshot the now column is drawn
  *     from, whose short forms lead; null for none.
  * @returns {string[]|null} The lines; null for a lane id it does not know.

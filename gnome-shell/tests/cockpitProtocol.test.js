@@ -29,6 +29,7 @@ const FULL_STATE = {
             {id: 'machine', caption: 'MACHINE', columns: 2, cards: ['system', 'apps']},
             {id: 'agents', caption: 'AGENTS', columns: 1, cards: ['sessions']},
         ],
+        vpnAppId: 'org.example.Vpn.desktop',
     },
     configError: "groups[2].cards[0]: unknown card id 'weather'",
     sources: {
@@ -359,6 +360,26 @@ test('cockpitProtocol: a layout drops an incomplete group and reads a missing mo
     assertEqual(cockpitProtocol.parseLayout({groups}),
         {monitor: {vendor: null, product: null}, groups: FULL_STATE.layout.groups});
     assertEqual(cockpitProtocol.parseLayout({monitor: FULL_STATE.layout.monitor}), null);
+});
+test('cockpitProtocol: a layout\'s VPN app reads back as its desktop id; one missing, as from a service older than ' +
+    'the field, or not a desktop id is absent, the layout kept', () => {
+    const {groups} = FULL_STATE.layout;
+    assertEqual([
+        'org.example.Vpn.desktop', undefined, 42, 'org.example.Vpn', '.desktop', 'a/b.desktop',
+        `${'x'.repeat(129)}.desktop`,
+    ].map(vpnAppId => cockpitProtocol.parseLayout({groups, vpnAppId})?.vpnAppId),
+    ['org.example.Vpn.desktop', undefined, undefined, undefined, undefined, undefined, undefined]);
+});
+test('cockpitProtocol: the VPN app is additive: a layout that carries it publishes the monitor and the groups as one ' +
+    'without it does, beside one new key, which a reader that does not know it ignores as any unknown field', () => {
+    const {vpnAppId: _vpnAppId, ...layoutWithoutVpnApp} = FULL_STATE.layout;
+    const publishedLayoutOf = layout =>
+        JSON.parse(cockpitProtocol.buildCockpitStatePayload({...FULL_STATE, layout})).layout;
+    const withVpnApp = publishedLayoutOf(FULL_STATE.layout);
+    const withoutVpnApp = publishedLayoutOf(layoutWithoutVpnApp);
+    assertEqual({
+        keys: Object.keys(withVpnApp), sameMonitor: withVpnApp.monitor, sameGroups: withVpnApp.groups,
+    }, {keys: ['monitor', 'groups', 'vpnAppId'], sameMonitor: withoutVpnApp.monitor, sameGroups: withoutVpnApp.groups});
 });
 test('cockpitProtocol: a workspace or pane id over 128 characters reads as null, its row kept; one of 128 passes',
     () => {

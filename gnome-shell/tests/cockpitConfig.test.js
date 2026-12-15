@@ -172,9 +172,49 @@ test('cockpitConfig: keys starting with an underscore and unknown keys are ignor
         groups: [{_note: 'y', id: 'g', caption: 'G', columns: 1, cards: ['system'], future: 1}],
     });
     assertEqual(cockpitConfig.parseCockpitConfig(text), {
-        layout: {monitor: {vendor: 'ACM', product: null}, groups: [{id: 'g', caption: 'G', columns: 1, cards: ['system']}]},
+        layout: {
+            monitor: {vendor: 'ACM', product: null}, groups: [{id: 'g', caption: 'G', columns: 1, cards: ['system']}],
+        },
         error: null,
     });
+});
+
+/**
+ * @param {*} vpnApp - The config's `vpnApp`; undefined leaves it out.
+ * @returns {{vpnAppId: (string|null|undefined), error: (string|null)}} The layout's VPN app, and the config's error.
+ */
+function vpnAppOf(vpnApp) {
+    const config = {version: 1, groups: [{id: 'g', caption: 'G', columns: 1, cards: ['connections']}], vpnApp};
+    const {layout, error} = cockpitConfig.parseCockpitConfig(JSON.stringify(config));
+    return {vpnAppId: layout?.vpnAppId, error};
+}
+
+test('cockpitConfig: vpnApp is optional; a desktop id is the layout\'s VPN app; with none the layout has no such ' +
+    'field', () =>
+    assertEqual([vpnAppOf('org.example.Vpn.desktop'), vpnAppOf(undefined)], [
+        {vpnAppId: 'org.example.Vpn.desktop', error: null}, {vpnAppId: undefined, error: null},
+    ]));
+
+test('cockpitConfig: a vpnApp that is not a string, does not end in .desktop, is .desktop alone, or holds a / is an ' +
+    'error naming the field, a string guarded for display and anything else by its type', () => {
+    const expected = 'vpnApp: expected a desktop id ending in .desktop with no /, got';
+    assertEqual([
+        42, 'org.example.Vpn', '.desktop', '/usr/share/applications/vpn.desktop', 'ghp_' + 'A1'.repeat(18),
+    ].map(vpnApp => vpnAppOf(vpnApp)), [
+        {vpnAppId: undefined, error: `${expected} number`},
+        {vpnAppId: undefined, error: `${expected} 'org.example.Vpn'`},
+        {vpnAppId: undefined, error: `${expected} '.desktop'`},
+        {vpnAppId: undefined, error: `${expected} '/usr/share/applications/vpn.desktop'`},
+        {vpnAppId: undefined, error: `${expected} '—'`},
+    ]);
+});
+
+test('cockpitConfig: a layout with a VPN app survives cockpitProtocol.parseLayout unchanged', () => {
+    const {layout} = cockpitConfig.parseCockpitConfig(JSON.stringify({
+        version: 1, groups: [{id: 'g', caption: 'G', columns: 1, cards: ['connections']}],
+        vpnApp: 'org.example.Vpn.desktop',
+    }));
+    assertEqual(cockpitProtocol.parseLayout(layout), layout);
 });
 test('cockpitConfig: cockpitConfigPath joins the config home and the relative path', () => {
     assertEqual(cockpitConfig.cockpitConfigPath('/tmp/xdg'), '/tmp/xdg/resource-pulse/cockpit.json');

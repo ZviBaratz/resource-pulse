@@ -41,9 +41,12 @@
 //   The plates show what is lit, as the layer is told it (setLights), and whether its change may fade "Waiting on
 //   you" in; a plate built at a layout change is given what is lit with no fade.
 // - A click on the monitor, or on a plate's wait or Swapping lit, opens the system monitor on the page that shows more
-//   of it (resourcesApp.js); one on a Heaviest row goes to its app's window, or with none to the system monitor
-//   (groupWindows.js). All only while the tiles and the plates take the pointer (setInteractive, which follows ding's
-//   DESKTOP window, as the extension reads it). Each plate shares the tiles' tooltip, asks the extension for a
+//   of it; one on a plate's Offline lit, or on a Connections link, its settings panel, its VPN app or its folder
+//   (lib/clickDestinations.js); one on a Heaviest row goes to its app's window, or with none to the system monitor
+//   (groupWindows.js). Each opens through the extension's opener (destinations.js), which also says which of them an
+//   installed app opens: a part whose app is not installed takes no click. The VPN's app is the layout's (vpnAppId).
+//   All only while the tiles and the plates take the pointer (setInteractive, which follows ding's DESKTOP window, as
+//   the extension reads it). Each plate shares the tiles' tooltip, asks the extension for a
 //   caption's lines (captionTooltipLinesNow) only while a cell is hovered, and passes a click on "Waiting on you" lit
 //   to the extension (onWaitingActivated); each Sample refreshes the tooltip of a plate whose caption is hovered, and
 //   reads one flag of each other plate.
@@ -72,6 +75,7 @@ import {ConnectionsTile} from './connectionsTile.js';
 import {goToGroup, hasWindowOfGroup} from './groupWindows.js';
 import {HeaviestTile} from './heaviestTile.js';
 import {CHECKS_CARD_ID} from './lib/checksPresence.js';
+import {isResourcesOpenable} from './lib/clickDestinations.js';
 import {checksHeldCaptionTooltipLines, isChecksQueueHeld} from './lib/checksTileWords.js';
 import {COCKPIT_SYSTEM_CARD_ID} from './lib/constants.js';
 import {appsNoDataSinceClockLabel} from './lib/cockpitFormat.js';
@@ -86,7 +90,6 @@ import {PlateCaption} from './lib/plateCaptions.js';
 import {plateLightsWithChecksHeld} from './lib/plateCells.js';
 import {runEveryStep} from './lib/teardown.js';
 import {MonitorTile} from './monitorTile.js';
-import {openResourcesApp} from './resourcesApp.js';
 import {SessionsTile} from './sessionsTile.js';
 
 const LAYER_STYLE_CLASS = 'rp-cockpit-layer';
@@ -99,15 +102,26 @@ const PACING_SURFACE_NAME = 'the cockpit layer';
  */
 const PART_DRAW_FAILURE_CONTEXT = 'cockpit layer could not draw a part';
 
-/** Makes the tile of each card this release draws (lib/constants.js COCKPIT_DRAWN_CARD_IDS), by the card's id. */
+/**
+ * Makes the tile of each card this release draws (lib/constants.js COCKPIT_DRAWN_CARD_IDS), by the card's id. A tile
+ * that takes a click is handed the opener's two calls (destinations.js), never the opener itself.
+ */
 const TILE_MAKERS_BY_ID = Object.freeze({
-    system: ({tooltip, pulseClient, agentsRecorder}) =>
-        new MonitorTile({tooltip, client: pulseClient, agentsRecorder, onActivated: page => openResourcesApp(page)}),
-    apps: ({tooltip, errorLog}) => new HeaviestTile({
-        tooltip, hasWindowOfGroup: groupKey => hasWindowOfGroup(groupKey, errorLog),
-        onGroupActivated: groupKey => goToGroup(groupKey, errorLog),
+    system: ({tooltip, pulseClient, agentsRecorder, destinationOpener}) => new MonitorTile({
+        tooltip, client: pulseClient, agentsRecorder, onActivated: destination => destinationOpener.open(destination),
+        openerNameOf: destination => destinationOpener.openerNameOf(destination),
     }),
-    connections: ({tooltip}) => new ConnectionsTile({tooltip}),
+    apps: ({tooltip, errorLog, destinationOpener}) => new HeaviestTile({
+        tooltip, hasWindowOfGroup: groupKey => hasWindowOfGroup(groupKey, errorLog),
+        onGroupActivated: groupKey => goToGroup(groupKey, errorLog,
+            (destination, clickTimeMs) => destinationOpener.open(destination, clickTimeMs)),
+        isResourcesOpenableNow: () =>
+            isResourcesOpenable(destination => destinationOpener.openerNameOf(destination)),
+    }),
+    connections: ({tooltip, destinationOpener, vpnAppIdNow}) => new ConnectionsTile({
+        tooltip, vpnAppIdNow, openerNameOf: destination => destinationOpener.openerNameOf(destination),
+        onDestinationActivated: destination => destinationOpener.open(destination),
+    }),
     sessions: ({tooltip, onSessionActivated, sessionsSidePaddingPx}) =>
         new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),
     checks: ({tooltip, onSessionActivated}) => new ChecksTile({tooltip, onSessionActivated}),
@@ -155,6 +169,11 @@ class CockpitLayer extends St.Widget {
      * @param {function(): void} options.onWaitingActivated - Called at a click on a plate's "Waiting on you" lit.
      * @param {function(string, string[]): string[]} options.captionTooltipLinesNow - A plate caption's tooltip lines
      *     now, given its PlateCaption value and the sources its plate's Stale stands for.
+     * @param {function(string): (import('./lib/clickDestinations.js').ReachableDestination|null)}
+     *     options.litCaptionDestinationNow - Where a click on a lit plate caption goes now, given its PlateCaption
+     *     value, where an installed app opens it; null for none.
+     * @param {import('./destinations.js').DestinationOpener} options.destinationOpener - The extension's opener: what
+     *     an installed app opens, and opening it.
      * @param {number} options.sessionsSidePaddingPx - The Sessions tile's side padding, the composition's sizes'
      *     own, so the tile and the composition hold one figure.
      * @param {object} options.layout - The layout to build: the cockpit client's, without the checks queue's
@@ -165,7 +184,8 @@ class CockpitLayer extends St.Widget {
      */
     _init({
         cockpitClient, pulseClient, agentsRecorder, errorLog, onSessionActivated, onWaitingActivated,
-        captionTooltipLinesNow, sessionsSidePaddingPx, layout, checksSourceNow,
+        captionTooltipLinesNow, litCaptionDestinationNow, destinationOpener, sessionsSidePaddingPx, layout,
+        checksSourceNow,
     }) {
         super._init({style_class: LAYER_STYLE_CLASS, reactive: false});
         // Every field _onDestroy reads is set before anything below can throw.
@@ -175,6 +195,8 @@ class CockpitLayer extends St.Widget {
         this._errorLog = errorLog;
         this._onSessionActivated = onSessionActivated;
         this._onWaitingActivated = onWaitingActivated;
+        this._litCaptionDestinationNow = litCaptionDestinationNow;
+        this._destinationOpener = destinationOpener;
         this._checksSourceNow = checksSourceNow;
         // "Checks held"'s lines are the layer's own, from the checks queue; every other caption's the extension's.
         this._captionTooltipLinesNow = (plateCaption, standsForSourceIds) => this._checksHeldTooltipLinesOr(
@@ -621,6 +643,7 @@ class CockpitLayer extends St.Widget {
             tooltip: this._tooltip, pulseClient: this._pulseClient, agentsRecorder: this._agentsRecorder,
             onSessionActivated: sessionId => this._onSessionActivated(sessionId),
             sessionsSidePaddingPx: this._sessionsSidePaddingPx, errorLog: this._errorLog,
+            destinationOpener: this._destinationOpener, vpnAppIdNow: () => this._layout?.vpnAppId ?? null,
         });
         this._partsById.set(cardId, tile);
         this._tileCardIds.push(cardId);
@@ -682,7 +705,8 @@ class CockpitLayer extends St.Widget {
             captionTooltipLinesNow: (plateCaption, standsForSourceIds) =>
                 this._captionTooltipLinesNow(plateCaption, standsForSourceIds),
             onWaitingActivated: () => this._onWaitingActivated(),
-            onResourcesPageActivated: page => openResourcesApp(page),
+            litCaptionDestinationNow: plateCaption => this._litCaptionDestinationNow(plateCaption),
+            onDestinationActivated: destination => this._destinationOpener.open(destination),
         });
         this._partsById.set(layerPlate.plateId, plate);
         this._plates.splice(plateIndex, 0, layerPlate);

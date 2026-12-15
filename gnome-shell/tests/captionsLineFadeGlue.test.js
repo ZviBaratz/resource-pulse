@@ -127,6 +127,10 @@ function captionLineStandIn({isOpen, isLight = false}) {
             ['caption', 'words', 'isFadingIn'], scope),
         _endFadeIn: compiledMethodOf(LINE_SOURCE_FILE, '_endFadeIn() {', [], scope),
         _followSurface: compiledMethodOf(LINE_SOURCE_FILE, '_followSurface() {', [], scope),
+        _followCellClickable: compiledMethodOf(LINE_SOURCE_FILE, '_followCellClickable(caption, cell) {',
+            ['caption', 'cell'], scope),
+        // No app is installed: only "N waiting on you" takes a click, which the fades do not read.
+        _litCaptionDestinationNow: () => null,
     };
     return {line, events};
 }

@@ -24,9 +24,12 @@
 //   its cells did, and the present's edge, like all of those, wherever the layout changed. A sessions count between
 //   Samples shows the agents track at once while the tile can draw; otherwise the next render shows it.
 // - A primary-button release on it calls onActivated, while the tile takes the pointer (the base's setInteractive:
-//   only while nothing covers the desktop), with the page that shows more of the lane it lands on, read from its height
-//   on the tile (lib/monitorLanes.js). What that opens is its maker's: this file opens no app. The whole tile shows a
-//   hand, which everything in it takes from it.
+//   only while nothing covers the desktop), with Resources on the page that shows more of the lane it lands on, read
+//   from its height on the tile (lib/monitorLanes.js), where an installed system monitor opens it (openerNameOf).
+//   What that opens is its maker's: this file opens no app. While one is installed the whole tile shows a hand, which
+//   everything in it takes from it, and its tooltips and the time chip say where a click goes; with none it takes no
+//   click, shows no hand and names no destination. That follows the installed apps at each render and as the pointer
+//   enters the tile.
 // - The pointer reads the tile through empty areas, hover-tracked, with no style class, so none draws anything of its
 //   own, an enter changes no pixel of the tile and starts no fade, and no :hover rule matches it. Each is a hover row
 //   of the base with no id, so none takes a click: a release on one goes on to the tile's own.
@@ -51,7 +54,7 @@ import St from 'gi://St';
 import {CockpitTileBase, setHandCursor, setLabelText, swapStyleClass} from './cockpitTileBase.js';
 import {drawPressureMeter, drawPressureStrip} from './graph.js';
 import {areAgentsCellsEqual} from './lib/agentsTrack.js';
-import {resourcesPageOfLane} from './lib/clickDestinations.js';
+import {isResourcesOpenable, resourcesDestination, resourcesPageOfLane} from './lib/clickDestinations.js';
 import {laneTooltipLines} from './lib/cockpitTooltipLines.js';
 import {CARD_HISTORY_SAMPLES} from './lib/constants.js';
 import {
@@ -266,11 +269,15 @@ class MonitorTile extends CockpitTileBase {
      *     the traces draw.
      * @param {import('./lib/agentsTrack.js').AgentsTrackRecorder|null} [options.agentsRecorder] - The recorder whose
      *     cells the agents track draws; null for none, and the track draws nothing.
-     * @param {(function(string): void)|null} [options.onActivated] - Called when the tile is clicked with the primary
-     *     button, with the lane's page (lib/clickDestinations.js ResourcesPage); null for a tile that takes no click.
+     * @param {(function(import('./lib/clickDestinations.js').Destination): void)|null} [options.onActivated] - Called
+     *     when the tile is clicked with the primary button, with Resources on the lane's page; null for a tile that
+     *     takes no click.
+     * @param {import('./lib/clickDestinations.js').OpenerNameOf|null} [options.openerNameOf] - Names the installed app
+     *     that opens a destination, or null: with no system monitor installed the tile takes no click. Null for a tile
+     *     that takes no click.
      * @returns {void}
      */
-    _init({tooltip, client, agentsRecorder = null, onActivated = null}) {
+    _init({tooltip, client, agentsRecorder = null, onActivated = null, openerNameOf = null}) {
         super._init({
             tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS, paddingBlockPx: 0,
             paddingInlinePx: 0,
@@ -278,6 +285,9 @@ class MonitorTile extends CockpitTileBase {
         this._client = client;
         this._agentsRecorder = agentsRecorder;
         this._onActivated = onActivated;
+        this._openerNameOf = openerNameOf;
+        /** Whether the tile shows the hand now, as last set (_followHand). */
+        this._isHandShown = false;
         /** What the agents track draws, from the last time it was shown. */
         this._agentsCells = NO_AGENTS_CELLS;
         this._swapGrowthWindow = new SwapGrowthWindow();
@@ -300,26 +310,63 @@ class MonitorTile extends CockpitTileBase {
          */
         this._isDrawingSampleLive = false;
         this._buildParts();
-        setHandCursor(this, onActivated !== null);
+        this._followHand();
         this.connect('resource-scale-changed', () => this._redrawLatestRender());
         this.connect('button-release-event', (_actor, event) => this._onReleased(event));
+        this.connect('enter-event', () => this._onEntered());
         this.update(client.latestSnapshot, client.lastGoodClockLabel);
     }
 
     /**
      * A button released on the tile, which takes the pointer only while interactive: the primary button activates
-     * it (onActivated) on the page of the lane it lands on, any other is left to whatever is under the tile.
+     * it (onActivated) with Resources on the page of the lane it lands on, where a system monitor is installed; any
+     * other release, and any with none installed, is left to whatever is under the tile.
      *
      * @param {Clutter.Event} event - The release.
      * @returns {boolean} Clutter.EVENT_STOP once handled, else Clutter.EVENT_PROPAGATE.
      */
     _onReleased(event) {
-        const isActivation = !this._isDestroyed && this._onActivated !== null &&
+        const isActivation = !this._isDestroyed && this._onActivated !== null && this._openerNameOf !== null &&
             event.get_button() === Clutter.BUTTON_PRIMARY;
         if (!isActivation)
             return Clutter.EVENT_PROPAGATE;
-        this._onActivated(resourcesPageOfLane(this._laneOfEvent(event)));
+        const destination = resourcesDestination(resourcesPageOfLane(this._laneOfEvent(event)));
+        if (this._openerNameOf(destination) === null)
+            return Clutter.EVENT_PROPAGATE;
+        this._onActivated(destination);
         return Clutter.EVENT_STOP;
+    }
+
+    /**
+     * Whether a click on the tile goes somewhere now: it has a maker's handler, and a system monitor is installed.
+     *
+     * @returns {boolean} True while the tile takes a click.
+     */
+    _isActivatableNow() {
+        return this._onActivated !== null && this._openerNameOf !== null && isResourcesOpenable(this._openerNameOf);
+    }
+
+    /**
+     * Shows the hand over the tile while a click on it goes somewhere, only where that changed.
+     *
+     * @returns {void}
+     */
+    _followHand() {
+        const isClickable = !this._isDestroyed && this._isActivatableNow();
+        if (isClickable === this._isHandShown)
+            return;
+        this._isHandShown = isClickable;
+        setHandCursor(this, isClickable);
+    }
+
+    /**
+     * The pointer entered the tile: the hand follows the installed apps, which may have changed since the last render.
+     *
+     * @returns {boolean} Clutter.EVENT_PROPAGATE.
+     */
+    _onEntered() {
+        this._followHand();
+        return Clutter.EVENT_PROPAGATE;
     }
 
     /**
@@ -483,7 +530,7 @@ class MonitorTile extends CockpitTileBase {
             },
             agentsCellsNow: () => this._agentsCells,
             isShowableNow: () => this._isInteractive && !this._renderGate.isFrozen && this.mapped,
-            isActivatable: this._onActivated !== null,
+            isActivatableNow: () => this._isActivatableNow(),
         });
         const plotAreasWithRows = [
             ...parts.tracks.map(({plotArea}, trackIndex) => [plotArea, TRACE_MOMENT_ROWS[trackIndex]]),
@@ -538,7 +585,7 @@ class MonitorTile extends CockpitTileBase {
         if (laneHistory === null)
             return [];
         const {isLive, lastGoodClockLabel, latestSnapshot} = this._client;
-        const isActivatable = this._onActivated !== null;
+        const isActivatable = this._isActivatableNow();
         return laneTooltipLines(lane, {
             ...laneHistory, isLive, lastGoodClockLabel, isActivatable, snapshot: latestSnapshot,
         }) ?? [];
@@ -564,14 +611,15 @@ class MonitorTile extends CockpitTileBase {
     }
 
     /**
-     * Draws what the tile shows now: the layout (a relayout only where it changed, and the present's edge with it),
-     * every word, the meters and strips whose drawing changed, both traces, and a hovered lane's tooltip.
+     * Draws what the tile shows now: the hand, the layout (a relayout only where it changed, and the present's edge
+     * with it), every word, the meters and strips whose drawing changed, both traces, and a hovered lane's tooltip.
      *
      * @param {import('./pulseClient.js').Snapshot|null} snapshot - The snapshot.
      * @param {string|null} lastGoodClockLabel - 'HH:MM' of the last snapshot with data.
      * @returns {void}
      */
     _render(snapshot, lastGoodClockLabel) {
+        this._followHand();
         const isLayoutChanged = this._applyLayout();
         const conditions = machineConditions(snapshot, this._swapGrowthWindow);
         const text = monitorText({snapshot, lastGoodClockLabel, conditions});
