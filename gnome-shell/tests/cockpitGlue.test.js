@@ -7350,8 +7350,8 @@ function tileUpdateCalls({update, renderName, updateArguments, isFrozen = false,
                 render();
         },
         [renderName]: () => calls.push('rendered'),
-        // What the Connections tile reads its links' destinations from: no VPN app named and no app installed.
-        _vpnAppIdNow: () => null, _openerNameOf: () => null,
+        // Where the Connections tile's links go: no VPN app named and no app installed.
+        _linkDestinationsNow: () => ({vpnAppId: null, openerNameOf: () => null}),
     };
     update.apply(standIn, updateArguments);
     return calls;

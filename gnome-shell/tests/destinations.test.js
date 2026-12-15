@@ -416,7 +416,8 @@ test('connectionsTile.js: the tile hands the base its click by link id, each ren
     assertEqual([
         'onRowActivated: linkId => this._onLinkActivated(linkId),',
         'return {vpnAppId: this._vpnAppIdNow(), openerNameOf: this._openerNameOf};',
-        'this._renderLinks(connectionsLinks(network, mounts, this._linkDestinationsNow()));',
+        // Inside the record's render, so a frozen tile's reveal reads them too.
+        'this._renderLinks(connectionsLinks(network, mounts, this._linkDestinationsNow())))',
     ].map(statement => tileCode.split(statement).length - 1).concat(
         methodBody(tileCode, '_renderLinks(links) {').split('\n')[1].trim()), [
         1, 1, 1, 'this._recordDestinations(links);',
