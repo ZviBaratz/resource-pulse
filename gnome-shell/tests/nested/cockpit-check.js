@@ -184,6 +184,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const SESSION_ORDER_MODULE_PATH_PARTS = ['lib', 'sessionOrder.js'];
     const SESSIONS_CONTENT_MODULE_PATH_PARTS = ['lib', 'sessionsTileContent.js'];
     const MONITOR_LANES_MODULE_PATH_PARTS = ['lib', 'monitorLanes.js'];
+    const MORE_MENU_ENTRIES_MODULE_PATH_PARTS = ['lib', 'moreMenuEntries.js'];
     /**
      * lib/constants.js COCKPIT_CHANGED_APPLY_FALLBACK_SECONDS: a surface's pacing arms its one-shot fallback at a
      * cockpit event that finds none armed, and the fallback draws what is pending when no Sample came within it.
@@ -426,12 +427,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const modulePathParts = [
             TOOLTIP_LINES_MODULE_PATH_PARTS, CAPTION_READINGS_MODULE_PATH_PARTS, SOURCE_DRAWING_MODULE_PATH_PARTS,
             SESSION_ORDER_MODULE_PATH_PARTS, SESSIONS_CONTENT_MODULE_PATH_PARTS, MONITOR_LANES_MODULE_PATH_PARTS,
+            MORE_MENU_ENTRIES_MODULE_PATH_PARTS,
         ];
-        const [tooltipLines, captionReadings, sourceDrawing, sessionOrder, sessionsContent, monitorLanes] =
-            await Promise.all(modulePathParts.map(pathParts => import(extensionModuleUrl(pathParts))));
+        const [tooltipLines, captionReadings, sourceDrawing, sessionOrder, sessionsContent, monitorLanes,
+            moreMenuEntries] = await Promise.all(modulePathParts.map(pathParts => import(extensionModuleUrl(pathParts))));
         return {
             captionTooltipLines: tooltipLines.captionTooltipLines, laneTooltipLines: tooltipLines.laneTooltipLines,
             cpuLane: monitorLanes.MonitorLane.CPU, moreLineTooltipLines: tooltipLines.moreLineTooltipLines,
+            moreLineDestinationLine: moreMenuEntries.MORE_LINE_DESTINATION_LINE,
             sessionTooltipLines: tooltipLines.sessionTooltipLines,
             captionTooltipReadingsOf: captionReadings.captionTooltipReadingsOf,
             formatClockLabel: sourceDrawing.formatClockLabel,
@@ -645,7 +648,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
             const listedIds = listedSessionIds(stateObj);
             const {rowsByState} = modules.sessionsInGroups(clientSessionRows(stateObj));
             const hiddenRows = rowsByState[pointedPart.moreLineState].filter(row => !listedIds.has(row.id));
-            return modules.moreLineTooltipLines(hiddenRows);
+            // The desktop's line opens a menu of them, and says so last.
+            return [...modules.moreLineTooltipLines(hiddenRows), modules.moreLineDestinationLine];
         }
         const readings = modules.captionTooltipReadingsOf({
             litCaptions: topBarIndicator(stateObj).litCaptions ?? null, pulseClient: stateObj._client ?? null,
@@ -724,10 +728,14 @@ function resourcePulseCockpitCheck(request, options = {}) {
             throw new CouldNotJudgeError(`cannot tell the stacking of ${partWords}'s tooltip: no shared ancestor`);
         if (!isAbove)
             faults.push(`${partWords}'s tooltip is drawn under it`);
-        if (!actor.get_theme_node().paint_equal(pointedPart.themeNode))
-            faults.push(`the hover restyled ${partWords}`);
-        return judged(faults, `${partWords}'s tooltip shows the extension's words for it, above it; the hover ` +
-            'restyled nothing');
+        // A "+N more" line opens a menu, so it lights under the pointer as a row that takes a click does; every other
+        // part pointed at keeps its look.
+        const isRestyled = !actor.get_theme_node().paint_equal(pointedPart.themeNode);
+        const isLitByHover = part === MORE_LINE_PART;
+        if (isRestyled !== isLitByHover)
+            faults.push(isLitByHover ? `the hover did not light ${partWords}` : `the hover restyled ${partWords}`);
+        const lookWords = isLitByHover ? 'the hover lit it' : 'the hover restyled nothing';
+        return judged(faults, `${partWords}'s tooltip shows the extension's words for it, above it; ${lookWords}`);
     }
 
     /**

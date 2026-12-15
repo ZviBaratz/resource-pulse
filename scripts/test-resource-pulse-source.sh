@@ -51,7 +51,7 @@ printf '\nShell glue and packaging (%s)\n' "$EXT_DIR"
 SHELL_IMPORT_NEEDLE='resource:///org/gnome/shell'
 SYNTAX_ERROR_NEEDLE='SyntaxError'
 for glue_file in extension.js indicator.js dropdownSessions.js card.js cockpitTooltip.js cockpitLayer.js \
-  resourcesApp.js groupWindows.js; do
+  resourcesApp.js groupWindows.js moreMenu.js; do
   glue_path="$EXT_DIR/$glue_file"
   row_name="$glue_file parses and gets as far as its Shell imports"
   if [[ ! -r "$glue_path" ]]; then
@@ -918,7 +918,9 @@ sorted_closure() {
 # handed. A click's destination is lib/clickDestinations.js's, found on the
 # monitor by lib/monitorLanes.js and for a Heaviest row by groupWindows.js, with
 # activatableWindows.js and lib/appGroups.js, and opened by the extension's one
-# opener, destinations.js. The extension brings what composes the cockpit: lib/cockpitComposition.js
+# opener, destinations.js. A "+N more" line of Sessions or Connections opens the
+# layer's menu, moreMenu.js, of what lib/moreMenuEntries.js lists. The extension
+# brings what composes the cockpit: lib/cockpitComposition.js
 # with its arrangements, column and checks tile modules, lib/keptCockpitComposition.js with
 # lib/sessionsColumnCount.js, and lib/cockpitHeldBackLine.js with
 # lib/cockpitLeastWorkAreas.js; and lib/captionTooltipReadings.js, what a caption's
@@ -959,7 +961,7 @@ EXPECTED_SHELL_CLOSURE+='lib/keptCockpitComposition.js lib/layout.js lib/machine
 EXPECTED_SHELL_CLOSURE+='lib/machineConditions.js lib/markFace.js lib/measuredLengths.js '
 EXPECTED_SHELL_CLOSURE+='lib/measuredMonitorHeights.js lib/measuredTextWidths.js lib/missedTicks.js '
 EXPECTED_SHELL_CLOSURE+='lib/monitorGeometry.js lib/monitorLanes.js lib/monitorPresentBoxes.js lib/monitorText.js '
-EXPECTED_SHELL_CLOSURE+='lib/mountFaults.js lib/nameGuard.js lib/nowColumnLines.js '
+EXPECTED_SHELL_CLOSURE+='lib/moreMenuEntries.js lib/mountFaults.js lib/nameGuard.js lib/nowColumnLines.js '
 EXPECTED_SHELL_CLOSURE+='lib/plateCaptions.js lib/plateCells.js lib/plotMoment.js lib/plotMomentPlaces.js '
 EXPECTED_SHELL_CLOSURE+='lib/pressure.js lib/pressureHistories.js lib/pressureStrip.js '
 EXPECTED_SHELL_CLOSURE+='lib/protocol.js lib/pulseSnapshots.js lib/sessionOrder.js '
@@ -971,7 +973,7 @@ EXPECTED_SHELL_CLOSURE+='lib/teardown.js lib/tileLineBoxes.js lib/tileRenderGate
 EXPECTED_SHELL_CLOSURE+='lib/topbarColumns.js '
 EXPECTED_SHELL_CLOSURE+='lib/traceRaster.js lib/visibility.js lib/wiring.js lib/wrappedRows.js '
 EXPECTED_SHELL_CLOSURE+='machineCaptionsRow.js machineMark.js monitorGraph.js monitorLayout.js '
-EXPECTED_SHELL_CLOSURE+='monitorPlotMoment.js monitorTile.js pulseClient.js pulseServiceStart.js '
+EXPECTED_SHELL_CLOSURE+='monitorPlotMoment.js monitorTile.js moreMenu.js pulseClient.js pulseServiceStart.js '
 EXPECTED_SHELL_CLOSURE+='resourcesApp.js samplerChecksClient.js samplerSessionsClient.js serviceLink.js '
 EXPECTED_SHELL_CLOSURE+='sessionsTile.js '
 EXPECTED_SHELL_CLOSURE+='sessionsTileCells.js sessionsTileColumns.js sessionsTileRow.js '
@@ -1226,7 +1228,7 @@ check "no file under service/ or lib/ names a stat-only path outside lib/constan
   "real: $(stat_only_mentions "$EXT_DIR") fixture: $(stat_only_mentions "$STAT_ONLY_FIXTURE_DIR")" \
   "real: named-in=[] list=closed fixture: named-in=[lib/constants.js service/sources/planted.js service/sources/plantedLocal.js] list=closed"
 
-EXPECTED_ROWS=71
+EXPECTED_ROWS=72
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

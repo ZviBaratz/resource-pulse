@@ -117,6 +117,8 @@ const COCKPIT_CLASS_OR_PREFIX_PATTERN = /\brp-cockpit-[\w-]*/g;
 const COCKPIT_BLOCK_NAME = 'the cockpit grid';
 /** The waiting fades' block: a plate's "Waiting on you" and the waiting bay fading in. */
 const WAITING_FADES_BLOCK_NAME = 'the waiting fades';
+/** The "+N more" menus' block: the lines that open a menu, lit on hover, and the menu's rows. */
+const MORE_MENUS_BLOCK_NAME = 'the "+N more" menus';
 const OPACITY_PROPERTY_PATTERN = /(?:^|[\s{;])opacity\s*:/;
 const TEXT_TRANSFORM_PROPERTY_PATTERN = /(?:^|[\s{;])text-transform\s*:/;
 const CSS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\//g;
@@ -197,6 +199,8 @@ const STYLESHEET_BLOCK_PINS = [
         sha256: '0113046e492903d6bba9f99a1faac01c3d124437ee4abfa07f6336964f5583d9'},
     {block: 'the clicks on Connections', length: 31376,
         sha256: 'fa2d1c08ffbc9dec4dfe699f0b60465e3c5d7b73e195f4611fd260700dec8952'},
+    {block: MORE_MENUS_BLOCK_NAME, length: 32064,
+        sha256: '0ba92d27cc0c852996ce408f66292255a5f88aa1cfd320bee2eae8a13e501b44'},
 ];
 /** The length the first pin covers: the block from before the cockpit block. */
 const PRE_COCKPIT_STYLESHEET_LENGTH = STYLESHEET_BLOCK_PINS[0].length;
@@ -1099,7 +1103,9 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
     'change; tiles are made for exactly COCKPIT_DRAWN_CARD_IDS: the monitor with the recorder and a click that ' +
     'opens Resources on a page through the extension\'s opener (destinations.js), Heaviest with what finds and goes ' +
     'to an app\'s window (groupWindows.js), Connections with the layout\'s VPN app and the opener, Sessions with the ' +
-    'session\'s click and the side padding the layer was handed, and the checks queue\'s with the session\'s click',
+    'session\'s click and the side padding the layer was handed, and the checks queue\'s with the session\'s click; ' +
+    'Connections and Sessions open their "+N more" menus through the layer\'s one menu (moreMenu.js), which ' +
+    'setInteractive closes as the tiles stop taking the pointer',
 () => {
     const source = codeOf(LAYER_SOURCE_FILE);
     const makersBlock = source.split('const TILE_MAKERS_BY_ID = Object.freeze({')[1]?.split('\n});')[0] ?? '';
@@ -1114,8 +1120,10 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
                 'destinationOpener.open(destination),',
             '    openerNameOf: destination => destinationOpener.openerNameOf(destination),',
         ].join('\n    ')),
-        sessionsMaker: occurrenceCount(makersBlock,
-            'new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),'),
+        sessionsMaker: occurrenceCount(makersBlock, [
+            'sessions: ({tooltip, onSessionActivated, sessionsSidePaddingPx, openMoreMenu}) =>',
+            '    new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx, openMoreMenu}),',
+        ].join('\n    ')),
         checksMaker: occurrenceCount(makersBlock,
             'checks: ({tooltip, onSessionActivated}) => new ChecksTile({tooltip, onSessionActivated}),'),
         otherMakers: ['apps: ({tooltip, errorLog, destinationOpener}) => new HeaviestTile({',
@@ -1123,9 +1131,9 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
             'onGroupActivated: groupKey => goToGroup(groupKey, errorLog,',
             '(destination, clickTimeMs) => destinationOpener.open(destination, clickTimeMs)),',
             'isResourcesOpenable(destination => destinationOpener.openerNameOf(destination)),',
-            'connections: ({tooltip, destinationOpener, vpnAppIdNow}) => new ConnectionsTile({',
+            'connections: ({tooltip, destinationOpener, vpnAppIdNow, openMoreMenu}) => new ConnectionsTile({',
             'tooltip, vpnAppIdNow, openerNameOf: destination => destinationOpener.openerNameOf(destination),',
-            'onDestinationActivated: destination => destinationOpener.open(destination),']
+            'onDestinationActivated: destination => destinationOpener.open(destination), openMoreMenu,']
             .map(needle => occurrenceCount(makersBlock, needle)),
         opensResourcesWith: importedNames(readExtensionFile(LAYER_SOURCE_FILE), RESOURCES_APP_IMPORT_SPECIFIER),
     }, {
@@ -1151,6 +1159,7 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
             'onSessionActivated: sessionId => this._onSessionActivated(sessionId),',
             'sessionsSidePaddingPx: this._sessionsSidePaddingPx, errorLog: this._errorLog,',
             'destinationOpener: this._destinationOpener, vpnAppIdNow: () => this._layout?.vpnAppId ?? null,',
+            'openMoreMenu: click => this._moreMenu.open(click),',
             '});',
             'this._partsById.set(cardId, tile);',
             'this._tileCardIds.push(cardId);',
@@ -1161,6 +1170,7 @@ test('cockpitLayer.js: a layout change keeps the tiles it still names (never rem
         ],
         setInteractive: [
             'if (isInteractive === this._isInteractive)', 'return;', 'this._isInteractive = isInteractive;',
+            'if (!isInteractive)', 'this._moreMenu.destroy();',
             'for (const cardId of this._tileCardIds)', 'this._partsById.get(cardId).setInteractive(isInteractive);',
             'for (const {plateId} of this._plates)', 'this._partsById.get(plateId).setInteractive(isInteractive);',
         ],
@@ -1306,8 +1316,8 @@ test('cockpitLayer.js: the monitor and Heaviest draw the pulse client\'s snapsho
     });
 });
 
-test('cockpitLayer.js: destroy removes both client listeners and destroys the pacing (its fallback timeout) before ' +
-    'destroying anything, ' +
+test('cockpitLayer.js: destroy first destroys any "+N more" menu open (moreMenu.js), then removes both client ' +
+    'listeners and destroys the pacing (its fallback timeout) before destroying any part, ' +
     'then destroys the tiles, the plates and last the tooltip, each ' +
     'step guarded (runEveryStep), and each tile and plate forgotten before it is destroyed, under a guard of its ' +
     'own; its handler is connected before the build\'s try, so a failed build undoes it all; ' +
@@ -1332,6 +1342,7 @@ test('cockpitLayer.js: destroy removes both client listeners and destroys the pa
     }, {
         destroyHandler: 1, destroyHandlerBeforeTheBuild: true, guarded: 1,
         steps: [
+            "{name: 'destroy the \"+N more\" menu', run: () => this._moreMenu.destroy()},",
             "{name: 'remove the cockpit client listener', run: () => this._removeCockpitListener()},",
             "{name: 'remove the snapshot listener', run: () => this._removeSnapshotListener()},",
             "{name: 'destroy the pacing', run: () => this._pacing.destroy()},",
@@ -1999,8 +2010,8 @@ class RecordingBuiltPart {
 
 /**
  * Everything the layer is built on under plain gjs: its class (cockpitLayerClassOn) on recording stand-ins for the
- * Shell, the tooltip, the pacing, the four tiles and the plate, and the options a layer is made with, whose clients
- * and error log record too.
+ * Shell, the tooltip, the pacing, the "+N more" menu, the tiles and the plate, and the options a layer is made with,
+ * whose clients and error log record too.
  *
  * @param {object} layout - The layout the cockpit client holds.
  * @param {object} [options] - What differs from a build that succeeds.
@@ -2082,6 +2093,12 @@ async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null, check
             calls.push('tooltip destroyed');
         }
     }
+    /** The layer's one "+N more" menu: it holds none open here, and records each time it is told to go. */
+    class RecordingMoreMenu {
+        destroy() {
+            calls.push('"+N more" menu destroyed');
+        }
+    }
     const backgroundGroup = {add_child: () => calls.push('layer added to the background group')};
     const CockpitLayer = await cockpitLayerClassOn({
         GObject: {registerClass: registeredClass => registeredClass}, St: {Widget: RecordingWidget},
@@ -2089,7 +2106,8 @@ async function cockpitLayerWorld(layout, {tileNameThatCannotBeMade = null, check
         CockpitCaptionPlate: RecordingPlate, CockpitSourcePacing: RecordingPacing, CockpitTooltip: RecordingTooltip,
         MonitorTile: tileClassNamed('monitor'), HeaviestTile: tileClassNamed('Heaviest'),
         ConnectionsTile: tileClassNamed('Connections'), SessionsTile: tileClassNamed('Sessions'),
-        ChecksTile: tileClassNamed('checks'), GLib: {get_real_time: () => LAYER_WORLD_REAL_TIME_USEC},
+        ChecksTile: tileClassNamed('checks'), MoreMenu: RecordingMoreMenu,
+        GLib: {get_real_time: () => LAYER_WORLD_REAL_TIME_USEC},
         drawCockpitDataCard: ({card}) => calls.push(`${card.partName} drawn from the cockpit client`),
         openResourcesApp: () => calls.push('Resources opened'),
         goToGroup: () => calls.push('an app gone to'), hasWindowOfGroup: () => Promise.resolve(false),
@@ -2287,8 +2305,9 @@ test('cockpitLayer.js, built whole on stand-ins: a placement puts each tile and 
     });
 });
 
-test('cockpitLayer.js, built whole on stand-ins: destroying the layer removes both client listeners and destroys ' +
-    'the pacing before any part, then every tile, every plate and last the tooltip, and the layer then holds no ' +
+test('cockpitLayer.js, built whole on stand-ins: destroying the layer destroys the "+N more" menu, removes both ' +
+    'client listeners and destroys the pacing before any part, then every tile, every plate and last the tooltip, ' +
+    'and the layer then holds no ' +
     'part; a build whose tile cannot be made destroys what was built the same way, with no listener to remove, ' +
     'and throws the tile\'s error on', async () => {
     const built = await cockpitLayerWorld(TEMPLATE_LAYOUT);
@@ -2314,6 +2333,7 @@ test('cockpitLayer.js, built whole on stand-ins: destroying the layer removes bo
         failedBuildLoggedFailureContexts: failing.loggedFailureContexts,
     }, {
         destroyCalls: [
+            '"+N more" menu destroyed',
             `cockpit listener ${COCKPIT_LISTENER_ID} removed`, `snapshot listener ${SNAPSHOT_LISTENER_ID} removed`,
             'pacing destroyed', 'monitor destroyed', 'Heaviest destroyed', 'Connections destroyed',
             'Sessions destroyed', 'plate MACHINE destroyed', 'plate AGENTS destroyed', 'tooltip destroyed',
@@ -2326,6 +2346,7 @@ test('cockpitLayer.js, built whole on stand-ins: destroying the layer removes bo
             'monitor made', 'monitor added', 'monitor interactive false', 'monitor told null working',
             'Heaviest made', 'Heaviest added', 'Heaviest interactive false',
             'Connections made', 'Connections added', 'Connections interactive false',
+            '"+N more" menu destroyed',
             'pacing destroyed', 'monitor destroyed', 'Heaviest destroyed', 'Connections destroyed',
             'tooltip destroyed',
         ],
@@ -6642,6 +6663,9 @@ const CONNECTIONS_CLICKS_BLOCK_NAME = 'the clicks on Connections';
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
 const HEAVIEST_TILE_SOURCE_FILE = 'heaviestTile.js';
 const CONNECTIONS_TILE_SOURCE_FILE = 'connectionsTile.js';
+/** The menu a "+N more" opens, and the Sessions tile's columns, whose group lines open one. */
+const MORE_MENU_SOURCE_FILE = 'moreMenu.js';
+const SESSIONS_TILE_COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
 const TILE_SOURCE_FILES = [TILE_BASE_SOURCE_FILE, HEAVIEST_TILE_SOURCE_FILE, CONNECTIONS_TILE_SOURCE_FILE];
 /** A class of the two tiles' own, wherever the code names it. */
 const TILES_OWN_CLASS_PATTERN = /\brp-(?:heaviest|connections)-[\w-]*\w/g;
@@ -6788,17 +6812,41 @@ test('stylesheet.css: the tiles block opens with a comment naming the Heaviest a
 });
 
 test('stylesheet.css and the tiles: every class of the tiles\' own that their code names is selected in the tiles ' +
-    'block, the click destinations\' (the counterpart row) or the clicks on Connections\' (a link that takes no ' +
-    'click), and every class those select is one their code names', () => {
+    'block, the click destinations\' (the counterpart row), the clicks on Connections\' (a link that takes no ' +
+    'click) or, among the tiles\' own, the "+N more" menus\' (a "+N more" that opens one), and every class those ' +
+    'select is one their code names', () => {
     const namedInCode = [...new Set(TILE_SOURCE_FILES.flatMap(fileName =>
         codeOf(fileName).match(TILES_OWN_CLASS_PATTERN) ?? []))].sort();
     const blocksText = [
         tilesStylesheetBlockText(), pinnedBlockText(CLICK_DESTINATIONS_BLOCK_NAME),
         pinnedBlockText(CONNECTIONS_CLICKS_BLOCK_NAME),
     ].join('');
-    const selectedInBlock = [...new Set([...blocksText.matchAll(SELECTOR_CLASS_PATTERN)]
-        .map(([, className]) => className))].sort();
+    // The "+N more" menus' block styles the Sessions tile's line and the menu's rows too, which are not the tiles'.
+    const tilesOwnInMoreMenusBlock = pinnedBlockText(MORE_MENUS_BLOCK_NAME).match(TILES_OWN_CLASS_PATTERN) ?? [];
+    const selectedInBlock = [...new Set([
+        ...[...blocksText.matchAll(SELECTOR_CLASS_PATTERN)].map(([, className]) => className),
+        ...tilesOwnInMoreMenusBlock,
+    ])].sort();
     assertEqual({selectedInBlock, count: selectedInBlock.length > 20}, {selectedInBlock: namedInCode, count: true});
+});
+
+test('stylesheet.css: the "+N more" menus\' block selects only the classes of a "+N more" that opens a menu, which ' +
+    'the Connections tile and the Sessions tile\'s columns name, and of the menu\'s rows, which moreMenu.js names',
+() => {
+    const selectedInBlock = [...new Set([...pinnedBlockText(MORE_MENUS_BLOCK_NAME).matchAll(SELECTOR_CLASS_PATTERN)]
+        .map(([, className]) => className))].sort();
+    const namingFileByClass = {
+        'rp-connections-more-link': CONNECTIONS_TILE_SOURCE_FILE, 'rp-more-menu-row': MORE_MENU_SOURCE_FILE,
+        'rp-sessions-more-link': SESSIONS_TILE_COLUMNS_SOURCE_FILE,
+    };
+    const namingEntries = Object.entries(namingFileByClass);
+    assertEqual({
+        selectedInBlock,
+        namedByItsFile: namingEntries.map(([className, fileName]) => isClassNamedIn(codeOf(fileName), className)),
+    }, {
+        selectedInBlock: Object.keys(namingFileByClass).sort(),
+        namedByItsFile: namingEntries.map(() => true),
+    });
 });
 
 test('stylesheet.css: the tiles block declares no opacity and no length but the radii and thicknesses its comment ' +
@@ -7097,8 +7145,8 @@ test('cockpitTileBase.js: the tooltip\'s life: a row entered shows its lines, bu
     }));
 
 test('cockpitTileBase.js: interactive, every row takes the pointer, and a tile that stops hides the tooltip; a ' +
-    'primary-button release on a row with an id and a handler activates it and stops the event, anything else passes ' +
-    'it on', () =>
+    'primary-button release on a row with an action of its own runs it with the release, and on one with an id and ' +
+    'a handler activates it, each stopping the event; anything else passes it on', () =>
     assertEqual({
         setInteractive: tileMethodStatements(TILE_BASE_SOURCE_FILE, 'setInteractive(isInteractive) {').slice(1, -1),
         released: tileMethodStatements(TILE_BASE_SOURCE_FILE, '_onHoverRowReleased(hoverRow, event) {').slice(1, -1),
@@ -7110,6 +7158,8 @@ test('cockpitTileBase.js: interactive, every row takes the pointer, and a tile t
             'if (!isInteractive)', 'this._tooltip?.hide();',
         ],
         released: [
+            'if (hoverRow.rowAction !== null && event.get_button() === Clutter.BUTTON_PRIMARY) {',
+            'hoverRow.rowAction(event);', 'return Clutter.EVENT_STOP;', '}',
             'const isActivation = hoverRow.rowId !== null && this._onRowActivated !== null &&',
             'event.get_button() === Clutter.BUTTON_PRIMARY;', 'if (!isActivation)', 'return Clutter.EVENT_PROPAGATE;',
             'this._onRowActivated(hoverRow.rowId);', 'return Clutter.EVENT_STOP;',
@@ -7202,8 +7252,9 @@ test('the tiles: a layout that moves the rows (new lengths, a new form, a new ro
     }));
 
 test('connectionsTile.js: each render shows its form\'s box and hides the other\'s, hiding the tooltip of a hidden ' +
-    'row under the pointer; a link of the line after one whose width changed hides it too, after the line\'s links ' +
-    'are shown; a name\'s ink and detail are read by the form each link is drawn in', () => {
+    'row or "+N more" under the pointer; a link of the line after one whose width changed hides it too, as does the ' +
+    'line\'s "+N more", after the line\'s links are shown; a name\'s ink and detail are read by the form each link ' +
+    'is drawn in', () => {
     const source = codeOf(CONNECTIONS_TILE_SOURCE_FILE);
     assertEqual({
         layoutShowsNoBox: /_listBox|_lineBox/.test(methodBody(source, 'setLayout(')),
@@ -7232,14 +7283,17 @@ test('connectionsTile.js: each render shows its form\'s box and hides the other\
             'const hiddenBox = isLine ? this._listBox : this._lineBox;', 'if (hiddenBox.visible) {',
             'const hiddenSlots = isLine ? [...this._listLinkSlots, ...this._listMountSlots]',
             ': [...this._lineLinkSlots, ...this._lineMountSlots];', 'for (const slot of hiddenSlots)',
-            'this._hideTooltipIfHovered(slot.hoverRow);', '}', 'setActorVisible(this._listBox, !isLine);',
+            'this._hideTooltipIfHovered(slot.hoverRow);',
+            'this._hideTooltipIfHovered(isLine ? this._listMoreRow : this._lineMoreRow);', '}',
+            'setActorVisible(this._listBox, !isLine);',
             'setActorVisible(this._lineBox, isLine);',
         ],
         movedLinks: [
             'const slots = [...this._lineLinkSlots, ...this._lineMountSlots].slice(0, widthsPx.length);',
             'const firstChangedIndex = slots.findIndex((slot, slotIndex) => slot.lineWidthPx !== widthsPx[slotIndex]);',
             'if (firstChangedIndex >= 0) {', 'for (const movedSlot of slots.slice(firstChangedIndex + 1))',
-            'this._hideTooltipIfHovered(movedSlot.hoverRow);', '}', 'slots.forEach((slot, slotIndex) => {',
+            'this._hideTooltipIfHovered(movedSlot.hoverRow);', 'this._hideTooltipIfHovered(this._lineMoreRow);', '}',
+            'slots.forEach((slot, slotIndex) => {',
             'slot.lineWidthPx = widthsPx[slotIndex];', '});',
         ],
         lineEndsHidingMoved: ['this._hideTooltipsOfMovedLinks([...linkWidthsPx, ...mountWidthsPx]);', '}'],
@@ -7260,6 +7314,7 @@ test('connectionsTile.js: a mount\'s bar track and dashed rule, and "+N more", s
     assertEqual({
         byVisibility: [
             'setActorVisible(barTrack', 'setActorVisible(unknownSizeRule', 'setActorVisible(moreLabel',
+            'setActorVisible(moreRow',
             'this._listMoreLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false',
             'this._lineMoreLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false',
             'y_align: Clutter.ActorAlign.CENTER, visible: false,', 'setActorVisible(slot.detailLabel',
@@ -7274,15 +7329,19 @@ test('connectionsTile.js: a mount\'s bar track and dashed rule, and "+N more", s
         ].map(text => occurrenceCount(source, text)),
         mountBar: tileMethodStatements(CONNECTIONS_TILE_SOURCE_FILE, '_showMountBar(slot, usedFraction) {')
             .filter(statement => statement.startsWith('setActorOpaque(')),
-        moreLabel: tileMethodStatements(CONNECTIONS_TILE_SOURCE_FILE, '_showMoreLabel(moreLabel, hiddenCount) {')
-            .slice(1, -1),
+        moreRow: tileMethodStatements(CONNECTIONS_TILE_SOURCE_FILE, '_showMoreRow(moreRow, hiddenMountLinks) {')
+            .filter(statement => /^(?:const hasHiddenMount|setLabelText|setActorOpaque)\b/.test(statement)),
         opaqueHelper: tileMethodStatements(TILE_BASE_SOURCE_FILE, 'export function setActorOpaque(actor, isOpaque) {')
             .slice(1, -1),
     }, {
-        byVisibility: [0, 0, 0, 0, 0, 0, 0, 0],
+        byVisibility: [0, 0, 0, 0, 0, 0, 0, 0, 0],
         lineGaps: [1, 1, 1, 1, 1],
         mountBar: ['setActorOpaque(barTrack, areSizesKnown);', 'setActorOpaque(unknownSizeRule, !areSizesKnown);'],
-        moreLabel: ['setLabelText(moreLabel, moreLineText(hiddenCount));', 'setActorOpaque(moreLabel, hiddenCount > 0);'],
+        moreRow: [
+            'const hasHiddenMount = hiddenMountLinks.length > 0;',
+            'setLabelText(moreRow.actor, moreLineText(hiddenMountLinks.length));',
+            'setActorOpaque(moreRow.actor, hasHiddenMount);',
+        ],
         opaqueHelper: [
             'const opacity = isOpaque ? OPAQUE_OPACITY : TRANSPARENT_OPACITY;', 'if (actor.opacity !== opacity)',
             'actor.opacity = opacity;',
@@ -7434,7 +7493,8 @@ test('heaviestTile.js and connectionsTile.js: a ranking row, a list row and a li
 });
 
 test('cockpitTileBase.js: a hover row takes the tile\'s interactive state as it joins, its handlers tied to the ' +
-    'tile; a primary-button release on a row with an id activates it; destroying the tile hides the tooltip', () => {
+    'tile; only a primary-button release runs a row\'s own action or activates a row with an id; destroying the ' +
+    'tile hides the tooltip', () => {
     const source = readExtensionFile(TILE_BASE_SOURCE_FILE);
     const addBody = methodBody(source, '_addHoverRow(actor) {');
     assertEqual({
@@ -7444,7 +7504,7 @@ test('cockpitTileBase.js: a hover row takes the tile\'s interactive state as it 
         primaryOnly: occurrenceCount(methodBody(source, '_onHoverRowReleased(hoverRow, event) {'),
             'event.get_button() === Clutter.BUTTON_PRIMARY'),
         destroyHides: occurrenceCount(methodBody(source, '_onDestroy() {'), 'this._tooltip?.hide();'),
-    }, {joinsInteractive: 1, tiedToTile: 1, connectObjects: [1, 0, 0], primaryOnly: 1, destroyHides: 1});
+    }, {joinsInteractive: 1, tiedToTile: 1, connectObjects: [1, 0, 0], primaryOnly: 2, destroyHides: 1});
 });
 
 // The monitor tile's forms by tracks: monitorTile.js on the base, laid out by monitorLayout.js.

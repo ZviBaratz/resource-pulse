@@ -20,6 +20,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   opens its folder in the default app for folders, handed the folder's address alone, so the shell never reads the
   mount. The SSH masters and a mount that does not answer take no click and no longer light under the pointer. A lit
   "Offline", on a plate or in the dropdown, opens Wi-Fi settings, or Network settings while the uplink is wired.
+- A "+N more" line on the desktop takes a click: Sessions' opens a menu of the sessions it stands for, each with its
+  state's mark, name, idle age and memory, and Connections' a menu of the mounts it stands for, each with its free
+  space. A click on one goes where its own row would; a mount whose row takes no click is listed and takes none. The
+  menu is an ordinary GNOME menu, so Esc, a click elsewhere and the arrow keys close and move through it; it scrolls
+  where it is taller than the work area, and is built at the click and gone once it closes. The line lights under
+  the pointer and its tooltip ends with "↗ a list of them". The dropdown's Sessions, itself a menu, opens none.
 - The cockpit config may name the VPN's app, `"vpnApp": "<app>.desktop"`, by its desktop id; a value that is not one
   is a config error. A version older than the field ignores it, as any key it does not know, so an older cockpit
   service reads the same file. The template names none.

@@ -14,7 +14,9 @@
 // - Every drawn height is the length the flow was handed, so a column drawn is the flow's column to the pixel.
 // - With nothing to list the tile says why in one line under its title (lib/sessionsTileContent.js
 //   sessionsTileShortState); a stale source's line is the drawing's (showNoData).
-// - Its rows light on hover, show today's tooltip lines and take a click, which activates their session.
+// - Its rows light on hover, show today's tooltip lines and take a click, which activates their session. Handed a
+//   menu opener (the desktop's tile), a group's "+N more" line opens a menu of the sessions it stands for, and a click
+//   on one of them activates it as a click on its row would (sessionsTileColumns.js).
 // - The header's count, state counts and memory come and go by opacity, each left visible, and an absent state count
 //   or memory takes no room (sessionsTileCells.js): the header sets no spacing, and each carries its own gap.
 // - No part of the header is cut by an ellipsis, and no count gives way: where the header does not fit its width,
@@ -139,10 +141,12 @@ class SessionsTile extends CockpitTileBase {
      *     clicked.
      * @param {number} [options.sidePaddingPx] - The tile's side padding, both sides together, from its edge: the
      *     composition's sheet's, so that the tile and the composition hold one figure. Fixed for the tile's life.
+     * @param {(function(object): void)|null} [options.openMoreMenu] - Opens a "+N more" line's menu
+     *     (moreMenu.js MoreMenu.open's click); null, as in the dropdown, for lines that open none.
      * @returns {void}
      */
     _init({
-        tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX,
+        tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX, openMoreMenu = null,
     }) {
         super._init({
             tooltip, tileStyleClass: 'rp-sessions-tile', noDataStyleClass: 'rp-sessions-no-data',
@@ -160,6 +164,9 @@ class SessionsTile extends CockpitTileBase {
             setTooltipLinesWhenHovered: (hoverRow, tooltipLinesWhenHovered) =>
                 this._setTooltipLinesWhenHovered(hoverRow, tooltipLinesWhenHovered),
             refreshHoveredRow: hoverRow => this._refreshHoveredRow(hoverRow),
+            setRowAction: (hoverRow, rowAction) => this._setRowAction(hoverRow, rowAction),
+            openMoreMenu: openMoreMenu === null ? null
+                : click => openMoreMenu({...click, onEntryActivated: onSessionActivated}),
         });
         this._dataBox.add_child(this._columns.actor);
         /** @type {object|null} The latest placement, in the figures each render reads. */

@@ -19,6 +19,10 @@
 //   a mount that does not answer, a destination whose app is not installed) takes no click, shows no hand and does not
 //   light: it carries the inert class, whose rule outweighs the link's :hover. A link of the line pushed along by a
 //   wider one before it hides the tooltip if it is under the pointer, as does a form's box hidden.
+// - Each form's "+N more" is a hover row too. While it stands for a mount it names them in its tooltip, and where the
+//   tile is handed a menu opener it lights, shows the hand and takes a click, which opens a menu of those mounts
+//   (moreMenu.js, lib/moreMenuEntries.js); a click on one goes where its own link would. Standing for none, it is empty
+//   and takes no click.
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
@@ -43,6 +47,7 @@ import {
 // The bar's fill is Heaviest's rule (a share of the track, its least mark at 0), drawn the same in a mount's bar.
 import {barFillWidthPx} from './lib/heaviestRankings.js';
 import {LineKind} from './lib/measuredLengths.js';
+import {hiddenItems, mountMoreLineTooltipLines, mountMoreMenuEntries} from './lib/moreMenuEntries.js';
 import {lineBoxOrDefaultPx} from './lib/tileLineBoxes.js';
 
 const TITLE_TEXT = 'Connections';
@@ -58,6 +63,8 @@ const MOUNT_BAR_STYLE_CLASS = 'rp-connections-mount-bar';
 const UNKNOWN_SIZE_STYLE_CLASS = 'rp-connections-unknown-size';
 const RULE_STYLE_CLASS = 'rp-connections-rule';
 const MORE_STYLE_CLASS = `${LineKind.DETAIL} rp-connections-more`;
+/** A "+N more" that opens a menu: lit while the pointer is over it. */
+const MORE_LINK_STYLE_CLASS = 'rp-connections-more-link';
 /** A row or link that takes no click: its rule keeps the link's :hover from lighting it (stylesheet.css). */
 const INERT_LINK_STYLE_CLASS = 'rp-connections-link-inert';
 /** What a slot reads of a link in each form: its detail and its name's ink. */
@@ -144,9 +151,11 @@ class ConnectionsTile extends CockpitTileBase {
      *     opens a destination, or null.
      * @param {function(import('./lib/clickDestinations.js').Destination): void} options.onDestinationActivated -
      *     Called with where a link goes when it is clicked.
+     * @param {(function(object): void)|null} [options.openMoreMenu] - Opens a "+N more" menu (moreMenu.js
+     *     MoreMenu.open's click); null for a "+N more" that opens none.
      * @returns {void}
      */
-    _init({tooltip, vpnAppIdNow, openerNameOf, onDestinationActivated}) {
+    _init({tooltip, vpnAppIdNow, openerNameOf, onDestinationActivated, openMoreMenu = null}) {
         super._init({
             tooltip, tileStyleClass: TILE_STYLE_CLASS, noDataStyleClass: NO_DATA_STYLE_CLASS,
             onRowActivated: linkId => this._onLinkActivated(linkId),
@@ -154,6 +163,12 @@ class ConnectionsTile extends CockpitTileBase {
         this._vpnAppIdNow = vpnAppIdNow;
         this._openerNameOf = openerNameOf;
         this._onDestinationActivated = onDestinationActivated;
+        this._openMoreMenu = openMoreMenu;
+        /**
+         * @type {Map<object, import('./lib/connectionsLinks.js').ConnectionsLink[]>} The mounts each form's "+N more"
+         *     stood for at its last draw, by its hover row.
+         */
+        this._hiddenMountLinksByMoreRow = new Map();
         /**
          * @type {Map<string, import('./lib/clickDestinations.js').Destination>} Where each link drawn last goes, by its
          *     id; a link that goes nowhere is not in it.
@@ -260,6 +275,7 @@ class ConnectionsTile extends CockpitTileBase {
         // Visible and transparent until a render names mounts left out (setActorOpaque): it is empty while none are.
         this._listMoreLabel = newUncutLabel(MORE_STYLE_CLASS, {opacity: 0, y_align: Clutter.ActorAlign.START});
         this._listBox.add_child(this._listMoreLabel);
+        this._listMoreRow = this._buildMoreRow(this._listMoreLabel);
         this._dataBox.add_child(this._listBox);
     }
 
@@ -307,7 +323,22 @@ class ConnectionsTile extends CockpitTileBase {
         this._lineMoreTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
         this._lineBox.add_child(this._lineMoreLabel);
         this._lineBox.add_child(this._lineMoreTwinLabel);
+        this._lineMoreRow = this._buildMoreRow(this._lineMoreLabel);
         this._dataBox.add_child(this._lineBox);
+    }
+
+    /**
+     * Makes a form's "+N more" a hover row, lit on hover where it opens a menu.
+     *
+     * @param {St.Label} moreLabel - The form's "+N more".
+     * @returns {import('./cockpitTileBase.js').HoverRow} Its hover row, with no lines and no action until a draw
+     *     gives them.
+     */
+    _buildMoreRow(moreLabel) {
+        moreLabel.track_hover = true;
+        if (this._openMoreMenu !== null)
+            moreLabel.add_style_class_name(MORE_LINK_STYLE_CLASS);
+        return this._addHoverRow(moreLabel);
     }
 
     /**
@@ -459,6 +490,7 @@ class ConnectionsTile extends CockpitTileBase {
                 : [...this._lineLinkSlots, ...this._lineMountSlots];
             for (const slot of hiddenSlots)
                 this._hideTooltipIfHovered(slot.hoverRow);
+            this._hideTooltipIfHovered(isLine ? this._listMoreRow : this._lineMoreRow);
         }
         setActorVisible(this._listBox, !isLine);
         setActorVisible(this._lineBox, isLine);
@@ -487,7 +519,7 @@ class ConnectionsTile extends CockpitTileBase {
             this._showLink(slot, links.mounts[slotIndex]);
             this._showMountBar(slot, links.mounts[slotIndex].usedFraction);
         });
-        this._showMoreLabel(this._listMoreLabel, links.mounts.length - namedCount);
+        this._showMoreRow(this._listMoreRow, hiddenItems(links.mounts, links.mounts.length - namedCount));
     }
 
     /**
@@ -518,7 +550,7 @@ class ConnectionsTile extends CockpitTileBase {
             else
                 this._hideHoverRow(slot.hoverRow);
         });
-        this._showMoreLabel(this._lineMoreLabel, links.mounts.length - namedCount);
+        this._showMoreRow(this._lineMoreRow, hiddenItems(links.mounts, links.mounts.length - namedCount));
         // After the shows: a moved link's _showHoverRow may have shown its new lines, which this hides again.
         this._hideTooltipsOfMovedLinks([...linkWidthsPx, ...mountWidthsPx]);
     }
@@ -537,6 +569,7 @@ class ConnectionsTile extends CockpitTileBase {
         if (firstChangedIndex >= 0) {
             for (const movedSlot of slots.slice(firstChangedIndex + 1))
                 this._hideTooltipIfHovered(movedSlot.hoverRow);
+            this._hideTooltipIfHovered(this._lineMoreRow);
         }
         slots.forEach((slot, slotIndex) => {
             slot.lineWidthPx = widthsPx[slotIndex];
@@ -621,16 +654,39 @@ class ConnectionsTile extends CockpitTileBase {
     }
 
     /**
-     * Shows "+N more" for the mounts left out, or for none leaves it empty and transparent (setActorOpaque): it stays
-     * visible, so naming more or fewer mounts draws one frame.
+     * Shows "+N more" for the mounts left out, naming them in its tooltip and, where the tile opens menus, taking a
+     * click that lists them; for none leaves it empty and transparent (setActorOpaque), with no tooltip and no click:
+     * it stays visible, so naming more or fewer mounts draws one frame.
      *
-     * @param {St.Label} moreLabel - The list's or the line's "+N more".
-     * @param {number} hiddenCount - The mounts not named.
+     * @param {import('./cockpitTileBase.js').HoverRow} moreRow - The list's or the line's "+N more".
+     * @param {import('./lib/connectionsLinks.js').ConnectionsLink[]} hiddenMountLinks - The mounts not named.
      * @returns {void}
      */
-    _showMoreLabel(moreLabel, hiddenCount) {
-        setLabelText(moreLabel, moreLineText(hiddenCount));
-        setActorOpaque(moreLabel, hiddenCount > 0);
+    _showMoreRow(moreRow, hiddenMountLinks) {
+        const hasHiddenMount = hiddenMountLinks.length > 0;
+        setLabelText(moreRow.actor, moreLineText(hiddenMountLinks.length));
+        setActorOpaque(moreRow.actor, hasHiddenMount);
+        this._hiddenMountLinksByMoreRow.set(moreRow, hiddenMountLinks);
+        this._showHoverRow(moreRow, mountMoreLineTooltipLines(hiddenMountLinks));
+        const opensMenu = hasHiddenMount && this._openMoreMenu !== null;
+        if (opensMenu !== (moreRow.rowAction !== null))
+            this._setRowAction(moreRow, opensMenu ? event => this._openMoreMenuOf(moreRow, event) : null);
+    }
+
+    /**
+     * Opens the menu of the mounts a "+N more" stood for at its last draw; a click on one goes where its link goes
+     * now, by its id, so a mount gone since goes nowhere.
+     *
+     * @param {import('./cockpitTileBase.js').HoverRow} moreRow - The "+N more" clicked, which the menu points at.
+     * @param {Clutter.Event} event - The release that clicked it.
+     * @returns {void}
+     */
+    _openMoreMenuOf(moreRow, event) {
+        this._openMoreMenu({
+            sourceActor: moreRow.actor,
+            entries: mountMoreMenuEntries(this._hiddenMountLinksByMoreRow.get(moreRow) ?? []),
+            onEntryActivated: linkId => this._onLinkActivated(linkId), releaseTimeMs: event.get_time(),
+        });
     }
 
     /**

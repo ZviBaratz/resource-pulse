@@ -45,6 +45,8 @@
 //   (lib/clickDestinations.js); one on a Heaviest row goes to its app's window, or with none to the system monitor
 //   (groupWindows.js). Each opens through the extension's opener (destinations.js), which also says which of them an
 //   installed app opens: a part whose app is not installed takes no click. The VPN's app is the layout's (vpnAppId).
+//   A click on a "+N more" line of Sessions or Connections opens the layer's one menu (moreMenu.js) of what the line
+//   stands for, which stops at once when the desktop stops taking the pointer or the layer goes.
 //   All only while the tiles and the plates take the pointer (setInteractive, which follows ding's DESKTOP window, as
 //   the extension reads it). Each plate shares the tiles' tooltip, asks the extension for a
 //   caption's lines (captionTooltipLinesNow) only while a cell is hovered, and passes a click on "Waiting on you" lit
@@ -58,9 +60,9 @@
 //   (lib/cockpitLayerParts.js cockpitPartLayoutFailureContext), so a part that cannot be laid out is written
 //   whatever was written before it.
 //
-// destroy() removes everything the layer added outside itself, each step guarded: both client listeners and the
-// pacing (its fallback timeout) first, so nothing runs against a half-destroyed tile; then the tiles, the plates,
-// and last the tooltip, which a tile hides as it goes.
+// destroy() removes everything the layer added outside itself, each step guarded: any "+N more" menu open, both
+// client listeners and the pacing (its fallback timeout) first, so nothing runs against a half-destroyed tile; then
+// the tiles, the plates, and last the tooltip, which a tile hides as it goes.
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
@@ -90,6 +92,7 @@ import {PlateCaption} from './lib/plateCaptions.js';
 import {plateLightsWithChecksHeld} from './lib/plateCells.js';
 import {runEveryStep} from './lib/teardown.js';
 import {MonitorTile} from './monitorTile.js';
+import {MoreMenu} from './moreMenu.js';
 import {SessionsTile} from './sessionsTile.js';
 
 const LAYER_STYLE_CLASS = 'rp-cockpit-layer';
@@ -118,12 +121,12 @@ const TILE_MAKERS_BY_ID = Object.freeze({
         isResourcesOpenableNow: () =>
             isResourcesOpenable(destination => destinationOpener.openerNameOf(destination)),
     }),
-    connections: ({tooltip, destinationOpener, vpnAppIdNow}) => new ConnectionsTile({
+    connections: ({tooltip, destinationOpener, vpnAppIdNow, openMoreMenu}) => new ConnectionsTile({
         tooltip, vpnAppIdNow, openerNameOf: destination => destinationOpener.openerNameOf(destination),
-        onDestinationActivated: destination => destinationOpener.open(destination),
+        onDestinationActivated: destination => destinationOpener.open(destination), openMoreMenu,
     }),
-    sessions: ({tooltip, onSessionActivated, sessionsSidePaddingPx}) =>
-        new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx}),
+    sessions: ({tooltip, onSessionActivated, sessionsSidePaddingPx, openMoreMenu}) =>
+        new SessionsTile({tooltip, onSessionActivated, sidePaddingPx: sessionsSidePaddingPx, openMoreMenu}),
     checks: ({tooltip, onSessionActivated}) => new ChecksTile({tooltip, onSessionActivated}),
 });
 
@@ -203,6 +206,8 @@ class CockpitLayer extends St.Widget {
             plateCaption, () => captionTooltipLinesNow(plateCaption, standsForSourceIds));
         this._sessionsSidePaddingPx = sessionsSidePaddingPx;
         this._tooltip = null;
+        // Holds no menu until a "+N more" is clicked: its constructor only assigns, so it cannot throw.
+        this._moreMenu = new MoreMenu();
         /**
          * @type {Map<string, Clutter.Actor>} The parts by id: each tile under its card id, each plate under its
          *     plate id.
@@ -418,7 +423,7 @@ class CockpitLayer extends St.Widget {
 
     /**
      * Lets every tile and every plate take the pointer, or not (ding's DESKTOP window over the cockpit monitor takes
-     * it). Only a change reaches them.
+     * it), and closes a "+N more" menu as they stop. Only a change reaches them.
      *
      * @param {boolean} isInteractive - True while no DESKTOP window shows on the cockpit monitor.
      * @returns {void}
@@ -427,6 +432,8 @@ class CockpitLayer extends St.Widget {
         if (isInteractive === this._isInteractive)
             return;
         this._isInteractive = isInteractive;
+        if (!isInteractive)
+            this._moreMenu.destroy();
         for (const cardId of this._tileCardIds)
             this._partsById.get(cardId).setInteractive(isInteractive);
         for (const {plateId} of this._plates)
@@ -644,6 +651,7 @@ class CockpitLayer extends St.Widget {
             onSessionActivated: sessionId => this._onSessionActivated(sessionId),
             sessionsSidePaddingPx: this._sessionsSidePaddingPx, errorLog: this._errorLog,
             destinationOpener: this._destinationOpener, vpnAppIdNow: () => this._layout?.vpnAppId ?? null,
+            openMoreMenu: click => this._moreMenu.open(click),
         });
         this._partsById.set(cardId, tile);
         this._tileCardIds.push(cardId);
@@ -878,14 +886,16 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * Removes everything the layer added outside itself, each step guarded (lib/teardown.js runEveryStep): both client
-     * listeners and the pacing (its pending sources and its fallback timeout) first, then the tiles, the plates and
-     * last the tooltip. Runs on 'destroy', before Clutter destroys the children, however the layer is destroyed.
+     * Removes everything the layer added outside itself, each step guarded (lib/teardown.js runEveryStep): any
+     * "+N more" menu open, then both client listeners and the pacing (its pending sources and its fallback timeout),
+     * then the tiles, the plates and last the tooltip. Runs on 'destroy', before Clutter destroys the children, however
+     * the layer is destroyed.
      *
      * @returns {void}
      */
     _onDestroy() {
         runEveryStep([
+            {name: 'destroy the "+N more" menu', run: () => this._moreMenu.destroy()},
             {name: 'remove the cockpit client listener', run: () => this._removeCockpitListener()},
             {name: 'remove the snapshot listener', run: () => this._removeSnapshotListener()},
             {name: 'destroy the pacing', run: () => this._pacing.destroy()},
