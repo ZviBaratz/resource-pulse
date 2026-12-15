@@ -20,8 +20,12 @@
 // beside this one.
 //
 // The checks are those of one queue: the gate on the sampler's own machine. A reader that does not know of other
-// machines draws every entry of `running`, `waiting` and `latest`, and every minute of `hour`, as that queue's, so a
-// later sampler that also knows of checks elsewhere sends them in a list of their own, never among these.
+// machines draws every entry of `running`, `waiting` and `latest`, and every minute of `hour`, as that queue's, so what
+// runs elsewhere comes in a list of its own, never among these: `machines`, one entry for each other machine the gate
+// keeps a file for (its `machines/` folder, kept by the gate's link to that machine), with what runs there. A reader
+// that knows nothing of `machines` ignores it. A machine's figures are sent coarse (its load a whole number, its free
+// memory in whole GiB) and its time of last answer only once it has stopped answering, so a machine that answers with
+// nothing new changes nothing that has to be sent.
 //
 // A message carries no age: it carries when each check arrived or started, when nothing has run since and the minute
 // its hour was read in, so the passing of time alone changes nothing that has to be sent (lib/checksHour.js's
@@ -65,6 +69,16 @@ export const CHECKS_LABEL_MAX_CHARS = COCKPIT_NAME_MAX_CHARS;
 export const CHECKS_REASON_MAX_CHARS = 300;
 /** What a text that was cut ends with. */
 export const CUT_MARK = '…';
+/** The most other machines a message lists, the first by name. */
+export const CHECKS_MACHINES_MOST_LISTED = 8;
+/** The most jobs a message lists for one machine, the earliest started first. */
+export const CHECKS_MACHINE_JOBS_MOST_LISTED = 16;
+/** Why another machine would take no check now, as its link tells it: its slots, its load or its memory. */
+export const MachineRefusal = Object.freeze({SLOTS: 'slots', LOAD: 'load', MEMORY: 'memory'});
+/** Where a check sent to another machine stands, as the program that sent it tells it. */
+export const RemoteRunPhase = Object.freeze({
+    SENDING: 'sending', PREPARING: 'preparing', RUNNING: 'running', RECONNECTING: 'reconnecting',
+});
 /** What the first waiting check waits on while nothing runs, as the gate tells it. */
 export const ChecksWait = Object.freeze({
     TURN: 'turn', RUN: 'run', MEMORY: 'memory', WINDOW: 'window', UNKNOWN: 'unknown',
@@ -136,6 +150,41 @@ export const CHECKS_INTERFACE_XML = `<node>
  * @property {{label: string, endedAtUsec: number|null}|null} latest - The check that ended last.
  * @property {string|null} hour - The last hour, a CHECKS_HOUR_LETTERS letter a minute, the oldest first.
  * @property {number|null} hourLastMinuteUsec - Real time at which the last letter's minute starts, in microseconds.
+ * @property {Array<Machine>} machines - The other machines, the first CHECKS_MACHINES_MOST_LISTED by name; empty when
+ *     none was added, and from a sampler that does not know of them.
+ */
+
+/**
+ * @typedef {object} MachineJob
+ * @property {string|null} label - What runs, CHECKS_LABEL_MAX_CHARS characters at most; null when the machine cannot
+ *     name it (drawn as a slot in use), and COCKPIT_REDACTED_NAME for one the guard refuses.
+ * @property {string|null} project - The repository it runs in, the same way.
+ * @property {number|null} startedAtUsec - Real time it started, by the machine's clock, in microseconds.
+ * @property {boolean|null} isSentByChecks - True for a check sent there through checks, false for work started there
+ *     directly; null when not said.
+ * @property {string|null} phase - Where a check sent from here stands (a RemoteRunPhase); null for any other job.
+ * @property {string|null} sessionId - As RunningCheck's: the session that sent it.
+ * @property {string|null} sessionName - As RunningCheck's.
+ */
+
+/**
+ * @typedef {object} Machine
+ * @property {string} name - Its name, as the gate's file is named; COCKPIT_REDACTED_NAME for none, or for one the guard
+ *     refuses.
+ * @property {boolean|null} isAnswering - Whether it answers now; false once its link has lost it, or has heard nothing
+ *     from it for a while.
+ * @property {number|null} lastAnswerAtUsec - Real time of its last answer, in microseconds, sent only while it does not
+ *     answer; null while it does, or when it never did.
+ * @property {boolean|null} isAccepting - Whether it would take a check now.
+ * @property {string|null} refusesBecause - Why it would not (a MachineRefusal).
+ * @property {number|null} load - Its load over the last minute, a whole number.
+ * @property {number|null} loadLimit - The load above which it takes no check.
+ * @property {number|null} cpuCount - Its processors.
+ * @property {number|null} availableMemoryGib - Its available memory, in whole GiB, rounded down.
+ * @property {number|null} slotCount - How many jobs it runs at once.
+ * @property {number|null} waitingCount - How many jobs wait for a slot there.
+ * @property {Array<MachineJob>} jobs - What runs there, the earliest started first, at most
+ *     CHECKS_MACHINE_JOBS_MOST_LISTED.
  */
 
 /**
@@ -213,6 +262,7 @@ export function parseChecks(checks) {
         latest: readLatestCheck(checks.latest),
         hour: readHour(checks.hour),
         hourLastMinuteUsec: finiteNumberOrNull(checks.hourLastMinuteUsec),
+        machines: readMachineList(checks.machines),
     };
 }
 
@@ -257,7 +307,7 @@ function readCheckList(checkList, timeFieldName) {
         [timeFieldName]: finiteNumberOrNull(check[timeFieldName]),
         neededMemoryBytes: nonNegativeNumberOrNull(check.neededMemoryBytes),
         sessionId: readSessionId(check.sessionId),
-        sessionName: typeof check.sessionName === 'string' ? guardDisplayName(check.sessionName) : null,
+        sessionName: readSessionName(check.sessionName),
     }));
 }
 
@@ -284,6 +334,22 @@ function guardedAndCut(text, mostCharacters) {
 function readLabel(label) {
     return typeof label === 'string' && label !== ''
         ? guardedAndCut(label, CHECKS_LABEL_MAX_CHARS) : COCKPIT_REDACTED_NAME;
+}
+
+/**
+ * @param {*} label - A parsed JSON value.
+ * @returns {string|null} The label as it is drawn; null for an empty one, or none: a machine that cannot name a job.
+ */
+function readOptionalLabel(label) {
+    return typeof label === 'string' && label !== '' ? guardedAndCut(label, CHECKS_LABEL_MAX_CHARS) : null;
+}
+
+/**
+ * @param {*} sessionName - A parsed JSON value.
+ * @returns {string|null} The session's name, guarded; null for anything but a string.
+ */
+function readSessionName(sessionName) {
+    return typeof sessionName === 'string' ? guardDisplayName(sessionName) : null;
 }
 
 /**
@@ -339,4 +405,49 @@ function readHour(hour) {
     return [...hour].slice(-CHECKS_HOUR_CELLS)
         .map(letter => knownLetters.includes(letter) ? letter : CHECKS_HOUR_LETTERS.quiet)
         .join('');
+}
+
+/**
+ * Reads the other machines.
+ *
+ * @param {*} machineList - A parsed JSON value.
+ * @returns {Array<Machine>} The first CHECKS_MACHINES_MOST_LISTED that are objects; empty for no list.
+ */
+function readMachineList(machineList) {
+    if (!Array.isArray(machineList))
+        return [];
+    return machineList.filter(isPlainObject).slice(0, CHECKS_MACHINES_MOST_LISTED).map(machine => ({
+        name: readLabel(machine.name),
+        isAnswering: booleanOrNull(machine.isAnswering),
+        lastAnswerAtUsec: finiteNumberOrNull(machine.lastAnswerAtUsec),
+        isAccepting: booleanOrNull(machine.isAccepting),
+        refusesBecause: enumOrNull(machine.refusesBecause, Object.values(MachineRefusal)),
+        load: nonNegativeNumberOrNull(machine.load),
+        loadLimit: nonNegativeNumberOrNull(machine.loadLimit),
+        cpuCount: countOrNull(machine.cpuCount),
+        availableMemoryGib: countOrNull(machine.availableMemoryGib),
+        slotCount: countOrNull(machine.slotCount),
+        waitingCount: countOrNull(machine.waitingCount),
+        jobs: readMachineJobList(machine.jobs),
+    }));
+}
+
+/**
+ * Reads what runs on one machine.
+ *
+ * @param {*} jobList - A parsed JSON value.
+ * @returns {Array<MachineJob>} The first CHECKS_MACHINE_JOBS_MOST_LISTED that are objects; empty for no list.
+ */
+function readMachineJobList(jobList) {
+    if (!Array.isArray(jobList))
+        return [];
+    return jobList.filter(isPlainObject).slice(0, CHECKS_MACHINE_JOBS_MOST_LISTED).map(job => ({
+        label: readOptionalLabel(job.label),
+        project: readOptionalLabel(job.project),
+        startedAtUsec: finiteNumberOrNull(job.startedAtUsec),
+        isSentByChecks: booleanOrNull(job.isSentByChecks),
+        phase: enumOrNull(job.phase, Object.values(RemoteRunPhase)),
+        sessionId: readSessionId(job.sessionId),
+        sessionName: readSessionName(job.sessionName),
+    }));
 }

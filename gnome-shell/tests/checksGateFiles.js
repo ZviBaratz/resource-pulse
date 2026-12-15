@@ -2,7 +2,8 @@
 // directory under a temporary directory, which the program is given as XDG_RUNTIME_DIR and XDG_STATE_HOME in place of
 // the user's, so that no row ever reads the live gate's files. Its tickets are written as checks-gate writes them
 // (https://github.com/ZviBaratz/checks-gate): one file per waiting call in `queue/`, named `<arrival>-<pid>`, replaced
-// whole, and touched by its waiting call to say it is still there. It registers no rows.
+// whole, and touched by its waiting call to say it is still there; and one file per other machine in `machines/`, one
+// line of JSON, replaced whole by the machine's link at each line it hears. It registers no rows.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -15,9 +16,32 @@ const STATE_DIRECTORY_VARIABLE = 'XDG_STATE_HOME';
 const GATE_RUNTIME_FOLDER_NAME = 'checks';
 const QUEUE_FOLDER_NAME = 'queue';
 const RUNS_FOLDER_NAME = 'runs';
+const MACHINES_FOLDER_NAME = 'machines';
 /** What every row's waiting call asks for, in MiB. */
 const NEEDED_MIB = 1536;
 const MICROSECONDS_PER_SECOND = 1_000_000;
+
+/** What every row's other machine reports beside its load: its limits, size and free memory, as its link writes. */
+const MACHINE_FIGURES = Object.freeze({
+    load_limit: 14, cpus: 16, mem_available_mib: 21504, slots_total: 2, waiting: 0,
+});
+/**
+ * A machine's file, in the gate's format 1: answering, taking checks, one job started there directly.
+ *
+ * @param {object} machine - The machine.
+ * @param {string} machine.name - Its ssh name, as the file is named.
+ * @param {number} machine.checkedAtSeconds - When its link last heard from it, in seconds since 1970.
+ * @param {number} machine.load1 - Its load over the last minute.
+ * @param {number} machine.jobStartedAtSeconds - When its one job started, in seconds since 1970.
+ * @returns {string} The file's text, one line of JSON.
+ */
+function machineText({name, checkedAtSeconds, load1, jobStartedAtSeconds}) {
+    const job = {label: 'vitest', project: 'web', started_at: jobStartedAtSeconds,
+        source: 'other', remote_run: null};
+    const machine = {format: 1, machine: name, checked_at: checkedAtSeconds, reachable: true,
+        state_at: checkedAtSeconds, accepting: true, refuses_because: null, load1, ...MACHINE_FIGURES, jobs: [job]};
+    return `${JSON.stringify(machine)}\n`;
+}
 
 /**
  * A ticket's text, in the gate's format 1.
@@ -42,6 +66,7 @@ export class TemporaryGate {
         this.statePath = GLib.build_filenamev([this._rootPath, 'state']);
         this.queuePath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, QUEUE_FOLDER_NAME]);
         const runsPath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, RUNS_FOLDER_NAME]);
+        this.machinesPath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, MACHINES_FOLDER_NAME]);
         for (const folderPath of [this.queuePath, runsPath, this.statePath])
             GLib.mkdir_with_parents(folderPath, DIRECTORY_MODE);
     }
@@ -77,6 +102,24 @@ export class TemporaryGate {
         const nowSeconds = Math.floor(GLib.get_real_time() / MICROSECONDS_PER_SECOND);
         Gio.File.new_for_path(ticketPath).set_attribute_uint64(Gio.FILE_ATTRIBUTE_TIME_MODIFIED, nowSeconds,
             Gio.FileQueryInfoFlags.NONE, null);
+    }
+
+    /**
+     * Writes another machine's file whole, a file renamed into place, as its link does at each line it hears; makes the
+     * gate's folder of machines the first time, as the link does.
+     *
+     * @param {object} machine - The machine.
+     * @param {string} machine.name - Its ssh name, as the file is named.
+     * @param {number} machine.checkedAtSeconds - When its link last heard from it, in seconds since 1970.
+     * @param {number} machine.load1 - Its load over the last minute.
+     * @param {number} machine.jobStartedAtSeconds - When its one job started, in seconds since 1970: the same at every
+     *   rewrite of one machine, as a job's start is.
+     * @returns {void}
+     */
+    writeMachine({name, checkedAtSeconds, load1, jobStartedAtSeconds}) {
+        GLib.mkdir_with_parents(this.machinesPath, DIRECTORY_MODE);
+        GLib.file_set_contents(GLib.build_filenamev([this.machinesPath, name]),
+            machineText({name, checkedAtSeconds, load1, jobStartedAtSeconds}));
     }
 
     /**

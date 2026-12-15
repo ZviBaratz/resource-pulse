@@ -46,6 +46,7 @@ fn checks_with(hour: &str, is_running: bool) -> PublishedChecks {
         latest: None,
         hour: Some(hour.to_string()),
         hour_last_minute_usec: Some(READ_MINUTE_USEC),
+        machines: Vec::new(),
     }
 }
 
@@ -191,5 +192,5 @@ fn every_shared_case_gives_the_javascripts_answer() {
         .iter()
         .map(|case| (name_of(case), case["isSame"].as_bool().unwrap()))
         .collect();
-    assert_eq!((answers.len(), answers), (18, expected));
+    assert_eq!((answers.len(), answers), (22, expected));
 }

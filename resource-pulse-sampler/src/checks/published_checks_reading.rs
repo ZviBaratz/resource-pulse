@@ -12,6 +12,7 @@ use super::published_checks::{
     count_or_null, published_hour, published_label, published_reason, published_session_id,
     PublishedCheck, PublishedChecks, PublishedHold, PublishedLatest,
 };
+use super::published_machines_reading::published_machines_of_value;
 use crate::sessions::name_guard::guard_display_name;
 
 /// The words a hold's `waitsOn` may hold (`ChecksWait`).
@@ -46,6 +47,7 @@ pub fn published_checks_of_value(value: &Value) -> Option<PublishedChecks> {
             .and_then(Value::as_str)
             .map(published_hour),
         hour_last_minute_usec: finite_number_of(checks.get("hourLastMinuteUsec")),
+        machines: published_machines_of_value(checks.get("machines")),
     })
 }
 

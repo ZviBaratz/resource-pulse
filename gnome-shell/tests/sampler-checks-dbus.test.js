@@ -9,6 +9,10 @@
 // given in place of any the runner has, so no row reads the live gate's files. Its tickets' processes are not under
 // the fixture root, so no check names a session, and no session is ever sampled for them. It ticks fast, so a row's
 // waits are a fraction of a second.
+//
+// The nested harness's checks states (fixtures/checks/nested-states.json, which `scripts/resource-pulse-nested.sh start
+// --checks fixture` and its `checks <state>` request write into a run, stamped) are served whole: every label passes
+// the program's guard as written.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -32,15 +36,33 @@ import {
     GET_CHECKS_METHOD_NAME, UNWATCH_CHECKS_METHOD_NAME, WATCH_CHECKS_METHOD_NAME, buildChecksStatePayload, parseChecks,
     parseChecksStatePayload,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/checksProtocol.js';
+import {COCKPIT_REDACTED_NAME} from '../extensions/resource-pulse@zvibaratz.github.io/lib/constants.js';
 
 const FAST_TICK_INTERVAL_MS = 20;
 /** Some ten fast ticks: what a row gives the program to send what it must not. */
 const QUIET_WAIT_MS = 10 * FAST_TICK_INTERVAL_MS;
 const MICROSECONDS_PER_MINUTE = 60_000_000;
+const MICROSECONDS_PER_SECOND = 1_000_000;
+/** The other machine of the rows that add one, as its file is named. */
+const MACHINE_NAME = 'build-box';
+/** How long before the rows' other machine was first heard from its job started, in seconds. */
+const MACHINE_JOB_AGE_SECONDS = 240;
 const CHECKS_FIXTURE_FLAG = '--checks-fixture';
 const CHECKS_FIXTURE_FILE_NAME = 'checks-fixture.json';
 /** A credential's shape the guard refuses (nameGuard.test.js's GitHub token), in a label. */
 const LABEL_WITH_TOKEN = `deploy ghp_${'A1'.repeat(18)}`;
+/** The nested harness's checks states, each a checks object with its times as offsets in seconds before now, or null. */
+const NESTED_CHECKS_STATES_URI = GLib.uri_resolve_relative(import.meta.url, './fixtures/checks/nested-states.json',
+    GLib.UriFlags.NONE);
+/**
+ * The harness's stamp (its CHECKS_FIXTURE_STAMP_JQ): each <name>SecondsAgo becomes <name>Usec, now less that many. The
+ * hour's last minute is the time that minute starts, so its stamp is floored to a whole minute.
+ */
+const SECONDS_AGO_KEY_SUFFIX = 'SecondsAgo';
+const USEC_KEY_SUFFIX = 'Usec';
+const MINUTE_START_SECONDS_AGO_KEY = `hourLastMinute${SECONDS_AGO_KEY_SUFFIX}`;
+/** The modification time of the first state's file, in whole seconds; each next state's is a second later. */
+const FIRST_STATE_MODIFIED_SECONDS = 1_794_000_000;
 /** The folder of a process's threads, one entry each. */
 const PROC_PATH = '/proc';
 const TASK_FOLDER_NAME = 'task';
@@ -69,6 +91,60 @@ async function withServedChecks(body, extraArguments = []) {
     } finally {
         gate.remove();
     }
+}
+
+/**
+ * A state of the nested harness's checks states with its times stamped as the harness stamps them.
+ *
+ * @param {*} value - The state, or a value inside it.
+ * @param {number} nowUsec - Now, in microseconds.
+ * @returns {*} The value stamped.
+ */
+function stampedNestedChecks(value, nowUsec) {
+    if (Array.isArray(value))
+        return value.map(entry => stampedNestedChecks(entry, nowUsec));
+    if (value === null || typeof value !== 'object')
+        return value;
+    return Object.fromEntries(Object.entries(value).map(([key, fieldValue]) => {
+        if (!key.endsWith(SECONDS_AGO_KEY_SUFFIX))
+            return [key, stampedNestedChecks(fieldValue, nowUsec)];
+        const usecKey = `${key.slice(0, -SECONDS_AGO_KEY_SUFFIX.length)}${USEC_KEY_SUFFIX}`;
+        if (typeof fieldValue !== 'number')
+            return [usecKey, fieldValue];
+        const usecValue = nowUsec - Math.floor(fieldValue * MICROSECONDS_PER_SECOND);
+        if (key !== MINUTE_START_SECONDS_AGO_KEY)
+            return [usecKey, usecValue];
+        return [usecKey, Math.floor(usecValue / MICROSECONDS_PER_MINUTE) * MICROSECONDS_PER_MINUTE];
+    }));
+}
+
+/**
+ * Writes a checks fixture file with a modification time of the row's choosing.
+ *
+ * @param {string} filePath - The file.
+ * @param {string} fileText - What it holds.
+ * @param {number} modifiedSeconds - Its modification time, in whole seconds.
+ * @returns {void}
+ */
+function writeChecksFixture(filePath, fileText, modifiedSeconds) {
+    GLib.file_set_contents(filePath, fileText);
+    const file = Gio.File.new_for_path(filePath);
+    file.set_attribute_uint64('time::modified', modifiedSeconds, Gio.FileQueryInfoFlags.NONE, null);
+    file.set_attribute_uint32('time::modified-usec', 0, Gio.FileQueryInfoFlags.NONE, null);
+}
+
+/**
+ * Every label and reason a checks object carries.
+ *
+ * @param {object|null} checks - The checks, as written or as parseChecks reads them.
+ * @returns {string[]} The texts.
+ */
+function checksTexts(checks) {
+    if (checks === null)
+        return [];
+    return [...checks.running, ...checks.waiting].map(({label}) => label)
+        .concat(checks.latest === null ? [] : [checks.latest.label])
+        .concat(checks.hold?.reason ?? []);
 }
 
 /**
@@ -184,6 +260,30 @@ test('program: while a watch is held, a ticket touched or a later ticket rewritt
         });
     }));
 
+test('program: while a watch is held, another machine\'s file added sends one ChecksChanged with the machine in it, ' +
+    'its figures coarse; the same file rewritten by its link with only its times and its load from 6.2 to 6.3 moved ' +
+    'sends nothing', () =>
+    withServedChecks(async ({ownerName, openClient, writeTicket, gate}) => {
+        writeTicket('npm test');
+        const record = await startChecksRecord(openClient(), ownerName);
+        await record.call(WATCH_CHECKS_METHOD_NAME);
+        await delay(QUIET_WAIT_MS);
+        const heardAtSeconds = Math.floor(GLib.get_real_time() / MICROSECONDS_PER_SECOND);
+        const jobStartedAtSeconds = heardAtSeconds - MACHINE_JOB_AGE_SECONDS;
+        gate.writeMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds, load1: 6.2, jobStartedAtSeconds});
+        await awaitProgram('send the added machine', () => record.changes.length > 0);
+        await delay(QUIET_WAIT_MS);
+        gate.writeMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds + 1, load1: 6.3, jobStartedAtSeconds});
+        await delay(QUIET_WAIT_MS);
+        record.stop();
+        const describe = ({name, isAnswering, lastAnswerAtUsec, load, availableMemoryGib, jobs}) =>
+            ({name, isAnswering, lastAnswerAtUsec, load, availableMemoryGib, jobLabels: jobs.map(job => job.label)});
+        assertEqual(record.changes.map(change => change.checks.machines.map(describe)), [[{
+            name: MACHINE_NAME, isAnswering: true, lastAnswerAtUsec: null, load: 6, availableMemoryGib: 21,
+            jobLabels: ['vitest'],
+        }]]);
+    }));
+
 test('program: with no watch held, ticks send nothing as the gate changes; GetChecks then reads it for its answer', () =>
     withServedChecks(async ({ownerName, openClient, writeTicket}) => {
         writeTicket('npm test');
@@ -259,6 +359,43 @@ test('program: with --checks-fixture, GetChecks has the file\'s checks at once, 
                 changeCountUnwritten: 0,
                 changes: [parseChecks(rewrittenChecks), null],
             });
+        }, [CHECKS_FIXTURE_FLAG, fixturePath]);
+    } finally {
+        removeTree(fixtureDirectoryPath);
+    }
+});
+
+test('program: with --checks-fixture, it serves every state of the nested harness\'s checks states as the extension ' +
+    'reads it, each label and reason as written, none redacted', async () => {
+    const fixtureDirectoryPath = GLib.dir_make_tmp('resource-pulse-nested-checks-XXXXXX');
+    const fixturePath = GLib.build_filenamev([fixtureDirectoryPath, CHECKS_FIXTURE_FILE_NAME]);
+    const [statesPath] = GLib.filename_from_uri(NESTED_CHECKS_STATES_URI);
+    const [, statesBytes] = GLib.file_get_contents(statesPath);
+    const statesByName = JSON.parse(new TextDecoder().decode(statesBytes));
+    const nowUsec = GLib.get_real_time();
+    const stampedByName = Object.fromEntries(Object.entries(statesByName)
+        .map(([stateName, state]) => [stateName, stampedNestedChecks(state, nowUsec)]));
+    const stateNames = Object.keys(stampedByName);
+    try {
+        writeChecksFixture(fixturePath, JSON.stringify(stampedByName[stateNames[0]]), FIRST_STATE_MODIFIED_SECONDS);
+        await withServedChecks(async ({ownerName, openClient}) => {
+            const record = await startChecksRecord(openClient(), ownerName);
+            const servedByName = {};
+            for (const [stateIndex, stateName] of stateNames.entries()) {
+                writeChecksFixture(fixturePath, JSON.stringify(stampedByName[stateName]),
+                    FIRST_STATE_MODIFIED_SECONDS + stateIndex);
+                servedByName[stateName] = parseChecksStatePayload(await record.call(GET_CHECKS_METHOD_NAME)).checks;
+            }
+            record.stop();
+            const expectedByName = Object.fromEntries(stateNames.map(stateName =>
+                [stateName, parseChecks(stampedByName[stateName])]));
+            const writtenTexts = stateNames.flatMap(stateName => checksTexts(stampedByName[stateName]));
+            const servedTexts = stateNames.flatMap(stateName => checksTexts(servedByName[stateName]));
+            assertEqual({
+                served: servedByName,
+                textsAsWritten: servedTexts.length > 0 && servedTexts.every((text, index) => text === writtenTexts[index]),
+                redacted: servedTexts.filter(text => text === COCKPIT_REDACTED_NAME),
+            }, {served: expectedByName, textsAsWritten: true, redacted: []});
         }, [CHECKS_FIXTURE_FLAG, fixturePath]);
     } finally {
         removeTree(fixtureDirectoryPath);

@@ -104,7 +104,10 @@ impl GateFiles for RealGateFiles {
             SpanStart::BeforeEnd(byte_count) => file_length.saturating_sub(byte_count),
         };
         file.seek(SeekFrom::Start(start_byte)).map_err(failure)?;
-        let mut bytes = Vec::new();
+        // Room for the span as the file's length gives it, so a file that kept its length is read in
+        // one call and one more that finds its end, not in reads that grow from a few bytes.
+        let span_length = file_length.saturating_sub(start_byte).min(most_bytes);
+        let mut bytes = Vec::with_capacity(usize::try_from(span_length).unwrap_or_default());
         file.take(most_bytes)
             .read_to_end(&mut bytes)
             .map_err(failure)?;

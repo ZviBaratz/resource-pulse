@@ -355,16 +355,17 @@ check "the status script, with a stub systemctl saying the unit is active, reads
 # 2 runner guards + 1 bus_link guard + 13 bus_link tests
 # + 9 rows of the sessions the program serves, on a private bus beside a fake herdr (one the sessions double's
 #   conformance row; one waits for the next minute to start, up to a minute; two serve them from a fixture file)
-# + 8 rows of the checks queue the program serves, on a private bus over a checks-gate of the row's own (one the checks
-#   double's conformance row, one counting its threads; two serve them from a fixture file)
+# + 10 rows of the checks queue the program serves, on a private bus over a checks-gate of the row's own (one the checks
+#   double's conformance row, one counting its threads, one another machine's file added and rewritten; three serve
+#   them from a fixture file, one of them every state of the nested harness's)
 # + 19 rows of the program on a private bus (one the test double's conformance row; two need no program: the rule of
 #   the comparison that row rests on, and that the Set the last row reads is the one the launcher exports)
 # + 4 rows of the program on a private bus under JOURNAL_STREAM: a warning carries <4> (it took stderr for the journal),
 #   the serving line bare, the clean ending bare with exit 0, and the session's child refusing any bus but its private one
 # + 1 row of the status script asked about the program: the real script and gdbus, a stub systemctl saying the unit is
 #   active, on the private bus beside the real program: its service line and no ⚠
-# = 57.
-EXPECTED_ROWS=57
+# = 59.
+EXPECTED_ROWS=59
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

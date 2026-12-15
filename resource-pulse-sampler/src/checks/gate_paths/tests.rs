@@ -25,6 +25,14 @@ fn the_folders_are_in_the_runtime_directory_and_the_journal_in_the_state_directo
     assert_eq!(paths.queue_folder, Path::new("/run/user/1000/checks/queue"));
     assert_eq!(paths.runs_folder, Path::new("/run/user/1000/checks/runs"));
     assert_eq!(
+        paths.machines_folder,
+        Path::new("/run/user/1000/checks/machines")
+    );
+    assert_eq!(
+        paths.remote_runs_folder,
+        Path::new("/run/user/1000/checks/remote-runs")
+    );
+    assert_eq!(
         paths.journal_path,
         Path::new("/home/me/state/checks/journal.tsv")
     );

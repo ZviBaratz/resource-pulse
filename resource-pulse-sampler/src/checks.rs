@@ -12,20 +12,25 @@
 //! - [`journal_line`] and [`journal_tail`]: the journal's lines, and what of them is kept: the
 //!   runs of the last hour on this machine, and the run that ended last.
 //! - [`checks_hour`]: the hour's letters.
+//! - [`gate_machine`] and [`gate_remote_run`]: one other machine's file, which its link to that
+//!   machine keeps current, and one run sent to another machine; [`machines_reader`]: what of them
+//!   is looked at on each tick, and how a run is joined to its machine's job;
+//!   [`machines_state`]: the machines, as the tile reads them.
 //! - [`checks_state`]: the model, as the tile reads it.
 //! - [`gate_reader`]: the reader, which looks at the gate on each tick it is given and reads it
 //!   again only when the gate's folders changed, a running check ended or a ticket went stale or
 //!   fresh again.
 //!
 //! - [`published_checks`], [`published_checks_text`] and [`published_checks_reading`]: the checks
-//!   as the bus publishes them, guarded, and their JSON both ways; [`same_checks`]: whether a
+//!   as the bus publishes them, guarded, and their JSON both ways, and [`published_machines`],
+//!   [`published_machines_text`] and [`published_machines_reading`] the same of the machines; [`same_checks`]: whether a
 //!   later reading is the same checks, by the extension's own rule.
 //! - [`check_sessions`]: the Claude Code session each check was started from, by its parents.
 //! - [`checks_fixture`] and [`checks_origin`]: what the bus serves the checks from: the gate, no
 //!   gate, or a fixture file.
 //!
-//! Lines the journal writes for a run on another machine are left out: this reads the queue of the
-//! machine it runs on.
+//! Lines the journal writes for a run on another machine are left out: the queue is that of the
+//! machine it runs on, and what runs elsewhere is the machines' alone.
 
 pub mod check_sessions;
 pub mod checks_fixture;
@@ -33,16 +38,23 @@ pub mod checks_hour;
 pub mod checks_origin;
 pub mod checks_state;
 pub mod gate_files;
+pub mod gate_machine;
 pub mod gate_paths;
 pub mod gate_reader;
+pub mod gate_remote_run;
 pub mod gate_run;
 pub mod gate_ticket;
 pub mod journal_line;
 pub mod journal_tail;
 pub mod key_value_text;
+pub mod machines_reader;
+pub mod machines_state;
 pub mod published_checks;
 pub mod published_checks_reading;
 pub mod published_checks_text;
+pub mod published_machines;
+pub mod published_machines_reading;
+pub mod published_machines_text;
 pub mod same_checks;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;

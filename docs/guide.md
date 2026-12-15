@@ -503,16 +503,16 @@ with `--print`. A nested run gives it the run's fixture
 ([Trying changes in a nested shell](#trying-changes-in-a-nested-shell)).
 
 **In the status report.** While the cockpit service is active, and the sampler is active and answered `GetState`, the
-status report asks the sampler `GetSessions` too, and judges the sessions' staleness from its answer while it carries a
-sessions object, as the extension then draws them; its `cockpit:` line then says `sessions from the sampler` before
-`stale:` ([Checking that it runs](#checking-that-it-runs)). It never asks on a machine without the cockpit, since the
-first `GetSessions` starts the sampling for good. A sampler with no sessions sample yet answers null; the extension
-then falls back to `Cockpit1`'s sessions, which the cockpit service leaves null, so it draws none until the first
-sample, and the report judges the cockpit service's. A sampler from before it served the sessions is a
-⚠ (`resource-pulse.service runs a sampler program from before it served the sessions (GetSessions is unknown to it),
-so the extension draws them from resource-pulse-cockpit.service, as before`, then the build and a `try-restart`), and
-one that gives `GetSessions` no reply within 3 s, or an error, another, naming its journal; the cockpit service's
-sessions are judged in both.
+status report asks the sampler `GetSessions` too, and judges the sessions' staleness from its answer alone, while it
+carries a sessions object, as the extension then draws them; its `cockpit:` line then says `sessions from the sampler`
+before `stale:` ([Checking that it runs](#checking-that-it-runs)). It never asks on a machine without the cockpit, since
+the first `GetSessions` starts the sampling for good. The cockpit service samples no sessions, so the report never judges
+them from its `GetState`. A sampler with no sessions sample yet answers null; the extension then falls back to
+`Cockpit1`'s sessions, which the cockpit service leaves null, so it draws none until the first sample, and the report
+judges none. A sampler from before it served the sessions is a ⚠ (`resource-pulse.service runs a sampler program from
+before it served the sessions (GetSessions is unknown to it), so the extension draws no sessions until it is rebuilt and
+restarted`, then the build and a `try-restart`), and one that gives `GetSessions` no reply within 3 s, or an error,
+another, saying the sessions cannot be judged and naming its journal; no sessions are judged in either.
 
 ### The checks queue the sampler serves
 
@@ -521,10 +521,11 @@ the queue on the same bus name and object, as `io.github.zvibaratz.ResourcePulse
 `lib/checksProtocol.js`), for the cockpit's `checks` tile ([The checks queue](#how-it-runs)):
 
 - `GetChecks`: when the sampler started, when it last sent the checks, and the `checks` object: what runs, what waits
-  and how many, the hold, the latest check to end and the gate's last hour; null for checks it could not read. On a
-  machine without the gate it says so (`isGateInstalled` false) and the rest is empty.
-- `ChecksChanged`: the checks, when a look at the gate changed what the tile draws. A ticket's heartbeat, or a ticket
-  rewritten with nothing drawn changed, sends nothing.
+  and how many, the hold, the latest check to end, the gate's last hour and its other machines; null for checks it
+  could not read. On a machine without the gate it says so (`isGateInstalled` false) and the rest is empty.
+- `ChecksChanged`: the checks, when a look at the gate changed what the tile draws. A ticket's heartbeat, a ticket
+  rewritten with nothing drawn changed, or a machine's file rewritten with only its times or a load within the same
+  whole number, sends nothing.
 - `WatchChecks` / `UnwatchChecks`: held while the tile or its plate's "Checks held" is seen, counted per caller apart
   from the other watches, and dropped with them when the caller leaves the bus.
 
@@ -534,6 +535,31 @@ the checks last read and reads nothing, and each tick looks at the gate after it
 program's one thread: no thread, timer or file watch of its own. A look reads only what changed since the last: the
 queue folder's time, the head ticket, a new ticket's name. The gate's folders are found as checks-gate finds them,
 under `$XDG_RUNTIME_DIR/checks` and `$XDG_STATE_HOME/checks` (`~/.local/state` without it).
+
+**Other machines.** checks-gate can send a check to another machine over ssh, and keeps one file for each such machine,
+`machines/<name>`, which the machine's link replaces whole each time it hears from it, about every 10 s, and one for
+each check sent, `remote-runs/<pid>-<start>`, while its `checks` lives. `machines` lists at most 8 of them, by file
+name, each with:
+
+- `name`, guarded and cut as a label is; `isAnswering`, false once its link has no connection or has not heard from it
+  for over 150 s, and `lastAnswerAtUsec`, null while it answers, else when its figures last arrived;
+- `isAccepting` and `refusesBecause`, `slots`, `load` or `memory` (`MachineRefusal`), why it would take no check now;
+- `load`, its load over the last minute rounded to a whole number, beside `loadLimit` and `cpuCount`;
+  `availableMemoryGib`, whole GiB rounded down; `slotCount` and `waitingCount`;
+- `jobs`, at most 16, the earliest started first: `label` and `project`, null when not given, `startedAtUsec`,
+  `isSentByChecks`, true for a check sent through `checks` and false for one started on the machine directly, and for a
+  check sent from here its `phase` (`sending`, `preparing`, `running` or `reconnecting`, `RemoteRunPhase`) and its
+  session, `sessionId` and `sessionName`, found as a check's is from its `checks` process. A check sent there that the
+  machine does not list yet is a job of its own, made from what the gate knows of it.
+
+A value of the wrong type is null; a file of another format, a half-written one (its name starts with `.`) or one over
+16 KiB is left alone. Files are read in name order until 8 could be or 16 were tried, so up to 8 files left alone hide
+no good one after them. A check sent to a machine with no file is not shown, and a sent check's file over 8 KiB is left
+alone. The figures are kept as coarse as they are sent, so the file's rewrite at each heartbeat is read once and sends
+nothing until a figure the cockpit draws moves. A change of machines looks at the runtime folder again, to decide
+whether the gate is still there. A look at the machines adds two calls to each watched tick, the times of `machines/`
+and `remote-runs/`, there or not; with neither changed it looks at each sent check's process, as for a check running
+here, and works out a machine's silence from its age with no call.
 
 A label and the gate's reason pass the free-text guard first, so one holding a control character, a line separator, a
 bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64
@@ -657,18 +683,19 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (810 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (835 checks): each `cargo test` as a row (the golden files' among them),
   the program's build, and its flags and exit statuses.
-- `scripts/test-resource-pulse-sampler-constants.sh` (66 checks): the constants against the extension's
+- `scripts/test-resource-pulse-sampler-constants.sh` (68 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,
   `lib/checksProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
   taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (57 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (59 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
   sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, the checks
-  queue it serves from a checks-gate of the row's own or from a fixture file, the row holding their double to it and
-  the row counting its threads, its lines under the journal, and
+  queue it serves from a checks-gate of the row's own or from a fixture file (every state of the nested harness's
+  among them), another machine's file in that gate, the row holding their double to it and the row counting its
+  threads, its lines under the journal, and
   the status report (`scripts/resource-pulse-status.sh`) asking it for its state.
 - `scripts/test-resource-pulse-sampler-hash.sh` (15 checks): the source hash, what it covers, and a copy of the crate
   built with cargo between edits.
@@ -680,10 +707,11 @@ The program's state tables run in the `resource-pulse-sampler-test` CI job, each
   stats and herdr requests, its system calls, which of its two threads makes them, and the processes and threads it
   starts ([The work of one sample](#the-work-of-one-sample)). It needs `strace`, `gjs` (the fake herdr) and util-linux's
   `script`.
-- `scripts/test-resource-pulse-sampler-checks-work.sh` (23 checks): what the reader of
+- `scripts/test-resource-pulse-sampler-checks-work.sh` (37 checks): what the reader of
   [checks-gate](https://github.com/ZviBaratz/checks-gate)'s files does on one tick, counted under `strace`: the files it
   opens, the folders it lists, its other looks at a path and its system calls, at the first read, with nothing changed,
-  after a ticket's heartbeat and after a check ended ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
+  after a ticket's heartbeat, after a check ended, and after another machine's file was written and its link's
+  heartbeat replaced it ([The work of one sample](#the-work-of-one-sample)). It needs `strace`.
 - `scripts/test-resource-pulse-sampler-memory.sh` (4 checks): the program's anonymous memory over 1900 sessions samples
   of a changing 42-session desk, with its unit's allocator settings and with glibc's defaults
   ([The sampler's memory](#the-samplers-memory)). It needs `gjs`, and runs for about five minutes.
@@ -848,7 +876,8 @@ publishes the `configError` `missing`. The sources are served either way.
 - `active` comes from `GetState`. The last publish is the latest `Changed`, or the start, so a quiet
   service's can be long ago, which is no fault. `stale:` names each stale source (`stale: sessions, mounts`).
   While the sampler serves the sessions, they are judged from its `GetSessions` and the line reads
-  `active, protocol 1, last publish 4 s ago, sessions from the sampler, stale: none`
+  `active, protocol 1, last publish 4 s ago, sessions from the sampler, stale: none`; otherwise they are not judged,
+  since the cockpit service samples none
   ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
 - These come with a ⚠ naming the remedy:
   - `failed (not running)` and `activating (auto-restart: restarting after a failure)`: its journal;
@@ -1499,8 +1528,9 @@ followed first); `RESOURCE_PULSE_ROOT` names another checkout.
 - `checks:`, while the sampler answered `GetState`, is the checks queue it serves, from `GetChecks`; its forms are in
   [The checks queue the sampler serves](#the-checks-queue-the-sampler-serves).
 - `cockpit:` is the cockpit service's line; its forms are in [The cockpit service](#the-cockpit-service). While the
-  cockpit service is active, the sampler is also asked `GetSessions`, bounded as `GetState` is, and the sessions are
-  judged from it while it serves them ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
+  cockpit service is active and answered `GetState`, and the sampler answered `GetState`, the sampler is also asked
+  `GetSessions`, bounded as `GetState` is, and the sessions are judged from it alone while it serves them
+  ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
 - A ⚠ line follows, with its own remedy, for each of:
   - the service **failed**, or is **restarting after an unplanned end** (`auto-restart`): its journal;
   - while the extension is enabled (and not also disabled), from the first login after linking on:
@@ -1512,8 +1542,9 @@ followed first); `RESOURCE_PULSE_ROOT` names another checkout.
   - it does **not answer**, or it has **not sampled for more than 6 s**, compared to the
     microsecond as the extension does (it shows no data then);
   - while the cockpit service is active, it **runs a sampler from before it served the sessions** (it refuses
-    `GetSessions`, and the extension draws the cockpit service's sessions, as before: build and `try-restart`), or it
-    answered `GetState` but **not `GetSessions`** (no reply within 3 s, or an error: its journal);
+    `GetSessions`, and the extension draws no sessions until it is rebuilt and restarted: build and `try-restart`), or
+    it answered `GetState` but **not `GetSessions`** (no reply within 3 s, or an error, so the sessions cannot be
+    judged: its journal);
   - it **runs an older program** than the one installed: the installed sampler program
     (`~/.local/lib/resource-pulse/resource-pulse-sampler`, followed through a link) changed after the
     unit started, as when the refresh step's restart failed (`systemctl --user try-restart
@@ -1591,9 +1622,11 @@ scripts/resource-pulse-nested.sh start --gc-log --replay   # or: collections log
 scripts/resource-pulse-nested.sh start --replay --monitor-size 1536x960   # or: a monitor of another size
 scripts/resource-pulse-nested.sh start --replay --monitor-size 3840x2160 --monitor-scale 2   # or: a scaled one
 scripts/resource-pulse-nested.sh start --gc-log --replay --no-cockpit   # or: no cockpit service, the card alone
+scripts/resource-pulse-nested.sh start --replay --checks fixture   # or: the checks queue's tile, from a fixture
 scripts/resource-pulse-nested.sh eval 'Main.extensionManager.lookup("resource-pulse@zvibaratz.github.io").state'
 scripts/resource-pulse-nested.sh screenshot card.png 2600 40 470 200   # x y width height, optional
 scripts/resource-pulse-nested.sh scenario idle   # with --replay: idle, light, busy or strained (busy until asked)
+scripts/resource-pulse-nested.sh checks held   # with --checks fixture: another state of the checks queue
 RESOURCE_PULSE_NESTED_LIFETIME_SECONDS=3600 scripts/resource-pulse-nested.sh start --gc-log --replay   # for check cockpit
 nohup scripts/resource-pulse-nested.sh check cockpit >check.txt 2>&1   # with --gc-log --replay and no window yet
 scripts/resource-pulse-nested.sh window herdr-probe   # a small window, the cockpit's one window candidate
@@ -1683,6 +1716,45 @@ refuses the run before either service starts.
   template's: at the default text size, at least 1280 × 662 with its groups side by side or 648 × 982 stacked,
   [Drawing the cockpit](#drawing-the-cockpit)); on a smaller one the cockpit is held back, `perf` stops with exit 2
   and `check cockpit` finds no layer.
+
+**The checks queue's tile.** The fixture's layout names no `checks` tile, so a run draws none unless
+`start --checks <fixture|gate>` asks for it, once, and only with the cockpit (`--no-cockpit` with it is a usage
+error). Either mode lays the tile out right after `sessions` in the agents group, in the served fixture and in the
+copy kept as written, and records `checks=<mode>` in `state/run.values`; a run without it is laid out, and its
+sampler started, exactly as before.
+- **`--checks fixture`** serves the queue from the run's `state/checks-fixture.json`, written at the start from the
+  `running` state of `gnome-shell/tests/fixtures/checks/nested-states.json`, its times stamped then. Without
+  `--replay` the sampler is started with `--checks-fixture` naming that file too
+  ([The checks queue the sampler serves](#the-checks-queue-the-sampler-serves)); with `--replay` the replay service
+  serves `Checks1` from it, under the sampler's rules: it reads the file only while a watch is held, or once for a
+  `GetChecks` with none, looks at the file's time once a tick, right after its `Sample`, reads it again only when that
+  time changed, and sends one `ChecksChanged` when the checks differ by the rule of `lib/checksHour.js`. It takes the
+  payloads from the run's copy of the extension, with no timer of its own. Without `--checks fixture` it serves no
+  `Checks1`.
+- **`checks <state>`** rewrites that file in one rename from another state of the states file, its times stamped
+  now, and prints what it wrote; the service takes it at its next tick. The states: `running` (one check running, 18
+  waiting, five listed), `running-long-label` (a 64-character label), `two-running`, `between` (nothing running, the
+  latest ended 20 s ago, checks waiting), `held` (held for 3 minutes, "waiting for memory"), `held-long` (6 minutes),
+  `idle` (nothing running or waiting, the latest ended 7 minutes ago), `no-gate` (no checks-gate) and `unreadable`
+  (the queue could not be read). Any other word is a usage error, and a run not started with `--checks fixture`, not
+  live, or whose service is not running is refused (exit 2), with nothing written.
+- **`--checks gate`** gives the sampler no checks fixture: it reads checks-gate's own folders, as it would on the
+  desktop, from the run's environment, which are the run's own: `run/checks` under its runtime dir and
+  `home/.local/state/checks` under its HOME. `start` makes both empty and 0700, records them (`checks-runtime-dir=`,
+  `checks-state-dir=`) and names them on stderr, for tickets to be copied in; checks-gate's files are read only
+  from these folders. The sampler still follows each ticket's pid through `/proc`, as it reads `/proc` in every run
+  with the real service, so a ticket copied from a live gate leads it to that live process. The replay service reads
+  no gate, so `--checks gate` with `--replay` is a usage error.
+- `perf` and `check cockpit` judge the cards the run's fixture lays out among those the extension draws: `perf` reads
+  them as each pass starts, so a tile dropped from the fixture between two passes is not judged in the second, and
+  `check cockpit` when it starts. Every step of `check cockpit` puts back `state/cockpit-fixture.start.json`, so the
+  served layout must equal that copy's, or the check refuses the run: to judge another layout, one without the checks
+  tile say, edit both `state/cockpit-fixture.json` and `state/cockpit-fixture.start.json` before the check starts.
+  The checks tile is judged as every tile is, drawn through its own texture.
+- Both need a checks state whose gate is installed, any state but `no-gate`. With `no-gate` the extension lays the
+  cockpit out without the checks tile while the fixture still names it, so `perf` stops at its first enabled state as
+  not set up (its refusal names the `no-gate` state) and `check cockpit` would look for a tile that is not drawn. To
+  judge without the tile, drop it from the fixture instead (from both copies for `check cockpit`).
 
 **Driving the cockpit.** Three requests act on the drawn cockpit, each only in a live run:
 
@@ -1879,7 +1951,8 @@ scripts/resource-pulse-nested.sh stop
   whether St's animations are on in the nested shell: with them off, no fade is drawn or counted. It needs
   `gnome-calculator` and `jq`; a count it could not take is exit 2, never a pass.
   A nested run whose monitor holds the cockpit draws it from its fixture, so in the covered states every tile is
-  covered and in the visible state every tile is visible; after each enabled state's counts `perf`
+  covered and in the visible state every tile is visible (the tiles the fixture lays out as the pass starts, the
+  checks queue's with `--checks`); after each enabled state's counts `perf`
   reads the cockpit (a line a state, beginning `<state>: cockpit`), and a second verdict line names each broken
   cockpit budget, the last
   three rows above. A state not set up as it is named stops it with exit 2.
@@ -2544,13 +2617,20 @@ counts are the reader's own and no bus is needed:
 
 | The tick | Files opened | Folders listed | Other looks at a path | System calls |
 |---|---|---|---|---|
-| the first read | 6 | 2 | 7 | 51 (the bound is 61) |
-| nothing changed, a check running | 0 | 0 | 3 | 3 |
-| after the first ticket's heartbeat | 0 | 0 | 3 | 3 |
-| after the check ended | 2 | 2 | 6 | 29 (the bound is 32) |
-| nothing changed, nothing running | 0 | 0 | 2 | 2 |
+| the first read | 6 | 2 | 9 | 50 (the bound is 63) |
+| nothing changed, a check running | 0 | 0 | 5 | 5 |
+| after the first ticket's heartbeat | 0 | 0 | 5 | 5 |
+| after the check ended | 2 | 2 | 8 | 29 (the bound is 34) |
+| nothing changed, nothing running | 0 | 0 | 4 | 4 |
+| after another machine's file was written | 1 | 1 | 5 | 16 (the bound is 18) |
+| nothing changed, the machine's file there | 0 | 0 | 4 | 4 |
+| after the machine's heartbeat | 1 | 1 | 4 | 15 (the bound is 17) |
 
-- **A tick looks at the gate's two folders, `queue/` and `runs/`, and reads nothing unless one changed.** A folder's
+Through the fifth tick the gate has no folder of other machines, nor one of checks sent to them, as on a machine with
+none set up; each tick looks at both all the same.
+
+- **A tick looks at the gate's four folders, `queue/` and `runs/`, `machines/` and `remote-runs/`, and reads nothing
+  unless one changed;** a folder that is not there is one look that finds nothing. A folder's
   time changes when the gate makes, replaces or removes a file in it, and not when a waiting call touches its ticket,
   about every 10 s, to say it is still there: that touch costs nothing.
 - **Two changes leave both folders as they were,** so a tick with no folder changed looks a little further. A check
@@ -2564,6 +2644,10 @@ counts are the reader's own and no bus is needed:
   gate's notes beside them are not read) with its process's `stat` line, looks at each running check's scope folder,
   and reads what the journal gained since the last read. The first read takes the journal's last 64 KiB, or up to
   512 KiB when those hold less than the hour or no check's end.
+- **A machine's link replaces its file about every 10 s,** so a machine that answers has its file read that often:
+  one listing and one read, and nothing is sent while what the cockpit draws of it stays the same. Its silence, once
+  unheard for 150 s, is worked out from its age with no call, and a check sent to it whose `checks` was killed is seen
+  by its process's `stat` line, as for a run here.
 - **A folder changed twice within one step of the kernel's coarse clock** keeps the time of the first change, so a
   folder whose time is within 20 ms before the tick is read again at the next one. Such a change is read one tick late,
   never missed.
@@ -2651,16 +2735,16 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1918 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1923 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
   the module closure and the stat-only paths.
 - `scripts/test-resource-pulse-cost.sh` (30 checks): `resource-pulse-cost.sh` and `resource-pulse-footprint.sh`,
   over a fake `/proc` and `/sys`.
-- `scripts/test-resource-pulse-bus.sh` (83 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
+- `scripts/test-resource-pulse-bus.sh` (86 checks): the D-Bus rows on a private bus: the sampler's test doubles (its
   sessions' and its checks queue's among them), the cockpit's D-Bus face and entry point, the clients of both, and
-  where the extension takes the sessions from.
+  where the extension takes the sessions from, and the checks queue the nested harness's replay service serves.
 - `scripts/test-resource-pulse-cockpit-memory.sh` (8 checks): the cockpit service's memory over 1900 network samples
   with a watch held, in a copy of the service whose scheduler runs a hundred times faster: with its unit's allocator
   settings, with those and without the JS engine's compilers, where growth is judged, and with glibc's defaults as the
@@ -2674,11 +2758,12 @@ CI's steps, to every table.
   and timer, and the services' refresh step, against a systemctl stub.
 - `scripts/test-resource-pulse-status.sh` (67 checks): the status report, `scripts/resource-pulse-status.sh`,
   against gsettings, gnome-extensions and gnome-shell stubs.
-- `scripts/test-resource-pulse-nested.sh` (62 checks): the nested-shell harness before anything starts: its usage,
-  eval's run lookup, scenario and perf, `perf --pointer`'s states and their verdict included.
-- `scripts/test-resource-pulse-nested-runs.sh` (70 checks): the harness's stop and start, the supervisor's exit, and
-  the run start prepares: its buses, environment, services, build, fixture and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (51 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested.sh` (68 checks): the nested-shell harness before anything starts: its usage,
+  eval's run lookup, scenario, `checks <state>` and perf, the cards each pass judges, `perf --pointer`'s states and
+  their verdict included.
+- `scripts/test-resource-pulse-nested-runs.sh` (73 checks): the harness's stop and start, the supervisor's exit, and
+  the run start prepares: its buses, environment, services, build, fixture, checks queue and monitor config.
+- `scripts/test-resource-pulse-nested-check.sh` (52 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (11 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

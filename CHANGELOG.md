@@ -33,7 +33,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   from a Claude Code session in herdr names that session. The status report gains a `checks:` line: what runs and what
   waits, and for how long the queue has been held, or that the machine has no checks-gate, or that the sampler is too
   old to serve the queue.
+- The checks the sampler serves name the other machines checks-gate sends checks to, read from the gate's own files, so
+  the cockpit can show what a build server runs: whether it answers, and since when it has not, whether it would take a
+  check and why not, its load against its limit, its free memory and its slots, and each job on it, with the session of
+  a check sent there and where that check has got to. A machine's link rewrites its file about every 10 s; the sampler
+  tells the extension only of a change the cockpit would draw, so a heartbeat, or a load that moves less than a whole
+  number, sends nothing. A machine checks-gate has not set up costs two looks a watched tick, and nothing is read while
+  no watch is held.
 - The update restarts the cockpit service once, since its layout reader in `lib/constants.js` now takes `checks`.
+- The nested-shell harness draws the checks queue's tile: `start --checks fixture` serves the queue from a file of the
+  run's own, which `checks <state>` rewrites with one of nine states (running, held, idle, no checks-gate and more),
+  through the sampler or, with `--replay`, through the replay service; `start --checks gate` has the sampler read
+  checks-gate's folders inside the run, made empty for tickets to be copied in. `perf` and `check cockpit` judge the
+  tiles the run's fixture lays out, the checks queue's among them.
 
 ### Changed
 
@@ -47,9 +59,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   nothing at all on a machine without the cockpit.
 - An update restarts the sampler once, and its histories fill again within five minutes, and the cockpit service
   once.
-- The status report judges whether the Claude Code sessions are stale from the sampler while it serves them, and its
-  cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves the
-  sessions tile empty, and says to rebuild and restart it.
+- The status report judges whether the Claude Code sessions are stale from the sampler alone, while it serves them,
+  and its cockpit line then says "sessions from the sampler". It names a sampler too old to serve them, which leaves
+  the sessions tile empty until it is rebuilt and restarted, and says to do both; for a sampler that does not answer
+  in time it says the sessions cannot be judged. It no longer says the sessions come from the cockpit service.
 - The tooltips on the monitor's now column spell out the short forms shown there before its five-minute peak: "37%
   busy" and "performance cores 58%, efficiency cores 12%" for CPU's "P 58 · E 12"; "24.1 GiB used of 30.3" and "1.6 GiB
   swapped, held in 0.4 GiB of memory" for memory's "swap 1.6 · 0.4 in RAM"; "stalled 12% of the last 10 s waiting for

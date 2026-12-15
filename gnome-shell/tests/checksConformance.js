@@ -2,9 +2,9 @@
 // through the same steps against the compiled sampler and against the tests' double (checksDouble.js), and is sent the
 // same texts by both, byte for byte, in the same order. The gjs rows of the extension's checks client rest on that
 // double, so what they hold is only as true as this.
-// - The program's side runs first, over a gate of the row's own (checksGateFiles.js). The client asks once with no
-//   watch, then watches; a ticket is touched, as a waiting call does, then one is added; the watch is let go, a ticket
-//   added unwatched, and the watch taken again.
+// - The program's side runs first, over a gate of the row's own (checksGateFiles.js), with another machine's file in
+//   it, so that every text carries a machine. The client asks once with no watch, then watches; a ticket is touched, as
+//   a waiting call does, then one is added; the watch is let go, a ticket added unwatched, and the watch taken again.
 // - The double's side replays it: before each step its gate is given the checks the program sent, or answered, in that
 //   step, then the client is driven the same way and the double ticks where the program ticked on its own. So a
 //   ChecksChanged the program sent must come from the double too, and a step in which the program sent none must send
@@ -39,6 +39,11 @@ const STEPS = Object.freeze([
 /** The steps after which the program ticked on its own, and the double is to tick once. */
 const TICKED_STEPS = new Set(['touch-ticket', 'add-ticket', 'add-ticket-unwatched']);
 const MICROSECONDS_PER_MINUTE = 60_000_000;
+const MICROSECONDS_PER_SECOND = 1_000_000;
+/** The other machine in the program's gate, as its file is named. */
+const MACHINE_NAME = 'build-box';
+/** How long before the program's gate was laid out the other machine's job started, in seconds. */
+const MACHINE_JOB_AGE_SECONDS = 240;
 
 /**
  * Makes the client on a connection, with its real link wrapped so that each reply and signal is recorded as text
@@ -131,6 +136,9 @@ export async function recordChecksExchange(connection, gate) {
         reason: `waiting for memory: ${label}`,
     });
     const firstTicketPath = writeTicket('npm test');
+    const heardAtSeconds = Math.floor(nowUsec / MICROSECONDS_PER_SECOND);
+    gate.writeMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds, load1: 6.2,
+        jobStartedAtSeconds: heardAtSeconds - MACHINE_JOB_AGE_SECONDS});
     const side = {client: null, entries: [], toldCounts: []};
     const stepEnds = [];
     try {
@@ -260,15 +268,16 @@ export function assertChecksDoubleGaveWhatProgramGave(programResult, doubleResul
     const replies = programResult.entries.filter(entry => entry.kind === REPLY_ENTRY);
     const changes = programResult.entries.filter(entry => entry.kind === CHANGED_ENTRY)
         .map(entry => JSON.parse(entry.text).checks);
-    const answeredCounts = replies.filter(entry => entry.text !== null)
-        .map(entry => JSON.parse(entry.text).checks?.waitingCount ?? null);
+    const answeredChecks = replies.filter(entry => entry.text !== null).map(entry => JSON.parse(entry.text).checks);
     assertEqual({
         calls: replies.map(entry => entry.call),
-        answeredCounts,
+        answeredCounts: answeredChecks.map(checks => checks?.waitingCount ?? null),
+        answeredMachines: answeredChecks.map(checks => checks?.machines.map(machine => machine.name) ?? null),
         changedCounts: changes.map(checks => checks?.waitingCount ?? null),
     }, {
         calls: ['GetChecks', 'WatchChecks', 'GetChecks', 'UnwatchChecks', 'WatchChecks', 'GetChecks'],
         answeredCounts: [1, 1, 3],
+        answeredMachines: [[MACHINE_NAME], [MACHINE_NAME], [MACHINE_NAME]],
         changedCounts: [2],
     });
 }

@@ -1,5 +1,6 @@
 //! Where checks-gate keeps what a reader reads: its runtime folder, with one file per waiting call
-//! in `queue/` and one per run in `runs/`, and its journal.
+//! in `queue/`, one per run in `runs/`, one per other machine in `machines/` and one per run sent to
+//! another machine in `remote-runs/`, and its journal.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,10 @@ const GATE_RUNTIME_FOLDER_NAME: &str = "checks";
 const QUEUE_FOLDER_NAME: &str = "queue";
 /// Its folder of runs' records.
 const RUNS_FOLDER_NAME: &str = "runs";
+/// Its folder of other machines' files, one for each machine its link keeps current.
+const MACHINES_FOLDER_NAME: &str = "machines";
+/// Its folder of runs sent to another machine.
+const REMOTE_RUNS_FOLDER_NAME: &str = "remote-runs";
 /// The journal, under the user's state directory.
 const JOURNAL_RELATIVE_PATH: &str = "checks/journal.tsv";
 /// The user's state directory under the home, without `$XDG_STATE_HOME`.
@@ -28,6 +33,10 @@ pub struct GatePaths {
     pub queue_folder: PathBuf,
     /// `$XDG_RUNTIME_DIR/checks/runs`.
     pub runs_folder: PathBuf,
+    /// `$XDG_RUNTIME_DIR/checks/machines`.
+    pub machines_folder: PathBuf,
+    /// `$XDG_RUNTIME_DIR/checks/remote-runs`.
+    pub remote_runs_folder: PathBuf,
     /// `$XDG_STATE_HOME/checks/journal.tsv`, or under `~/.local/state` without that variable.
     pub journal_path: PathBuf,
     /// The root `/proc` and the cgroups are read under: `/`, but for the rows' fixture roots.
@@ -42,6 +51,8 @@ impl GatePaths {
         GatePaths {
             queue_folder: runtime_folder.join(QUEUE_FOLDER_NAME),
             runs_folder: runtime_folder.join(RUNS_FOLDER_NAME),
+            machines_folder: runtime_folder.join(MACHINES_FOLDER_NAME),
+            remote_runs_folder: runtime_folder.join(REMOTE_RUNS_FOLDER_NAME),
             runtime_folder,
             journal_path: state_directory.join(JOURNAL_RELATIVE_PATH),
             fs_root: fs_root.to_path_buf(),

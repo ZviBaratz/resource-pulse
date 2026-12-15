@@ -106,6 +106,7 @@ fn the_checks_of_a_read_are_written_in_the_readers_order() {
         }),
         hour: Some(".".repeat(59) + "r"),
         hour_last_minute_usec: Some(1_794_000_000_000_000),
+        machines: Vec::new(),
     };
     let session_of_pid = |pid: u32| {
         (pid == 4242).then(|| CheckSession {
@@ -116,7 +117,7 @@ fn the_checks_of_a_read_are_written_in_the_readers_order() {
     let published = PublishedChecks::of_gate(&checks, session_of_pid);
     let hour = ".".repeat(59) + "r";
     let latest_and_hour = format!(
-        r#""latest":{{"label":"cargo test","endedAtUsec":1793999000000000}},"hour":"{hour}","hourLastMinuteUsec":1794000000000000}}"#
+        r#""latest":{{"label":"cargo test","endedAtUsec":1793999000000000}},"hour":"{hour}","hourLastMinuteUsec":1794000000000000,"machines":[]}}"#
     );
     let expected_text = [
         r#"{"isGateInstalled":true,"running":[{"label":"npm test","isExclusive":false,"#,
@@ -181,7 +182,7 @@ fn a_checks_object_is_read_as_the_reader_reads_one() {
     });
     let published = published_checks_of_value(&value).unwrap();
     let hold_latest_and_hour = format!(
-        r#""hold":{{"sinceUsec":10,"waitsOn":null,"reason":null}},"latest":{{"label":"—","endedAtUsec":null}},"hour":"{}.","hourLastMinuteUsec":null}}"#,
+        r#""hold":{{"sinceUsec":10,"waitsOn":null,"reason":null}},"latest":{{"label":"—","endedAtUsec":null}},"hour":"{}.","hourLastMinuteUsec":null,"machines":[]}}"#,
         "r".repeat(59)
     );
     let expected_text = [

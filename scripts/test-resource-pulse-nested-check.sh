@@ -342,6 +342,53 @@ CHECK_POINTER_REQUESTS+=" $CHECK_FOCUS_READ_OF_THE_WAIT"
 check "nested: check cockpit, every request answered ok, prints one ok line per step in the notes' order and exits 0, ending its windows, putting the text size back as the shell said it was and the run's fixture back, and handing each of dropdown-captions' judges the figures the tile's answer before it gave" \
   "$healthy_check_summary" \
   "exit=0 steps=[$CHECK_STEP_NAMES ] ok=53 summary=1 text-sizes=[0.9 1.5 1.25 1.5 ] captions=[captions-room {\"isNarrowed\": true} dropdown-tile {\"litCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} dropdown-tile {\"unlitCaptions\":[\"Offline\"],\"followsFrom\":{\"captionsRowCount\":$CHECK_CAPTIONS_ROW_COUNT,\"tileHeightPx\":$CHECK_TILE_HEIGHT_PX}} captions-room {\"isNarrowed\": false} ] short-list=1 windows-opened=2 windows-left=0 fixture=restored perf=1 lock-path=1 clicks=9 pointer=[$CHECK_POINTER_REQUESTS ]"
+# What check cockpit judges the composition by comes from the run's fixture as the services serve it when the check
+# starts (read_check_composition_options), among the harness's known cards: a run with no --checks as before; one
+# with the checks tile laid out (both copies, as start lays it out) with that tile; the same run with the tile dropped
+# from both copies before the check starts, without it; and a served layout that is not the start copy's as it is
+# then (which every step puts back) is no options, so the check refuses it before it asks anything. This row runs the
+# real jq.
+CHECK_LIST_RUN="$WIRING_TMP/check-list-run"
+if ! mkdir -p "$CHECK_LIST_RUN/state" || ! : >"$CHECK_LIST_RUN/state/run.values" ||
+  ! nested_call write_run_cockpit_fixture "$CHECK_LIST_RUN" 3600 1800000000000000; then
+  fatal "cannot lay out $CHECK_LIST_RUN"
+fi
+# check_list_cards prints the cards the check expects drawn, or how reading them failed.
+check_list_cards() {
+  # shellcheck disable=SC2016  # Expanded by the child bash.
+  bash -c 'source "$1" || exit 99
+    CHECK_RUN_DIR="$2"
+    read_check_composition_options || { printf refused; exit 0; }
+    composition_options_of_run | jq -r ".expectedCardIds | join(\",\")"' check-list "$NESTED_SCRIPT" "$CHECK_LIST_RUN"
+}
+# drop_checks_card <fixture path> takes the checks tile out of a fixture's layout, in place.
+drop_checks_card() {
+  if ! jq '(.state.layout.groups[] | select(.id == "agents") | .cards) -= ["checks"]' "$1" >"$1.dropped" ||
+    ! mv "$1.dropped" "$1"; then
+    fatal "cannot drop the checks tile from $1"
+  fi
+}
+check_list_summary="no-checks=$(check_list_cards)"
+nested_call add_checks_card_to_run_cockpit_fixture "$CHECK_LIST_RUN" || fatal "cannot lay the checks tile out in $CHECK_LIST_RUN"
+check_list_summary+=" checks=$(check_list_cards)"
+drop_checks_card "$CHECK_LIST_RUN/state/cockpit-fixture.json"
+check_list_summary+=" served-not-start=$(check_list_cards)"
+drop_checks_card "$CHECK_LIST_RUN/state/cockpit-fixture.start.json"
+check_list_summary+=" dropped=$(check_list_cards)"
+jq '.state.layout = null' "$CHECK_LIST_RUN/state/cockpit-fixture.start.json" >"$CHECK_LIST_RUN/state/cockpit-fixture.json" \
+  || fatal "cannot write a fixture with no layout in $CHECK_LIST_RUN"
+check_list_summary+=" no-layout=$(check_list_cards)"
+# The check reads them once, after its other refusals and before its first request (read from its definition).
+check_definition="$(nested_call declare -f check_cockpit_subcommand)"
+check_read_line="$(grep -n -F 'read_check_composition_options || die' <<<"$check_definition" | cut -d: -f1)"
+check_first_ask_line="$(grep -n -F 'ask_check window-count' <<<"$check_definition" | head -1 | cut -d: -f1)"
+check_list_summary+=" read-before-asking=$([[ -n "$check_read_line" && -n "$check_first_ask_line" ]] &&
+  (( check_read_line < check_first_ask_line )) && printf yes || printf no)"
+rm -rf "$CHECK_LIST_RUN"
+check "nested: check cockpit takes the cards it judges the composition by from the run's fixture as the check starts: without the checks tile as before, with it once start lays it out, without it once it is dropped from both copies; a served layout other than start's, or none, is refused before the first request (needs jq)" \
+  "$check_list_summary" \
+  "no-checks=apps,connections,sessions,system checks=apps,checks,connections,sessions,system served-not-start=refused dropped=apps,connections,sessions,system no-layout=refused read-before-asking=yes"
+
 # The room one Eval keeps: every request of check cockpit sends the shared file and the file that holds it
 # (cockpit-check.js or cockpit-layout-check.js) whole, then its call, in one argument of at most EVAL_CODE_MAX_BYTES.
 # Each pair's code and the longest call of that healthy pass to that file (its options are the checkout's fixture's
@@ -1662,7 +1709,7 @@ check "nested: check cockpit's layer-rebuild is bad for a layer left with its ol
   "not-rebuilt=1/layer-rebuild:bad,dropdown-text-size:ok,lock-path:ok/1/geometry-asked=$CHECK_STATE_SETTLE_ATTEMPTS/fixture=restored not-noted=1/layer-rebuild:bad/1/edited-seen=0/fixture=restored edit-not-written=2/layer-rebuild:unjudged,lock-path:ok,count-budgets:ok/1/noted=1/edited-seen=0/fixture=restored one-letter-caption=2/layer-rebuild:unjudged/1/noted=0 rename-not-written=2/composition-kept:unjudged,hover:ok/1/armed=1/reads=0/first-row-asked=2/fixture=restored"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=51
+EXPECTED_ROWS=52
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

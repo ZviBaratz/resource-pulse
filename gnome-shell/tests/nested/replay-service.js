@@ -12,15 +12,24 @@
 //   that is not a scenario, busy plays. Each new request, the word already playing included, starts that scenario's
 //   sequence again from the fixed seed, refills the histories from it and numbers the Samples from 1 again, which
 //   makes the client re-read GetState, as after a real service restart. Reading the same request again does not.
-// - It reads that word and nothing else: no /proc and no cgroup file.
+// - With a checks fixture (the harness's `start --replay --checks fixture`: the run's state/checks-fixture.json, its
+//   second argument), it serves the checks queue too, Checks1, on the same object: checksServer.js's ChecksServer,
+//   the class the tests' double is, over that file (checksFileGate.js), held to the double's rules (watches per
+//   caller, dropped with its name; nothing read with no watch; the first watch reads; a GetChecks with no watch
+//   reads for that answer). Its payloads and its rule of a change come from the given extension's own
+//   lib/checksProtocol.js and lib/checksHour.js. It has no timer of its own: while a watch is held, each tick looks at
+//   the file's modification time right after its Sample is sent, reads it again when that time differs, and sends one
+//   ChecksChanged when the checks differ by isSameChecks. Without that argument it serves no Checks1, as a sampler
+//   from before the checks queue.
+// - It reads that word and that file and nothing else: no /proc and no cgroup file.
 // - It serves only on the private session bus of the run named by RESOURCE_PULSE_NESTED_DIR, and refuses any other
 //   before connecting: it owns the real service's bus name, so it must never answer on the live session bus. That
 //   directory must be one the harness could have made, and the address never a list.
 //
-// Usage (inside a run's environment): gjs -m replay-service.js <extension dir>
+// Usage (inside a run's environment): gjs -m replay-service.js <extension dir> [<checks fixture>]
 // Exit status: 0 when the bus connection closes after the name was owned; 1 when it cannot connect, cannot export
-// its object or never owns the name; 2 for a bad argument, a bus that is not the run's, or an extension directory
-// it cannot load the two modules from.
+// its objects or never owns the name; 2 for a bad argument, a bus that is not the run's, or an extension directory
+// it cannot load its modules from.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
@@ -28,6 +37,8 @@ import System from 'system';
 import {
     NESTED_RUN_DIR_VARIABLE, SESSION_BUS_ADDRESS_VARIABLE, connectToBus, isRunPrivateSessionBusAddress,
 } from './privateSessionBus.js';
+import {ChecksFileGate} from './checksFileGate.js';
+import {ChecksServer} from './checksServer.js';
 import {
     DEFAULT_REPLAY_SCENARIO_NAME, REPLAY_TOTAL_MEMORY_BYTES, ReplayAppScanner, ReplayGenerator, ReplayHistories,
     isNewScenarioRequest, parseScenarioRequest,
@@ -40,6 +51,9 @@ const EXIT_STATUS_REFUSED = 2;
 /** The extension's two modules the service speaks through, relative to the extension directory. */
 const EXTENSION_CONSTANTS_RELATIVE_PATH = 'lib/constants.js';
 const EXTENSION_PROTOCOL_RELATIVE_PATH = 'lib/protocol.js';
+/** The extension's two modules the checks queue is served through, with a checks fixture alone. */
+const EXTENSION_CHECKS_PROTOCOL_RELATIVE_PATH = 'lib/checksProtocol.js';
+const EXTENSION_CHECKS_HOUR_RELATIVE_PATH = 'lib/checksHour.js';
 /** The scenario word's file, in the runtime dir. */
 const SCENARIO_FILE_NAME = 'rp-scenario';
 /** wrapJSObject calls <Method><suffix>(parameters, invocation) for a method it finds no plain handler for. */
@@ -61,19 +75,25 @@ const ZRAM_RAM_GIBIBYTES = 0.4;
 // the real sampler scans them and held between; a row reads them as the extension's reader does.
 
 /**
- * Loads the extension's constants and protocol modules from its directory.
+ * Loads the extension's constants and protocol modules from its directory, and with a checks fixture its checks
+ * protocol and its rule of a change of the checks.
  *
  * @param {string} extensionDirectoryPath - The extension's directory (the run's copy of it).
- * @returns {Promise<{constants: object, protocol: object}>} Both module namespaces.
- * @throws {Error} When either module cannot be loaded.
+ * @param {boolean} isServingChecks - Whether the checks queue is served (a checks fixture was given).
+ * @returns {Promise<{constants: object, protocol: object, checksModules: ?object}>} The module namespaces;
+ *     checksModules is checksServer.js's ChecksServerModules, null when the checks are not served.
+ * @throws {Error} When a module cannot be loaded.
  */
-async function loadExtensionModules(extensionDirectoryPath) {
+async function loadExtensionModules(extensionDirectoryPath, isServingChecks) {
     const extensionDirectory = Gio.File.new_for_path(extensionDirectoryPath);
-    const constantsUri = extensionDirectory.resolve_relative_path(EXTENSION_CONSTANTS_RELATIVE_PATH).get_uri();
-    const protocolUri = extensionDirectory.resolve_relative_path(EXTENSION_PROTOCOL_RELATIVE_PATH).get_uri();
-    const constants = await import(constantsUri);
-    const protocol = await import(protocolUri);
-    return {constants, protocol};
+    const moduleUri = relativePath => extensionDirectory.resolve_relative_path(relativePath).get_uri();
+    const constants = await import(moduleUri(EXTENSION_CONSTANTS_RELATIVE_PATH));
+    const protocol = await import(moduleUri(EXTENSION_PROTOCOL_RELATIVE_PATH));
+    if (!isServingChecks)
+        return {constants, protocol, checksModules: null};
+    const checksProtocol = await import(moduleUri(EXTENSION_CHECKS_PROTOCOL_RELATIVE_PATH));
+    const {isSameChecks} = await import(moduleUri(EXTENSION_CHECKS_HOUR_RELATIVE_PATH));
+    return {constants, protocol, checksModules: {checksProtocol, isSameChecks}};
 }
 
 /**
@@ -96,13 +116,18 @@ class ReplayService {
     /**
      * Builds the D-Bus face; nothing is exported or owned until start().
      *
-     * @param {{constants: object, protocol: object}} extensionModules - The extension's lib/constants.js and
-     *     lib/protocol.js.
+     * @param {{constants: object, protocol: object, checksModules: ?object}} extensionModules - The extension's
+     *     lib/constants.js and lib/protocol.js, and with a checks fixture what the checks are served through.
      * @param {Gio.DBusConnection} connection - The run's private session bus.
+     * @param {?string} checksFixturePath - The run's checks fixture, served as Checks1; null to serve no checks.
      */
-    constructor({constants, protocol}, connection) {
+    constructor({constants, protocol, checksModules}, connection, checksFixturePath) {
         this._constants = constants;
         this._protocol = protocol;
+        this._checksModules = checksModules;
+        this._checksFixturePath = checksFixturePath;
+        /** The checks queue's server (checksServer.js), from start() with a checks fixture; null without one. */
+        this._checksServer = null;
         this._connection = connection;
         this._mainLoop = new GLib.MainLoop(null, false);
         this._exitStatus = null;
@@ -136,12 +161,30 @@ class ReplayService {
         this._lastScenarioRequest = this._readScenarioRequest();
         this._restartWithScenario(this._lastScenarioRequest.scenarioName);
         this._exportedObject.export(this._connection, this._protocol.RESOURCE_PULSE_OBJECT_PATH);
+        if (this._checksFixturePath !== null)
+            this._startServingChecks();
         this._connection.connect('closed', () => runWithoutThrowing('the connection-closed handler',
             () => this._quit('the bus connection closed', EXIT_STATUS_SUCCESS)));
         Gio.bus_own_name_on_connection(this._connection, this._protocol.RESOURCE_PULSE_BUS_NAME,
             Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
             () => runWithoutThrowing('the name-acquired handler', () => this._onNameAcquired()),
             () => runWithoutThrowing('the name-lost handler', () => this._onNameLost()));
+    }
+
+    /**
+     * Exports Checks1 on the service's object, served from the checks fixture by the tests' double's own class.
+     *
+     * @returns {void}
+     * @throws {GLib.Error} When the interface cannot be exported.
+     */
+    _startServingChecks() {
+        const checksGate = new ChecksFileGate(this._checksFixturePath,
+            problem => console.warn(`${LOG_PREFIX} ${problem}`));
+        this._checksServer = new ChecksServer(this._checksModules, checksGate, this._connection, {
+            serviceStartedAtUsec: this._serviceStartedAtUsec,
+            nowRealUsec: () => GLib.get_real_time(),
+        });
+        console.log(`${LOG_PREFIX} serving the checks queue from ${this._checksFixturePath}`);
     }
 
     /**
@@ -199,6 +242,8 @@ class ReplayService {
             GLib.source_remove(this._tickSourceId);
             this._tickSourceId = null;
         }
+        this._checksServer?.destroy();
+        this._checksServer = null;
         this._mainLoop.quit();
     }
 
@@ -232,6 +277,8 @@ class ReplayService {
         });
         const sampleParameters = new GLib.Variant(this._protocol.SAMPLE_SIGNAL_SIGNATURE, [samplePayload]);
         this._exportedObject.emit_signal(this._protocol.SAMPLE_SIGNAL_NAME, sampleParameters);
+        // The checks queue's one look a tick, right after the Sample, as the sampler takes it: nothing with no watch.
+        this._checksServer?.tick();
     }
 
     /**
@@ -361,17 +408,18 @@ class ReplayService {
 }
 
 /**
- * Checks the argument and the bus, loads the extension's modules, connects, and serves until the connection closes.
+ * Checks the arguments and the bus, loads the extension's modules, connects, and serves until the connection closes.
  *
- * @param {string[]} argv - The arguments: the extension directory alone.
+ * @param {string[]} argv - The arguments: the extension directory, then the checks fixture when the checks are served.
  * @returns {Promise<number>} The process exit status.
  */
 async function main(argv) {
-    if (argv.length !== 1 || argv[0] === '') {
-        console.error(`${LOG_PREFIX} usage: gjs -m replay-service.js <extension dir>`);
+    const isArgumentCountTaken = argv.length === 1 || argv.length === 2;
+    if (!isArgumentCountTaken || argv.some(argument => argument === '')) {
+        console.error(`${LOG_PREFIX} usage: gjs -m replay-service.js <extension dir> [<checks fixture>]`);
         return EXIT_STATUS_REFUSED;
     }
-    const [extensionDirectoryPath] = argv;
+    const [extensionDirectoryPath, checksFixturePath = null] = argv;
     const sessionBusAddress = GLib.getenv(SESSION_BUS_ADDRESS_VARIABLE);
     const nestedRunDir = GLib.getenv(NESTED_RUN_DIR_VARIABLE);
     if (!isRunPrivateSessionBusAddress(sessionBusAddress, nestedRunDir)) {
@@ -382,10 +430,11 @@ async function main(argv) {
     }
     let extensionModules;
     try {
-        extensionModules = await loadExtensionModules(extensionDirectoryPath);
+        extensionModules = await loadExtensionModules(extensionDirectoryPath, checksFixturePath !== null);
     } catch (error) {
-        console.error(`${LOG_PREFIX} cannot load ${EXTENSION_CONSTANTS_RELATIVE_PATH} and ` +
-            `${EXTENSION_PROTOCOL_RELATIVE_PATH} from ${extensionDirectoryPath}: ${error?.message ?? error}`);
+        console.error(`${LOG_PREFIX} cannot load the modules it speaks through (${EXTENSION_CONSTANTS_RELATIVE_PATH}, ` +
+            `${EXTENSION_PROTOCOL_RELATIVE_PATH} and, with a checks fixture, ${EXTENSION_CHECKS_PROTOCOL_RELATIVE_PATH} ` +
+            `and ${EXTENSION_CHECKS_HOUR_RELATIVE_PATH}) from ${extensionDirectoryPath}: ${error?.message ?? error}`);
         return EXIT_STATUS_REFUSED;
     }
     let connection;
@@ -395,7 +444,7 @@ async function main(argv) {
         console.error(`${LOG_PREFIX} cannot connect to ${sessionBusAddress}: ${error.message}`);
         return EXIT_STATUS_FAILURE;
     }
-    const replayService = new ReplayService(extensionModules, connection);
+    const replayService = new ReplayService(extensionModules, connection, checksFixturePath);
     try {
         replayService.start();
     } catch (error) {
