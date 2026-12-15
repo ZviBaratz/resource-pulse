@@ -99,19 +99,33 @@ const STRAINED_CYCLE_PHASES = Object.freeze([
 const STRAINED_CYCLE_TICKS = STRAINED_CYCLE_PHASES.reduce((tickTotal, phase) => tickTotal + phase.tickCount, 0);
 
 /**
- * The apps the replay ranks, as a ranking entry names one (lib/protocol.js's AppRanking): its group key and the name
- * the card shows.
+ * The app id of the harness's probe window (probe-window.js takes it as its Wayland app id), and of the desktop file
+ * every nested run carries for it (applications/ beside this file, copied into the run): so the nested shell knows the
+ * app and the windows the harness opens are that app's. The replay ranks it, so a Heaviest row has a window in every
+ * run that opens one.
  */
-const CHROMIUM_APP = Object.freeze({groupKey: 'app.slice/chromium', name: 'Chromium'});
-const HERDR_AGENTS_APP = Object.freeze({groupKey: 'app.slice/herdr-server.service', name: 'herdr agents'});
-const CODE_APP = Object.freeze({groupKey: 'app.slice/app-code.scope', name: 'Code'});
-const TERMINAL_APP = Object.freeze({groupKey: 'app.slice/app-ptyxis.scope', name: 'Terminal'});
-const SLACK_APP = Object.freeze({groupKey: 'app.slice/app-slack.scope', name: 'Slack'});
-const FILES_APP = Object.freeze({groupKey: 'app.slice/app-nautilus.scope', name: 'Files'});
-const TEXT_EDITOR_APP = Object.freeze({groupKey: 'app.slice/app-org.gnome.TextEditor.scope', name: 'Text Editor'});
-const SETTINGS_APP = Object.freeze({groupKey: 'app.slice/app-gnome-control-center.scope', name: 'Settings'});
-const CALENDAR_APP = Object.freeze({groupKey: 'app.slice/app-org.gnome.Calendar.scope', name: 'Calendar'});
-const SOFTWARE_APP = Object.freeze({groupKey: 'app.slice/app-org.gnome.Software.scope', name: 'Software'});
+export const PROBE_WINDOW_APP_ID = 'io.github.zvibaratz.ResourcePulseProbe';
+/** How a sampler's group key names an app (lib/appGroups.js APP_GROUP_KEY_PREFIX). */
+const APP_GROUP_KEY_PREFIX = 'app:';
+
+/**
+ * The apps the replay ranks, as a ranking entry names one (lib/protocol.js's AppRanking): its group key, in the shape
+ * the real sampler gives it (lib/appGroups.js groupKeyOfLeaf), and the name the card shows. Two are apps every nested
+ * run has, and can have a window in it: the probe window's app, whose windows `window` and check cockpit open, and the
+ * calculator, whose window perf opens. The others name no app the nested shell has: their rows go to Resources,
+ * unless the shell finds a window among their group's processes (the harness's windows stay in the cgroup of whatever
+ * launched it, so under herdr's service the herdr agents row may go to a probe window).
+ */
+const CHROMIUM_APP = Object.freeze({groupKey: 'app:chromium', name: 'Chromium'});
+const HERDR_AGENTS_APP = Object.freeze({groupKey: 'unit:herdr-server', name: 'herdr agents'});
+const PROBE_WINDOW_APP = Object.freeze({groupKey: `${APP_GROUP_KEY_PREFIX}${PROBE_WINDOW_APP_ID}`, name: 'Probe'});
+const CALCULATOR_APP = Object.freeze({groupKey: 'app:org.gnome.Calculator', name: 'Calculator'});
+const SLACK_APP = Object.freeze({groupKey: 'snap:slack', name: 'Slack'});
+const FILES_APP = Object.freeze({groupKey: 'app:org.gnome.Nautilus', name: 'Files'});
+const TEXT_EDITOR_APP = Object.freeze({groupKey: 'app:org.gnome.TextEditor', name: 'Text Editor'});
+const SETTINGS_APP = Object.freeze({groupKey: 'app:org.gnome.Settings', name: 'Settings'});
+const CALENDAR_APP = Object.freeze({groupKey: 'app:org.gnome.Calendar', name: 'Calendar'});
+const SOFTWARE_APP = Object.freeze({groupKey: 'app:org.gnome.Software', name: 'Software'});
 /**
  * The CPU ranking, largest first: each app's share of the snapshot's CPU busy percent, so the ranking follows the
  * scenario (idle's entries near 0 %, busy's tens of percent) and keeps its order; together they stay under the whole.
@@ -122,8 +136,8 @@ const SOFTWARE_APP = Object.freeze({groupKey: 'app.slice/app-org.gnome.Software.
 const CPU_RANKING_SHARES = Object.freeze([
     {app: CHROMIUM_APP, shareOfCpuBusy: 0.6},
     {app: HERDR_AGENTS_APP, shareOfCpuBusy: 0.15},
-    {app: CODE_APP, shareOfCpuBusy: 0.08},
-    {app: TERMINAL_APP, shareOfCpuBusy: 0.05},
+    {app: PROBE_WINDOW_APP, shareOfCpuBusy: 0.08},
+    {app: CALCULATOR_APP, shareOfCpuBusy: 0.05},
     {app: SLACK_APP, shareOfCpuBusy: 0.04},
     {app: FILES_APP, shareOfCpuBusy: 0.02},
     {app: TEXT_EDITOR_APP, shareOfCpuBusy: 0.015},
@@ -138,9 +152,9 @@ const CPU_RANKING_SHARES = Object.freeze([
 const MEMORY_RANKING_GIBIBYTES = Object.freeze([
     {app: HERDR_AGENTS_APP, gibibytes: 15.7},
     {app: CHROMIUM_APP, gibibytes: 4.2},
-    {app: CODE_APP, gibibytes: 2.1},
+    {app: PROBE_WINDOW_APP, gibibytes: 2.1},
     {app: SLACK_APP, gibibytes: 0.9},
-    {app: TERMINAL_APP, gibibytes: 0.4},
+    {app: CALCULATOR_APP, gibibytes: 0.4},
     {app: FILES_APP, gibibytes: 0.2},
     {app: SOFTWARE_APP, gibibytes: 0.15},
     {app: CALENDAR_APP, gibibytes: 0.1},

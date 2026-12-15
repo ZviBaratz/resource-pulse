@@ -25,7 +25,7 @@ import {
     DROPDOWN_SESSIONS_MOST_HEIGHT_PX, dropdownSessionsLeastHeightPx,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/dropdownSessionsLayout.js';
 import {DEFAULT_SESSIONS_TILE_LENGTHS} from '../extensions/resource-pulse@zvibaratz.github.io/lib/sessionsFlow.js';
-import {replayApps} from './nested/replayGenerator.js';
+import {PROBE_WINDOW_APP_ID, replayApps} from './nested/replayGenerator.js';
 
 const NESTED_DIR_URI = GLib.uri_resolve_relative(import.meta.url, './nested/', GLib.UriFlags.NONE);
 /** The extension's directory, as the shell's extension object names it (its path): the check imports from it. */
@@ -487,10 +487,16 @@ class FakeWindow {
         /** The arguments of each maximize() call: Mutter 50.1's meta_window_maximize takes none (Meta-18.typelib). */
         this.maximizeArgumentLists = [];
         this.isMinimizable = true;
+        /** Its Wayland app id: the harness's windows are all the probe window's app (probe-window.js). */
+        this.appId = PROBE_WINDOW_APP_ID;
     }
 
     get_pid() {
         return this._pid;
+    }
+
+    get_wm_class() {
+        return this.appId;
     }
 
     get_title() {
@@ -832,19 +838,24 @@ function layerSessionRows(shell) {
 }
 
 /**
- * One ranking of Heaviest, as heaviestTile.js builds it (HEAVIEST_ROW_SLOT_COUNT row slots, each a hover row's actor
- * and a name label in the tile's data box): one shown per name, up to the rows the layout gives a ranking, the rest
- * hidden.
+ * One ranking of Heaviest, as heaviestTile.js builds it (HEAVIEST_ROW_SLOT_COUNT row slots, each a hover row's actor,
+ * a name label in the tile's data box and the row it shows): one shown per entry, up to the rows the layout gives a
+ * ranking, the rest hidden and showing no row. A shown row takes a click (its rowId its group key), as every row does
+ * where a system monitor is installed.
  *
  * @param {FakeActor} dataBox - The tile's data box.
- * @param {string[]} names - The names the ranking has, in order.
- * @returns {{rowSlots: Array<{hoverRow: {actor: FakeActor}, nameLabel: FakeActor}>}} The ranking.
+ * @param {Array<{groupKey: string, name: string}>} entries - The ranking's entries, in order.
+ * @returns {{rowSlots: Array<{hoverRow: {actor: FakeActor, rowId: (string|null)}, nameLabel: FakeActor,
+ *     row: ({groupKey: string, name: string}|null)}>}} The ranking.
  */
-function makeRanking(dataBox, names) {
+function makeRanking(dataBox, entries) {
     const rowSlots = Array.from({length: HEAVIEST_ROW_SLOT_COUNT}, (_, rowIndex) => {
-        const isShown = rowIndex < Math.min(names.length, HEAVIEST_RANKING_ROW_COUNT);
+        const isShown = rowIndex < Math.min(entries.length, HEAVIEST_RANKING_ROW_COUNT);
+        const entry = isShown ? entries[rowIndex] : null;
         const rowSlot = {
-            hoverRow: {actor: new FakeActor()}, nameLabel: new FakeActor({text: isShown ? names[rowIndex] : ''}),
+            hoverRow: {actor: new FakeActor(), rowId: entry?.groupKey ?? null},
+            nameLabel: new FakeActor({text: entry?.name ?? ''}),
+            row: entry === null ? null : {groupKey: entry.groupKey, name: entry.name},
         };
         rowSlot.hoverRow.actor.visible = isShown;
         rowSlot.hoverRow.actor.add_child(rowSlot.nameLabel);
@@ -1199,8 +1210,8 @@ function buildExtensionParts(shell) {
     for (const cardId of KNOWN_CARD_IDS) {
         const tile = cardId === 'sessions' ? makeLayerSessionsTile() : makeLayerTile(cardId);
         if (cardId === 'apps') {
-            tile._cpuColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.cpuNames);
-            tile._memoryColumn = makeRanking(tile._dataBox, REPLAY_APPS_OPTIONS.memoryNames);
+            tile._cpuColumn = makeRanking(tile._dataBox, REPLAY_APPS.cpuRanking);
+            tile._memoryColumn = makeRanking(tile._dataBox, REPLAY_APPS.memoryRanking);
         }
         if (cardId === 'system') {
             tile._laneHoverRows = makeMonitorLanes(tile);
@@ -2707,6 +2718,92 @@ test('cockpit check: pointer-part gives the monitor tile\'s CPU plot, the area o
     }), {'plot-unreadable': COULD_NOT_JUDGE, 'no-plot-area': `${BAD}+needle`});
 });
 
+test('cockpit check: pointer-part gives Heaviest\'s app-row, the first row by CPU then by memory of the app the ' +
+    'window of a pid names by its Wayland app id (the probe window\'s app, which the replay ranks): its middle on the ' +
+    'stage; a row of that app only in the memory ranking is found there; a window of an app Heaviest shows no row of, ' +
+    'or a hidden row of it, is bad; no window of the pid, or one with no app id, is could-not-judge', async () => {
+    const probeGroupKey = `app:${PROBE_WINDOW_APP_ID}`;
+    const probeSlotsOf = (shell_, fieldName) =>
+        layerTileOf(shell_, 'apps')[fieldName].rowSlots.filter(rowSlot => rowSlot.row?.groupKey === probeGroupKey);
+    // The fake rows have no size; the probe's are given one, by CPU above its row by memory.
+    const giveProbeRowsRects = shell_ => {
+        probeSlotsOf(shell_, '_cpuColumn').forEach(rowSlot => {
+            rowSlot.hoverRow.actor.rect = {x: 900, y: 300, width: 200, height: 20};
+        });
+        probeSlotsOf(shell_, '_memoryColumn').forEach(rowSlot => {
+            rowSlot.hoverRow.actor.rect = {x: 900, y: 500, width: 200, height: 20};
+        });
+    };
+    const hideProbeRowsOf = (shell_, fieldName) => probeSlotsOf(shell_, fieldName).forEach(rowSlot => {
+        rowSlot.hoverRow.actor.visible = false;
+    });
+    const shell = makeHealthyShell();
+    giveProbeRowsRects(shell);
+    const appRowTarget = {surface: 'layer', part: 'app-row', pid: PROBE_PID};
+    const {verdict, x, y, isShown, sessionId, detail} = await check(shell, 'pointer-part', appRowTarget);
+    assertEqual({verdict, x, y, isShown, sessionId, namesTheRow: detail.includes("Heaviest's row of Probe")}, {
+        verdict: OK, x: 1000, y: 310, isShown: true, sessionId: null, namesTheRow: true,
+    });
+    const memoryRowAnswer = await check((() => {
+        const memoryOnlyShell = makeHealthyShell();
+        giveProbeRowsRects(memoryOnlyShell);
+        hideProbeRowsOf(memoryOnlyShell, '_cpuColumn');
+        return memoryOnlyShell;
+    })(), 'pointer-part', appRowTarget);
+    assertEqual({verdict: memoryRowAnswer.verdict, y: memoryRowAnswer.y}, {verdict: OK, y: 510});
+    assertEqual(await verdictsOfCases('pointer-part', {
+        'no-row-of-the-app': {breakShell: shell_ => {
+            shell_.probeWindow.appId = 'org.example.Unranked';
+        }, options: appRowTarget, needle: 'Heaviest shows no row of app:org.example.Unranked'},
+        'hidden-row': {breakShell: shell_ => {
+            hideProbeRowsOf(shell_, '_cpuColumn');
+            hideProbeRowsOf(shell_, '_memoryColumn');
+        }, options: appRowTarget, needle: `Heaviest shows no row of ${probeGroupKey}`},
+        'no-window': {options: {...appRowTarget, pid: 1}, needle: 'no window of pid 1'},
+        'no-app-id': {breakShell: shell_ => {
+            shell_.probeWindow.appId = null;
+        }, options: appRowTarget, needle: `the window of pid ${PROBE_PID} has no app id`},
+    }), {
+        'no-row-of-the-app': `${BAD}+needle`, 'hidden-row': `${BAD}+needle`,
+        'no-window': `${COULD_NOT_JUDGE}+needle`, 'no-app-id': `${COULD_NOT_JUDGE}+needle`,
+    });
+    assertEqual(await verdictsOfCases('pointer-part', {
+        'no-pid': {options: {surface: 'layer', part: 'app-row'}, needle: 'app-row needs the pid of a window'},
+    }), {'no-pid': `${COULD_NOT_JUDGE}+needle`});
+    assertEqual(await verdictsOfCases('part-tooltip', {
+        'app-row': {options: appRowTarget, needle: "Heaviest's rows show a tooltip of their own"},
+    }), {'app-row': `${COULD_NOT_JUDGE}+needle`});
+    const hoverAnswer = await check(shell, 'part-hover', {...appRowTarget, isHovered: false});
+    assertEqual({verdict: hoverAnswer.verdict, isHovered: hoverAnswer.isHovered}, {verdict: OK, isHovered: false});
+});
+
+test('cockpit check: app-row-clickable is ok while Heaviest\'s row of the app of the window of a pid takes a click ' +
+    '(its id its group key, as the tile sets it once the hover finds the app\'s window), bad while it takes none or ' +
+    'Heaviest shows no row of the app, so a poll waits; no pid, or no window of it, is could-not-judge', async () => {
+    const probeGroupKey = `app:${PROBE_WINDOW_APP_ID}`;
+    const probeOptions = {pid: PROBE_PID};
+    const healthyAnswer = await check(makeHealthyShell(), 'app-row-clickable', probeOptions);
+    assertEqual({verdict: healthyAnswer.verdict, namesTheRow: healthyAnswer.detail.includes("Heaviest's row of Probe")},
+        {verdict: OK, namesTheRow: true});
+    assertEqual(await verdictsOfCases('app-row-clickable', {
+        'takes-no-click': {breakShell: shell_ => {
+            layerTileOf(shell_, 'apps')._cpuColumn.rowSlots
+                .filter(rowSlot => rowSlot.row?.groupKey === probeGroupKey)
+                .forEach(rowSlot => {
+                    rowSlot.hoverRow.rowId = null;
+                });
+        }, options: probeOptions, needle: "Heaviest's row of Probe takes no click yet"},
+        'no-row-of-the-app': {breakShell: shell_ => {
+            shell_.probeWindow.appId = 'org.example.Unranked';
+        }, options: probeOptions, needle: 'Heaviest shows no row of app:org.example.Unranked'},
+        'no-pid': {options: {}, needle: 'app-row needs the pid of a window'},
+        'no-window': {options: {pid: 1}, needle: 'no window of pid 1'},
+    }), {
+        'takes-no-click': `${BAD}+needle`, 'no-row-of-the-app': `${BAD}+needle`,
+        'no-pid': `${COULD_NOT_JUDGE}+needle`, 'no-window': `${COULD_NOT_JUDGE}+needle`,
+    });
+});
+
 /**
  * Shows a tooltip with a text, as its own show does: its label raised above its siblings, shown, its text set.
  *
@@ -3953,7 +4050,7 @@ test('cockpit check: apps-rows is ok for the replay\'s rankings shown in Heavies
                 rowSlot.hoverRow.actor.visible = false;
             });
         }, options: REPLAY_APPS_OPTIONS,
-        needle: `the CPU ranking shows ${fewerRowsCount} row(s) (Chromium, herdr agents, Code, Terminal, Slack, ` +
+        needle: `the CPU ranking shows ${fewerRowsCount} row(s) (Chromium, herdr agents, Probe, Calculator, Slack, ` +
             `Files), not ${HEAVIEST_RANKING_ROW_COUNT} of the`},
         'no-rows': {breakShell: shell => {
             const tile = heaviestOf(shell);

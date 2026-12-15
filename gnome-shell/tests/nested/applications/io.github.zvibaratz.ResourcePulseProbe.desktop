@@ -1,0 +1,8 @@
+# The app of scripts/resource-pulse-nested.sh's probe windows (tests/nested/probe-window.js takes this file's id as its
+# Wayland app id): with it the nested shell counts them as one app, the one the replay ranks as "Probe", so a Heaviest
+# row has a window to go to. It starts nothing (Exec), and shows in no app grid.
+[Desktop Entry]
+Type=Application
+Name=Probe
+Exec=false
+NoDisplay=true

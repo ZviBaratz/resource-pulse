@@ -6,9 +6,13 @@
 // RESOURCE_PULSE_NESTED_DIR names the run, XDG_RUNTIME_DIR is exactly <run>/run (the guard the unsafe-mode helper
 // uses, nestedRun.js), and WAYLAND_DISPLAY is the nested shell's, a socket in that runtime dir. Started any other way
 // it would open on the user's own desktop. A title is a plain name: letters, digits, '.', '_', '-'.
+//
+// Its Wayland app id is the replay's PROBE_WINDOW_APP_ID, whose desktop file the run carries, so the nested shell
+// counts every probe window as that app's, and the replay's Heaviest row of that app has a window to go to.
 import GLib from 'gi://GLib';
 import System from 'system';
 
+import {PROBE_WINDOW_APP_ID} from './replayGenerator.js';
 import {isNestedRunRuntimeDir} from './resource-pulse-nested-unsafe-mode@local/nestedRun.js';
 
 const EXIT_REFUSED = 2;
@@ -48,6 +52,8 @@ const outsideReason = outsideNestedRunReason();
 if (outsideReason !== null)
     refuse(outsideReason);
 
+// Gtk 4 gives a window with no application the program's name as its Wayland app id.
+GLib.set_prgname(PROBE_WINDOW_APP_ID);
 // Loaded only now, once the run is confirmed: nothing before this line can reach a display.
 const {default: Gtk} = await import('gi://Gtk?version=4.0');
 Gtk.init();
