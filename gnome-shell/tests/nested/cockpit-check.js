@@ -624,7 +624,8 @@ function resourcePulseCockpitCheck(request, options = {}) {
     /**
      * The extension's own words for the part pointed at, for what the clients hold now: a caption's as the plate and
      * the dropdown read them (a plate's caption other than its Stale says what the dropdown's does), the CPU lane's
-     * from the pulse client's history, and a "+N more" line's for the sessions of its group the tile does not list.
+     * from the pulse client's latest snapshot and history, and a "+N more" line's for the sessions of its group the
+     * tile does not list.
      *
      * @param {object} stateObj - The extension's object.
      * @param {object} pointedPart - checkState.pointedPart.
@@ -634,10 +635,10 @@ function resourcePulseCockpitCheck(request, options = {}) {
     function expectedPartLines(stateObj, pointedPart, modules) {
         if (pointedPart.part === CPU_LANE_PART) {
             const pulseClient = readField(stateObj, '_client', "the extension's pulse client");
-            const {isLive, lastGoodClockLabel} = pulseClient;
+            const {isLive, lastGoodClockLabel, latestSnapshot} = pulseClient;
             const values = pulseClient.cpuHistory.values();
             return modules.laneTooltipLines(modules.cpuLane, {
-                values, isLive, lastGoodClockLabel, isActivatable: true,
+                values, isLive, lastGoodClockLabel, isActivatable: true, snapshot: latestSnapshot,
             }) ?? [];
         }
         if (pointedPart.part === MORE_LINE_PART) {

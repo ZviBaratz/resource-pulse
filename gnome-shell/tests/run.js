@@ -58,6 +58,7 @@ import './cockpitMonitor.test.js';
 import './cockpitStaleness.test.js';
 import './cockpitFormat.test.js';
 import './cockpitTooltipLines.test.js';
+import './nowColumnLines.test.js';
 import './captionTooltipReadings.test.js';
 import './hoveredCaptionTooltip.test.js';
 import './cockpitPointerGlue.test.js';

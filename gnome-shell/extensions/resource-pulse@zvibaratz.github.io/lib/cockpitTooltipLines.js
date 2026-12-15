@@ -25,6 +25,7 @@ import {PRESSURE_WAIT_BAND, SWAP_GROWTH_SPAN_SAMPLES, SWAP_GROWTH_THRESHOLD_BYTE
     from './machineConditions.js';
 import {MonitorLane} from './monitorLanes.js';
 import {isMountSizeFault} from './mountFaults.js';
+import {PRESSURE_AVERAGE_SPAN_SECONDS, nowColumnLines} from './nowColumnLines.js';
 import {PlateCaption} from './plateCaptions.js';
 import {
     WAITING_GROUP_KEY, isWaitingOnYou, sessionGroupKeyOf, sessionsByUrgency, waitAgeOf,
@@ -50,8 +51,6 @@ const CAPTION_REST_PREFIX = '+';
 /** Before the count of "+N more"'s unnamed rest: 'and 3 more'. */
 const MORE_LINE_REST_PREFIX = 'and ';
 
-/** The span PSI's `avg10` averages over, in seconds: its own name's 10. */
-const PRESSURE_AVERAGE_SPAN_SECONDS = 10;
 /** The lowest `avg10` that is a wait, in percent: the first threshold of PRESSURE_WAIT_BAND. */
 const PRESSURE_WAIT_FROM_PERCENT = PRESSURE_BAND_THRESHOLDS_PERCENT[PRESSURE_WAIT_BAND - 1];
 /** The most a wait's words say for a reading under the threshold, in whole percent: one under it, never at it. */
@@ -594,7 +593,8 @@ function agentsStripLine(subject, workingCounts) {
 }
 
 /**
- * A monitor lane's tooltip: its peak over the last five minutes and how long ago it was.
+ * A monitor lane's tooltip, on its part of the now column: that part's short forms in full (lib/nowColumnLines.js)
+ * while the sampler is live, then its peak over the last five minutes and how long ago it was.
  *
  * - CPU: its busy share's peak. Memory: its peak in use, in GiB of the memory installed, or as a share where that is
  *   not known. Each over the trace's history of 2 s Samples.
@@ -612,15 +612,20 @@ function agentsStripLine(subject, workingCounts) {
  * @param {boolean} [history.isLive] - Whether the pulse client draws Samples now (pulseClient.js isLive).
  * @param {string|null} [history.lastGoodClockLabel] - 'HH:MM' of its last sample with data; null for none.
  * @param {boolean} [history.isActivatable] - Whether the tile takes a click, which the last line then says.
+ * @param {import('./pulseSnapshots.js').Snapshot|null} [history.snapshot] - The snapshot the now column is drawn
+ *     from, whose short forms lead; null for none.
  * @returns {string[]|null} The lines; null for a lane id it does not know.
  */
 export function laneTooltipLines(lane, {
-    values, memoryTotalBytes = null, isLive = true, lastGoodClockLabel = null, isActivatable = false,
+    values, memoryTotalBytes = null, isLive = true, lastGoodClockLabel = null, isActivatable = false, snapshot = null,
 }) {
     if (!Object.hasOwn(LANE_SUBJECT_BY_LANE, lane))
         return null;
+    // A silent sampler's figures and meters are dashes, with no short form to spell out.
+    const spelledOutLines = isLive ? nowColumnLines(lane, snapshot) : [];
     const readingLine = laneReadingLine(lane, {values, memoryTotalBytes, isLive, lastGoodClockLabel});
-    return isActivatable ? [readingLine, RESOURCES_DESTINATION_LINE] : [readingLine];
+    const destinationLines = isActivatable ? [RESOURCES_DESTINATION_LINE] : [];
+    return [...spelledOutLines, readingLine, ...destinationLines];
 }
 
 /**

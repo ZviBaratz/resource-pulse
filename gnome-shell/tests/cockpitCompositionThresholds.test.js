@@ -1,7 +1,9 @@
 // lib/cockpitComposition.js: each length at which the template's composition changes, with the work area one pixel
 // short of it. Sessions is held to six columns, so that it has every column the composition has room for.
 import {test, assertEqual} from './harness.js';
-import {columnWidthsOf, composeAt, gapUnderTheMonitorPx, tileOf} from './cockpitCompositionFixtures.js';
+import {
+    SIZES_WITH_ST_LINE_BOXES, columnWidthsOf, composeAt, gapUnderTheMonitorPx, tileOf,
+} from './cockpitCompositionFixtures.js';
 
 const EVERY_COLUMN = 6;
 
@@ -43,6 +45,25 @@ test('cockpitComposition thresholds: on a 1920 px wide work area the template is
     'height, the monitor small over six rows and a pair 16 px under it; at 657 it is not drawn', () => {
     assertEqual([machineFormsOf(templateAt(1920, 658)), machineFormsOf(templateAt(1920, 657))], [
         'side-by-side, small, 6 rows, a pair 16 px under it', 'not drawn (too-small)',
+    ]);
+});
+
+test('cockpitComposition thresholds: with St\'s line boxes, the lengths the guide names for the template side by ' +
+    'side: drawn from 662 px of height with the monitor small, medium from 686, wide from 719, the three in bands ' +
+    'from 815 with seven rows, ten rows from 887; and from 1280 px of width, at 662 of height', () => {
+    const stFormsAt = (width, height) => {
+        const composition = composeAt(width, height, {sizes: SIZES_WITH_ST_LINE_BOXES});
+        if (!composition.isDrawn)
+            return 'not drawn';
+        const bandsText = tileOf(composition, 'connections').connectionsForm === 'list' ? 'a pair' : 'in bands';
+        return `${tileOf(composition, 'system').monitorForm}, ${tileOf(composition, 'apps').rankingRowCount} rows, ` +
+            bandsText;
+    };
+    assertEqual([661, 662, 685, 686, 718, 719, 814, 815, 886, 887].map(height => stFormsAt(1536, height))
+        .concat([stFormsAt(1279, 662), stFormsAt(1280, 662)]), [
+        'not drawn', 'small, 6 rows, a pair', 'small, 6 rows, a pair', 'medium, 6 rows, a pair',
+        'medium, 6 rows, a pair', 'wide, 6 rows, a pair', 'wide, 6 rows, a pair', 'wide, 7 rows, in bands',
+        'wide, 9 rows, in bands', 'wide, 10 rows, in bands', 'not drawn', 'small, 6 rows, a pair',
     ]);
 });
 

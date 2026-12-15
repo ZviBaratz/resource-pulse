@@ -196,8 +196,12 @@ const UNLISTED_SESSION_ROWS = Object.freeze([
 ]);
 /** The session a click on "N waiting on you" goes to: the waiting bay's first, the longest wait. */
 const LONGEST_WAITING_SESSION_ID = 'w1:p2';
-/** The fake pulse client's latest readings: PSI's avg10 by resource, in percent, and its CPU history's fractions. */
+/**
+ * The fake pulse client's latest readings: PSI's avg10 by resource, in percent, the CPU's busy share and its clusters'
+ * now, as the CPU lane's tooltip spells them out, and its CPU history's fractions.
+ */
 const PRESSURE_AVG10_PERCENT = Object.freeze({cpu: 12.4, memory: 0, io: 3});
+const CPU_NOW = Object.freeze({cpuBusyPercent: 37, cpuClusters: {performancePercent: 58, efficiencyPercent: 12}});
 const CPU_HISTORY_FRACTIONS = Object.freeze([0.1, 0.43, 0.2]);
 const LAST_GOOD_CLOCK_LABEL = '10:00';
 /** A measurer's lengths whose floor (500 + 5 headings of 24) stands above the cap. */
@@ -1286,7 +1290,7 @@ function buildExtensionParts(shell) {
         // Live, with a latest Sample's pressure and a CPU history, as a lane's and a wait's tooltips read them.
         isLive: true,
         lastGoodClockLabel: LAST_GOOD_CLOCK_LABEL,
-        latestSnapshot: {pressureAvg10: {...PRESSURE_AVG10_PERCENT}},
+        latestSnapshot: {pressureAvg10: {...PRESSURE_AVG10_PERCENT}, ...CPU_NOW},
         cpuHistory: {values: () => [...CPU_HISTORY_FRACTIONS]},
         // Whether a Sample comes right after the next listener is added, and a frame after it; a row turns it on.
         isNextSampleComing: false,
@@ -2754,7 +2758,7 @@ async () => {
     const cpuWaitText = textOf(captionTooltipLines(MachineCaption.CPU_WAIT, readings));
     const cpuLaneText = textOf(laneTooltipLines(MonitorLane.CPU, {
         values: [...CPU_HISTORY_FRACTIONS], isLive: true, lastGoodClockLabel: LAST_GOOD_CLOCK_LABEL,
-        isActivatable: true,
+        isActivatable: true, snapshot: CPU_NOW,
     }));
     const moreLineText = textOf(moreLineTooltipLines(sessionsByUrgency(UNLISTED_SESSION_ROWS)));
     const sessionRowText = textOf(sessionTooltipLines(LISTED_SESSION_ROWS[0]));

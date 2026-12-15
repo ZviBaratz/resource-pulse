@@ -939,12 +939,12 @@ out as without it, and comes with the tile once a sampler serves it.
 both equal to what Mutter's DisplayConfig reports; else the only monitor; else the largest one that is not
 primary. It is chosen again whenever the monitors change, so an undock moves the cockpit to the monitor that is
 left. The cockpit is drawn where one of its arrangements fits that monitor's work area ("The composition", below).
-For the template, at GNOME's default text size, that is a work area of at least 1229 × 664 with the two groups side
-by side, or 619 × 984 with them stacked: so a 1536 × 960 laptop panel draws it, under its top bar too, a 1280 × 720
+For the template, at GNOME's default text size, that is a work area of at least 1280 × 662 with the two groups side
+by side, or 648 × 982 with them stacked: so a 1536 × 960 laptop panel draws it, under its top bar too, a 1280 × 720
 one does, and so does a monitor turned upright. Where no arrangement fits, the desktop card is drawn top right
 instead, as with no layout, and the journal says so once, naming the least work area with the groups side by side
 and the least with them stacked, each where that arrangement draws the layout; the one-row arrangement is never
-named (`the cockpit needs a work area at least 1229x664, or 619x984 with its groups stacked, for this
+named (`the cockpit needs a work area at least 1280x662, or 648x982 with its groups stacked, for this
 layout`). The remedy is fewer cards in `cockpit.json`, a smaller text size, or a larger monitor, and not fewer
 columns: a group's `columns` is read and arranges nothing. The cockpit comes back when it fits again, at a dock. An
 edit to the layout made while the cockpit is held back draws it as soon as the service hears it, if the new layout
@@ -980,7 +980,7 @@ this order, and the first that fits is placed in the work area, inside a margin 
 - **One row,** on a work area wider than 2.2 to 1: every tile in one row. For the template, from 2944 px of width
   (a 3440 × 1440 monitor).
 - **Side by side:** the group that holds `sessions` in a column of its own beside the other groups, which share
-  one. For the template, from 1229 px of width.
+  one. For the template, from 1280 px of width.
 - **Stacked:** every group in one column. On a work area taller than it is wide, where side by side would hold one
   column of sessions at the most (for the template, up to 1593 px of width), it is tried before side by side.
 
@@ -995,7 +995,7 @@ every arrangement, never from its width.
 
 Nothing scales. A work area larger than the composition needs adds margin: with the template side by side the
 composition is at most 1551 × 839 with one column of sessions held, 2046 × 839 with two and 2561 × 839 with three.
-Inside an arrangement each tile takes the form its room allows. With the template side by side: from 664 px of
+Inside an arrangement each tile takes the form its room allows. With the template side by side: from 662 px of
 height the monitor stands in its small form over Heaviest with six rows and Connections as a list beside it; from
 686 the monitor is in its medium form and from 719 in its wide one; from 815 the three stand as bands, one over the
 next, Connections in one line, and Heaviest gains a row every 24 px up to ten at 887. The Sessions tile is as tall
@@ -1062,11 +1062,16 @@ line of Sessions, and a check, "+N more" or "held" on the checks queue.
   shows more of the lane it lands on ("Take me there", below); the desktop card itself takes no click. Pointing at
   its plots reads the moment under the pointer, in every lane at once ("The moment under the pointer", below). Each
   lane's tooltip, on its present in the now column (CPU's or memory's figure and the lines under it, a meter's row
-  while the sampler publishes a pressure history, the agents line), gives its peak over the five minutes it draws
-  and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`, `Memory: peak 16.0 GiB, 3m ago`,
-  `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the agents strip's the most
-  sessions working at once. While the sampler is silent, each says since when it has had no data, as the tile does:
-  `CPU: no data since 14:02`. Its last line says where a click goes: `↗ Resources`.
+  while the sampler publishes a pressure history, the agents line), first spells out the short forms shown there,
+  from the same reading (`lib/nowColumnLines.js`): `37% busy` and `performance cores 58%, efficiency cores 12%` for
+  CPU's `P 58 · E 12`; `24.1 GiB used of 30.3` and `1.6 GiB swapped, held in 0.4 GiB of memory` for memory's
+  `swap 1.6 · 0.4 in RAM`, with `and 0.8 GiB swapped to disk`, `nothing swapped` or `swap: no reading` as its lines
+  say; `stalled 12% of the last 10 s waiting for the CPU` for a meter's `cpu 12%`. A part with no reading now spells
+  out nothing, and the agents line says itself in full already. Then it gives its peak over the five minutes it
+  draws and how long ago that was, the newest of equal peaks: `CPU: peak 43%, 1m ago`, `Memory: peak 16.0 GiB, 3m
+  ago`, `CPU wait: peak 31%, 40s ago` (`now` where the peak is the newest sample), and the agents strip's the most
+  sessions working at once. While the sampler is silent, each says only since when it has had no data, as the tile
+  does: `CPU: no data since 14:02`. Its last line says where a click goes: `↗ Resources`.
 - **Heaviest** (`heaviestTile.js`) puts the sampler's two rankings side by side, "by CPU" and "by memory"
   ([Every number, defined](#every-number-defined)): a name, a bar against the largest of its own ranking (teal for
   CPU, purple for memory; an idle machine's rows read 0 %, each bar its 1 px mark) and the value. By CPU the value
@@ -1574,7 +1579,7 @@ shell's journal:
 - `resource-pulse: could not draw the cockpit layer, so the card is drawn top right: <error>`: the cockpit's
   layer could not be built, rebuilt or placed from the service's layout
   ([Drawing the cockpit](#drawing-the-cockpit)).
-- `resource-pulse: the cockpit needs a work area at least 1229x664, or 619x984 with its groups stacked, for this
+- `resource-pulse: the cockpit needs a work area at least 1280x662, or 648x982 with its groups stacked, for this
   layout (it is <width>x<height>), so the card is drawn top right`: no arrangement of the layout fits the cockpit
   monitor's work area. It is written once as that begins. Where the layout names its monitor and there is more
   than one, it waits until Mutter has said which monitor is which (an answer that fails counts); otherwise it
@@ -1708,7 +1713,7 @@ refuses the run before either service starts.
   inside the margin the cockpit keeps at any size. `perf`'s header names the run's size and scale: the figures under
   [What it costs](#what-it-costs) are for the default size at scale 1 unless they name another.
 - `perf` and `check cockpit` judge the cockpit, so they need a stage whose work area holds the fixture's layout (the
-  template's: at the default text size, at least 1229 × 664 with its groups side by side or 619 × 984 stacked,
+  template's: at the default text size, at least 1280 × 662 with its groups side by side or 648 × 982 stacked,
   [Drawing the cockpit](#drawing-the-cockpit)); on a smaller one the cockpit is held back, `perf` stops with exit 2
   and `check cockpit` finds no layer.
 
@@ -2730,7 +2735,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1916 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1923 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (71 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
