@@ -401,6 +401,8 @@ cockpit_usec_before() { printf '%s' "$(( STATUS_NOW_USEC - $1 * STATUS_USEC_PER_
 # cockpit_state_json <sessions age> <network age> <mounts age> [<configError as JSON> [<latest publish age>]]:
 # ages in seconds before now; "absent" leaves that source out, as a service from
 # before it would. configError defaults to null, the latest publish to 4 s ago.
+# The cockpit service now always sends its sessions as null; the fixture still
+# gives them an object, so a row can show the status script never reads it.
 cockpit_state_json() {
   local config_error_json="${4:-null}" publish_age_seconds="${5:-$COCKPIT_FRESH_PUBLISH_AGE_SECONDS}"
   local sessions_json network_json mounts_json source_list
@@ -514,8 +516,8 @@ check "the table's copies of the status script's bounds are the values it gives 
 # RESOURCE_PULSE_ROOT is left unset, so the status script runs its default root, this checkout (the parent of its own
 # directory), where it finds the closure helper and the build script; a row may set it.
 # The cockpit unit keeps the stub's default (skipped) unless a row says otherwise. The sampler answers GetSessions with
-# no sessions sample yet, so a row that makes the cockpit active judges the cockpit's own sessions unless it says
-# otherwise.
+# no sessions sample yet, so a row that makes the cockpit active judges no sessions unless it says otherwise: they are
+# judged from the sampler alone, never from the cockpit's GetState.
 STATUS_REPORT_STUB_DEFAULTS=(STATUS_REPORT_SHELL_STATE=ACTIVE STATUS_REPORT_SERVICE_ACTIVE_STATE=active
   STATUS_REPORT_GDBUS_MODE=answer "STATUS_REPORT_STATE_JSON=$(state_json_sampled 3)"
   STATUS_REPORT_COCKPIT_GDBUS_MODE=answer "STATUS_REPORT_COCKPIT_STATE_JSON=$(cockpit_state_json 3 3 2)"
@@ -1470,7 +1472,7 @@ check "the status script: an active cockpit shows its protocol, the age of its l
 # each read from its own object: mounts comes last, so a read of the first
 # stamp in the sources for every source would find none stale.
 cockpit_stale_summary=""
-for stale_case in "at-limit:3 3 90" "past-limit:3 3 91" "two:16 3 91" "network-absent:3 absent 91"; do
+for stale_case in "at-limit:3 3 90" "past-limit:3 3 91" "two:3 31 91" "network-absent:3 absent 91"; do
   read -r -a stale_case_ages <<<"${stale_case#*:}"
   status_report_run "$ASKED_FOR_SETTING" true STATUS_REPORT_COCKPIT_ACTIVE_STATE=active \
     "STATUS_REPORT_COCKPIT_STATE_JSON=$(cockpit_state_json "${stale_case_ages[@]}")"
@@ -1478,7 +1480,7 @@ for stale_case in "at-limit:3 3 90" "past-limit:3 3 91" "two:16 3 91" "network-a
 done
 check "the status script: a cockpit source last sampled more than three of its intervals ago is listed as stale, read from its own object; exactly three is not, and one GetState does not carry is not listed" \
   "$cockpit_stale_summary" \
-  "at-limit=[active, protocol 1, last publish 4 s ago, stale: none]/0 past-limit=[active, protocol 1, last publish 4 s ago, stale: mounts]/0 two=[active, protocol 1, last publish 4 s ago, stale: sessions, mounts]/0 network-absent=[active, protocol 1, last publish 4 s ago, stale: mounts]/0 "
+  "at-limit=[active, protocol 1, last publish 4 s ago, stale: none]/0 past-limit=[active, protocol 1, last publish 4 s ago, stale: mounts]/0 two=[active, protocol 1, last publish 4 s ago, stale: network, mounts]/0 network-absent=[active, protocol 1, last publish 4 s ago, stale: mounts]/0 "
 
 # configError is the parser's text (FULL_STATE's holds apostrophes, so gdbus
 # prints the reply in double quotes; another holds JSON-escaped quotes), or
@@ -1716,10 +1718,13 @@ check "the status script: an active cockpit makes exactly two more gdbus calls t
   "$cockpit_gdbus_summary" \
   "skipped=2 active=4 cockpit-call=[gdbus call --session --dest io.github.zvibaratz.ResourcePulse.Cockpit1 --object-path /io/github/zvibaratz/ResourcePulse/Cockpit1 --method io.github.zvibaratz.ResourcePulse.Cockpit1.GetState --timeout $UNHURRIED_REPLY_TIMEOUT_SECONDS] sessions-call=[gdbus call --session --dest io.github.zvibaratz.ResourcePulse1 --object-path /io/github/zvibaratz/ResourcePulse1 --method io.github.zvibaratz.ResourcePulse.Sessions1.GetSessions --timeout $UNHURRIED_REPLY_TIMEOUT_SECONDS]"
 
-# The sessions are judged as the extension draws them: from the sampler's GetSessions while it serves a sessions
-# object, and the line says so; from the cockpit's own GetState otherwise. Each case pairs a fresh side with a stale one
-# (16 s, past three 5 s intervals), so a verdict read from the wrong side shows.
+# The sessions are judged from the sampler's GetSessions alone, while it serves a sessions object, and the line says so;
+# the cockpit service samples none, so they are never judged from its GetState, and with no sessions sample yet they are
+# not judged at all. Each case pairs a fresh side with a stale one (16 s, past three 5 s intervals), so a verdict read
+# from the wrong side shows.
 SESSIONS_FROM_SAMPLER_TEXT='sessions from the sampler'
+# What no ⚠ about GetSessions may say any more: the cockpit service samples no sessions, so none comes from it.
+COCKPIT_SESSIONS_SOURCE_TEXT='resource-pulse-cockpit.service'
 # add_sessions_judged_cell <name> <sampler's sessions age, or null> <cockpit's sessions age>: adds the cockpit's line
 # and the ⚠ count, for an active cockpit whose network and mounts are fresh, to sessions_judged_summary.
 add_sessions_judged_cell() {
@@ -1732,9 +1737,9 @@ sessions_judged_summary=""
 add_sessions_judged_cell sampler-fresh 3 16
 add_sessions_judged_cell sampler-stale 16 3
 add_sessions_judged_cell no-sample-yet null 16
-check "the status script judges the sessions from the sampler's GetSessions while it serves a sessions object, saying so on the cockpit's line, and from the cockpit's own while the sampler has none yet, as the extension draws them" \
+check "the status script judges the sessions from the sampler's GetSessions while it serves a sessions object, saying so on the cockpit's line, and not at all while the sampler has none yet, never from the cockpit's GetState" \
   "$sessions_judged_summary" \
-  "sampler-fresh=[active, protocol 1, last publish 4 s ago, $SESSIONS_FROM_SAMPLER_TEXT, stale: none]/0 sampler-stale=[active, protocol 1, last publish 4 s ago, $SESSIONS_FROM_SAMPLER_TEXT, stale: sessions]/0 no-sample-yet=[active, protocol 1, last publish 4 s ago, stale: sessions]/0 "
+  "sampler-fresh=[active, protocol 1, last publish 4 s ago, $SESSIONS_FROM_SAMPLER_TEXT, stale: none]/0 sampler-stale=[active, protocol 1, last publish 4 s ago, $SESSIONS_FROM_SAMPLER_TEXT, stale: sessions]/0 no-sample-yet=[active, protocol 1, last publish 4 s ago, stale: none]/0 "
 
 # The first GetSessions starts the sampler's sampling of the sessions for the rest of its life, so the sampler is asked
 # it only while the cockpit service is active and answered GetState, and the sampler itself answered GetState: never on
@@ -1760,28 +1765,31 @@ check "the status script asks the sampler GetSessions only while the cockpit ser
   "skipped=0 not-installed=0 failed=0 cockpit-silent=0 sampler-silent=0 sampler-inactive=0 both-answer=1 "
 
 # A sampler from before it served the sessions refuses GetSessions (UnknownMethod, or UnknownInterface, as the
-# extension reads either), and the extension then draws the cockpit's sessions: one ⚠ saying so, with the rebuild and
-# the restart, and the cockpit's own sessions judged (stale here, the sampler's never read).
-OLDER_SAMPLER_SESSIONS_LINE="resource-pulse.service runs a sampler program from before it served the sessions (GetSessions is unknown to it), so the extension draws them from resource-pulse-cockpit.service, as before — run bash $REPO_ROOT/scripts/resource-pulse-sampler-build.sh, then systemctl --user try-restart resource-pulse.service (its histories start again)"
+# extension reads either), and the extension then draws no sessions: one ⚠ naming the older sampler and saying so,
+# with the rebuild and the restart, never that they come from the cockpit service, and no sessions judged (the
+# cockpit's GetState carries stale ones here, which are never read).
+OLDER_SAMPLER_SESSIONS_LINE="resource-pulse.service runs a sampler program from before it served the sessions (GetSessions is unknown to it), so the extension draws no sessions until it is rebuilt and restarted — run bash $REPO_ROOT/scripts/resource-pulse-sampler-build.sh, then systemctl --user try-restart resource-pulse.service (its histories start again)"
 # add_older_sampler_cell <name> <GetSessions mode>: adds the ⚠ naming the older sampler, the cockpit's line and the ⚠
 # count to older_sampler_summary.
 add_older_sampler_cell() {
   status_report_run "$ASKED_FOR_SETTING" true STATUS_REPORT_COCKPIT_ACTIVE_STATE=active \
     "STATUS_REPORT_SESSIONS_GDBUS_MODE=$2" "STATUS_REPORT_COCKPIT_STATE_JSON=$(cockpit_state_json 16 3 2)"
-  older_sampler_summary+="$1=$(status_warnings_naming "$OLDER_SAMPLER_SESSIONS_LINE")/[$(status_cockpit_line)]"
+  older_sampler_summary+="$1=$(status_warnings_naming "$OLDER_SAMPLER_SESSIONS_LINE")"
+  older_sampler_summary+="/$(status_warnings_naming "$COCKPIT_SESSIONS_SOURCE_TEXT")/[$(status_cockpit_line)]"
   older_sampler_summary+="/$(status_warning_count) "
 }
 older_sampler_summary=""
 add_older_sampler_cell unknown-method refuse-method
 add_older_sampler_cell unknown-interface refuse-interface
-check "the status script names a sampler that refuses GetSessions (one from before it served the sessions), says the extension draws them from the cockpit service, gives the rebuild and the restart, and judges the cockpit's own sessions" \
+check "the status script names a sampler that refuses GetSessions (one from before it served the sessions), says the extension draws no sessions until it is rebuilt and restarted, gives the rebuild and the restart, never says they come from the cockpit service, and judges no sessions" \
   "$older_sampler_summary" \
-  "unknown-method=1/[active, protocol 1, last publish 4 s ago, stale: sessions]/1 unknown-interface=1/[active, protocol 1, last publish 4 s ago, stale: sessions]/1 "
+  "unknown-method=1/0/[active, protocol 1, last publish 4 s ago, stale: none]/1 unknown-interface=1/0/[active, protocol 1, last publish 4 s ago, stale: none]/1 "
 
 # A sampler that answered GetState but does not answer GetSessions (within the call limit, which its ⚠ names, so the
-# run is at the status script's own), or answers it with another error, is one ⚠ naming its journal, never the older
-# sampler's, and the cockpit's own sessions are judged.
-SAMPLER_SILENT_SESSIONS_LINE="resource-pulse.service answered GetState but not GetSessions (no reply within $STATUS_CALL_LIMIT_SECONDS s, or an error), so the sessions are judged here from resource-pulse-cockpit.service's — journalctl --user -u resource-pulse.service -e"
+# run is at the status script's own), or answers it with another error, is one ⚠ naming its journal and saying the
+# sessions cannot be judged, never the older sampler's nor that they are judged from the cockpit service's, and no
+# sessions are judged (the cockpit's GetState carries stale ones here, which are never read).
+SAMPLER_SILENT_SESSIONS_LINE="resource-pulse.service answered GetState but not GetSessions (no reply within $STATUS_CALL_LIMIT_SECONDS s, or an error), so the sessions cannot be judged here — journalctl --user -u resource-pulse.service -e"
 # add_silent_sessions_cell <name> <GetSessions mode>: adds its ⚠, the older sampler's, the cockpit's line and the ⚠
 # count to silent_sessions_summary.
 add_silent_sessions_cell() {
@@ -1789,15 +1797,16 @@ add_silent_sessions_cell() {
     STATUS_REPORT_COCKPIT_ACTIVE_STATE=active "STATUS_REPORT_SESSIONS_GDBUS_MODE=$2" \
     "STATUS_REPORT_COCKPIT_STATE_JSON=$(cockpit_state_json 16 3 2)"
   silent_sessions_summary+="$1=$(status_warnings_naming "$SAMPLER_SILENT_SESSIONS_LINE")"
-  silent_sessions_summary+="/$(status_warnings_naming 'from before it served the sessions')/[$(status_cockpit_line)]"
+  silent_sessions_summary+="/$(status_warnings_naming 'from before it served the sessions')"
+  silent_sessions_summary+="/$(status_warnings_naming "$COCKPIT_SESSIONS_SOURCE_TEXT")/[$(status_cockpit_line)]"
   silent_sessions_summary+="/$(status_warning_count) "
 }
 silent_sessions_summary=""
 add_silent_sessions_cell hangs hang
 add_silent_sessions_cell other-error fail
-check "the status script: a sampler that does not answer GetSessions within the call limit, or answers it with an error other than a refusal, is one ⚠ naming its journal, never the older sampler's, and the cockpit's own sessions are judged" \
+check "the status script: a sampler that does not answer GetSessions within the call limit, or answers it with an error other than a refusal, is one ⚠ naming its journal and saying the sessions cannot be judged, never the older sampler's nor the cockpit's sessions, and no sessions are judged" \
   "$silent_sessions_summary" \
-  "hangs=1/0/[active, protocol 1, last publish 4 s ago, stale: sessions]/1 other-error=1/0/[active, protocol 1, last publish 4 s ago, stale: sessions]/1 "
+  "hangs=1/0/0/[active, protocol 1, last publish 4 s ago, stale: none]/1 other-error=1/0/0/[active, protocol 1, last publish 4 s ago, stale: none]/1 "
 
 # The checks line, from the sampler's GetChecks while it answered GetState: its running and waiting counts, the hold's
 # age while the queue is held, a machine with no checks-gate, and checks the sampler could not read. A label holding

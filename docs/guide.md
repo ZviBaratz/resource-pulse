@@ -503,16 +503,16 @@ with `--print`. A nested run gives it the run's fixture
 ([Trying changes in a nested shell](#trying-changes-in-a-nested-shell)).
 
 **In the status report.** While the cockpit service is active, and the sampler is active and answered `GetState`, the
-status report asks the sampler `GetSessions` too, and judges the sessions' staleness from its answer while it carries a
-sessions object, as the extension then draws them; its `cockpit:` line then says `sessions from the sampler` before
-`stale:` ([Checking that it runs](#checking-that-it-runs)). It never asks on a machine without the cockpit, since the
-first `GetSessions` starts the sampling for good. A sampler with no sessions sample yet answers null; the extension
-then falls back to `Cockpit1`'s sessions, which the cockpit service leaves null, so it draws none until the first
-sample, and the report judges the cockpit service's. A sampler from before it served the sessions is a
-⚠ (`resource-pulse.service runs a sampler program from before it served the sessions (GetSessions is unknown to it),
-so the extension draws them from resource-pulse-cockpit.service, as before`, then the build and a `try-restart`), and
-one that gives `GetSessions` no reply within 3 s, or an error, another, naming its journal; the cockpit service's
-sessions are judged in both.
+status report asks the sampler `GetSessions` too, and judges the sessions' staleness from its answer alone, while it
+carries a sessions object, as the extension then draws them; its `cockpit:` line then says `sessions from the sampler`
+before `stale:` ([Checking that it runs](#checking-that-it-runs)). It never asks on a machine without the cockpit, since
+the first `GetSessions` starts the sampling for good. The cockpit service samples no sessions, so the report never judges
+them from its `GetState`. A sampler with no sessions sample yet answers null; the extension then falls back to
+`Cockpit1`'s sessions, which the cockpit service leaves null, so it draws none until the first sample, and the report
+judges none. A sampler from before it served the sessions is a ⚠ (`resource-pulse.service runs a sampler program from
+before it served the sessions (GetSessions is unknown to it), so the extension draws no sessions until it is rebuilt and
+restarted`, then the build and a `try-restart`), and one that gives `GetSessions` no reply within 3 s, or an error,
+another, saying the sessions cannot be judged and naming its journal; no sessions are judged in either.
 
 ### The checks queue the sampler serves
 
@@ -848,7 +848,8 @@ publishes the `configError` `missing`. The sources are served either way.
 - `active` comes from `GetState`. The last publish is the latest `Changed`, or the start, so a quiet
   service's can be long ago, which is no fault. `stale:` names each stale source (`stale: sessions, mounts`).
   While the sampler serves the sessions, they are judged from its `GetSessions` and the line reads
-  `active, protocol 1, last publish 4 s ago, sessions from the sampler, stale: none`
+  `active, protocol 1, last publish 4 s ago, sessions from the sampler, stale: none`; otherwise they are not judged,
+  since the cockpit service samples none
   ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
 - These come with a ⚠ naming the remedy:
   - `failed (not running)` and `activating (auto-restart: restarting after a failure)`: its journal;
@@ -1494,8 +1495,9 @@ followed first); `RESOURCE_PULSE_ROOT` names another checkout.
 - `checks:`, while the sampler answered `GetState`, is the checks queue it serves, from `GetChecks`; its forms are in
   [The checks queue the sampler serves](#the-checks-queue-the-sampler-serves).
 - `cockpit:` is the cockpit service's line; its forms are in [The cockpit service](#the-cockpit-service). While the
-  cockpit service is active, the sampler is also asked `GetSessions`, bounded as `GetState` is, and the sessions are
-  judged from it while it serves them ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
+  cockpit service is active and answered `GetState`, and the sampler answered `GetState`, the sampler is also asked
+  `GetSessions`, bounded as `GetState` is, and the sessions are judged from it alone while it serves them
+  ([The sessions the sampler serves](#the-sessions-the-sampler-serves)).
 - A ⚠ line follows, with its own remedy, for each of:
   - the service **failed**, or is **restarting after an unplanned end** (`auto-restart`): its journal;
   - while the extension is enabled (and not also disabled), from the first login after linking on:
@@ -1507,8 +1509,9 @@ followed first); `RESOURCE_PULSE_ROOT` names another checkout.
   - it does **not answer**, or it has **not sampled for more than 6 s**, compared to the
     microsecond as the extension does (it shows no data then);
   - while the cockpit service is active, it **runs a sampler from before it served the sessions** (it refuses
-    `GetSessions`, and the extension draws the cockpit service's sessions, as before: build and `try-restart`), or it
-    answered `GetState` but **not `GetSessions`** (no reply within 3 s, or an error: its journal);
+    `GetSessions`, and the extension draws no sessions until it is rebuilt and restarted: build and `try-restart`), or
+    it answered `GetState` but **not `GetSessions`** (no reply within 3 s, or an error, so the sessions cannot be
+    judged: its journal);
   - it **runs an older program** than the one installed: the installed sampler program
     (`~/.local/lib/resource-pulse/resource-pulse-sampler`, followed through a link) changed after the
     unit started, as when the refresh step's restart failed (`systemctl --user try-restart
