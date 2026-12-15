@@ -203,12 +203,12 @@ CHECK_TILE_HEIGHT_PX=348
 CHECK_CAPTIONS_ROW_COUNT=1
 # The replay's state as GetState answers it, its snapshot's two rankings two entries each (apps-rows gives their names
 # to the in-shell request); and a state from a replay before the rankings, its winners alone.
-CHECK_REPLAY_CPU_RANKING='[{"groupKey":"app.slice/chromium","name":"Chromium","cpuPercent":30},'
-CHECK_REPLAY_CPU_RANKING+='{"groupKey":"app.slice/herdr-server.service","name":"herdr agents","cpuPercent":7.5}]'
-CHECK_REPLAY_MEMORY_RANKING='[{"groupKey":"app.slice/herdr-server.service","name":"herdr agents","memoryBytes":16857746636},'
-CHECK_REPLAY_MEMORY_RANKING+='{"groupKey":"app.slice/chromium","name":"Chromium","memoryBytes":4509715660}]'
-CHECK_REPLAY_WINNERS='"topCpu":{"groupKey":"app.slice/chromium","name":"Chromium","cpuPercent":30},'
-CHECK_REPLAY_WINNERS+='"topMemory":{"groupKey":"app.slice/herdr-server.service","name":"herdr agents","memoryBytes":16857746636}'
+CHECK_REPLAY_CPU_RANKING='[{"groupKey":"app:chromium","name":"Chromium","cpuPercent":30},'
+CHECK_REPLAY_CPU_RANKING+='{"groupKey":"unit:herdr-server","name":"herdr agents","cpuPercent":7.5}]'
+CHECK_REPLAY_MEMORY_RANKING='[{"groupKey":"unit:herdr-server","name":"herdr agents","memoryBytes":16857746636},'
+CHECK_REPLAY_MEMORY_RANKING+='{"groupKey":"app:chromium","name":"Chromium","memoryBytes":4509715660}]'
+CHECK_REPLAY_WINNERS='"topCpu":{"groupKey":"app:chromium","name":"Chromium","cpuPercent":30},'
+CHECK_REPLAY_WINNERS+='"topMemory":{"groupKey":"unit:herdr-server","name":"herdr agents","memoryBytes":16857746636}'
 CHECK_REPLAY_STATE_WITHOUT_RANKINGS="{\"protocol\":1,\"sequence\":3,\"snapshot\":{\"apps\":{$CHECK_REPLAY_WINNERS}}}"
 CHECK_REPLAY_APPS_OPTIONS='{"cpuNames":["Chromium","herdr agents"],"memoryNames":["herdr agents","Chromium"]}'
 # answers_with <name> <file name> <answer>... copies the healthy answers to a directory of its own, replaces those

@@ -32,6 +32,20 @@ import {
 } from './nested/systemdStandIn.js';
 
 const RUN_DIR = '/run/user/1000/rpn.Abc12345';
+/** The probe window's source and the run's own desktop files, beside the replay's generator. */
+const PROBE_WINDOW_URI = GLib.uri_resolve_relative(import.meta.url, './nested/probe-window.js', GLib.UriFlags.NONE);
+const NESTED_APPLICATIONS_URI =
+    GLib.uri_resolve_relative(import.meta.url, './nested/applications/', GLib.UriFlags.NONE);
+/** The shape of the sampler's group keys (lib/appGroups.js groupKeyOfLeaf): a kind, then a name with no path in it. */
+const SAMPLER_GROUP_KEY_PATTERN = /^(?:app|snap|unit):[^/]+$|^docker:docker$/;
+/**
+ * The rows Heaviest shows at any row count: well under the fewest a layout gives a ranking
+ * (lib/cockpitCompositionSizes.js leastRowCount, 6 by default), so the rows a nested run's clicks need show however
+ * the layout sizes the tile.
+ */
+const HEAVIEST_ROWS_AT_ANY_COUNT = 3;
+/** The calculator perf opens a window of (scripts/resource-pulse-nested.sh PERF_WINDOW_COMMAND_NAME), by its app. */
+const CALCULATOR_GROUP_KEY = 'app:org.gnome.Calculator';
 /** The replay service's file, read as text by its row. */
 const REPLAY_SERVICE_URI = GLib.uri_resolve_relative(import.meta.url, './nested/replay-service.js', GLib.UriFlags.NONE);
 /** The sampler's constants, where its ranking length is set. */
@@ -57,8 +71,8 @@ const TEN_CPU_BUSY_PERCENT = 10;
  * busy), written out: the rankings must leave them as they were.
  */
 const WINNERS_AT_TEN_CPU_BUSY_PERCENT = {
-    topCpu: {groupKey: 'app.slice/chromium', name: 'Chromium', cpuPercent: 6},
-    topMemory: {groupKey: 'app.slice/herdr-server.service', name: 'herdr agents', memoryBytes: 15.7 * BYTES_PER_GIBIBYTE},
+    topCpu: {groupKey: 'app:chromium', name: 'Chromium', cpuPercent: 6},
+    topMemory: {groupKey: 'unit:herdr-server', name: 'herdr agents', memoryBytes: 15.7 * BYTES_PER_GIBIBYTE},
 };
 /** A state payload's fields other than the snapshot, as the real service sends them before its first Sample. */
 const STATE_PAYLOAD_REST = Object.freeze({
@@ -303,6 +317,41 @@ test('replay: the apps a snapshot carries reach the extension\'s reader (lib/pro
     const sentApps = replayGeneratorModule.replayApps(BUSY_CPU_BUSY_PERCENT);
     const statePayload = buildStatePayload({...STATE_PAYLOAD_REST, snapshot: {apps: sentApps}});
     assertEqual(parseStatePayload(statePayload).snapshot.apps, sentApps);
+});
+
+/**
+ * @param {string} uri - A file's URI.
+ * @returns {string} The file's text.
+ */
+function textOfUri(uri) {
+    const [, fileBytes] = GLib.file_get_contents(GLib.filename_from_uri(uri)[0]);
+    return new TextDecoder().decode(fileBytes);
+}
+
+test('replay: every app\'s group key has the sampler\'s shape; two are apps every nested run has, which can have a ' +
+    'window there: the probe window\'s app, in the first rows of both rankings, whose desktop file the run carries ' +
+    'shown to the shell and whose id probe-window.js takes as its app id, and the calculator perf opens', () => {
+    const {cpuRanking, memoryRanking} = replayGeneratorModule.replayApps(TEN_CPU_BUSY_PERCENT);
+    const {PROBE_WINDOW_APP_ID} = replayGeneratorModule;
+    const probeGroupKey = `app:${PROBE_WINDOW_APP_ID}`;
+    const firstRowKeys = ranking => ranking.slice(0, HEAVIEST_ROWS_AT_ANY_COUNT).map(entry => entry.groupKey);
+    const desktopFileText = textOfUri(`${NESTED_APPLICATIONS_URI}${PROBE_WINDOW_APP_ID}.desktop`);
+    assertEqual({
+        keysInTheSamplersShape: [...cpuRanking, ...memoryRanking].every(entry =>
+            SAMPLER_GROUP_KEY_PATTERN.test(entry.groupKey)),
+        probeInTheFirstRows: [firstRowKeys(cpuRanking).includes(probeGroupKey),
+            firstRowKeys(memoryRanking).includes(probeGroupKey)],
+        calculatorRanked: [cpuRanking, memoryRanking].map(ranking =>
+            ranking.some(entry => entry.groupKey === CALCULATOR_GROUP_KEY)),
+        desktopFileShown: /^Type=Application$/m.test(desktopFileText) && !/^Hidden=true$/m.test(desktopFileText),
+        probeWindowTakesTheId: /^GLib\.set_prgname\(PROBE_WINDOW_APP_ID\);$/m.test(textOfUri(PROBE_WINDOW_URI)),
+    }, {
+        keysInTheSamplersShape: true,
+        probeInTheFirstRows: [true, true],
+        calculatorRanked: [true, true],
+        desktopFileShown: true,
+        probeWindowTakesTheId: true,
+    });
 });
 
 /**

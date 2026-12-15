@@ -1700,7 +1700,8 @@ other access): a private runtime dir, HOME and XDG dirs, a private session bus t
 only dconf and a fake empty system bus with a fake GDM, both on path sockets inside the run
 directory (never abstract sockets, which any local process could reach), an `env -i` allowlist (no
 tokens, no live display or bus), nested settings that never lock, blank, use the network or check
-for extension updates, and the extension-update apps masked. Without `--replay`, `start` first builds the
+for extension updates, the extension-update apps masked, and an app of the run's own, the probe windows', which
+starts nothing. Without `--replay`, `start` first builds the
 sampler program, the unit's own, with `cargo build --release --locked` into this checkout's build directory
 (`scripts/resource-pulse-cargo-target-dir.sh`; `CARGO_BUILD_JOBS` caps it, 4 when unset), before any bus or
 shell starts, and copies it into the run as `bin/resource-pulse-sampler`, so a rebuild while the run lives
@@ -1730,7 +1731,14 @@ beside a context tag cuts a long one), each with an hour's state history ending 
 session waiting on you (four of them younger than the hour), and nine mounts, the two local disks first and one a share
 whose sizes did not answer, which its `noSizesReason` says (at the default size Connections is one line: that share
 first, by its amber icon, then the two local disks with their free space, and `+6 more`). The replay ranks ten
-apps by CPU and ten by memory, as the sampler publishes; Heaviest lists all ten of each.
+apps by CPU and ten by memory, as the sampler publishes; Heaviest lists all ten of each. Their group keys have the
+sampler's shape, and two name apps every nested run has, so their rows can go to a window: `Probe`, the app of the
+windows `window` and `check cockpit` open (`probe-window.js` takes as its app id the replay's `PROBE_WINDOW_APP_ID`,
+whose desktop file the run carries, shown to the shell but not in its app grid), in the first three rows of both
+rankings; and `Calculator`, `org.gnome.Calculator`, whose window `perf` opens. The others name no app of the nested
+session, so their rows go to Resources, unless the shell finds a window among their group's processes: the harness
+starts its windows in the cgroup of whatever launched it, so under a terminal multiplexer's service, `herdr agents`
+for one, that row may go to a probe window.
 It sends the three pressure histories as the sampler does. Its `strained` scenario plays busy's CPU
 walk under a 150 s cycle: 20 s calm, then cpu and io pressure past 25 % for 30 s and past 50 % for 30 s, 20 s past
 25 % again and 50 s calm, while swap on disk grows by 1 MiB a tick through the first minute of strain and then
@@ -1854,7 +1862,10 @@ sampler started, exactly as before.
   line is right only while the Sessions tile lists every session;
   the clicks, with two windows of its own (from another window's focus, from every window minimized, a reply naming no
   window, one not focused, two quick clicks, and a plate's "Waiting on you", one `FocusSession` for the session waiting
-  longest); cover and reveal, and between them one session more blocked in the fixture, which the top bar's disc must
+  longest), then Heaviest's row of the probe windows' app, which with every window minimized the pointer rests on until
+  it takes a click (without a system monitor installed it takes one only once the hover has found the app's window),
+  and whose click must bring the probe, that app's window used last, forward, not open Resources; cover and reveal,
+  and between them one session more blocked in the fixture, which the top bar's disc must
   count with every tile still frozen and no watch held (frozen is each part's own word, and a plate is judged by its own
   cover, as a tile is); its two windows tiled side by side with their seam across a tile, which together freeze every
   tile, then that seam opened by one pixel, which shows the tiles and plates that column crosses and no other, and
@@ -2796,7 +2807,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1990 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1993 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (72 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,
@@ -2824,7 +2835,7 @@ CI's steps, to every table.
   their verdict included.
 - `scripts/test-resource-pulse-nested-runs.sh` (73 checks): the harness's stop and start, the supervisor's exit, and
   the run start prepares: its buses, environment, services, build, fixture, checks queue and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (52 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (54 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (13 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.

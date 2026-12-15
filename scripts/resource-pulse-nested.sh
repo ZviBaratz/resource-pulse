@@ -27,7 +27,9 @@
 #   apps         the extension-update apps masked, so the shell sees no updater and never
 #                checks extensions.gnome.org (updatesSupported is false, which start confirms);
 #                allow-extension-installation stays on, because GNOME 50 skips the user
-#                extension dir, where both extensions are copied, without it
+#                extension dir, where both extensions are copied, without it; and one app
+#                of the run's own, the probe windows' (it starts nothing), so the replay's
+#                Heaviest row of it has a window to go to
 #   unsafe mode  only through a throwaway helper extension copied into the run's data dir,
 #                which refuses to act in any shell but this one
 #   service      the run's copy of the sampler program (the systemd unit's own: start builds
@@ -324,9 +326,14 @@
 #       focus, then herdr-probe, the fixture's one candidate); the clicks (from
 #       the decoy's focus, from every window minimized, a reply naming no window,
 #       one not focused, two quick clicks, and a plate's "Waiting on you", which
-#       focuses the session waiting longest); cover and reveal; two windows tiled side by side with their
-#       seam across a tile, then a one-pixel column opened at the seam and
-#       closed again; a source made stale and put back; the layout
+#       focuses the session waiting longest); a click on Heaviest's row of the
+#       probe window's app (probe-window.js takes the app id of a desktop file
+#       the run carries, and the replay ranks that app), hovered until the row
+#       takes a click (its look for the app's window has found one), which then
+#       brings its window forward and does not open Resources; cover and
+#       reveal; two windows tiled side by side with their seam across a tile,
+#       then a one-pixel column opened at the seam and closed again; a source
+#       made stale and put back; the layout
 #       taken away and given back (read once the dropdown opens: with no layer
 #       nothing of the cockpit is seen), then edited and put back, the layer it
 #       finds rebuilt each time; the dropdown (its "Waiting on you" too: its
@@ -1058,6 +1065,8 @@ readonly VISIBLE_NAME_SUFFIX='-visible'
 readonly DROPDOWN_NAME_SUFFIX='-dropdown'
 readonly LAYER_SURFACE='layer'
 readonly DROPDOWN_SURFACE='dropdown'
+# The layer's part that is Heaviest's row of a window's app (cockpit-check.js pointer-part, given the window's pid).
+readonly APP_ROW_PART='app-row'
 # lib/constants.js COCKPIT_DRAWN_CARD_IDS: the card ids this release draws, in its order; the fixture names others too.
 readonly COCKPIT_KNOWN_CARD_IDS_JSON='["system","apps","connections","sessions","checks"]'
 # composition-geometry's options, from the run's fixture as it was when the check started: its groups' captions, and
@@ -1274,10 +1283,13 @@ CHECK_VERDICT=""
 CHECK_DETAIL=""
 OPENED_WINDOW_PID=""
 CHECK_ROW_TOOLTIP_TEXT=""
-# The part point_at_part pointed at last: "true" while it shows; the session a click on it goes to; and whether
-# click_waiting_and_expect_probe_focused made its click (1, else empty).
+# The part point_at_part pointed at last: "true" while it shows; the session a click on it goes to; its middle on
+# the stage, where the pointer went (empty while it does not show); and whether click_waiting_and_expect_probe_focused
+# made its click (1, else empty).
 CHECK_PART_IS_SHOWN=""
 CHECK_PART_SESSION_ID=""
+CHECK_PART_X=""
+CHECK_PART_Y=""
 CHECK_WAITING_CLICK_MADE=""
 CHECK_PROBE_PID=""
 CHECK_DECOY_PID=""
@@ -6541,36 +6553,48 @@ point_at_session_row() {
 }
 
 #######################################
-# Print the options naming a part of a surface: {surface, part}.
+# Print the options naming a part of a surface: {surface, part}, and {pid}
+# when a pid is given.
 # Arguments:
 #   $1 - LAYER_SURFACE or DROPDOWN_SURFACE
 #   $2 - the part (tests/nested/cockpit-check.js pointer-part)
+#   $3 - optional: the pid of the window whose app's row APP_ROW_PART is
 #######################################
 part_options_json() {
-    jq -cn --arg surface "$1" --arg part "$2" '{surface: $surface, part: $part}'
+    if [[ -z "${3:-}" ]]; then
+        jq -cn --arg surface "$1" --arg part "$2" '{surface: $surface, part: $part}'
+        return
+    fi
+    jq -cn --arg surface "$1" --arg part "$2" --argjson pid "$3" '{surface: $surface, part: $part, pid: $pid}'
 }
 
 #######################################
 # Point at, and click a number of times on, a part of a surface (pointer-part,
 # asked again while bad: a draw may still be on its way). Keeps the last
 # answer; whether the part shows in CHECK_PART_IS_SHOWN ("true", else empty:
-# no "+N more" line shows, and none is then pointed at); and the session a
-# click on it goes to in CHECK_PART_SESSION_ID (empty for none).
+# no "+N more" line shows, and none is then pointed at); the session a click
+# on it goes to in CHECK_PART_SESSION_ID (empty for none); and its middle, where
+# the pointer went, in CHECK_PART_X and CHECK_PART_Y.
 # Arguments:
 #   $1 - LAYER_SURFACE or DROPDOWN_SURFACE
 #   $2 - the part
 #   $3 - click count (0 to point only)
+#   $4 - optional: for APP_ROW_PART, the pid of the window whose app's row it is
 #######################################
 point_at_part() {
-    local surface="$1" part="$2" click_count="$3"
+    local surface="$1" part="$2" click_count="$3" window_pid="${4:-}"
     CHECK_PART_IS_SHOWN=""
     CHECK_PART_SESSION_ID=""
-    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check pointer-part "$(part_options_json "$surface" "$part")"
+    CHECK_PART_X=""
+    CHECK_PART_Y=""
+    poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check pointer-part "$(part_options_json "$surface" "$part" "$window_pid")"
     [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]] || return 0
     CHECK_PART_IS_SHOWN="$(check_answer_field isShown)"
     CHECK_PART_SESSION_ID="$(check_answer_field sessionId)"
     [[ "$CHECK_PART_IS_SHOWN" == true ]] || return 0
-    drive_nested_pointer "$(check_answer_field x)" "$(check_answer_field y)" "$click_count"
+    CHECK_PART_X="$(check_answer_field x)"
+    CHECK_PART_Y="$(check_answer_field y)"
+    drive_nested_pointer "$CHECK_PART_X" "$CHECK_PART_Y" "$click_count"
 }
 
 #######################################
@@ -7092,7 +7116,8 @@ check_cockpit_click_steps() {
     local log_offset is_no_window_clicked=""
     if ! open_check_windows; then
         print_unjudged_steps "the check's windows could not be set up (see the windows step)" click click-log \
-            click-show-desktop click-no-window click-no-window-again click-not-focused click-twice plate-waiting-click
+            click-show-desktop click-no-window click-no-window-again click-not-focused click-twice plate-waiting-click \
+            heaviest-click
         return 0
     fi
     begin_check_step
@@ -7145,6 +7170,44 @@ check_cockpit_click_steps() {
     fi
     end_check_step plate-waiting-click "a click on the plate's \"Waiting on you\" made one FocusSession, for the \
 session waiting longest, and the probe came forward"
+    check_cockpit_heaviest_click_step
+}
+
+#######################################
+# Step 5b: a click on Heaviest's row of the probe window's app (the replay
+# ranks the app whose desktop file the run carries, and whose id the check's
+# windows take) goes to that app's window, not to Resources: with the probe
+# focused last and every window minimized, the click unminimizes and focuses
+# the probe, the app's window used last. The pointer rests on the row until it
+# takes a click, as a person's would: without a system monitor installed a row
+# takes one only once the look for its app's window that the hover starts has
+# found it, so a click sent with the move would land on a row that takes none.
+#######################################
+check_cockpit_heaviest_click_step() {
+    local probe_options
+    probe_options="$(pid_options_json "$CHECK_PROBE_PID")"
+    begin_check_step
+    ask_check activate-window "$probe_options"
+    note_setup_answer
+    poll_nested "$FOCUS_ANSWER_ATTEMPTS" ask_check focused-window "$probe_options"
+    note_setup_answer
+    minimize_check_windows
+    point_at_part "$LAYER_SURFACE" "$APP_ROW_PART" 0 "$CHECK_PROBE_PID"
+    note_answer
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        poll_nested "$STATE_SETTLE_ATTEMPTS" ask_check app-row-clickable "$probe_options"
+        note_answer
+    fi
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        drive_nested_pointer "$CHECK_PART_X" "$CHECK_PART_Y" 1
+        note_answer
+    fi
+    if [[ "$CHECK_VERDICT" == "$CHECK_OK_VERDICT" ]]; then
+        poll_nested "$FOCUS_ANSWER_ATTEMPTS" ask_check focused-window "$probe_options"
+        note_answer
+    fi
+    end_check_step heaviest-click "with every window minimized, a click on Heaviest's row of the probe window's app, \
+once it took one, brought the probe, that app's window used last, forward"
 }
 
 #######################################

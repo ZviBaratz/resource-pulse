@@ -17,11 +17,13 @@
 //   tooltip-shown {surface,             that surface's tooltip shown with that text, on screen, drawn above the tile
 //     tooltipText}                      (the layer) or the open menu (the dropdown)
 //   tooltip-hidden {surface}            that surface's tooltip not shown
-//   pointer-part {surface, part}        the middle of a part a pointer step hovers or clicks, recorded with its look
+//   pointer-part {surface, part, pid?}  the middle of a part a pointer step hovers or clicks, recorded with its look
 //                                       before the hover: on the layer a plate's 'waiting' or 'cpu-wait' cell, the
 //                                       monitor tile's 'cpu-lane' (the CPU lane's present in its now column, where
 //                                       the lane's tooltip shows) or 'cpu-plot' (the area over the CPU trace, where
-//                                       the moment shows), the Sessions tile's first shown 'more' line; on the open
+//                                       the moment shows), the Sessions tile's first shown 'more' line, Heaviest's
+//                                       'app-row' of the app of the window of options.pid (the first of its rows, by
+//                                       CPU then by memory, as the window's Wayland app id names the app); on the open
 //                                       dropdown its 'waiting' cell. Answers x, y, rect (the part's rectangle on the
 //                                       stage: for cpu-plot, perf --pointer's plot), isShown and sessionId, the
 //                                       session a click on "Waiting on you" goes to (the waiting bay's first). No
@@ -30,11 +32,16 @@
 //                                       it now (lib/cockpitTooltipLines.js), on screen, above the part or the open
 //                                       menu, and the hover changed none of the part's look; 'session-row', with no
 //                                       point first, judges the first session row's tooltip by its words alone;
-//                                       'cpu-plot', which shows the moment and no tooltip, is could-not-judge
-//   part-hover {surface, part,          that part of the layer (a part pointer-part names there) is hovered, or not,
-//     isHovered}                        as isHovered asks, by its actor's hover, which St keeps on a hover-tracked
-//                                       actor: perf --pointer's check that its pointer is on the CPU plot or off it.
+//                                       'cpu-plot', which shows the moment and no tooltip, and 'app-row', whose
+//                                       tooltip is Heaviest's own, are could-not-judge
+//   part-hover {surface, part,          that part of the layer (a part pointer-part names there, with its pid for
+//     isHovered, pid?}                  'app-row') is hovered, or not, as isHovered asks, by its actor's hover,
+//                                       which St keeps on a hover-tracked actor: perf --pointer's check that its
+//                                       pointer is on the CPU plot or off it.
 //                                       Answers isHovered
+//   app-row-clickable {pid}             Heaviest's 'app-row' of the app of the window of pid takes a click: its id is
+//                                       set, as heaviestTile.js sets it once the hover's look for the app's window
+//                                       finds one (or at once where a system monitor is installed); bad while not
 //   window-count                        how many normal windows the nested session has
 //   window-shown {pid}                  a normal window of that pid exists
 //   place-window-clear {pid, cardId}    moves that window to the first corner of the work area where it does not
@@ -157,9 +164,16 @@ function resourcePulseCockpitCheck(request, options = {}) {
     const CPU_LANE_PART = 'cpu-lane';
     const CPU_PLOT_PART = 'cpu-plot';
     const MORE_LINE_PART = 'more';
+    const APP_ROW_PART = 'app-row';
     const SESSION_ROW_PART = 'session-row';
     const LAYER_POINTER_PARTS =
-        Object.freeze([WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, CPU_PLOT_PART, MORE_LINE_PART]);
+        Object.freeze([WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, CPU_PLOT_PART, MORE_LINE_PART, APP_ROW_PART]);
+    /** lib/constants.js COCKPIT_APPS_CARD_ID: Heaviest's card. */
+    const APPS_CARD_ID = 'apps';
+    /** Heaviest's two rankings, in the order app-row looks for a row in them: the fields heaviestTile.js keeps. */
+    const HEAVIEST_COLUMN_FIELDS = Object.freeze(['_cpuColumn', '_memoryColumn']);
+    /** lib/appGroups.js: how the sampler's group key names an app, before the app's id. */
+    const APP_GROUP_KEY_PREFIX = 'app:';
     /** lib/cockpitCaptions.js CockpitCaption.WAITING: the caption a click takes to the session waiting longest. */
     const WAITING_CAPTION = 'Waiting on you';
     /** lib/machineCaptions.js MachineCaption.CPU_WAIT. */
@@ -532,17 +546,19 @@ function resourcePulseCockpitCheck(request, options = {}) {
 
     /**
      * The layer's part pointer-part points at: a plate's caption cell, the monitor tile's CPU lane (its present in
-     * the now column) or its CPU plot (the area over the CPU trace), or the first "+N more" line the Sessions tile
-     * shows (null with none, and how many sessions the tile does not list).
+     * the now column) or its CPU plot (the area over the CPU trace), the first "+N more" line the Sessions tile
+     * shows (null with none, and how many sessions the tile does not list), or Heaviest's row of a window's app.
      *
      * @param {object} stateObj - The extension's object.
-     * @param {string} part - WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, CPU_PLOT_PART or MORE_LINE_PART.
+     * @param {string} part - WAITING_PART, CPU_WAIT_PART, CPU_LANE_PART, CPU_PLOT_PART, MORE_LINE_PART or
+     *     APP_ROW_PART.
      * @param {object} modules - From importPointerModules.
+     * @param {number|undefined} pid - For APP_ROW_PART, the process whose window's app the row is of.
      * @returns {{actor: object|null, partWords?: string, sessionId?: string|null, moreLineState?: string,
      *     unlistedCount?: number}} The part.
      * @throws {CouldNotJudgeError|MissingPartError} For an unknown part, or one that is not there.
      */
-    function layerPartTarget(stateObj, part, modules) {
+    function layerPartTarget(stateObj, part, modules, pid) {
         const layer = cockpitLayer(stateObj);
         switch (part) {
         case WAITING_PART: {
@@ -582,9 +598,42 @@ function resourcePulseCockpitCheck(request, options = {}) {
             const hoverRow = readField(moreLine, 'hoverRow', 'a "+N more" line\'s hover row');
             return {actor: hoverRow.actor, partWords: 'the "+N more" line', sessionId: null, moreLineState};
         }
+        case APP_ROW_PART:
+            return appRowTarget(layer, pid);
         default:
             throw new CouldNotJudgeError(`unknown part '${part}' of the layer: ${LAYER_POINTER_PARTS.join(', ')}`);
         }
+    }
+
+    /**
+     * Heaviest's row of the app of a process's window: the first that shows, by CPU then by memory. The app is the
+     * one the window's Wayland app id names, as the sampler keys an app's group ('app:<id>').
+     *
+     * @param {object} layer - The cockpit's layer.
+     * @param {number} pid - The window's process.
+     * @returns {{actor: object, partWords: string, sessionId: null, groupKey: string, hoverRow: object}} The row.
+     * @throws {CouldNotJudgeError} With no pid, when the process has no window, or the window no app id.
+     * @throws {MissingPartError} When Heaviest shows no row of that app.
+     */
+    function appRowTarget(layer, pid) {
+        if (!Number.isInteger(pid))
+            throw new CouldNotJudgeError(`${APP_ROW_PART} needs the pid of a window, got ${pid}`);
+        const appId = windowOfPid(pid).get_wm_class();
+        if (!appId)
+            throw new CouldNotJudgeError(`the window of pid ${pid} has no app id`);
+        const groupKey = `${APP_GROUP_KEY_PREFIX}${appId}`;
+        const tile = layerTile(layer, APPS_CARD_ID);
+        const shownSlots = HEAVIEST_COLUMN_FIELDS.flatMap(fieldName => {
+            const column = readField(tile, fieldName, `Heaviest's ${fieldName}`);
+            return listField(column, 'rowSlots', `the rows of Heaviest's ${fieldName}`);
+        }).filter(rowSlot => rowSlot.hoverRow.actor.visible);
+        const rowSlot = shownSlots.find(shownSlot => shownSlot.row?.groupKey === groupKey);
+        if (!rowSlot)
+            throw new MissingPartError(`Heaviest shows no row of ${groupKey}, the app of pid ${pid}'s window`);
+        return {
+            actor: rowSlot.hoverRow.actor, partWords: `Heaviest's row of ${rowSlot.row.name}`, sessionId: null,
+            groupKey, hoverRow: rowSlot.hoverRow,
+        };
     }
 
     /**
@@ -592,11 +641,12 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * the hover, for part-tooltip. With no "+N more" line shown, says so (isShown false): ok while the Sessions tile
      * lists every session the client holds, bad while it does not.
      *
-     * @param {{surface: string, part: string}} target - The surface, and its part.
+     * @param {{surface: string, part: string, pid?: number}} target - The surface, and its part (with, for
+     *     APP_ROW_PART, the process whose window's app the row is of).
      * @returns {Promise<object>} pointer-part's answer, with x, y, rect (the part's rectangle on the stage),
      *     isShown and sessionId (the session a click on "Waiting on you" goes to, else null).
      */
-    async function pointAtPart({surface, part}) {
+    async function pointAtPart({surface, part, pid}) {
         checkState.pointedPart = null;
         const modules = await importPointerModules();
         const stateObj = extensionObject();
@@ -605,7 +655,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         if (surface === DROPDOWN_SURFACE && part !== WAITING_PART)
             throw new CouldNotJudgeError(`unknown part '${part}' of the dropdown: ${WAITING_PART}`);
         const target = surface === LAYER_SURFACE
-            ? layerPartTarget(stateObj, part, modules) : dropdownWaitingTarget(stateObj, modules);
+            ? layerPartTarget(stateObj, part, modules, pid) : dropdownWaitingTarget(stateObj, modules);
         if (target.actor === null) {
             const unlistedFault =
                 `${target.unlistedCount} session(s) the Sessions tile does not list, and no "+N more" line shows`;
@@ -704,6 +754,9 @@ function resourcePulseCockpitCheck(request, options = {}) {
             throw new CouldNotJudgeError(
                 "the monitor tile's CPU plot has no tooltip: a pointer over it shows the moment");
         }
+        if (part === APP_ROW_PART)
+            throw new CouldNotJudgeError("Heaviest's rows show a tooltip of their own, which part-tooltip does not " +
+                'judge');
         const pointedPart = checkState.pointedPart ?? null;
         if (pointedPart?.surface !== surface || pointedPart?.part !== part)
             throw new CouldNotJudgeError(`the ${surface}'s ${part} was not pointed at last: pointer-part comes first`);
@@ -749,7 +802,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
      * @throws {CouldNotJudgeError} For a surface other than the layer, isHovered not a boolean, an unknown part, one
      *     not shown, or one that is not there: a part that is not there has no hover to judge.
      */
-    async function judgePartHover({surface, part, isHovered}) {
+    async function judgePartHover({surface, part, isHovered, pid}) {
         if (surface !== LAYER_SURFACE)
             throw new CouldNotJudgeError(`part-hover reads the ${LAYER_SURFACE}'s parts, not the ${surface}'s`);
         if (typeof isHovered !== 'boolean')
@@ -757,7 +810,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const modules = await importPointerModules();
         let target;
         try {
-            target = layerPartTarget(extensionObject(), part, modules);
+            target = layerPartTarget(extensionObject(), part, modules, pid);
         } catch (error) {
             if (error instanceof MissingPartError)
                 throw new CouldNotJudgeError(error.message);
@@ -770,6 +823,29 @@ function resourcePulseCockpitCheck(request, options = {}) {
         const wantedWords = isHovered ? 'where the pointer is to be on it' : 'where the pointer is to be off it';
         const faults = isHoveredNow === isHovered ? [] : [`${target.partWords} ${hoverWords}, ${wantedWords}`];
         return judged(faults, `${target.partWords} ${hoverWords}, as asked`, {isHovered: isHoveredNow});
+    }
+
+    /**
+     * Whether Heaviest's row of the app of a process's window takes a click: a pointer step hovers it first, and the
+     * row takes one only once the look for the app's window that the hover starts has found it (or at once where a
+     * system monitor is installed). Bad, so a poll waits, while it takes none.
+     *
+     * @param {{pid: number}} target - The window's process.
+     * @returns {object} app-row-clickable's answer.
+     * @throws {CouldNotJudgeError} With no pid, or no window or app id for it.
+     */
+    function judgeAppRowClickable({pid}) {
+        let target;
+        try {
+            target = appRowTarget(cockpitLayer(extensionObject()), pid);
+        } catch (error) {
+            if (error instanceof MissingPartError)
+                return badAnswer([error.message]);
+            throw error;
+        }
+        const takesClick = target.hoverRow.rowId === target.groupKey;
+        const faults = takesClick ? [] : [`${target.partWords} takes no click yet`];
+        return judged(faults, `${target.partWords} takes a click`);
     }
 
     /**
@@ -1673,6 +1749,7 @@ function resourcePulseCockpitCheck(request, options = {}) {
         'pointer-part': pointAtPart,
         'part-tooltip': judgePartTooltip,
         'part-hover': judgePartHover,
+        'app-row-clickable': judgeAppRowClickable,
         'window-count': () => okAnswer(`${normalWindows().length} normal windows`, {count: normalWindows().length}),
         'window-shown': judgeWindowShown,
         'place-window-clear': placeWindowClear,
