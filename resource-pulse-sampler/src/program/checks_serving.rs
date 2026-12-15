@@ -84,7 +84,7 @@ impl SamplerService {
             return;
         }
         if let ChecksLook::Made(checks) = self.look_at_checks_inside_catch() {
-            self.checks_face.keep_reading(checks);
+            self.checks_face.keep_reading(checks.map(|checks| *checks));
         }
     }
 
@@ -98,7 +98,7 @@ impl SamplerService {
             return;
         }
         if let ChecksLook::Made(checks) = self.look_at_checks_inside_catch() {
-            self.checks_face.keep_reading(checks);
+            self.checks_face.keep_reading(checks.map(|checks| *checks));
         }
     }
 
@@ -113,7 +113,8 @@ impl SamplerService {
             ChecksLook::Unchanged => None,
             ChecksLook::Made(checks) => {
                 let published_at_usec = self.real_usec();
-                self.checks_face.take_reading(checks, published_at_usec)
+                self.checks_face
+                    .take_reading(checks.map(|checks| *checks), published_at_usec)
             }
         }
     }
@@ -149,7 +150,7 @@ impl SamplerService {
                     &format!("looking at the checks failed: {panic_text}"),
                     CHECKS_LOOK_FAILURE_LOG_KEY,
                 );
-                ChecksLook::Made(None::<PublishedChecks>)
+                ChecksLook::Made(None::<Box<PublishedChecks>>)
             }
         }
     }

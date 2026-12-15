@@ -81,8 +81,9 @@ rp_get_state_method_name="GetState"
 # and the sessions object the cockpit's GetState carries (null until its first
 # sessions sample). A sampler from before it served them refuses the call with
 # one of these errors (the extension's lib/sessionsProtocol.js
-# SESSIONS_REFUSAL_ERROR_NAMES), and the extension then draws the cockpit
-# service's sessions. The one source the sampler may serve in the cockpit's place.
+# SESSIONS_REFUSAL_ERROR_NAMES), and the extension then draws no sessions: the
+# cockpit service samples none, so its GetState carries them as null. The one
+# source the sampler serves in the cockpit's place, and judged from it alone.
 rp_sessions_interface_name="io.github.zvibaratz.ResourcePulse.Sessions1"
 rp_get_sessions_method_name="GetSessions"
 rp_sessions_refusal_error_names=(org.freedesktop.DBus.Error.UnknownMethod org.freedesktop.DBus.Error.UnknownInterface)
@@ -807,13 +808,13 @@ rp_describe_sampler_checks() {
 # it carries one. The service writes protocol and its times before the
 # layout and the sources (lib/cockpitProtocol.js buildCockpitStatePayload),
 # and configError before the sources: those are read from the part before
-# "sources" only. The sessions are judged as the extension draws them: from
-# the sampler while it serves a sessions object (rp_read_sampler_sessions),
-# which the line then says ("…, sessions from the sampler, stale: none"), and
-# from the cockpit's own otherwise. With null from the sampler the extension
-# still draws the cockpit's (cockpitClient.js draws the sampler's only while
-# it holds an object), so those are judged then. A sampler that refuses
-# GetSessions, or does not answer it, is a ⚠ of its own.
+# "sources" only. The sessions are judged from the sampler alone, while it
+# serves a sessions object (rp_read_sampler_sessions), which the line then
+# says ("…, sessions from the sampler, stale: none"). The cockpit service
+# samples none (its sources.sessions is null), so there is nothing of its own
+# to judge: with null from the sampler, or no answer, the sessions are not
+# judged and never listed as stale. A sampler that refuses GetSessions, or
+# does not answer it, is a ⚠ of its own.
 rp_describe_running_cockpit() {
   local state_reply top_level_fields sources_text protocol_version latest_published_at_usec now_usec=""
   local publish_age_usec publish_age_seconds publish_age_text publish_text stale_text stale_source_list source_name
@@ -832,16 +833,17 @@ rp_describe_running_cockpit() {
   sources_text=""
   [[ "$top_level_fields" != "$state_reply" ]] && sources_text="${state_reply#*\"sources\":}"
   protocol_version="$(rp_first_number_after "$top_level_fields" protocol)" || protocol_version="unknown"
-  sessions_sources_text="$sources_text"
+  # The sessions are judged from the sampler's reply alone: empty, none is stale.
+  sessions_sources_text=""
   rp_read_sampler_sessions
   case "$rp_sampler_sessions_outcome" in
     served)
       sessions_sources_text="$rp_sampler_sessions_reply"
       sessions_origin_text=", sessions from the sampler" ;;
     refused)
-      rp_warnings+=("$rp_service_unit runs a sampler program from before it served the sessions ($rp_get_sessions_method_name is unknown to it), so the extension draws them from $rp_cockpit_unit, as before — run $rp_rebuild_command, then systemctl --user try-restart $rp_service_unit (its histories start again)") ;;
+      rp_warnings+=("$rp_service_unit runs a sampler program from before it served the sessions ($rp_get_sessions_method_name is unknown to it), so the extension draws no sessions until it is rebuilt and restarted — run $rp_rebuild_command, then systemctl --user try-restart $rp_service_unit (its histories start again)") ;;
     no-answer)
-      rp_warnings+=("$rp_service_unit answered GetState but not $rp_get_sessions_method_name (no reply within $rp_call_limit_seconds s, or an error), so the sessions are judged here from $rp_cockpit_unit's — $rp_journal_hint") ;;
+      rp_warnings+=("$rp_service_unit answered GetState but not $rp_get_sessions_method_name (no reply within $rp_call_limit_seconds s, or an error), so the sessions cannot be judged here — $rp_journal_hint") ;;
   esac
   now_usec="$(rp_now_usec)" || now_usec=""
   if ! latest_published_at_usec="$(rp_first_number_after "$top_level_fields" latestPublishedAtUsec)"; then
@@ -998,10 +1000,12 @@ fi
 #     no fault. A source is stale once its last sample is older than
 #     rp_cockpit_stale_intervals of its own intervals. With ", sessions from
 #     the sampler" before the stale list, the sessions were judged from the
-#     sampler's GetSessions, as the extension then draws them; a sampler that
+#     sampler's GetSessions, as the extension then draws them; without it they
+#     were not judged, since the cockpit service samples none. A sampler that
 #     refuses GetSessions (one from before it served the sessions) is a ⚠ to
-#     rebuild and restart it, and one that does not answer it a ⚠ naming its
-#     journal, the cockpit's own sessions judged in both.
+#     rebuild and restart it, as the extension draws no sessions until then,
+#     and one that does not answer it a ⚠ naming its journal, saying the
+#     sessions cannot be judged.
 #   active, no answer / failed (not running) / activating (auto-restart:
 #     restarting after a failure)  always a ⚠ naming its journal.
 #   inactive (not running)  a ⚠ to start it while the file exists.

@@ -34,8 +34,9 @@ const MALFORMED_FIXTURE_REASON: &str = "not a checks object, nor null";
 pub enum ChecksFixtureLook {
     /// Its time is that of the reading served: it was not read.
     Unchanged,
-    /// It was read again: these checks, `None` for checks that could not be read.
-    Read(Option<PublishedChecks>),
+    /// It was read again: these checks, `None` for checks that could not be read. Boxed, as the
+    /// checks are many times the size of the other variant.
+    Read(Option<Box<PublishedChecks>>),
 }
 
 /// The fixture a program serves its checks from.
@@ -83,7 +84,7 @@ impl ChecksFixture {
         })?;
         self.reading_modified_usec = modified_usec;
         self.checks.clone_from(&checks);
-        Ok(ChecksFixtureLook::Read(checks))
+        Ok(ChecksFixtureLook::Read(checks.map(Box::new)))
     }
 }
 

@@ -18,6 +18,7 @@ use super::checks_hour::{CHECKS_HOUR_CELLS, ENDED_LETTER, QUIET_LETTER, RAN_LETT
 use super::checks_state::{
     Checks, ChecksHold, ChecksWait, LatestCheck, CHECKS_WAITING_MOST_LISTED,
 };
+use super::published_machines::{published_machines, PublishedMachine};
 use crate::constants::{
     CHECKS_LABEL_MAX_CHARS, CHECKS_REASON_MAX_CHARS, COCKPIT_REDACTED_NAME,
     COCKPIT_SESSION_ID_MAX_CHARS, CUT_MARK,
@@ -97,11 +98,13 @@ pub struct PublishedChecks {
     pub hour: Option<String>,
     /// When the last letter's minute starts.
     pub hour_last_minute_usec: Option<f64>,
+    /// The other machines, by name.
+    pub machines: Vec<PublishedMachine>,
 }
 
 impl PublishedChecks {
     /// The checks a read of the gate gave, each check's session found by `session_of_pid` from the
-    /// pid of its `checks` process.
+    /// pid of its `checks` process, and each job a check sent to another machine's the same way.
     pub fn of_gate(
         checks: &Checks,
         mut session_of_pid: impl FnMut(u32) -> Option<CheckSession>,
@@ -144,6 +147,7 @@ impl PublishedChecks {
                 )
             })
             .collect();
+        let machines = published_machines(&checks.machines, &mut session_of_pid);
         PublishedChecks {
             is_gate_installed: Some(checks.is_gate_installed),
             running,
@@ -153,6 +157,7 @@ impl PublishedChecks {
             latest: checks.latest.as_ref().map(published_latest),
             hour: checks.hour.as_deref().map(published_hour),
             hour_last_minute_usec: checks.hour_last_minute_usec.map(gate_number_as_double),
+            machines,
         }
     }
 }

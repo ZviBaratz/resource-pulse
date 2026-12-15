@@ -3,8 +3,8 @@ use std::fs;
 use std::rc::Rc;
 
 use super::super::checks_state::ChecksWait;
-use super::super::gate_files::{FileSpan, RealGateFiles, SpanStart};
-use super::super::test_support::{set_modified_usec, TestRoot};
+use super::super::gate_files::RealGateFiles;
+use super::super::test_support::{file_name, set_modified_usec, LoggedFiles, TestRoot};
 use super::*;
 
 /// 2025-12-13T18:20:30Z: the first tick of these rows.
@@ -13,50 +13,16 @@ const NOW_USEC: u64 = 1_765_650_030_000_000;
 const TICK_USEC: u64 = 2_000_000;
 /// A time well before the first tick, for a folder that did not just change.
 const EARLIER_USEC: u64 = NOW_USEC - 30_000_000;
+/// The looks of a tick at which nothing changed and nothing runs: the times of the queue's two
+/// folders and of the other machines' two.
+const NO_CHANGE_LOOKS: [&str; 4] = [
+    "time queue",
+    "time runs",
+    "time machines",
+    "time remote-runs",
+];
 /// A running check's scope, as its record names it and under a fixture root.
 const SCOPE_DIR: &str = "/sys/fs/cgroup/checks.slice/checks-4100-912345.scope";
-
-/// The files, with each read, listing and span named in a log the test keeps.
-struct LoggedFiles {
-    log: Rc<RefCell<Vec<String>>>,
-}
-
-impl GateFiles for LoggedFiles {
-    fn modified_nsec(&self, path: &Path) -> Result<u64, ReadFailure> {
-        self.log
-            .borrow_mut()
-            .push(format!("time {}", file_name(path)));
-        RealGateFiles.modified_nsec(path)
-    }
-    fn entry_names(&self, folder_path: &Path) -> Result<Vec<String>, ReadFailure> {
-        self.log
-            .borrow_mut()
-            .push(format!("list {}", file_name(folder_path)));
-        RealGateFiles.entry_names(folder_path)
-    }
-    fn read_to_text(&self, path: &Path) -> Result<String, ReadFailure> {
-        self.log
-            .borrow_mut()
-            .push(format!("read {}", file_name(path)));
-        RealGateFiles.read_to_text(path)
-    }
-    fn read_span(
-        &self,
-        path: &Path,
-        start: SpanStart,
-        most_bytes: u64,
-    ) -> Result<FileSpan, ReadFailure> {
-        self.log
-            .borrow_mut()
-            .push(format!("span {}", file_name(path)));
-        RealGateFiles.read_span(path, start, most_bytes)
-    }
-}
-
-/// The last part of a path.
-fn file_name(path: &Path) -> String {
-    path.file_name().unwrap().to_string_lossy().into_owned()
-}
 
 /// A gate under a fixture root, its reader, and the reader's log.
 struct Gate {
@@ -137,9 +103,9 @@ fn a_heartbeat_touch_costs_no_read() {
     );
     let (outcome, looks) = gate.tick(NOW_USEC + TICK_USEC);
     assert_eq!(outcome, TickOutcome::Unchanged);
-    // The two folders' times, and not the ticket's: its time as last seen is 32 s old, so it is
+    // The four folders' times, and not the ticket's: its time as last seen is 32 s old, so it is
     // fresh still.
-    assert_eq!(looks, ["time queue", "time runs"]);
+    assert_eq!(looks, NO_CHANGE_LOOKS);
 }
 
 #[test]
@@ -187,7 +153,13 @@ fn a_running_check_is_told_alive_by_its_scope_folder_alone_while_it_is_there() {
     let scope_name = file_name(Path::new(SCOPE_DIR));
     assert_eq!(
         looks,
-        ["time queue", "time runs", &format!("time {scope_name}")]
+        [
+            "time queue",
+            "time runs",
+            &format!("time {scope_name}"),
+            "time machines",
+            "time remote-runs"
+        ]
     );
     // The scope goes and the process lives on: read again, and the run still runs.
     fs::remove_dir_all(gate.root.path.join("sys")).unwrap();
@@ -351,6 +323,48 @@ fn a_gate_installed_later_is_read_once_its_folders_appear() {
     assert!(reader.checks().is_gate_installed);
 }
 
+/// A machine's link makes `machines/`, and the runtime folder with it, before any `checks` call
+/// has made the queue's folders: the machine is listed at the next tick, and the gate read as
+/// there; once the runtime folder goes, the gate is read as gone.
+#[test]
+fn a_machine_whose_folder_comes_before_the_queues_is_listed_and_the_gate_is_there() {
+    let root = TestRoot::new();
+    let mut reader = ChecksGateReader::new(root.gate_paths(), RealGateFiles);
+    assert_eq!(reader.tick(NOW_USEC), TickOutcome::Read);
+    assert!(!reader.checks().is_gate_installed);
+    root.write(
+        "run/checks/machines/build-box",
+        r#"{"format":1,"checked_at":1765650020,"reachable":true,"jobs":[]}"#,
+    );
+    set_modified_usec(&root.gate_paths().machines_folder, EARLIER_USEC);
+    assert_eq!(reader.tick(NOW_USEC + TICK_USEC), TickOutcome::Read);
+    let machine_names: Vec<&str> = reader
+        .checks()
+        .machines
+        .iter()
+        .map(|machine| machine.name.as_str())
+        .collect();
+    assert_eq!(
+        (reader.checks().is_gate_installed, machine_names),
+        (true, vec!["build-box"])
+    );
+    assert_eq!(
+        reader.tick(NOW_USEC + 2 * TICK_USEC),
+        TickOutcome::Unchanged
+    );
+    // The runtime folder goes with only `machines/` in it, as at a logout, and no journal: the
+    // gate is no longer there.
+    fs::remove_dir_all(root.path.join("run/checks")).unwrap();
+    assert_eq!(reader.tick(NOW_USEC + 3 * TICK_USEC), TickOutcome::Read);
+    assert_eq!(
+        (
+            reader.checks().is_gate_installed,
+            reader.checks().machines.len()
+        ),
+        (false, 0)
+    );
+}
+
 #[test]
 fn the_first_forty_waiting_are_listed_and_all_are_counted() {
     let mut gate = Gate::new();
@@ -398,7 +412,7 @@ fn a_fresh_tickets_time_is_looked_at_again_only_once_it_may_have_gone_stale() {
     // The time looked at is kept: 9 s old, it is not looked at again.
     let (outcome, looks) = gate.tick(NOW_USEC + 14_000_000);
     assert_eq!(outcome, TickOutcome::Unchanged);
-    assert_eq!(looks, ["time queue", "time runs"]);
+    assert_eq!(looks, NO_CHANGE_LOOKS);
 }
 
 #[test]

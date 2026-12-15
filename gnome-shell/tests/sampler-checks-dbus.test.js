@@ -42,6 +42,11 @@ const FAST_TICK_INTERVAL_MS = 20;
 /** Some ten fast ticks: what a row gives the program to send what it must not. */
 const QUIET_WAIT_MS = 10 * FAST_TICK_INTERVAL_MS;
 const MICROSECONDS_PER_MINUTE = 60_000_000;
+const MICROSECONDS_PER_SECOND = 1_000_000;
+/** The other machine of the rows that add one, as its file is named. */
+const MACHINE_NAME = 'build-box';
+/** How long before the rows' other machine was first heard from its job started, in seconds. */
+const MACHINE_JOB_AGE_SECONDS = 240;
 const CHECKS_FIXTURE_FLAG = '--checks-fixture';
 const CHECKS_FIXTURE_FILE_NAME = 'checks-fixture.json';
 /** A credential's shape the guard refuses (nameGuard.test.js's GitHub token), in a label. */
@@ -254,6 +259,30 @@ test('program: while a watch is held, a ticket touched or a later ticket rewritt
             changedCounts: [3],
             kindBeforeChange: SAMPLE_ENTRY,
         });
+    }));
+
+test('program: while a watch is held, another machine\'s file added sends one ChecksChanged with the machine in it, ' +
+    'its figures coarse; the same file rewritten by its link with only its times and its load from 6.2 to 6.3 moved ' +
+    'sends nothing', () =>
+    withServedChecks(async ({ownerName, openClient, writeTicket, gate}) => {
+        writeTicket('npm test');
+        const record = await startChecksRecord(openClient(), ownerName);
+        await record.call(WATCH_CHECKS_METHOD_NAME);
+        await delay(QUIET_WAIT_MS);
+        const heardAtSeconds = Math.floor(GLib.get_real_time() / MICROSECONDS_PER_SECOND);
+        const jobStartedAtSeconds = heardAtSeconds - MACHINE_JOB_AGE_SECONDS;
+        gate.writeMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds, load1: 6.2, jobStartedAtSeconds});
+        await awaitProgram('send the added machine', () => record.changes.length > 0);
+        await delay(QUIET_WAIT_MS);
+        gate.writeMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds + 1, load1: 6.3, jobStartedAtSeconds});
+        await delay(QUIET_WAIT_MS);
+        record.stop();
+        const describe = ({name, isAnswering, lastAnswerAtUsec, load, availableMemoryGib, jobs}) =>
+            ({name, isAnswering, lastAnswerAtUsec, load, availableMemoryGib, jobLabels: jobs.map(job => job.label)});
+        assertEqual(record.changes.map(change => change.checks.machines.map(describe)), [[{
+            name: MACHINE_NAME, isAnswering: true, lastAnswerAtUsec: null, load: 6, availableMemoryGib: 21,
+            jobLabels: ['vitest'],
+        }]]);
     }));
 
 test('program: with no watch held, ticks send nothing as the gate changes; GetChecks then reads it for its answer', () =>

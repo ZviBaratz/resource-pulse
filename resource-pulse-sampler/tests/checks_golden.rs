@@ -1,7 +1,8 @@
 //! The checks gate's reader against golden scenarios: each one in `tests/checks_golden/scenarios.json`
-//! is a state of checks-gate's files (its tickets, its run records, the processes and cgroups they
-//! name, and its journal) and the checks a reader must read from it, in the shape the extension's
-//! `lib/checksProtocol.js` reads, with each check's `pid` beside. The expected checks were worked
+//! is a state of checks-gate's files (its tickets, its run records, its other machines' files and
+//! its runs sent to them, the processes and cgroups they name, and its journal) and the checks a
+//! reader must read from it, in the shape the extension's `lib/checksProtocol.js` reads, with each
+//! check's and each job's `pid` beside. The expected checks were worked
 //! out by hand from the gate's guide, "Reading the gate's state", not written by the reader.
 
 // A failing test should say so loudly: it may unwrap, index a JSON value and panic.
@@ -20,6 +21,7 @@ use resource_pulse_sampler::checks::checks_state::{Checks, ChecksHold, LatestChe
 use resource_pulse_sampler::checks::gate_files::RealGateFiles;
 use resource_pulse_sampler::checks::gate_paths::GatePaths;
 use resource_pulse_sampler::checks::gate_reader::{ChecksGateReader, TickOutcome};
+use resource_pulse_sampler::checks::machines_state::{Machine, MachineJob};
 use serde_json::{json, Value};
 
 /// The scenarios' file, beside this one.
@@ -94,7 +96,7 @@ fn lay_out(root: &ScenarioRoot, scenario: &Value, now_usec: u64) {
     if let Some(journal_text) = scenario["journal"].as_str() {
         root.write("state/checks/journal.tsv", journal_text);
     }
-    for folder_name in ["queue", "runs"] {
+    for folder_name in ["queue", "runs", "machines", "remote-runs"] {
         let folder_path = runtime_folder.join(folder_name);
         if folder_path.exists() {
             set_modified_usec(&folder_path, now_usec - FOLDER_AGE_USEC);
@@ -133,10 +135,43 @@ fn checks_json(checks: &Checks) -> Value {
              ended_at_usec,
          }| { json!({"label": label, "endedAtUsec": ended_at_usec}) },
     );
+    let machines: Vec<Value> = checks.machines.iter().map(machine_json).collect();
     json!({
         "isGateInstalled": checks.is_gate_installed, "running": running, "waiting": waiting,
         "waitingCount": checks.waiting_count, "hold": hold, "latest": latest, "hour": checks.hour,
-        "hourLastMinuteUsec": checks.hour_last_minute_usec,
+        "hourLastMinuteUsec": checks.hour_last_minute_usec, "machines": machines,
+    })
+}
+
+/// A machine as the extension reads it, with each job's `pid` beside.
+fn machine_json(machine: &Machine) -> Value {
+    let jobs: Vec<Value> = machine
+        .jobs
+        .iter()
+        .map(
+            |MachineJob {
+                 label,
+                 project,
+                 started_at_usec,
+                 is_sent_by_checks,
+                 phase,
+                 pid,
+             }| {
+                json!({
+                    "label": label, "project": project, "startedAtUsec": started_at_usec,
+                    "isSentByChecks": is_sent_by_checks, "phase": phase.map(|phase| phase.word()),
+                    "pid": pid,
+                })
+            },
+        )
+        .collect();
+    json!({
+        "name": machine.name, "isAnswering": machine.is_answering,
+        "lastAnswerAtUsec": machine.last_answer_at_usec, "isAccepting": machine.is_accepting,
+        "refusesBecause": machine.refuses_because.map(|refusal| refusal.word()),
+        "load": machine.load, "loadLimit": machine.load_limit, "cpuCount": machine.cpu_count,
+        "availableMemoryGib": machine.available_memory_gib, "slotCount": machine.slot_count,
+        "waitingCount": machine.waiting_count, "jobs": jobs,
     })
 }
 
