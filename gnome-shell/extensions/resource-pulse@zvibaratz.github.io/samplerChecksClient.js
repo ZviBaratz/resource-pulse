@@ -24,6 +24,10 @@
 //   and at each Sample, but not while isReadPending, nor while the watch is not wanted (isWatchWanted): coming back
 //   into view it keeps what it last drew until the read that begins there ends, and it is told of that end whatever
 //   came of it. Covered, it is told only of isAbsent changing.
+// - Each telling says whether it is of a ChecksChanged (isBesideASample). The sampler sends one only at a tick, just
+//   after that tick's Sample (a tick that failed sends no Sample, and a drawing leaves its change to the next
+//   tick's), so a drawing that draws at each Sample can leave it to the next one rather than draw a frame of its own
+//   for it. The answer to a read, whatever came of it, comes at no Sample's time.
 // - isAbsent says there is nothing to draw at all: the sampler refused Checks1 (it is from before it:
 //   lib/checksProtocol.js CHECKS_REFUSAL_ERROR_NAMES, read in silence), or said its machine has no checks gate. Then
 //   nothing more is asked, and no watch is held, until the sampler's name gets a new owner, or by the next client: each
@@ -66,6 +70,9 @@ const UNREADABLE_CHECKS_LOG_KEY = 'unreadable sampler checks';
 const UNREADABLE_CHANGED_LOG_KEY = 'unreadable sampler ChecksChanged';
 const STEP_FAILURE_LOG_KEY = 'sampler checks client step failed';
 const TEARDOWN_FAILURE_LOG_KEY = 'sampler checks client teardown step failed';
+// What a telling says of when it came (onChecksChanged): a ChecksChanged leaves just after its tick's Sample.
+const TELLING_BESIDE_A_SAMPLE = Object.freeze({isBesideASample: true});
+const TELLING_AT_NO_SAMPLE = Object.freeze({isBesideASample: false});
 
 /**
  * Starts following the sampler's checks on a connection (serviceLink.js's createServiceLink): watching the sampler's
@@ -95,9 +102,10 @@ export class SamplerChecksClient {
      *     sampler: createSamplerChecksLink.
      * @param {import('./lib/errorLog.js').RateLimitedLogger} options.errorLog - Where failures go; it outlives every
      *     client.
-     * @param {() => void} options.onChecksChanged - Called with `checks` and `isAbsent` already as they say: while the
-     *     watch is wanted, after each read, whatever came of it, and each change that was applied; while it is not,
-     *     only when isAbsent changed.
+     * @param {(telling: {isBesideASample: boolean}) => void} options.onChecksChanged - Called with `checks` and
+     *     `isAbsent` already as they say: while the watch is wanted, after each read, whatever came of it, and each
+     *     change that was applied; while it is not, only when isAbsent changed. isBesideASample is true for a change
+     *     the sampler sent (a ChecksChanged, which leaves just after that tick's Sample), false for anything else.
      */
     constructor(connection, {createLink = createSamplerChecksLink, errorLog, onChecksChanged}) {
         this._errorLog = errorLog;
@@ -352,7 +360,7 @@ export class SamplerChecksClient {
             return;
         }
         if (this._hasChecksFromOwner)
-            this._applyChecks(change.checks);
+            this._applyChecks(change.checks, TELLING_BESIDE_A_SAMPLE);
         else if (!this._isChecksRequestInFlight)
             this._requestChecks();
     }
@@ -362,10 +370,12 @@ export class SamplerChecksClient {
      *
      * @param {import('./lib/checksProtocol.js').Checks|null} checks - The checks read; null when the sampler could not
      *     read them, which says nothing of whether there is a gate.
+     * @param {{isBesideASample: boolean}} [telling] - Whether they came in a ChecksChanged; false, the default, for an
+     *     answer to a read.
      * @returns {void}
      */
-    _applyChecks(checks) {
-        this._applyOutcome(checks, checks?.isGateInstalled === false);
+    _applyChecks(checks, telling = TELLING_AT_NO_SAMPLE) {
+        this._applyOutcome(checks, checks?.isGateInstalled === false, telling);
     }
 
     /**
@@ -374,9 +384,11 @@ export class SamplerChecksClient {
      *
      * @param {import('./lib/checksProtocol.js').Checks|null} checks - The checks; null for none known.
      * @param {boolean} isAbsent - Whether the current owner said there is nothing to draw.
+     * @param {{isBesideASample: boolean}} [telling] - What the telling says of when it came: a ChecksChanged's is
+     *     beside a Sample; the default, anything else's, is not.
      * @returns {void}
      */
-    _applyOutcome(checks, isAbsent) {
+    _applyOutcome(checks, isAbsent, telling = TELLING_AT_NO_SAMPLE) {
         const wasAbsent = this._isAbsent;
         this._isAbsent = isAbsent;
         this._isOwnerAbsent = isAbsent;
@@ -384,7 +396,7 @@ export class SamplerChecksClient {
             this._sendUnwatch(this._cancellable);
         this._checks = this._isWatchHeld ? checks : null;
         if (this._isWatchWanted || isAbsent !== wasAbsent)
-            this._onChecksChanged();
+            this._onChecksChanged(telling);
     }
 
     /**

@@ -11,6 +11,7 @@ import {
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/clickDestinations.js';
 import {MonitorLane} from '../extensions/resource-pulse@zvibaratz.github.io/lib/monitorLanes.js';
 import {CockpitClient} from '../extensions/resource-pulse@zvibaratz.github.io/cockpitClient.js';
+import {CockpitChecksSource} from '../extensions/resource-pulse@zvibaratz.github.io/cockpitChecksSource.js';
 import {
     cockpitClientSessionsSource, presentWorkingCount,
 } from '../extensions/resource-pulse@zvibaratz.github.io/lib/agentsTrack.js';
@@ -2435,6 +2436,72 @@ test('cockpitLayer.js, built whole on stand-ins: the checks queue\'s tile keeps 
         unwatched: {drawn: 'held 12 minutes', isChecksHeldLit: true},
         readPending: {drawn: 'held 12 minutes', isChecksHeldLit: true},
         answered: {drawn: 'running', isChecksHeldLit: false},
+    });
+});
+
+/**
+ * The extension's checks source on a client double, telling the layer as the extension wires it: the double holds
+ * what it is handed, and tells as the sampler's client does, a change the sampler sent as beside a Sample.
+ *
+ * @param {object} checks - What the double holds at first.
+ * @param {function(): object} layerNow - The layer the source tells, once it is built.
+ * @returns {{source: object, tellChange: function(object): void, tellAnswer: function(object): void}} The source,
+ *     and how the double tells of a change the sampler sent, and of the answer to a read.
+ */
+function checksSourceOnAClientDouble(checks, layerNow) {
+    const clientDouble = {
+        checks, isAbsent: false, hasOwnerAnswered: true, isReadPending: false, isWatchWanted: true,
+        onChecksChanged: null, setWatchWanted() {}, readAgainIfFailed() {}, destroy() {},
+    };
+    const source = new CockpitChecksSource({
+        errorLog: {log() {}}, isAbsentAtStart: false, onPresenceChanged() {},
+        onChecksChanged: () => layerNow().onChecksChanged(),
+        createClient: ({onChecksChanged}) => Object.assign(clientDouble, {onChecksChanged}),
+    });
+    source.followLayout(CHECKS_IN_THE_MACHINE_GROUP_LAYOUT);
+    const tellingWith = isBesideASample => newChecks => {
+        clientDouble.checks = newChecks;
+        clientDouble.onChecksChanged({isBesideASample});
+    };
+    return {source, tellChange: tellingWith(true), tellAnswer: tellingWith(false)};
+}
+
+test('cockpitLayer.js, built whole on stand-ins, told by the extension\'s checks source: a queue change the sampler ' +
+    'sends just after its Sample is drawn by the next Sample, "Checks held" with it, so a Sample and a change in one ' +
+    'tick draw the checks tile once, in either order, and the change takes no draw of its own; the answer to a ' +
+    'read is drawn at once', async () => {
+    let layer = null;
+    const {source, tellChange, tellAnswer} = checksSourceOnAClientDouble(CHECKS_RUNNING, () => layer);
+    const {CockpitLayer, layerOptions, calls} = await cockpitLayerWorld(CHECKS_IN_THE_MACHINE_GROUP_LAYOUT,
+        {checksSource: source});
+    layer = new CockpitLayer(layerOptions);
+    layer.placeComposition(0, fullHdCompositionOf(CHECKS_LAYOUTS.inTheMachineGroup), DEFAULT_COCKPIT_LENGTHS);
+    const tile = layer._partsById.get('checks');
+    // The extension's tick: the source's Sample, then the layer's.
+    const sample = () => {
+        source.onSample();
+        layer.onSampleTick();
+    };
+    const checksDrawsOf = step => {
+        const draws = layerCallsOf(calls, step).filter(call => call === 'checks updated').length;
+        const isChecksHeldLit = layer._partsById.get('plate:0').lastLights?.isChecksHeld === true;
+        return {draws, drawn: checksNameOf(tile.lastUpdateArguments?.[0]), isChecksHeldLit};
+    };
+    const sampleThenChange = checksDrawsOf(() => {
+        sample();
+        tellChange(CHECKS_HELD_TWELVE_MINUTES);
+    });
+    const nextSample = checksDrawsOf(sample);
+    const changeThenSample = checksDrawsOf(() => {
+        tellChange(CHECKS_RUNNING);
+        sample();
+    });
+    const answer = checksDrawsOf(() => tellAnswer(CHECKS_HELD_TWELVE_MINUTES));
+    assertEqual({sampleThenChange, nextSample, changeThenSample, answer}, {
+        sampleThenChange: {draws: 1, drawn: 'running', isChecksHeldLit: false},
+        nextSample: {draws: 1, drawn: 'held 12 minutes', isChecksHeldLit: true},
+        changeThenSample: {draws: 1, drawn: 'running', isChecksHeldLit: false},
+        answer: {draws: 1, drawn: 'held 12 minutes', isChecksHeldLit: true},
     });
 });
 

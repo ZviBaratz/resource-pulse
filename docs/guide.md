@@ -528,7 +528,8 @@ the queue on the same bus name and object, as `io.github.zvibaratz.ResourcePulse
   could not read. On a machine without the gate it says so (`isGateInstalled` false) and the rest is empty.
 - `ChecksChanged`: the checks, when a look at the gate changed what the tile draws. A ticket's heartbeat, a ticket
   rewritten with nothing drawn changed, or a machine's file rewritten with only its times or a load within the same
-  whole number, sends nothing.
+  whole number, sends nothing. It leaves at a tick, just after that tick's Sample where there is one, so the cockpit
+  draws it at the next Sample, in the frame that Sample draws, rather than in a frame of its own.
 - `WatchChecks` / `UnwatchChecks`: held while the tile or its plate's "Checks held" is seen, counted per caller apart
   from the other watches, and dropped with them when the caller leaves the bus.
 
@@ -2808,7 +2809,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1997 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (2000 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (72 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

@@ -12,6 +12,9 @@ const AGENTS = Object.freeze({id: 'agents', caption: 'Agents', columns: 1, cards
 const TEMPLATE_LAYOUT = Object.freeze({version: 1, monitor: null, groups: Object.freeze([MACHINE, AGENTS])});
 const CHECKS_LAYOUT = Object.freeze({...TEMPLATE_LAYOUT,
     groups: Object.freeze([{...MACHINE, cards: [...MACHINE.cards, 'checks']}, AGENTS])});
+/** A queue as a read answers it, and the same queue once its running check has ended. */
+const CHECKS = makeChecks();
+const OTHER_CHECKS = makeChecks({running: []});
 
 /** A checks client as the source drives it: what it says is set by hand, and what it was asked is recorded. */
 class FakeChecksClient {
@@ -41,7 +44,7 @@ class FakeChecksClient {
     }
 
     /**
-     * Answers as the sampler would, and tells of it where the real client tells.
+     * Answers a read as the sampler would, and tells of it where the real client tells.
      *
      * @param {object} answer - What it says now.
      * @param {boolean} [isTold] - Whether it tells: true unless given.
@@ -52,7 +55,20 @@ class FakeChecksClient {
         this.isAbsent = isAbsent;
         this.hasOwnerAnswered = true;
         if (isTold)
-            this._onChecksChanged();
+            this._onChecksChanged({isBesideASample: false});
+    }
+
+    /**
+     * Takes a change the sampler sent (a ChecksChanged, just after its tick's Sample), and tells of it as beside a
+     * Sample, as the real client does.
+     *
+     * @param {object} change - What it says now.
+     * @returns {void}
+     */
+    change({checks = null, isAbsent = false}) {
+        this.checks = checks;
+        this.isAbsent = isAbsent;
+        this._onChecksChanged({isBesideASample: true});
     }
 }
 
@@ -150,6 +166,23 @@ test('checks source: the checks, and whether a read is pending, are the client\'
     source.followLayout(CHECKS_LAYOUT);
     assertEqual([withNoClient, withClient, clients[0].isDestroyed, clients.length],
         [[null, false], [true, true, ['watch true']], true, 1]);
+});
+
+test('checks source: a change the sampler sends beside a Sample is not told, as the drawing\'s next Sample draws ' +
+    'it, though the source holds it at once; whether the card is drawn follows such a change at once all the same; ' +
+    'the answer to a read is told', () => {
+    const {source, clients, told} = makeSource();
+    source.followLayout(CHECKS_LAYOUT);
+    const [client] = clients;
+    client.answer({checks: CHECKS});
+    const toldOfTheAnswer = [...told];
+    client.change({checks: OTHER_CHECKS});
+    const afterTheChange = {told: told.slice(toldOfTheAnswer.length), holds: source.checks};
+    client.change({checks: null, isAbsent: true});
+    assertEqual({toldOfTheAnswer, afterTheChange, toldOfTheGateGone: told.slice(toldOfTheAnswer.length)}, {
+        toldOfTheAnswer: ['checks'], afterTheChange: {told: [], holds: OTHER_CHECKS},
+        toldOfTheGateGone: ['presence absent=true'],
+    });
 });
 
 test('checks presence: a layout names the card in any group; one without it, no groups or none at all does not', () => {
