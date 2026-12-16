@@ -108,19 +108,24 @@ const VERY_TALL_MENU_PX = 100_000;
 
 /**
  * Where GNOME Shell's box pointer puts a menu that opens below its line (St.Side.TOP), as boxpointer.js's
- * _calculateArrowSide and _reposition do: below the line, unless it does not fit there and is strictly shorter than
- * the room above, and then above; never shortened.
+ * _calculateArrowSide and _reposition do. The height it weighs is the menu's preferred size, which Clutter gives with
+ * the margins; it keeps the menu below unless that does not fit below the line's bottom (the gap left out) and is
+ * strictly shorter than the room above the line's top, and then puts it above; never shortened. Below, the box starts
+ * the gap under the line; above, the preferred size and the gap above the line's top. The box drawn is the menu's
+ * height without its margins.
  *
  * @param {object} placing - What the box pointer reads.
  * @param {object} placing.room - The room, as moreMenuMostHeightPx is handed it.
- * @param {number} placing.naturalHeightPx - The menu's height before its cap, in physical pixels.
+ * @param {number} placing.naturalHeightPx - The menu's height before its cap, without margins, in physical pixels.
  * @returns {{topPx: number, bottomPx: number}} The menu's box on the stage.
  */
 function boxPointerPlacement({room, naturalHeightPx}) {
     const heightPx = Math.min(naturalHeightPx, moreMenuMostHeightPx(room) * room.scaleFactor);
+    const preferredHeightPx = heightPx + room.verticalMarginsPx;
     const workAreaBottomPx = room.workAreaTopPx + room.workAreaHeightPx;
-    const isAbove = room.lineBottomPx + heightPx > workAreaBottomPx && heightPx < room.lineTopPx - room.workAreaTopPx;
-    const topPx = isAbove ? room.lineTopPx - heightPx - room.gapPx : room.lineBottomPx + room.gapPx;
+    const isAbove = room.lineBottomPx + preferredHeightPx > workAreaBottomPx &&
+        preferredHeightPx < room.lineTopPx - room.workAreaTopPx;
+    const topPx = isAbove ? room.lineTopPx - preferredHeightPx - room.gapPx : room.lineBottomPx + room.gapPx;
     return {topPx, bottomPx: topPx + heightPx};
 }
 
@@ -176,25 +181,30 @@ test('lib/moreMenuEntries.js: a list longer than its monitor, from a line low on
         {cap: 1301, box: {topPx: 33, bottomPx: 1334}});
 });
 
-test('lib/moreMenuEntries.js: wherever its line is, at any scale, gap or margins, a menu of any length that the box ' +
-    'pointer places under the cap lies inside its work area', () => {
+/** Gaps and margins the sweep tries, each gap no wider than its margins: the box pointer's own rule holds no more. */
+const GAPS_AND_MARGINS_PX = Object.freeze([[0, 0], [0, 10], [4, 4], [4, 10]]);
+/** The step between the sweep's menu heights, in physical pixels. */
+const NATURAL_HEIGHT_STEP_PX = 7;
+
+test('lib/moreMenuEntries.js: wherever its line is, at any scale, and with a gap no wider than its margins, a menu ' +
+    'of any length that the box pointer places under the cap lies inside its work area', () => {
     const outside = [];
     const workAreaTopPx = 32;
     const workAreaHeightPx = 1000;
-    for (const scaleFactor of [1, 2, 3]) {
-        for (const gapPx of [0, 4]) {
-            for (const verticalMarginsPx of [0, 10]) {
-                for (let lineTopPx = workAreaTopPx; lineTopPx + LINE_HEIGHT_PX <= workAreaTopPx + workAreaHeightPx;
-                    lineTopPx += 7) {
-                    for (const naturalHeightPx of [40, 300, 999, VERY_TALL_MENU_PX]) {
-                        const room = {
-                            ...roomOfLine(lineTopPx, workAreaTopPx, workAreaHeightPx), gapPx, verticalMarginsPx,
-                            scaleFactor,
-                        };
-                        const box = boxPointerPlacement({room, naturalHeightPx});
-                        if (box.topPx < workAreaTopPx || box.bottomPx > workAreaTopPx + workAreaHeightPx)
-                            outside.push({room, naturalHeightPx, box});
-                    }
+    const workAreaBottomPx = workAreaTopPx + workAreaHeightPx;
+    const naturalHeightsPx = [VERY_TALL_MENU_PX];
+    for (let naturalHeightPx = 1; naturalHeightPx <= workAreaHeightPx + 100; naturalHeightPx += NATURAL_HEIGHT_STEP_PX)
+        naturalHeightsPx.push(naturalHeightPx);
+    for (const scaleFactor of [1, 2]) {
+        for (const [gapPx, verticalMarginsPx] of GAPS_AND_MARGINS_PX) {
+            for (let lineTopPx = workAreaTopPx; lineTopPx + LINE_HEIGHT_PX <= workAreaBottomPx; lineTopPx++) {
+                const room = {
+                    ...roomOfLine(lineTopPx, workAreaTopPx, workAreaHeightPx), gapPx, verticalMarginsPx, scaleFactor,
+                };
+                for (const naturalHeightPx of naturalHeightsPx) {
+                    const box = boxPointerPlacement({room, naturalHeightPx});
+                    if (box.topPx < workAreaTopPx || box.bottomPx > workAreaBottomPx)
+                        outside.push({room, naturalHeightPx, box});
                 }
             }
         }

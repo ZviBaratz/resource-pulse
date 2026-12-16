@@ -108,6 +108,10 @@ const ROOM_ABOVE_STRICTNESS_PX = 1;
  * menu no taller than the room below stays there; a taller one is short enough to fit above, and moves there. The
  * menu's arrow is inside the height held, so it takes no room of its own here.
  *
+ * The box pointer decides to keep a menu below its line without the gap, then puts it the gap below the line: so
+ * where a theme's gap is wider than the menu's margins, a menu that only just stays below runs past the work area by
+ * the difference at most. GNOME Shell's own theme sets no gap.
+ *
  * @param {object} room - The room the menu has; every length in the stage's physical pixels.
  * @param {number} room.lineTopPx - The top of the menu's line, from the stage's top.
  * @param {number} room.lineBottomPx - The bottom of the menu's line, from the stage's top.
