@@ -165,7 +165,7 @@ class StandInActor {
 }
 
 /**
- * A stand-in GNOME Shell for moreMenu.js: its menus, managers, grabs and the event being handled.
+ * A stand-in GNOME Shell for moreMenu.js: its menus, managers, grabs and where a press's release goes.
  *
  * @returns {object} The shell, with `MoreMenu` built on it.
  */
@@ -380,8 +380,8 @@ test('moreMenu.js: Esc closes the menu, and so does a press anywhere else: each 
 });
 
 test('moreMenu.js: the press on its own line that closes the menu does not open it again at its release, which ' +
-    'goes to the menu, off the line or on it; a later click on the line does, as does a click on another line; a new ' +
-    'menu replaces one open, and destroy() closes one open and does nothing with none', () => {
+    'goes to the menu; a later click on the line does, as does a click on another line; a new menu replaces one ' +
+    'open, and destroy() closes one open and does nothing with none', () => {
     const {shell, moreMenu, line} = openedMenu();
     shell.clickOn(line);
     const afterTheClosingRelease = moreMenu.isOpen;
