@@ -8,8 +8,8 @@
 //!   out from it are as coarse as they are published, so a line with nothing new in it reads the
 //!   same. A machine's load is kept as the file gives it, and shown as a whole number held near a
 //!   half ([`super::shown_load`]): each machine's is worked out from the number it showed at the
-//!   last read, found by its name, so a load that sits at a half does not change the checks at
-//!   every line.
+//!   last whole read, found by its name, so a load that sits at a half does not change the checks
+//!   at every line.
 //! - **With neither folder changed** a machine can still go silent, by its age alone, and a run
 //!   sent to a machine can still end, when its `checks` is killed. So each live remote run's
 //!   process is looked at, and each machine's silence is worked out from the `checked_at` kept at
@@ -74,8 +74,9 @@ pub struct MachinesReader {
     machine_files: Vec<GateMachine>,
     /// The remote runs whose `checks` lived at the last look, by their process.
     live_remote_runs: Vec<GateRemoteRun>,
-    /// The machines, as last worked out: one for each of [`Self::machine_files`], in its order.
-    /// Each one's load is the number the next read holds that machine's load against.
+    /// The machines, as last worked out from a whole read: one for each of
+    /// [`Self::machine_files`], in its order, while the last read was whole. Each one's load is the
+    /// number the next whole read holds that machine's load against.
     machines: Vec<Machine>,
     /// Why the last read could not be made whole, as [`MachinesReader::read_failure`] says it.
     read_failure: Option<String>,
@@ -185,7 +186,9 @@ impl MachinesReader {
         self.live_remote_runs.len() != live_count_before
     }
 
-    /// Whether a machine has gone silent, or answers again, by its kept `checked_at` alone.
+    /// Whether a machine has gone silent, or answers again, by its kept `checked_at` alone. Called
+    /// only with the folders' times kept, so after a whole read, when the machines are one for
+    /// each machine's file.
     fn has_silence_flipped(&self, now_usec: u64) -> bool {
         self.machine_files
             .iter()
@@ -312,7 +315,7 @@ fn joined_machines(
 }
 
 /// One machine, its jobs joined to the live remote runs that name it, the earliest started first,
-/// its load held against `load_shown_before`, the number it showed at the last read.
+/// its load held against `load_shown_before`, the number it showed at the last whole read.
 fn machine_of(
     machine_file: &GateMachine,
     live_remote_runs: &[GateRemoteRun],

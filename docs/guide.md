@@ -577,8 +577,8 @@ they are sent, so the file's rewrite at each heartbeat is read once and sends no
 moves. The load is rounded, then held near a half: the number shown changes only once the load is 0.2 past the half, so
 after 6 a load of 6.7 shows 7, and after 7 a load of 6.3 shows 6 again, and a load that moves further is shown at once.
 So a load that sits at 6.5, across the half and back at each of the link's lines, keeps one number in the tile and its
-tooltip. Each machine's load is held against the number it showed at the last read, found by its name; the load of a
-machine that showed none then, not listed or its load not known, is rounded. A change of machines looks at the runtime
+tooltip. Each machine's load is held against the number it showed at the last whole read, found by its name; the load of
+a machine that showed none then, not listed or its load not known, is rounded. A change of machines looks at the runtime
 folder again, to decide whether the gate is still there. A look at the machines adds two calls to each watched tick, the
 times of `machines/` and `remote-runs/`, there or not; with neither changed it looks at each sent check's process, as
 for a check running here, and works out a machine's silence from its age with no call.

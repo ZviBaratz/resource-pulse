@@ -106,7 +106,7 @@ fn a_load_near_a_half_is_held_across_a_read_that_could_not_be_made_whole() {
     );
     gate.date_machine_folders(EARLIER_USEC);
     gate.tick(NOW_USEC);
-    assert_eq!(gate.reader.checks().machines[0].load, Some(3));
+    assert_eq!(loads_shown(&gate), vec![Some(3)]);
     gate.refuse(MACHINES_FOLDER_RELATIVE_PATH);
     gate.tick(NOW_USEC + TICK_USEC);
     assert!(gate.reader.read_failure().is_some());
@@ -116,17 +116,20 @@ fn a_load_near_a_half_is_held_across_a_read_that_could_not_be_made_whole() {
     );
     gate.allow_all();
     gate.tick(NOW_USEC + 2 * TICK_USEC);
-    let loads_shown: Vec<Option<u64>> = gate
-        .reader
+    assert_eq!(
+        (loads_shown(&gate), gate.reader.read_failure()),
+        (vec![Some(3)], None)
+    );
+}
+
+/// The load each machine shows, as last read.
+fn loads_shown(gate: &Gate) -> Vec<Option<u64>> {
+    gate.reader
         .checks()
         .machines
         .iter()
         .map(|machine| machine.load)
-        .collect();
-    assert_eq!(
-        (loads_shown, gate.reader.read_failure()),
-        (vec![Some(3)], None)
-    );
+        .collect()
 }
 
 /// A `machines/` folder that held no machine and then refuses the reader is a change, though the
