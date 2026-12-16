@@ -346,7 +346,7 @@
       "runtimeFolder": true
     },
     {
-      "name": "a newer gate's repository after detail is read, an owner/name or a path",
+      "name": "a newer gate's repository after detail is read, whether empty, an owner/name or a path",
       "files": [],
       "journal": "2025-12-13T17:58:00+0000\tstarted\theavy\tnpm test\tweb\t3007\t1536\t2.000\t\t\tyes\t\t\t\t\t\t\t\n2025-12-13T18:00:00+0000\tended\theavy\tnpm test\tweb\t3007\t1536\t2.000\t\t0\tyes\t120.000\t800\t0\t\t\t\t\n2025-12-13T18:04:00+0000\tstarted\theavy\tcargo test\tweb\t3008\t1536\t2.000\t\t\tyes\t\t\t\t\texample/web\n2025-12-13T18:10:00+0000\tended\theavy\tcargo test\tweb\t3008\t1536\t2.000\t\t0\tyes\t360.000\t800\t0\t\t/home/user/web\n",
       "runtimeFolder": true,

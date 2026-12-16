@@ -1,8 +1,9 @@
 //! One line of the gate's journal, `journal.tsv`: tab-separated columns, no header, in the order
 //! the gate's guide lists them, and a newer gate's columns after the last. Only what the hour and
-//! the last check need is read: a run's start, and its end. Every line is a run on this machine:
-//! the gate keeps what other machines run in files of their own, never in its journal, so the
-//! columns after `detail` (a newer gate's `repository` among them) are not read.
+//! the last check need is read: a run's start, and its end. The gate's journal has no column for
+//! another machine (what other machines run is in its `machines/` and `remote-runs/` files), so
+//! every line is read as a run here, and the columns after `detail` (a newer gate's `repository`
+//! among them) are not read.
 
 use super::key_value_text::whole_number;
 

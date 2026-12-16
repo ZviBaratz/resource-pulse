@@ -118,7 +118,8 @@ timeout "$BUILD_LIMIT_SECONDS" env "${BUS_BARRIER[@]}" cargo build --locked --ma
 NOW_SECONDS="$(date +%s)" || fatal "date failed"
 # journal_time <seconds since 1970>: the journal's time column, local time with its offset, as the gate writes it.
 journal_time() { date -d "@$1" +%Y-%m-%dT%H:%M:%S%z; }
-# journal_line <seconds> <event> <label> <pid> <run_s>: one journal line of the gate's fifteen columns.
+# journal_line <seconds> <event> <label> <pid> <run_s>: one journal line of the gate's fifteen columns, as
+# a gate before its `repository` column writes it.
 journal_line() {
   local time_text
   time_text="$(journal_time "$1")" || fatal "date cannot write the journal's time"
