@@ -8,7 +8,8 @@
 //   line hidden or unmapped, the layer destroyed). While no menu is open nothing of it exists and nothing runs.
 // - It is a picture of the moment it opened: its rows are not updated, and a row whose item has gone since does
 //   nothing when clicked (its tile's handler looks the item up again).
-// - Its rows scroll where they are taller than the work area of the line's monitor, as the top bar's menus do.
+// - Its rows scroll where they are taller than the room on the side of its line it opens: below the line, or above it
+//   where there is more room above, so a long list stays on the line's monitor.
 // - A press on a menu's own line closes it and does nothing more, and the line's next click opens it again, however
 //   soon. Under the menu's grab the press goes to the menu alone, and Clutter sends its release where the press went,
 //   to the menu, even once the menu is gone: the line sees neither, so neither is taken as a click of its own.
@@ -29,6 +30,8 @@ const NAME_STYLE_CLASS = 'rp-more-menu-name';
 const DETAIL_STYLE_CLASS = 'rp-more-menu-detail';
 /** The shell's own class for a menu row's icon, so a row's mark sits as in any menu. */
 const ROW_ICON_STYLE_CLASS = 'popup-menu-icon';
+/** The shell theme's length for the gap its box pointer leaves between a menu and its line. */
+const BOX_POINTER_GAP_PROPERTY = '-boxpointer-gap';
 /**
  * Builds one row of the menu: its mark, its name and its details. A row that goes somewhere takes a click, which
  * activates its entry's id; one that goes nowhere takes neither the pointer nor the focus, and the shell dims it as
@@ -105,7 +108,7 @@ export class MoreMenu {
     }
 
     /**
-     * Puts the rows in the menu, in a scrolled view held to the work area's height, and the menu on the stage above
+     * Puts the rows in the menu, in a scrolled view held to the room beside its line, and the menu on the stage above
      * every window.
      *
      * @param {PopupMenu.PopupMenu} menu - The menu, empty.
@@ -130,7 +133,8 @@ export class MoreMenu {
     }
 
     /**
-     * The tallest the menu may be: its line's monitor's work area, less its own margins.
+     * The tallest the menu may be: the room on the larger side of its line, within its monitor's work area, less the
+     * box pointer's gap and the menu's own margins.
      *
      * @param {PopupMenu.PopupMenu} menu - The menu, on the stage.
      * @returns {number} The height in the stage's logical pixels.
@@ -138,8 +142,12 @@ export class MoreMenu {
     _mostHeightPx(menu) {
         const monitorIndex = Main.layoutManager.findIndexForActor(menu.sourceActor);
         const workArea = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
+        const lineExtents = menu.sourceActor.get_transformed_extents();
         return moreMenuMostHeightPx({
-            workAreaHeightPx: workArea.height, verticalMarginsPx: menu.actor.margin_top + menu.actor.margin_bottom,
+            lineTopPx: lineExtents.get_top_left().y, lineBottomPx: lineExtents.get_bottom_right().y,
+            workAreaTopPx: workArea.y, workAreaHeightPx: workArea.height,
+            gapPx: menu.actor.get_theme_node().get_length(BOX_POINTER_GAP_PROPERTY),
+            verticalMarginsPx: menu.actor.margin_top + menu.actor.margin_bottom,
             scaleFactor: St.ThemeContext.get_for_stage(global.stage).scale_factor,
         });
     }
