@@ -18,12 +18,15 @@ use crate::checks::test_support::TestRoot;
 const CHECK_PID: u32 = 4_100;
 const CLAUDE_PID: u32 = 4_000;
 const NOW_USEC: u64 = 1_794_000_000_000_000;
+/// Why the scripted gate could not be read, as a real reader's failure says it.
+const UNREADABLE_GATE_LINE: &str = "/run/user/1000/checks/queue: Permission denied (os error 13)";
 
-/// What the rows' readers share: what the next tick says, and how many ticks and readers there
-/// were.
+/// What the rows' readers share: what the next tick says, why the last read could not be made,
+/// and how many ticks and readers there were.
 #[derive(Default)]
 struct ReaderScript {
     next_outcome: Option<TickOutcome>,
+    read_failure: Option<String>,
     tick_count: usize,
     made_count: usize,
 }
@@ -43,6 +46,10 @@ impl GateLook for ScriptedLook {
 
     fn checks(&self) -> &Checks {
         &self.checks
+    }
+
+    fn read_failure(&self) -> Option<String> {
+        self.script.borrow().read_failure.clone()
     }
 }
 
@@ -131,27 +138,31 @@ fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
         sample_key: Some(7),
         make: &one_session,
     };
-    let unchanged = origin.look(NOW_USEC, &unsampled);
+    let unchanged = origin.look(NOW_USEC, &unsampled).unwrap();
     script.borrow_mut().next_outcome = Some(TickOutcome::Read);
-    let read = origin.look(NOW_USEC, &unsampled);
-    let with_sessions = origin.look(NOW_USEC, &sampled);
-    let again = origin.look(NOW_USEC, &sampled);
-    let same_matches = origin.look(
-        NOW_USEC,
-        &ChecksSessions {
-            sample_key: Some(8),
-            make: &one_session,
-        },
-    );
-    let renamed = origin.look(
-        NOW_USEC,
-        &ChecksSessions {
-            sample_key: Some(9),
-            make: &renamed_session,
-        },
-    );
+    let read = origin.look(NOW_USEC, &unsampled).unwrap();
+    let with_sessions = origin.look(NOW_USEC, &sampled).unwrap();
+    let again = origin.look(NOW_USEC, &sampled).unwrap();
+    let same_matches = origin
+        .look(
+            NOW_USEC,
+            &ChecksSessions {
+                sample_key: Some(8),
+                make: &one_session,
+            },
+        )
+        .unwrap();
+    let renamed = origin
+        .look(
+            NOW_USEC,
+            &ChecksSessions {
+                sample_key: Some(9),
+                make: &renamed_session,
+            },
+        )
+        .unwrap();
     origin.start_again();
-    let after_start_again = origin.look(NOW_USEC, &sampled);
+    let after_start_again = origin.look(NOW_USEC, &sampled).unwrap();
     let script = script.borrow();
     assert_eq!(
         (
@@ -179,6 +190,62 @@ fn the_gates_checks_are_made_again_only_when_read_or_sessions_moved() {
     );
 }
 
+/// A gate that is there but could not be read makes no checks: the look says why, and makes no
+/// sessions; and the look after a read that is whole again makes the checks, with the sessions
+/// sampled meanwhile.
+#[test]
+fn a_gate_that_could_not_be_read_makes_no_checks_and_says_why() {
+    let root = TestRoot::new();
+    let script = Rc::new(RefCell::new(ReaderScript::default()));
+    let mut origin = gate_origin(&script, &root);
+    let sessions_made_count = RefCell::new(0);
+    let counted_sessions = || {
+        *sessions_made_count.borrow_mut() += 1;
+        SessionByProcessId::new()
+    };
+    let sampled = ChecksSessions {
+        sample_key: Some(7),
+        make: &counted_sessions,
+    };
+    script.borrow_mut().read_failure = Some(UNREADABLE_GATE_LINE.to_string());
+    script.borrow_mut().next_outcome = Some(TickOutcome::Read);
+    let unreadable = origin.look(NOW_USEC, &sampled);
+    let sessions_made_while_unreadable = *sessions_made_count.borrow();
+    script.borrow_mut().read_failure = None;
+    script.borrow_mut().next_outcome = Some(TickOutcome::Read);
+    let read_whole = origin.look(NOW_USEC, &sampled);
+    assert_eq!(
+        (
+            unreadable,
+            sessions_made_while_unreadable,
+            matches!(read_whole, Ok(ChecksLook::Made(Some(_)))),
+        ),
+        (Err(UNREADABLE_GATE_LINE.to_string()), 0, true)
+    );
+}
+
+/// The origin's look says a gate that could not be read apart from a fixture that cannot be
+/// served, as the two are served differently.
+#[test]
+fn the_origins_look_says_a_gate_that_could_not_be_read_as_such() {
+    let root = TestRoot::new();
+    let script = Rc::new(RefCell::new(ReaderScript::default()));
+    let mut origin = ChecksOrigin::Gate(gate_origin(&script, &root));
+    let no_sessions = || SessionByProcessId::new();
+    let unsampled = ChecksSessions {
+        sample_key: None,
+        make: &no_sessions,
+    };
+    script.borrow_mut().read_failure = Some(UNREADABLE_GATE_LINE.to_string());
+    script.borrow_mut().next_outcome = Some(TickOutcome::Read);
+    assert_eq!(
+        origin.look(NOW_USEC, &unsampled),
+        Err(LookFailure::GateUnreadable(
+            UNREADABLE_GATE_LINE.to_string()
+        ))
+    );
+}
+
 /// With no check listed, a new sample of the sessions costs nothing: the sessions by their process
 /// are not made, and nothing is made again.
 #[test]
@@ -192,23 +259,27 @@ fn sessions_sampled_with_no_check_listed_make_nothing() {
         SessionByProcessId::new()
     };
     script.borrow_mut().next_outcome = Some(TickOutcome::Read);
-    let read = origin.look(
-        NOW_USEC,
-        &ChecksSessions {
-            sample_key: Some(7),
-            make: &counted_sessions,
-        },
-    );
+    let read = origin
+        .look(
+            NOW_USEC,
+            &ChecksSessions {
+                sample_key: Some(7),
+                make: &counted_sessions,
+            },
+        )
+        .unwrap();
     let later_samples: Vec<ChecksLook> = [8, 9]
         .into_iter()
         .map(|sample_key| {
-            origin.look(
-                NOW_USEC,
-                &ChecksSessions {
-                    sample_key: Some(sample_key),
-                    make: &counted_sessions,
-                },
-            )
+            origin
+                .look(
+                    NOW_USEC,
+                    &ChecksSessions {
+                        sample_key: Some(sample_key),
+                        make: &counted_sessions,
+                    },
+                )
+                .unwrap()
         })
         .collect();
     assert_eq!(
@@ -298,7 +369,7 @@ fn a_job_sent_to_another_machine_names_the_session_of_its_checks_process() {
         sample_key: Some(7),
         make: &one_session,
     };
-    let ChecksLook::Made(Some(checks)) = origin.look(NOW_USEC, &sampled) else {
+    let ChecksLook::Made(Some(checks)) = origin.look(NOW_USEC, &sampled).unwrap() else {
         panic!("the checks were not made");
     };
     let session_names: Vec<Option<&str>> = checks.machines[0]

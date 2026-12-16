@@ -53,9 +53,13 @@ pub trait GateFiles {
 /// The real file system.
 pub struct RealGateFiles;
 
-/// A failure of the file system's, NotFound for a path that is not there.
+/// A failure of the file system's, NotFound for a path that is not there: none by that name, or
+/// one under a file where a folder would be.
 fn read_failure_of(path: &Path, error: &io::Error) -> ReadFailure {
-    if error.kind() == io::ErrorKind::NotFound {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    ) {
         return ReadFailure::NotFound;
     }
     ReadFailure::Other(format!("{}: {error}", path.display()))

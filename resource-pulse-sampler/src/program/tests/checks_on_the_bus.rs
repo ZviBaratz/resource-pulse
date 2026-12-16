@@ -1,7 +1,8 @@
 //! The checks as the bus serves them, through a bus the row fakes and a gate whose reader the row
 //! scripts: when the gate is read (never with no watch; at the first watch of all; at a
-//! `GetChecks` with none), which ticks send a change and where, what a vanished caller leaves, and
-//! what a look that panicked costs. Each row holds `checksDouble.js`'s rule for the same steps.
+//! `GetChecks` with none), which ticks send a change and where, what a vanished caller leaves,
+//! what a look that panicked costs, and what a gate that could not be read sends. Each row holds
+//! `checksDouble.js`'s rule for the same steps.
 
 use super::*;
 use crate::checks::checks_origin::{ChecksOrigin, GateLook, GateOrigin, MakeGateLook};
@@ -23,12 +24,15 @@ use crate::watchdog::Notification;
 const READ_PANIC_MESSAGE: &str = "the gate's reader exploded";
 /// The pid of each waiting check's `checks` process.
 const CHECK_PID: u32 = 4_100;
+/// Why the scripted gate could not be read, as a real reader's failure says it.
+const UNREADABLE_GATE_LINE: &str = "/run/user/1000/checks/queue: Permission denied (os error 13)";
 
-/// The gate as the row scripts it: the checks its files hold, whether the next tick finds a
-/// change or panics, and how many ticks and readers there were.
+/// The gate as the row scripts it: the checks its files hold, whether its files can be read,
+/// whether the next tick finds a change or panics, and how many ticks and readers there were.
 #[derive(Default)]
 struct GateScript {
     waiting_count: usize,
+    is_unreadable: bool,
     is_next_tick_a_change: bool,
     is_next_tick_a_panic: bool,
     tick_count: usize,
@@ -55,11 +59,12 @@ impl GateScript {
 }
 
 /// A reader of the scripted gate: its first tick reads, as a real reader's does, and a later one
-/// reads only when the script says the files changed.
+/// reads only when the script says the files changed, or after a read that could not be made.
 struct ScriptedReader {
     script: Rc<RefCell<GateScript>>,
     has_read: bool,
     checks: Checks,
+    read_failure: Option<String>,
 }
 
 impl GateLook for ScriptedReader {
@@ -71,16 +76,23 @@ impl GateLook for ScriptedReader {
             panic!("{READ_PANIC_MESSAGE}");
         }
         let is_change = std::mem::take(&mut script.is_next_tick_a_change);
-        if self.has_read && !is_change {
+        if self.has_read && !is_change && self.read_failure.is_none() {
             return TickOutcome::Unchanged;
         }
         self.has_read = true;
         self.checks = script.checks();
+        self.read_failure = script
+            .is_unreadable
+            .then(|| UNREADABLE_GATE_LINE.to_string());
         TickOutcome::Read
     }
 
     fn checks(&self) -> &Checks {
         &self.checks
+    }
+
+    fn read_failure(&self) -> Option<String> {
+        self.read_failure.clone()
     }
 }
 
@@ -106,6 +118,7 @@ impl ChecksService {
                 script: Rc::clone(&shared_script),
                 has_read: false,
                 checks: Checks::without_gate(),
+                read_failure: None,
             })
         });
         ChecksService::over(make_look, script)
@@ -413,6 +426,64 @@ fn a_read_that_panicked_publishes_null_checks_once_and_the_next_reads_again() {
     assert!(
         logged.len() == 1 && logged[0].contains(READ_PANIC_MESSAGE),
         "{logged:?}"
+    );
+}
+
+/// A gate that is there but could not be read is sent once as checks that could not be read, never
+/// as a queue with nothing in it, and logged under one key however many ticks it lasts; once a read
+/// is whole again, the next tick sends the checks, with no change to the gate's files.
+#[test]
+fn a_gate_that_could_not_be_read_publishes_null_checks_once_and_the_checks_once_read_whole() {
+    let mut checks = ChecksService::new();
+    checks.call(FIRST_CALLER, WATCH_CHECKS_METHOD_NAME);
+    checks.script.borrow_mut().is_unreadable = true;
+    checks.script.borrow_mut().is_next_tick_a_change = true;
+    checks.tick();
+    checks.tick();
+    checks.tick();
+    let events_while_unreadable = checks.events_but_samples();
+    let logged = checks.test.logged();
+    checks.script.borrow_mut().is_unreadable = false;
+    checks.tick();
+    checks.tick();
+    assert_eq!(
+        (
+            events_while_unreadable,
+            checks.events_but_samples(),
+            checks.script.borrow().made_count
+        ),
+        (
+            vec![
+                format!("follow {FIRST_CALLER}"),
+                "ChecksChanged waiting null".to_string(),
+            ],
+            vec![
+                format!("follow {FIRST_CALLER}"),
+                "ChecksChanged waiting null".to_string(),
+                "ChecksChanged waiting 1".to_string(),
+            ],
+            1
+        )
+    );
+    assert!(
+        logged.len() == 1
+            && logged[0].contains("the checks gate could not be read")
+            && logged[0].contains(UNREADABLE_GATE_LINE),
+        "{logged:?}"
+    );
+}
+
+/// `GetChecks` with no watch held, of a gate that could not be read, answers checks that could not
+/// be read; a later one, once the gate can be read again, answers the queue.
+#[test]
+fn get_checks_of_a_gate_that_could_not_be_read_answers_null_checks() {
+    let mut checks = ChecksService::new();
+    checks.script.borrow_mut().is_unreadable = true;
+    let count_while_unreadable = checks.waiting_count_got();
+    checks.script.borrow_mut().is_unreadable = false;
+    assert_eq!(
+        (count_while_unreadable, checks.waiting_count_got()),
+        (Value::Null, Value::from(1))
     );
 }
 

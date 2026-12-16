@@ -22,6 +22,13 @@
 //!   first one's, whose reason is shown; each record whose name is a run's, as a record can
 //!   outlive its run; and the journal's new lines. Each ticket's time is looked at, for the order
 //!   passes over a stale one.
+//! - **A gate that cannot be read** is not a quiet one. A look at a folder or file of the read that
+//!   fails for any reason but the path not being there (a folder whose mode refuses the reader,
+//!   say) leaves the read unmade: [`ChecksGateReader::read_failure`] says why, and the checks are
+//!   published as checks that could not be read. A path not there is not a failure, as a file can
+//!   go between a listing and its read, and a gate with no folders is no gate. The gate is read
+//!   again at each tick until a read is whole again, as a folder's mode changed back leaves its
+//!   time as it was.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -100,6 +107,20 @@ pub struct ChecksGateReader<Files: GateFiles> {
     /// The other machines' part, which looks at `machines/` and `remote-runs/`.
     machines: MachinesReader,
     checks: Checks,
+    /// Why the last read could not be made, as [`ChecksGateReader::read_failure`] says it.
+    read_failure: Option<String>,
+}
+
+/// Whether the gate is there, as its runtime folder and its journal say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GatePresence {
+    /// One of the two is there.
+    Installed,
+    /// Neither is there: no gate.
+    NotThere,
+    /// Neither could be looked at, and one for a reason other than not being there: this line says
+    /// which, and why.
+    Unreadable(String),
 }
 
 impl<Files: GateFiles> ChecksGateReader<Files> {
@@ -114,12 +135,21 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             journal: JournalTail::new(),
             machines: MachinesReader::new(),
             checks: Checks::without_gate(),
+            read_failure: None,
         }
     }
 
-    /// The checks, as last read.
+    /// The checks, as last read. While [`ChecksGateReader::read_failure`] says the last read could
+    /// not be made, they are not the gate's and are not to be shown.
     pub fn checks(&self) -> &Checks {
         &self.checks
+    }
+
+    /// Why the last read could not be made: the first look at a folder or file of the gate that
+    /// failed for a reason other than the path not being there, as the line to log. `None` when the
+    /// read was whole, or there is no gate.
+    pub fn read_failure(&self) -> Option<&str> {
+        self.read_failure.as_deref()
     }
 
     /// Looks at the gate at `now_usec`, wall-clock microseconds since 1970, and reads it again when
@@ -139,7 +169,8 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             // A change of machines decides again whether the gate is there: a machine's link
             // makes `machines/`, and the runtime folder with it, before any `checks` call makes
             // the queue's folders, and the runtime folder can go with only `machines/` in it.
-            if self.checks.is_gate_installed && self.is_gate_installed_now() {
+            if self.checks.is_gate_installed && self.gate_presence_now() == GatePresence::Installed
+            {
                 self.checks.machines = self.machines.machines().to_vec();
             } else {
                 self.read(now_usec);
@@ -149,7 +180,9 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
         self.read(now_usec);
         let is_racy = is_within_clock_step(folder_times.0, now_usec)
             || is_within_clock_step(folder_times.1, now_usec);
-        self.seen_folder_times = (!is_racy).then_some(folder_times);
+        // A read that could not be made keeps no folder times, so the next tick reads again.
+        let is_read_whole = self.read_failure.is_none();
+        self.seen_folder_times = (!is_racy && is_read_whole).then_some(folder_times);
         TickOutcome::Read
     }
 
@@ -199,25 +232,64 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
         false
     }
 
-    /// Reads the gate again, at `now_usec`.
+    /// Reads the gate again, at `now_usec`. A look that failed for a reason other than the path
+    /// not being there is kept as the read's failure, the first one only.
     fn read(&mut self, now_usec: u64) {
-        if !self.is_gate_installed_now() {
-            self.forget_gate();
-            return;
+        match self.gate_presence_now() {
+            GatePresence::NotThere => {
+                self.forget_gate();
+                return;
+            }
+            GatePresence::Unreadable(failure_line) => {
+                self.read_failure = Some(failure_line);
+                self.forget_folder_times_unless_read_whole();
+                return;
+            }
+            GatePresence::Installed => {}
         }
-        let waiting_tickets = self.read_waiting_tickets(now_usec);
-        self.live_runs = self.read_live_runs();
-        // A failed read keeps what the journal gave before: it is the best there is to show.
-        let _ = self
+        let mut first_failure: Option<String> = None;
+        let waiting_tickets = self.read_waiting_tickets(now_usec, &mut first_failure);
+        self.live_runs = self.read_live_runs(&mut first_failure);
+        // A read of the journal that failed keeps what it gave before, but leaves the read unmade
+        // unless the journal is not there.
+        let journal_read = self
             .journal
             .read(&self.files, &self.paths.journal_path, now_usec);
+        if let Err(failure) = journal_read {
+            note_failure(&mut first_failure, failure);
+        }
         self.checks = self.checks_from(&waiting_tickets, now_usec);
+        self.read_failure = first_failure;
+        self.forget_folder_times_unless_read_whole();
     }
 
-    /// Whether the gate is there: its runtime folder or its journal.
-    fn is_gate_installed_now(&self) -> bool {
-        self.files.modified_nsec(&self.paths.runtime_folder).is_ok()
-            || self.files.modified_nsec(&self.paths.journal_path).is_ok()
+    /// After a read that could not be made, keeps no folder times, so the next tick reads the gate
+    /// again: a mode changed back leaves the folders' times as they were. A read that a change of
+    /// machines alone started sets no folder times at the tick, so the read itself forgets them.
+    fn forget_folder_times_unless_read_whole(&mut self) {
+        if self.read_failure.is_some() {
+            self.seen_folder_times = None;
+        }
+    }
+
+    /// Whether the gate is there: its runtime folder or its journal. The journal is looked at only
+    /// when the runtime folder could not be.
+    fn gate_presence_now(&self) -> GatePresence {
+        let runtime_failure = match self.files.modified_nsec(&self.paths.runtime_folder) {
+            Ok(_) => return GatePresence::Installed,
+            Err(failure) => failure,
+        };
+        let journal_failure = match self.files.modified_nsec(&self.paths.journal_path) {
+            Ok(_) => return GatePresence::Installed,
+            Err(failure) => failure,
+        };
+        let mut first_failure: Option<String> = None;
+        note_failure(&mut first_failure, runtime_failure);
+        note_failure(&mut first_failure, journal_failure);
+        match first_failure {
+            Some(failure_line) => GatePresence::Unreadable(failure_line),
+            None => GatePresence::NotThere,
+        }
     }
 
     /// Forgets all that was read: there is no gate.
@@ -226,17 +298,20 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
         self.live_runs.clear();
         self.journal = JournalTail::new();
         self.checks = Checks::without_gate();
+        self.read_failure = None;
     }
 
     /// The tickets of the calls that wait, in the gate's order, each touched within
     /// [`STALE_TICKET_AGE_USEC`]. A ticket is read when its name is new; the first one's is read
-    /// again, as its reason may have changed. Every ticket's time is looked at and kept.
-    fn read_waiting_tickets(&mut self, now_usec: u64) -> Vec<GateTicket> {
+    /// again, as its reason may have changed. Every ticket's time is looked at and kept. A look that
+    /// failed for a reason other than the path not being there is noted in `first_failure`.
+    fn read_waiting_tickets(
+        &mut self,
+        now_usec: u64,
+        first_failure: &mut Option<String>,
+    ) -> Vec<GateTicket> {
         let queue_folder = self.paths.queue_folder.clone();
-        let ticket_names: HashSet<String> = self
-            .files
-            .entry_names(&queue_folder)
-            .unwrap_or_default()
+        let ticket_names: HashSet<String> = listed_names(&self.files, &queue_folder, first_failure)
             .into_iter()
             .filter(|name| ticket_name_parts(name).is_some())
             .collect();
@@ -245,9 +320,15 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
         let mut newly_read_names: HashSet<String> = HashSet::new();
         for name in ticket_names {
             let ticket_path = queue_folder.join(&name);
-            let modified_usec = modified_usec_of(&self.files, &ticket_path);
+            let modified_usec = match self.files.modified_nsec(&ticket_path) {
+                Ok(modified_nsec) => Some(modified_nsec / NANOSECONDS_PER_MICROSECOND),
+                Err(failure) => {
+                    note_failure(first_failure, failure);
+                    None
+                }
+            };
             if !self.tickets.contains_key(&name) {
-                let Some(ticket) = self.read_ticket(&name, &ticket_path) else {
+                let Some(ticket) = self.read_ticket(&name, &ticket_path, first_failure) else {
                     continue;
                 };
                 newly_read_names.insert(name.clone());
@@ -271,7 +352,8 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
         if let Some((first_name, first_ticket)) = waiting.first_mut() {
             if !newly_read_names.contains(first_name.as_str()) {
                 let first_path = queue_folder.join(&*first_name);
-                if let Some(Some(reread_ticket)) = self.read_ticket(first_name, &first_path) {
+                let reread = self.read_ticket(first_name, &first_path, first_failure);
+                if let Some(Some(reread_ticket)) = reread {
                     *first_ticket = reread_ticket.clone();
                     if let Some(kept) = self.tickets.get_mut(first_name.as_str()) {
                         kept.ticket = Some(reread_ticket);
@@ -283,24 +365,29 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
     }
 
     /// Reads the ticket `name` at `ticket_path`: `Some(None)` for one this reader leaves alone,
-    /// `None` when it could not be read, as when it went since the folder was listed.
-    fn read_ticket(&self, name: &str, ticket_path: &Path) -> Option<Option<GateTicket>> {
-        let text = self.files.read_to_text(ticket_path).ok()?;
+    /// `None` when it could not be read, as when it went since the folder was listed. A failure
+    /// other than that is noted in `first_failure`.
+    fn read_ticket(
+        &self,
+        name: &str,
+        ticket_path: &Path,
+        first_failure: &mut Option<String>,
+    ) -> Option<Option<GateTicket>> {
+        let text = read_text_noting_failure(&self.files, ticket_path, first_failure)?;
         Some(parse_ticket(name, &text))
     }
 
     /// The runs alive or starting, the one that started first first, and one whose record does not
-    /// say when it started last. Only a file whose name is a run's is read.
-    fn read_live_runs(&self) -> Vec<LiveRun> {
+    /// say when it started last. Only a file whose name is a run's is read. A look that failed for a
+    /// reason other than the path not being there is noted in `first_failure`.
+    fn read_live_runs(&self, first_failure: &mut Option<String>) -> Vec<LiveRun> {
         let runs_folder: PathBuf = self.paths.runs_folder.clone();
-        let mut live_runs: Vec<LiveRun> = self
-            .files
-            .entry_names(&runs_folder)
-            .unwrap_or_default()
+        let mut live_runs: Vec<LiveRun> = listed_names(&self.files, &runs_folder, first_failure)
             .iter()
             .filter(|name| run_name_parts(name).is_some())
             .filter_map(|name| {
-                let text = self.files.read_to_text(&runs_folder.join(name)).ok()?;
+                let run_path = runs_folder.join(name);
+                let text = read_text_noting_failure(&self.files, &run_path, first_failure)?;
                 let run = parse_run(name, &text)?;
                 let guard = self.guard_of(&run, run_liveness(&self.files, &self.paths, &run))?;
                 Some(LiveRun { run, guard })
@@ -416,6 +503,40 @@ pub(super) fn is_within_clock_step(time_usec: Option<u64>, now_usec: u64) -> boo
 pub(super) fn modified_usec_of(files: &impl GateFiles, path: &Path) -> Option<u64> {
     let modified_nsec = files.modified_nsec(path).ok()?;
     Some(modified_nsec / NANOSECONDS_PER_MICROSECOND)
+}
+
+/// Notes a failed look at the gate in `first_failure`, unless one is noted already: a path not
+/// there is no failure of the read, as a file can go between a listing and its read.
+fn note_failure(first_failure: &mut Option<String>, failure: ReadFailure) {
+    if let ReadFailure::Other(failure_line) = failure {
+        first_failure.get_or_insert(failure_line);
+    }
+}
+
+/// The names in the folder at `folder_path`; none when it could not be listed, a failure other
+/// than its not being there noted in `first_failure`.
+fn listed_names(
+    files: &impl GateFiles,
+    folder_path: &Path,
+    first_failure: &mut Option<String>,
+) -> Vec<String> {
+    files.entry_names(folder_path).unwrap_or_else(|failure| {
+        note_failure(first_failure, failure);
+        Vec::new()
+    })
+}
+
+/// The whole file at `path`; `None` when it could not be read, a failure other than its not being
+/// there noted in `first_failure`.
+fn read_text_noting_failure(
+    files: &impl GateFiles,
+    path: &Path,
+    first_failure: &mut Option<String>,
+) -> Option<String> {
+    files
+        .read_to_text(path)
+        .map_err(|failure| note_failure(first_failure, failure))
+        .ok()
 }
 
 /// Whether a ticket last touched at `modified_usec` is fresh at `now_usec`: touched within

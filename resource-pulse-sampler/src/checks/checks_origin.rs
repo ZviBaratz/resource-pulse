@@ -10,6 +10,10 @@
 //! by their process and one match of the listed checks' kept chains ([`super::check_sessions`]), not
 //! the checks made again; with none listed, nothing. A job on another machine that a check sent
 //! from here counts as a listed check: it names its session the same way.
+//!
+//! A gate whose read could not be made, as when a folder's mode refuses the reader, makes no checks:
+//! the look says why, and the checks are published as checks that could not be read, never as a
+//! queue with nothing in it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -28,6 +32,9 @@ pub trait GateLook {
     fn tick(&mut self, now_usec: u64) -> TickOutcome;
     /// The checks, as last read.
     fn checks(&self) -> &Checks;
+    /// Why the last read could not be made ([`ChecksGateReader::read_failure`]); `None` when it
+    /// was whole.
+    fn read_failure(&self) -> Option<String>;
 }
 
 impl<Files: GateFiles> GateLook for ChecksGateReader<Files> {
@@ -37,6 +44,10 @@ impl<Files: GateFiles> GateLook for ChecksGateReader<Files> {
 
     fn checks(&self) -> &Checks {
         ChecksGateReader::checks(self)
+    }
+
+    fn read_failure(&self) -> Option<String> {
+        ChecksGateReader::read_failure(self).map(str::to_string)
     }
 }
 
@@ -61,6 +72,16 @@ pub enum ChecksLook {
     /// The checks were made again: these, `None` for checks that could not be read. Boxed, as the
     /// checks are many times the size of the other variant.
     Made(Option<Box<PublishedChecks>>),
+}
+
+/// A look that made no checks of its origin's, with the line to log about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookFailure {
+    /// The fixture was read again and cannot be served: the checks before are kept.
+    FixtureNotServed(String),
+    /// The gate is there, but its read could not be made: the checks are those that could not be
+    /// read.
+    GateUnreadable(String),
 }
 
 /// The gate as a source of checks: its reader, and what names each check's session.
@@ -103,11 +124,15 @@ impl GateOrigin {
 
     /// Looks at the gate at `now_usec`, and makes the checks again when it was read again, or when
     /// the sessions were sampled since and the session some listed check is matched to changed.
-    fn look(&mut self, now_usec: u64, sessions: &ChecksSessions) -> ChecksLook {
+    /// `Err` says why a gate that is there could not be read.
+    fn look(&mut self, now_usec: u64, sessions: &ChecksSessions) -> Result<ChecksLook, String> {
         let outcome = self.look.tick(now_usec);
         let have_sessions_changed = sessions.sample_key != self.sessions_key_made_with;
         if outcome == TickOutcome::Unchanged && !have_sessions_changed {
-            return ChecksLook::Unchanged;
+            return Ok(ChecksLook::Unchanged);
+        }
+        if let Some(failure_line) = self.look.read_failure() {
+            return Err(failure_line);
         }
         self.sessions_key_made_with = sessions.sample_key;
         let checks_read = self.look.checks();
@@ -121,13 +146,13 @@ impl GateOrigin {
         if outcome == TickOutcome::Unchanged
             && session_by_check_pid == self.session_by_check_pid_made_with
         {
-            return ChecksLook::Unchanged;
+            return Ok(ChecksLook::Unchanged);
         }
         let checks = PublishedChecks::of_gate(self.look.checks(), |pid| {
             session_by_check_pid.get(&pid).cloned().flatten()
         });
         self.session_by_check_pid_made_with = session_by_check_pid;
-        ChecksLook::Made(Some(Box::new(checks)))
+        Ok(ChecksLook::Made(Some(Box::new(checks))))
     }
 
     /// The session each check of the last read is matched to, by its pid, and each job a check sent
@@ -172,16 +197,26 @@ pub enum ChecksOrigin {
 }
 
 impl ChecksOrigin {
-    /// One look at the checks at `now_usec`. `Err` is the line to log when the fixture was read
-    /// again and cannot be served: the checks before are kept.
-    pub fn look(&mut self, now_usec: u64, sessions: &ChecksSessions) -> Result<ChecksLook, String> {
+    /// One look at the checks at `now_usec`. `Err` says what to log, and what to serve: the checks
+    /// before, for a fixture that cannot be served; checks that could not be read, for a gate that
+    /// could not be read.
+    pub fn look(
+        &mut self,
+        now_usec: u64,
+        sessions: &ChecksSessions,
+    ) -> Result<ChecksLook, LookFailure> {
         match self {
-            ChecksOrigin::Gate(gate_origin) => Ok(gate_origin.look(now_usec, sessions)),
+            ChecksOrigin::Gate(gate_origin) => gate_origin
+                .look(now_usec, sessions)
+                .map_err(LookFailure::GateUnreadable),
             ChecksOrigin::NoGate => Ok(ChecksLook::Made(Some(Box::new(PublishedChecks::of_gate(
                 &Checks::without_gate(),
                 |_| None,
             ))))),
-            ChecksOrigin::Fixture(checks_fixture) => match checks_fixture.look()? {
+            ChecksOrigin::Fixture(checks_fixture) => match checks_fixture
+                .look()
+                .map_err(LookFailure::FixtureNotServed)?
+            {
                 ChecksFixtureLook::Unchanged => Ok(ChecksLook::Unchanged),
                 ChecksFixtureLook::Read(checks) => Ok(ChecksLook::Made(checks)),
             },

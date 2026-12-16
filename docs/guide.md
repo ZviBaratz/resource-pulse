@@ -540,6 +540,15 @@ program's one thread: no thread, timer or file watch of its own. A look reads on
 queue folder's time, the head ticket, a new ticket's name. The gate's folders are found as checks-gate finds them,
 under `$XDG_RUNTIME_DIR/checks` and `$XDG_STATE_HOME/checks` (`~/.local/state` without it).
 
+**A gate it cannot read is not a quiet one.** When the gate's runtime folder, its `queue/` or `runs/` folder, a
+ticket or run record in them, or its journal is there but cannot be read (a folder whose mode shuts the user out, or
+any failure but the path not being there), the checks are null, which the tile draws as "no data", never as "no checks
+running"; the program's log says which path failed and why, at most once in a while. Until a read is whole again each
+watched tick reads the gate again, as a mode changed back leaves the folders' times as they were, so the queue is drawn
+again at the tick after it can be read. A gate whose folders are not there is no gate, as before. A mode changed on
+`queue/` or `runs/` alone, with nothing in them changed, is seen at the next read: the next change to the queue, or,
+for `queue/`, a waiting ticket's time looked at.
+
 **Other machines.** checks-gate can send a check to another machine over ssh, and keeps one file for each such machine,
 `machines/<name>`, which the machine's link replaces whole each time it hears from it, about every 10 s, and one for
 each check sent, `remote-runs/<pid>-<start>`, while its `checks` lives. `machines` lists at most 8 of them, by file
@@ -693,14 +702,14 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (847 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (860 checks): each `cargo test` as a row (the golden files' among them),
   the program's build, and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (68 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,
   `lib/checksProtocol.js`), and the app names
   against GLib. One constant has a value of its own on each side, on purpose, and its row holds both: the longest reply
   taken from herdr, 8 MiB in the cockpit service and 1 MiB in the sampler, whose unit is held to 16 MiB.
-- `scripts/test-resource-pulse-sampler-bus.sh` (59 checks): the program on a private message bus (the name's flags,
+- `scripts/test-resource-pulse-sampler-bus.sh` (61 checks): the program on a private message bus (the name's flags,
   listening before naming, the reply order, the conformance row holding the test double to it), the Claude Code
   sessions it serves, asked of a fake herdr or from a fixture file, and the row holding their double to it, the checks
   queue it serves from a checks-gate of the row's own or from a fixture file (every state of the nested harness's

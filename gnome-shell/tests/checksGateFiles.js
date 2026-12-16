@@ -12,6 +12,8 @@ import GLib from 'gi://GLib';
 import {removeTree} from './fixtureTrees.js';
 
 const DIRECTORY_MODE = 0o700;
+/** The mode of a folder or file that refuses every look inside it or read of it, its owner's included. */
+const REFUSING_MODE = 0o000;
 const FILE_MODE = 0o600;
 const RUNTIME_DIRECTORY_VARIABLE = 'XDG_RUNTIME_DIR';
 const STATE_DIRECTORY_VARIABLE = 'XDG_STATE_HOME';
@@ -81,6 +83,18 @@ function writeHalfWritten(filePath, fileText) {
         Gio.FileCopyFlags.OVERWRITE, null, null);
 }
 
+/**
+ * Sets the mode of a file or folder.
+ *
+ * @param {string} path - Its path.
+ * @param {number} mode - Its new mode.
+ * @returns {void}
+ */
+function setMode(path, mode) {
+    Gio.File.new_for_path(path)
+        .set_attribute_uint32(Gio.FILE_ATTRIBUTE_UNIX_MODE, mode, Gio.FileQueryInfoFlags.NONE, null);
+}
+
 /** A gate under a temporary directory, until remove(). */
 export class TemporaryGate {
     /** Makes the directories, and the gate's folders in the runtime one. */
@@ -88,6 +102,7 @@ export class TemporaryGate {
         this._rootPath = GLib.dir_make_tmp('resource-pulse-checks-gate-XXXXXX');
         this.runtimePath = GLib.build_filenamev([this._rootPath, 'run']);
         this.statePath = GLib.build_filenamev([this._rootPath, 'state']);
+        this._gateRuntimePath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME]);
         this.queuePath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, QUEUE_FOLDER_NAME]);
         const runsPath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, RUNS_FOLDER_NAME]);
         this.machinesPath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, MACHINES_FOLDER_NAME]);
@@ -162,11 +177,35 @@ export class TemporaryGate {
     }
 
     /**
-     * Removes the gate and its directories.
+     * Makes the gate's folder in the runtime directory refuse every look inside it, as a folder whose mode was changed
+     * does, or lets it be looked in again. Only its mode changes, which leaves its time and its folders' as they were.
+     *
+     * @param {boolean} isRefusing - Whether it refuses.
+     * @returns {void}
+     */
+    setGateFolderRefusing(isRefusing) {
+        setMode(this._gateRuntimePath, isRefusing ? REFUSING_MODE : DIRECTORY_MODE);
+    }
+
+    /**
+     * Makes a ticket refuse every read, as a file whose mode was changed does, or lets it be read again. Only its mode
+     * changes: its time, and its folder's, stay as they were.
+     *
+     * @param {string} ticketPath - The ticket's path, as writeTicket gave it.
+     * @param {boolean} isRefusing - Whether it refuses.
+     * @returns {void}
+     */
+    setTicketRefusing(ticketPath, isRefusing) {
+        setMode(ticketPath, isRefusing ? REFUSING_MODE : FILE_MODE);
+    }
+
+    /**
+     * Removes the gate and its directories, its folder let be looked in again first.
      *
      * @returns {void}
      */
     remove() {
+        this.setGateFolderRefusing(false);
         removeTree(this._rootPath);
     }
 }
