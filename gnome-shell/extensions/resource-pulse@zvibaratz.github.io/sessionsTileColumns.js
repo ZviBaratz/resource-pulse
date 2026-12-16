@@ -190,7 +190,7 @@ export class SessionsTileColumns {
      * @param {function(object): void} tile.refreshHoveredRow - Builds a hovered row's lines again and shows them.
      * @param {function(object, (function(Clutter.Event): void)): void} tile.setRowAction - Gives a hover row an action
      *     of its own on a click.
-     * @param {(function({sourceActor: Clutter.Actor, entries: object[], releaseTimeMs: number}): void)|null}
+     * @param {(function({sourceActor: Clutter.Actor, entries: object[]}): void)|null}
      *     [tile.openMoreMenu] - Opens a "+N more" line's menu of its entries; null for a tile whose lines open none.
      * @returns {void}
      */
@@ -223,7 +223,7 @@ export class SessionsTileColumns {
             this._tile.setTooltipLinesWhenHovered(slot.hoverRow, () => this._moreLineTooltipLinesNow(state));
             if (openMoreMenu !== null) {
                 slot.actor.add_style_class_name(MORE_LINK_STYLE_CLASS);
-                this._tile.setRowAction(slot.hoverRow, event => this._openMoreMenuOf(state, slot, event));
+                this._tile.setRowAction(slot.hoverRow, () => this._openMoreMenuOf(state, slot));
             }
         }
         this._textWidthsPx = null;
@@ -419,14 +419,10 @@ export class SessionsTileColumns {
      *
      * @param {string} state - The group's state.
      * @param {PlacedSlot} slot - The line's slot, which the menu points at.
-     * @param {Clutter.Event} event - The release that clicked it.
      * @returns {void}
      */
-    _openMoreMenuOf(state, slot, event) {
-        this._tile.openMoreMenu({
-            sourceActor: slot.actor, entries: sessionMoreMenuEntries(this._hiddenRowsOf(state)),
-            releaseTimeMs: event.get_time(),
-        });
+    _openMoreMenuOf(state, slot) {
+        this._tile.openMoreMenu({sourceActor: slot.actor, entries: sessionMoreMenuEntries(this._hiddenRowsOf(state))});
     }
 
     /**

@@ -9,9 +9,9 @@
 // - It is a picture of the moment it opened: its rows are not updated, and a row whose item has gone since does
 //   nothing when clicked (its tile's handler looks the item up again).
 // - Its rows scroll where they are taller than the work area of the line's monitor, as the top bar's menus do.
-// - The press that closes a menu by landing on its own line is not taken as a new click on that line: under the
-//   menu's grab the line never sees the press, but its release can reach it once the menu is gone, which would open
-//   it again at once.
+// - A press on a menu's own line closes it and does nothing more, and the line's next click opens it again, however
+//   soon. Under the menu's grab the press goes to the menu alone, and Clutter sends its release where the press went,
+//   to the menu, even once the menu is gone: the line sees neither, so neither is taken as a click of its own.
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
@@ -29,12 +29,6 @@ const NAME_STYLE_CLASS = 'rp-more-menu-name';
 const DETAIL_STYLE_CLASS = 'rp-more-menu-detail';
 /** The shell's own class for a menu row's icon, so a row's mark sits as in any menu. */
 const ROW_ICON_STYLE_CLASS = 'popup-menu-icon';
-/**
- * How long after the press that closed a menu on its own line a release of that line is still taken as that press's
- * own release, in milliseconds; a release later than that is a click of its own.
- */
-const CLOSING_PRESS_RELEASE_WITHIN_MS = 1000;
-
 /**
  * Builds one row of the menu: its mark, its name and its details. A row that goes somewhere takes a click, which
  * activates its entry's id; one that goes nowhere takes neither the pointer nor the focus, and the shell dims it as
@@ -73,8 +67,6 @@ export class MoreMenu {
     constructor() {
         /** @type {PopupMenu.PopupMenu|null} The menu open now; null while none is. */
         this._menu = null;
-        /** @type {{sourceActor: Clutter.Actor, timeMs: number}|null} The press that last closed a menu on its line. */
-        this._closingPress = null;
     }
 
     /** @returns {boolean} Whether a menu is open. */
@@ -83,22 +75,16 @@ export class MoreMenu {
     }
 
     /**
-     * Opens a menu of the entries under the line clicked, in place of any menu open. Does nothing for no entry, nor
-     * for the release of the press that just closed this line's own menu.
+     * Opens a menu of the entries under the line clicked, in place of any menu open. Does nothing for no entry.
      *
      * @param {object} click - The click.
      * @param {Clutter.Actor} click.sourceActor - The "+N more" line clicked, which the menu points at.
      * @param {import('./lib/moreMenuEntries.js').MoreMenuEntry[]} click.entries - What it lists.
      * @param {function(string): void} click.onEntryActivated - Called with an entry's id when its row is clicked.
-     * @param {number} click.releaseTimeMs - The time of the release that clicked the line.
      * @returns {void}
      */
-    open({sourceActor, entries, onEntryActivated, releaseTimeMs}) {
-        const closingPress = this._closingPress;
-        this._closingPress = null;
-        const isReleaseOfClosingPress = closingPress !== null && closingPress.sourceActor === sourceActor &&
-            releaseTimeMs - closingPress.timeMs <= CLOSING_PRESS_RELEASE_WITHIN_MS;
-        if (isReleaseOfClosingPress || entries.length === 0)
+    open({sourceActor, entries, onEntryActivated}) {
+        if (entries.length === 0)
             return;
         this.destroy();
         const menu = new PopupMenu.PopupMenu(sourceActor, ARROW_ALIGNMENT, St.Side.TOP);
@@ -109,7 +95,7 @@ export class MoreMenu {
             manager.addMenu(menu);
             menu.connect('open-state-changed', (_menu, isMenuOpen) => {
                 if (!isMenuOpen)
-                    this._onMenuClosed(menu);
+                    this._destroyMenu(menu);
             });
             menu.open(BoxPointer.PopupAnimation.NONE);
         } catch (error) {
@@ -156,21 +142,6 @@ export class MoreMenu {
             workAreaHeightPx: workArea.height, verticalMarginsPx: menu.actor.margin_top + menu.actor.margin_bottom,
             scaleFactor: St.ThemeContext.get_for_stage(global.stage).scale_factor,
         });
-    }
-
-    /**
-     * Destroys a menu as it closes, keeping the press that closed it where that press landed on its own line.
-     *
-     * @param {PopupMenu.PopupMenu} menu - The menu closed.
-     * @returns {void}
-     */
-    _onMenuClosed(menu) {
-        const event = Clutter.get_current_event();
-        const isPressOnLine = event !== null && event.type() === Clutter.EventType.BUTTON_PRESS &&
-            menu.sourceActor.contains(global.stage.get_event_actor(event));
-        if (isPressOnLine)
-            this._closingPress = {sourceActor: menu.sourceActor, timeMs: event.get_time()};
-        this._destroyMenu(menu);
     }
 
     /**
