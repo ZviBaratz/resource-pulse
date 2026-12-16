@@ -1,6 +1,9 @@
 //! One line of the gate's journal, `journal.tsv`: tab-separated columns, no header, in the order
 //! the gate's guide lists them, and a newer gate's columns after the last. Only what the hour and
-//! the last check need is read: a run's start, and its end.
+//! the last check need is read: a run's start, and its end. The gate's journal has no column for
+//! another machine (what other machines run is in its `machines/` and `remote-runs/` files), so
+//! every line is read as a run here, and the columns after `detail` (a newer gate's `repository`
+//! among them) are not read.
 
 use super::key_value_text::whole_number;
 
@@ -10,10 +13,6 @@ const EVENT_COLUMN: usize = 1;
 const LABEL_COLUMN: usize = 3;
 const PID_COLUMN: usize = 5;
 const RUN_SECONDS_COLUMN: usize = 11;
-/// The column that names the machine a run ran on, after `detail`: empty for this machine. A
-/// journal of a gate that runs nothing elsewhere has no such column, and every line is this
-/// machine's.
-const MACHINE_COLUMN: usize = 15;
 /// The event of a run's start.
 const STARTED_EVENT: &str = "started";
 /// The events that end a run that started, one of which is its last line.
@@ -45,7 +44,7 @@ const SECONDS_PER_MINUTE: i64 = 60;
 const SECONDS_PER_HOUR: i64 = 3_600;
 const SECONDS_PER_DAY: i64 = 86_400;
 
-/// What a line says of a run on this machine.
+/// What a line says of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JournalEntry {
     /// A run started.
@@ -79,15 +78,12 @@ impl JournalEntry {
     }
 }
 
-/// What `line` says of a run on this machine; `None` for any other event, a line of a run on
-/// another machine, or one that is not the shape the gate writes. An `interrupted` line ends a run
-/// only when it has the run's `run_s`: a call interrupted while it waited has none.
+/// What `line` says of a run; `None` for any other event, or a line that is not the shape the gate
+/// writes. An `interrupted` line ends a run only when it has the run's `run_s`: a call interrupted
+/// while it waited has none.
 pub fn parse_journal_line(line: &str) -> Option<JournalEntry> {
     let columns: Vec<&str> = line.split('\t').collect();
     let column = |index: usize| columns.get(index).copied().unwrap_or_default();
-    if !column(MACHINE_COLUMN).is_empty() {
-        return None;
-    }
     let event = column(EVENT_COLUMN);
     let time_usec = journal_time_usec(column(TIME_COLUMN))?;
     let pid = u32::try_from(whole_number(column(PID_COLUMN))?).ok()?;

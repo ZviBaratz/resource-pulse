@@ -143,15 +143,18 @@ fn a_journal_replaced_or_cut_short_is_read_from_its_end_again() {
 }
 
 #[test]
-fn lines_of_runs_on_another_machine_are_left_out() {
+fn lines_with_a_repository_after_detail_are_read() {
     let root = TestRoot::new();
-    let local_end = ended(300, 12, 290);
-    let remote_end = ended(200, 15, 100).replace('\n', "\tbuild-box\t4.000\tr-1\n");
-    root.write(JOURNAL_RELATIVE_PATH, &format!("{local_end}{remote_end}"));
+    let older_gate_end = ended(300, 12, 290);
+    let newer_gate_end = ended(200, 15, 100).replace('\n', "\towner/name\n");
+    root.write(
+        JOURNAL_RELATIVE_PATH,
+        &format!("{older_gate_end}{newer_gate_end}"),
+    );
     let mut tail = JournalTail::new();
     read_tail(&root, &mut tail);
-    assert_eq!(tail.ended_spans().len(), 1);
-    assert_eq!(tail.latest().unwrap().label, "check 12");
+    assert_eq!(tail.ended_spans().len(), 2);
+    assert_eq!(tail.latest().unwrap().label, "check 15");
 }
 
 #[test]
