@@ -547,7 +547,10 @@ running"; the program's log says which path failed and why, at most once in a wh
 watched tick reads the gate again, as a mode changed back leaves the folders' times as they were, so the queue is drawn
 again at the tick after it can be read. A gate whose folders are not there is no gate, as before. A mode changed on
 `queue/` or `runs/` alone, with nothing in them changed, is seen at the next read: the next change to the queue, or,
-for `queue/`, a waiting ticket's time looked at.
+for `queue/`, a waiting ticket's time looked at. So it is with the other machines' `machines/` and `remote-runs/`
+folders and the files in them: one there that cannot be read makes the whole checks null, never a gate with no other
+machine linked, as the checks have no way to say the machines alone could not be read. Those two folders not there
+are no other machine, as before.
 
 **Other machines.** checks-gate can send a check to another machine over ssh, and keeps one file for each such machine,
 `machines/<name>`, which the machine's link replaces whole each time it hears from it, about every 10 s, and one for
@@ -574,8 +577,8 @@ they are sent, so the file's rewrite at each heartbeat is read once and sends no
 moves. The load is rounded, then held near a half: the number shown changes only once the load is 0.2 past the half, so
 after 6 a load of 6.7 shows 7, and after 7 a load of 6.3 shows 6 again, and a load that moves further is shown at once.
 So a load that sits at 6.5, across the half and back at each of the link's lines, keeps one number in the tile and its
-tooltip. Each machine's load is held against the number it showed at the last read, found by its name; the load of a
-machine that showed none then, not listed or its load not known, is rounded. A change of machines looks at the runtime
+tooltip. Each machine's load is held against the number it showed at the last whole read, found by its name; the load of
+a machine that showed none then, not listed or its load not known, is rounded. A change of machines looks at the runtime
 folder again, to decide whether the gate is still there. A look at the machines adds two calls to each watched tick, the
 times of `machines/` and `remote-runs/`, there or not; with neither changed it looks at each sent check's process, as
 for a check running here, and works out a machine's silence from its age with no call.
@@ -702,7 +705,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (860 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (868 checks): each `cargo test` as a row (the golden files' among them),
   the program's build, and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (68 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,

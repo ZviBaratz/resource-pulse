@@ -124,7 +124,7 @@ env -u DBUS_SESSION_BUS_ADDRESS GSETTINGS_BACKEND=memory "XDG_RUNTIME_DIR=$BARRI
 check "no bus to reach, at an address or in the runtime directory: no line on stderr holds either path" \
   "$(rg -c -F -e "$BARRIER_BUS_ADDRESS" -e "$WORK_DIR" "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | wc -l | tr -d ' '):$(cat "$WORK_DIR/no-bus.err" "$WORK_DIR/no-address.err" | rg -c -F "$CANNOT_OWN_LINE")" "0:2"
 
-# 838 cargo tests (4 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
+# 846 cargo tests (4 of the constants, 24 of the parsers, 36 of the arithmetic, 4 of JavaScript's string order, 1 of the
 # insertion-ordered map, 67 of app naming and ranking, 37 of the scan cadence, 33 of app names from `.desktop` files, 11
 # of the real reader and lister, 6 of the real clocks, 2 of the rate-limited log, 7 of the panic hook and the catch (3
 # of them a panic nothing caught, in a child process: under the journal, its backtrace there, and outside it), 61 of the
@@ -148,10 +148,11 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 # the bus (4 of their answers and of which sample is sent, 10 of the program's part), 6 of the sessions served from a
 # fixture file (4 of its readings, 2 of the program's part), 20 of a session brought to the
 # front (8 of what is asked of herdr and answered, 9 of the windows that may show it, 3 of the threads that do it), 4
-# of the mains supply and 102 of the checks queue's reader (6 of the files' keys and names, 5 of the gate's paths, 5 of a
+# of the mains supply and 110 of the checks queue's reader (6 of the files' keys and names, 5 of the gate's paths, 5 of a
 # ticket and the order, 7 of a run and whether it is alive, 10 of a journal line, 6 of the journal's tail, 6 of the hour,
 # 27 of the reader's ticks and reads, 4 of another machine's file, 3 of a check sent to one, 1 of the refusals and
-# phases, 16 of the other machines' ticks, 5 of a machine's load shown near a half, and 1 of the golden scenarios), 27
+# phases, 16 of the other machines' ticks, 8 of their folders and files that refuse the reader, 5 of a machine's load
+# shown near a half, and 1 of the golden scenarios), 27
 # of the checks as the bus serves them (6 of the published checks, their guard and their text both ways, 4 of the
 # published machines, 4 of whether two readings are the same checks, 6 of the session each check or sent job came from,
 # 2 of the checks fixture, 5 of where the checks come from) and 13 of the checks on the bus (2 of their face, 11 of the
@@ -160,11 +161,11 @@ check "no bus to reach, at an address or in the runtime directory: no line on st
 #   answers and of which files are hashed; 1 of the print-and-exit precedence; 1 of the sessions fixture's flag; 1 of
 #   the checks fixture's flag)
 # + 1 build + 1 zbus feature row + 7 program flag rows + 2 rows of a line's journal priority under JOURNAL_STREAM
-# = 860: 849 cargo tests (838 + 11) + 11. Of the six rows a mutation sweep added, five are cargo tests here
+# = 868: 857 cargo tests (846 + 11) + 11. Of the six rows a mutation sweep added, five are cargo tests here
 # (the listing's UTF-16 order, the probe cap, the name cache's bound, a refused reply's log line, a call with arguments
 # and no interface); the sixth, the reply methods' "no reply expected", is a bus_link test of
 # scripts/test-resource-pulse-sampler-bus.sh.
-EXPECTED_ROWS=860
+EXPECTED_ROWS=868
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
