@@ -19,7 +19,6 @@ const CONNECTIONS_TILE_SOURCE_FILE = 'connectionsTile.js';
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
 /** The stand-in shell's animations, by GNOME's BoxPointer.PopupAnimation names. */
 const POPUP_ANIMATION = Object.freeze({NONE: 'none', FULL: 'full'});
-const EVENT_TYPE = Object.freeze({BUTTON_PRESS: 'button press', BUTTON_RELEASE: 'button release', KEY_PRESS: 'key'});
 const WORK_AREA_HEIGHT_PX = 2400;
 const SCALE_FACTOR = 2;
 const MENU_MARGIN_TOP_PX = 4;
@@ -172,8 +171,7 @@ class StandInActor {
  */
 function standInShell() {
     const shell = {
-        menusMade: [], grabCount: 0, grabActor: null, pressReceiver: null, currentEvent: null,
-        uiGroup: new StandInActor({name: 'ui group'}),
+        menusMade: [], grabCount: 0, grabActor: null, pressReceiver: null, uiGroup: new StandInActor({name: 'ui group'}),
     };
     /** GNOME's PopupBaseMenuItem: it takes a click only where reactive; activating it emits 'activate'. */
     class PopupBaseMenuItem extends StandInActor {
@@ -240,38 +238,29 @@ function standInShell() {
         }
     }
     const openMenus = () => shell.menusMade.filter(menu => menu.isOpen);
-    shell.handle = (event, handler) => {
-        shell.currentEvent = event;
-        handler();
-        shell.currentEvent = null;
-    };
-    shell.pressEscape = () => shell.handle({type: EVENT_TYPE.KEY_PRESS}, () => {
+    shell.pressEscape = () => {
         for (const menu of openMenus())
             menu.close(POPUP_ANIMATION.FULL);
-    });
-    // Clutter's implicit grab: a press goes to the grab's actor where a grab is held and to the actor under the pointer
-    // where none is, and its release goes to the same receiver, wherever the pointer is and whatever has closed since.
-    shell.pressOn = (actor, timeMs) => {
-        shell.pressReceiver = shell.grabActor ?? actor;
-        shell.handle({type: EVENT_TYPE.BUTTON_PRESS, actor, timeMs}, () => {
-            for (const menu of openMenus().filter(openMenu => !openMenu.actor.contains(actor)))
-                menu.close(POPUP_ANIMATION.FULL);
-        });
     };
-    shell.release = timeMs => {
+    // Clutter's implicit grab: a press outside the grab's actor goes to that actor where a grab is held, and to the
+    // actor under the pointer otherwise; its release goes to the same receiver, wherever the pointer is and whatever
+    // has closed since.
+    shell.pressOn = actor => {
+        const isOutsideGrab = shell.grabActor !== null && !shell.grabActor.contains(actor);
+        shell.pressReceiver = isOutsideGrab ? shell.grabActor : actor;
+        for (const menu of openMenus().filter(openMenu => !openMenu.actor.contains(actor)))
+            menu.close(POPUP_ANIMATION.FULL);
+    };
+    shell.release = () => {
         const receiver = shell.pressReceiver;
         shell.pressReceiver = null;
-        const event = {type: EVENT_TYPE.BUTTON_RELEASE, actor: receiver, timeMs};
-        shell.handle(event, () => receiver.emit('button-release-event', event));
+        receiver.emit('button-release-event', {});
     };
-    shell.clickOn = (actor, pressTimeMs, releaseTimeMs) => {
-        shell.pressOn(actor, pressTimeMs);
-        shell.release(releaseTimeMs);
+    shell.clickOn = actor => {
+        shell.pressOn(actor);
+        shell.release();
     };
-    const Clutter = {
-        ActorAlign: {CENTER: 'centre'}, EventType: EVENT_TYPE, get_current_event: () => shell.currentEvent === null
-            ? null : {type: () => shell.currentEvent.type, get_time: () => shell.currentEvent.timeMs},
-    };
+    const Clutter = {ActorAlign: {CENTER: 'centre'}};
     const St = {
         Side: {TOP: 'top'}, PolicyType: {NEVER: 'never', AUTOMATIC: 'automatic'},
         Icon: class extends StandInActor {}, Label: class extends StandInActor {},
@@ -286,7 +275,7 @@ function standInShell() {
         },
         PopupMenu: {PopupMenu, PopupMenuManager, PopupBaseMenuItem},
         moreMenuMostHeightPx,
-        global: {stage: {get_event_actor: event => shell.currentEvent?.actor ?? event.actor ?? null}},
+        global: {stage: {}},
     });
     shell.MoreMenu = MoreMenu;
     return shell;
@@ -334,7 +323,7 @@ function openedMenu() {
     const moreMenu = new shell.MoreMenu();
     const activated = [];
     const line = moreLine(moreMenu, '+3 more', entryId => activated.push(entryId));
-    shell.clickOn(line, 0, 100);
+    shell.clickOn(line);
     return {shell, moreMenu, line, activated};
 }
 
@@ -386,7 +375,7 @@ test('moreMenu.js: Esc closes the menu, and so does a press anywhere else: each 
     const closed = {activated: [], isOpen: false, grabs: 0, isDestroyed: true};
     assertEqual({
         escape: closedBy(({shell}) => shell.pressEscape()),
-        pressElsewhere: closedBy(({shell}) => shell.pressOn(new StandInActor({name: 'the wallpaper'}), 200)),
+        pressElsewhere: closedBy(({shell}) => shell.pressOn(new StandInActor({name: 'the wallpaper'}))),
     }, {escape: closed, pressElsewhere: closed});
 });
 
@@ -394,14 +383,13 @@ test('moreMenu.js: the press on its own line that closes the menu does not open 
     'goes to the menu, off the line or on it; a later click on the line does, as does a click on another line; a new ' +
     'menu replaces one open, and destroy() closes one open and does nothing with none', () => {
     const {shell, moreMenu, line} = openedMenu();
-    shell.clickOn(line, 300, 320);
+    shell.clickOn(line);
     const afterTheClosingRelease = moreMenu.isOpen;
-    shell.clickOn(line, 5300, 5320);
+    shell.clickOn(line);
     const afterALaterClick = moreMenu.isOpen;
-    shell.pressOn(line, 6000);
-    shell.release(6400);
+    shell.clickOn(line);
     const otherLine = moreLine(moreMenu, 'other +2 more');
-    shell.clickOn(otherLine, 6500, 6510);
+    shell.clickOn(otherLine);
     const afterAnotherLine = moreMenu.isOpen;
     moreMenu.open({sourceActor: line, entries: ENTRIES, onEntryActivated: () => {}});
     const replaced = shell.menusMade.map(menu => menu.isDestroyed);
@@ -416,12 +404,12 @@ test('moreMenu.js: the press on its own line that closes the menu does not open 
     });
 });
 
-test('moreMenu.js: a click on the line well within a second of the press that closed its menu there opens the menu ' +
-    'again: the closing press\'s release never reaches the line, so no click of the line is taken for it', () => {
+test('moreMenu.js: the line\'s next click after the press that closed its menu there opens the menu again, however ' +
+    'soon: the closing press\'s release never reaches the line, so no click of the line is taken for it', () => {
     const {shell, moreMenu, line} = openedMenu();
-    shell.clickOn(line, 1000, 1171);
+    shell.clickOn(line);
     const afterTheClosingClick = moreMenu.isOpen;
-    shell.clickOn(line, 1621, 1700);
+    shell.clickOn(line);
     assertEqual({afterTheClosingClick, afterTheNextClick: moreMenu.isOpen, menusMade: shell.menusMade.length},
         {afterTheClosingClick: false, afterTheNextClick: true, menusMade: 2});
 });

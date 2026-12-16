@@ -833,7 +833,7 @@ test('sessionsTileColumns.js: each group\'s "+N more" line is hover-tracked and 
             'this._tile.setTooltipLinesWhenHovered(slot.hoverRow, () => this._moreLineTooltipLinesNow(state));',
             'if (openMoreMenu !== null) {',
             'slot.actor.add_style_class_name(MORE_LINK_STYLE_CLASS);',
-            'this._tile.setRowAction(slot.hoverRow, event => this._openMoreMenuOf(state, slot, event));',
+            'this._tile.setRowAction(slot.hoverRow, () => this._openMoreMenuOf(state, slot));',
         ],
         handedByTheTile: [
             'tooltip, onSessionActivated, sidePaddingPx = DEFAULT_SIDE_PADDING_PX, openMoreMenu = null,',
