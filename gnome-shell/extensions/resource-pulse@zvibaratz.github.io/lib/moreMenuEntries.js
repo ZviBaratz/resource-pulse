@@ -94,15 +94,40 @@ export function mountMoreLineTooltipLines(hiddenMountLinks) {
 }
 
 /**
- * The tallest a "+N more" menu may be, in the stage's logical pixels, so that a long list scrolls inside the work area
- * of its monitor rather than running off it, as the top bar's menus are held.
- *
- * @param {object} room - The room the menu has.
- * @param {number} room.workAreaHeightPx - The work area's height, in physical pixels.
- * @param {number} room.verticalMarginsPx - The menu's own margins above and below, in physical pixels.
- * @param {number} room.scaleFactor - The stage's scale factor (1 or more).
- * @returns {number} The height, rounded; 0 where the margins take all the room.
+ * How much shorter than the room above its line a menu must be for the shell's box pointer to move it there: the box
+ * pointer moves a menu above its line only where it is strictly shorter than the room from the line's top to the work
+ * area's top, in physical pixels.
  */
-export function moreMenuMostHeightPx({workAreaHeightPx, verticalMarginsPx, scaleFactor}) {
-    return Math.max(Math.round((workAreaHeightPx - verticalMarginsPx) / scaleFactor), 0);
+const ROOM_ABOVE_STRICTNESS_PX = 1;
+
+/**
+ * The tallest a "+N more" menu may be, in the stage's logical pixels, so that a long list scrolls on its monitor rather
+ * than running off it. The menu opens below its line, and the shell's box pointer moves it above the line where it
+ * does not fit below and does fit above, but never shortens it: so it is held to the room on the larger side, from the
+ * line's edge to the work area's edge, less the gap the box pointer leaves at its line and the menu's own margins. A
+ * menu no taller than the room below stays there; a taller one is short enough to fit above, and moves there. The
+ * menu's arrow is inside the height held, so it takes no room of its own here.
+ *
+ * The box pointer decides to keep a menu below its line without the gap, then puts it the gap below the line: so
+ * where a theme's gap is wider than the menu's margins, a menu that only just stays below runs past the work area by
+ * the difference at most. GNOME Shell's own theme sets no gap on its popup menus.
+ *
+ * @param {object} room - The room the menu has; every length in the stage's physical pixels.
+ * @param {number} room.lineTopPx - The top of the menu's line, from the stage's top.
+ * @param {number} room.lineBottomPx - The bottom of the menu's line, from the stage's top.
+ * @param {number} room.workAreaTopPx - The top of the work area of the line's monitor, from the stage's top.
+ * @param {number} room.workAreaHeightPx - That work area's height.
+ * @param {number} room.gapPx - The gap the box pointer leaves between a menu and its line.
+ * @param {number} room.verticalMarginsPx - The menu's own margins above and below.
+ * @param {number} room.scaleFactor - The stage's scale factor (1 or more).
+ * @returns {number} The height, rounded down so it never overruns the room; 0 where nothing is left on either side.
+ */
+export function moreMenuMostHeightPx({
+    lineTopPx, lineBottomPx, workAreaTopPx, workAreaHeightPx, gapPx, verticalMarginsPx, scaleFactor,
+}) {
+    const workAreaBottomPx = workAreaTopPx + workAreaHeightPx;
+    const roomBelowPx = workAreaBottomPx - lineBottomPx - gapPx;
+    const roomAbovePx = lineTopPx - workAreaTopPx - gapPx - ROOM_ABOVE_STRICTNESS_PX;
+    const roomPx = Math.max(roomBelowPx, roomAbovePx) - verticalMarginsPx;
+    return Math.max(Math.floor(roomPx / scaleFactor), 0);
 }

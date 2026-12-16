@@ -1132,10 +1132,11 @@ line of Sessions, and a check, "+N more" or "held" on the checks queue.
   `and 3 more`. On the desktop the line lights under the pointer, its tooltip ends with "↗ a list of them", and a
   click opens a menu of those sessions, each with its state's mark, name, idle age and memory; a click on one goes to
   it as a click on its row would. The menu is an ordinary GNOME menu, opened at once with no animation: Esc, a click
-  anywhere else and the arrow keys work as in any menu, it scrolls where it is taller than the work area, and it is a
-  picture of the moment it opened (a session gone since does nothing when clicked). It is built at the click and
-  destroyed as it closes, so nothing of it exists or runs while it is closed (`moreMenu.js`,
-  `lib/moreMenuEntries.js`). The dropdown's Sessions, itself a menu, opens none.
+  anywhere else and the arrow keys work as in any menu, and it is a picture of the moment it opened (a session gone
+  since does nothing when clicked). It opens below its line, or above it where there is more room above, and is held
+  to the room on that side of the work area, so a long list scrolls on the line's monitor rather than running off it.
+  It is built at the click and destroyed as it closes, so nothing of it exists or runs while it is closed
+  (`moreMenu.js`, `lib/moreMenuEntries.js`). The dropdown's Sessions, itself a menu, opens none.
   - A row shows its state's mark (working: a teal play; waiting on you: an amber warning; idle: a grey pause; done:
     a green check; unknown: a grey question mark), the name, the idle age (`*` when only the Claude process's age is
     known) and the memory. A session waiting on you has a taller row on a lighter ground, with an amber edge and
@@ -2807,7 +2808,7 @@ Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`.
 runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
 CI's steps, to every table.
 
-- `scripts/test-resource-pulse-gjs.sh` (1995 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
+- `scripts/test-resource-pulse-gjs.sh` (1997 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
 - `scripts/test-resource-pulse-source.sh` (72 checks): what the extension's files say: the Shell glue's parse and the
   tiles', the measurer's whole load (it imports no St), the pure modules, the blocking-call scans, `metadata.json`,

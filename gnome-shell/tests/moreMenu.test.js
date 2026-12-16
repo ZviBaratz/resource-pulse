@@ -19,10 +19,17 @@ const CONNECTIONS_TILE_SOURCE_FILE = 'connectionsTile.js';
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
 /** The stand-in shell's animations, by GNOME's BoxPointer.PopupAnimation names. */
 const POPUP_ANIMATION = Object.freeze({NONE: 'none', FULL: 'full'});
+/** The stand-in shell's work area and its "+N more" line, in physical pixels: more room above the line than below. */
+const WORK_AREA_TOP_PX = 64;
 const WORK_AREA_HEIGHT_PX = 2400;
+const LINE_TOP_PX = 1500;
+const LINE_BOTTOM_PX = 1534;
 const SCALE_FACTOR = 2;
 const MENU_MARGIN_TOP_PX = 4;
 const MENU_MARGIN_BOTTOM_PX = 6;
+const BOX_POINTER_GAP_PX = 8;
+/** The stand-in shell's theme lengths, by name, in physical pixels. */
+const THEME_LENGTHS_PX = Object.freeze({'-boxpointer-gap': BOX_POINTER_GAP_PX});
 
 /**
  * A session row as the service lists it, with what the tile's content reads.
@@ -94,13 +101,116 @@ test('lib/moreMenuEntries.js: a session\'s entry is its row\'s mark, name, age a
     });
 });
 
-test('lib/moreMenuEntries.js: the menu is held to its monitor\'s work area less its margins, in the stage\'s ' +
-    'logical pixels, as the top bar\'s menus are', () =>
-    assertEqual([
-        moreMenuMostHeightPx({workAreaHeightPx: 2400, verticalMarginsPx: 10, scaleFactor: 2}),
-        moreMenuMostHeightPx({workAreaHeightPx: 960, verticalMarginsPx: 0, scaleFactor: 1}),
-        moreMenuMostHeightPx({workAreaHeightPx: 8, verticalMarginsPx: 10, scaleFactor: 1}),
-    ], [1195, 960, 0]));
+/** A "+N more" line's height, in physical pixels, as the cockpit draws one at a scale of 1. */
+const LINE_HEIGHT_PX = 17;
+/** A menu's natural height far past any monitor: a list of hundreds of rows. */
+const VERY_TALL_MENU_PX = 100_000;
+
+/**
+ * Where GNOME Shell's box pointer puts a menu that opens below its line (St.Side.TOP), as boxpointer.js's
+ * _calculateArrowSide and _reposition do. The height it weighs is the menu's preferred size, which Clutter gives with
+ * the margins; it keeps the menu below unless that does not fit below the line's bottom (the gap left out) and is
+ * strictly shorter than the room above the line's top, and then puts it above; never shortened. Below, the box starts
+ * the gap under the line; above, the preferred size and the gap above the line's top. The box drawn is the menu's
+ * height without its margins.
+ *
+ * @param {object} placing - What the box pointer reads.
+ * @param {object} placing.room - The room, as moreMenuMostHeightPx is handed it.
+ * @param {number} placing.naturalHeightPx - The menu's height before its cap, without margins, in physical pixels.
+ * @returns {{topPx: number, bottomPx: number}} The menu's box on the stage.
+ */
+function boxPointerPlacement({room, naturalHeightPx}) {
+    const heightPx = Math.min(naturalHeightPx, moreMenuMostHeightPx(room) * room.scaleFactor);
+    const preferredHeightPx = heightPx + room.verticalMarginsPx;
+    const workAreaBottomPx = room.workAreaTopPx + room.workAreaHeightPx;
+    const isAbove = room.lineBottomPx + preferredHeightPx > workAreaBottomPx &&
+        preferredHeightPx < room.lineTopPx - room.workAreaTopPx;
+    const topPx = isAbove ? room.lineTopPx - preferredHeightPx - room.gapPx : room.lineBottomPx + room.gapPx;
+    return {topPx, bottomPx: topPx + heightPx};
+}
+
+/**
+ * The room of a line in a work area, at a scale of 1, with no gap and no margins, as a nested shell's monitor has it.
+ *
+ * @param {number} lineTopPx - The line's top.
+ * @param {number} workAreaTopPx - The work area's top.
+ * @param {number} workAreaHeightPx - The work area's height.
+ * @returns {object} The room.
+ */
+function roomOfLine(lineTopPx, workAreaTopPx, workAreaHeightPx) {
+    return {
+        lineTopPx, lineBottomPx: lineTopPx + LINE_HEIGHT_PX, workAreaTopPx, workAreaHeightPx, gapPx: 0,
+        verticalMarginsPx: 0, scaleFactor: 1,
+    };
+}
+
+test('lib/moreMenuEntries.js: the menu is held to the room on the larger side of its line, from the line\'s edge ' +
+    'to the work area\'s, less the gap and its margins, in the stage\'s logical pixels; a pixel short of the room ' +
+    'above, since only a menu shorter than that moves there', () => {
+    const workArea = {workAreaTopPx: 32, workAreaHeightPx: 688};
+    assertEqual({
+        nearTheBottom: moreMenuMostHeightPx(roomOfLine(635, 32, 688)),
+        nearTheTop: moreMenuMostHeightPx({
+            ...workArea, lineTopPx: 40, lineBottomPx: 57, gapPx: 0, verticalMarginsPx: 10, scaleFactor: 1,
+        }),
+        inTheMiddleScaled: moreMenuMostHeightPx({
+            ...workArea, lineTopPx: 300, lineBottomPx: 317, gapPx: 4, verticalMarginsPx: 10, scaleFactor: 2,
+        }),
+        workAreaBelowAnotherMonitor: moreMenuMostHeightPx(roomOfLine(1900, 1080, 1000)),
+        noRoomEitherSide: moreMenuMostHeightPx({
+            lineTopPx: 32, lineBottomPx: 720, workAreaTopPx: 32, workAreaHeightPx: 688, gapPx: 4,
+            verticalMarginsPx: 10, scaleFactor: 1,
+        }),
+    }, {
+        // Below: 720 - 652 = 68; above: 635 - 32 - 1 = 602.
+        nearTheBottom: 602,
+        // Below: 720 - 57 - 10 = 653; above: 40 - 32 - 1 = 7.
+        nearTheTop: 653,
+        // Below: 720 - 317 - 4 = 399, less 10, halved and rounded down; above: 300 - 32 - 4 - 1 = 263.
+        inTheMiddleScaled: 194,
+        // Below: 2080 - 1917 = 163; above: 1900 - 1080 - 1 = 819.
+        workAreaBelowAnotherMonitor: 819,
+        noRoomEitherSide: 0,
+    });
+});
+
+test('lib/moreMenuEntries.js: a list longer than its monitor, from a line low on a 3072x1920 monitor (work area ' +
+    '3072x1888+0+32, the line from y 1334 to 1351), opens above its line and stays inside the work area', () => {
+    const room = {...roomOfLine(1334, 32, 1888), lineBottomPx: 1351};
+    assertEqual({cap: moreMenuMostHeightPx(room), box: boxPointerPlacement({room, naturalHeightPx: VERY_TALL_MENU_PX})},
+        {cap: 1301, box: {topPx: 33, bottomPx: 1334}});
+});
+
+/** Gaps and margins the sweep tries, each gap no wider than its margins: the box pointer's own rule holds no more. */
+const GAPS_AND_MARGINS_PX = Object.freeze([[0, 0], [0, 10], [4, 4], [4, 10]]);
+/** The step between the sweep's menu heights, in physical pixels. */
+const NATURAL_HEIGHT_STEP_PX = 7;
+
+test('lib/moreMenuEntries.js: wherever its line is, at any scale, and with a gap no wider than its margins, a menu ' +
+    'of any length that the box pointer places under the cap lies inside its work area', () => {
+    const outside = [];
+    const workAreaTopPx = 32;
+    const workAreaHeightPx = 1000;
+    const workAreaBottomPx = workAreaTopPx + workAreaHeightPx;
+    const naturalHeightsPx = [VERY_TALL_MENU_PX];
+    for (let naturalHeightPx = 1; naturalHeightPx <= workAreaHeightPx + 100; naturalHeightPx += NATURAL_HEIGHT_STEP_PX)
+        naturalHeightsPx.push(naturalHeightPx);
+    for (const scaleFactor of [1, 2, 3]) {
+        for (const [gapPx, verticalMarginsPx] of GAPS_AND_MARGINS_PX) {
+            for (let lineTopPx = workAreaTopPx; lineTopPx + LINE_HEIGHT_PX <= workAreaBottomPx; lineTopPx++) {
+                const room = {
+                    ...roomOfLine(lineTopPx, workAreaTopPx, workAreaHeightPx), gapPx, verticalMarginsPx, scaleFactor,
+                };
+                for (const naturalHeightPx of naturalHeightsPx) {
+                    const box = boxPointerPlacement({room, naturalHeightPx});
+                    if (box.topPx < workAreaTopPx || box.bottomPx > workAreaBottomPx)
+                        outside.push({room, naturalHeightPx, box});
+                }
+            }
+        }
+    }
+    assertEqual(outside.slice(0, 3), []);
+});
 
 /**
  * A stand-in actor: its children, its style classes and its parent.
@@ -194,6 +304,7 @@ function standInShell() {
             }};
             this.actor = new StandInActor({
                 name: 'menu', bin, margin_top: MENU_MARGIN_TOP_PX, margin_bottom: MENU_MARGIN_BOTTOM_PX, style: '',
+                get_theme_node: () => ({get_length: property => THEME_LENGTHS_PX[property]}),
             });
             shell.menusMade.push(this);
         }
@@ -271,7 +382,10 @@ function standInShell() {
         Clutter, St, BoxPointer: {PopupAnimation: POPUP_ANIMATION},
         Main: {
             uiGroup: shell.uiGroup,
-            layoutManager: {findIndexForActor: () => 0, getWorkAreaForMonitor: () => ({height: WORK_AREA_HEIGHT_PX})},
+            layoutManager: {
+                findIndexForActor: () => 0,
+                getWorkAreaForMonitor: () => ({y: WORK_AREA_TOP_PX, height: WORK_AREA_HEIGHT_PX}),
+            },
         },
         PopupMenu: {PopupMenu, PopupMenuManager, PopupBaseMenuItem},
         moreMenuMostHeightPx,
@@ -307,7 +421,12 @@ const ENTRIES = Object.freeze([
  * @returns {StandInActor} The line.
  */
 function moreLine(moreMenu, name, onEntryActivated = () => {}) {
-    const line = new StandInActor({name});
+    const line = new StandInActor({
+        name,
+        get_transformed_extents: () => ({
+            get_top_left: () => ({y: LINE_TOP_PX}), get_bottom_right: () => ({y: LINE_BOTTOM_PX}),
+        }),
+    });
     line.connect('button-release-event', () => moreMenu.open({sourceActor: line, entries: ENTRIES, onEntryActivated}));
     return line;
 }
@@ -329,7 +448,8 @@ function openedMenu() {
 
 test('moreMenu.js: nothing is built before a click; a click opens a menu of exactly its entries in order, each ' +
     'with its mark, under a manager of its own, on the stage above every window, pointing at the line, at once with ' +
-    'no animation, its rows in a scrolled view held to the work area; a click with no entry opens nothing', () => {
+    'no animation, its rows in a scrolled view held to the room on the larger side of its line; a click with no ' +
+    'entry opens nothing', () => {
     const idleShell = standInShell();
     const idleMenu = new idleShell.MoreMenu();
     idleMenu.open({sourceActor: new StandInActor(), entries: [], onEntryActivated: () => {}});
@@ -348,7 +468,8 @@ test('moreMenu.js: nothing is built before a click; a click opens a menu of exac
         builtIdle: 0, openIdle: false, made: 1, isOpen: true,
         rows: [['first', '3m', '1.2 GB'], ['second'], ['third', '40s']], marks: ['mark-one', 'mark-two', 'mark-three'],
         takesAClick: [true, false, true], isManaged: true, grabs: 1, onTheStage: true, pointsAt: true,
-        openedWith: 'none', scrolls: 'automatic', style: 'max-height: 1195px;',
+        // Below the line: 2464 - 1534 - 8 = 922; above: 1500 - 64 - 8 - 1 = 1427, less 10, halved, rounded down.
+        openedWith: 'none', scrolls: 'automatic', style: 'max-height: 708px;',
     });
 });
 
