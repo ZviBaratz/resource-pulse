@@ -18,8 +18,9 @@ const HUNDREDTHS_PER_WHOLE_AS_DOUBLE: f64 = 100.0;
 
 /// The whole number to show for a machine's load of `load`, finite and not negative, where
 /// `shown_before` is the number shown for the same machine at its last read: that number while the
-/// load is within [`LOAD_HOLD_MARGIN_HUNDREDTHS`] of it, otherwise the load rounded, a half up.
-/// With none shown before, the load rounded. A load past what a `u64` holds is shown as the largest.
+/// load is less than [`LOAD_HOLD_MARGIN_HUNDREDTHS`] from it, otherwise the load rounded, a half
+/// up. With none shown before, the load rounded. A load past what a `u64` holds is shown as the
+/// largest.
 pub fn shown_whole_load(load: f64, shown_before: Option<u64>) -> u64 {
     // `as` saturates: a load too large for a u64, in hundredths or whole, gives `u64::MAX`.
     let rounded_load = load.round() as u64;

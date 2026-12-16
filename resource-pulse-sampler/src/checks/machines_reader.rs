@@ -4,10 +4,11 @@
 //! - **The look.** The two folders' modification times, with the gate reader's rule for a change
 //!   within one step of the coarse clock ([`super::gate_reader::FOLDER_TIME_STEP_USEC`]). A
 //!   machine's link replaces its file whole on every good line, about every 10 s, so a machine that
-//!   answers changes its folder that often: the file is read again then, and its figures are kept
-//!   as coarse as they are published, so a line with nothing new in it reads the same. Its load is
-//!   a whole number held near a half ([`super::shown_load`]): each machine's is worked out from the
-//!   number it showed at the last read, so a load that sits at a half does not change the checks at
+//!   answers changes its folder that often: the file is read again then, and the machines worked
+//!   out from it are as coarse as they are published, so a line with nothing new in it reads the
+//!   same. A machine's load is kept as the file gives it, and shown as a whole number held near a
+//!   half ([`super::shown_load`]): each machine's is worked out from the number it showed at the
+//!   last read, found by its name, so a load that sits at a half does not change the checks at
 //!   every line.
 //! - **With neither folder changed** a machine can still go silent, by its age alone, and a run
 //!   sent to a machine can still end, when its `checks` is killed. So each live remote run's
@@ -63,6 +64,7 @@ pub struct MachinesReader {
     /// The remote runs whose `checks` lived at the last look, by their process.
     live_remote_runs: Vec<GateRemoteRun>,
     /// The machines, as last worked out: one for each of [`Self::machine_files`], in its order.
+    /// Each one's load is the number the next read holds that machine's load against.
     machines: Vec<Machine>,
 }
 

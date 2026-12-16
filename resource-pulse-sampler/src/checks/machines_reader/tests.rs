@@ -33,6 +33,8 @@ const NO_CHANGE_LOOKS: [&str; 4] = [
 const MACHINE_RELATIVE_PATH: &str = "run/checks/machines/build-box";
 /// A second machine's file under the root, listed after the first.
 const SECOND_MACHINE_RELATIVE_PATH: &str = "run/checks/machines/test-box";
+/// A machine's file under the root, listed before the first.
+const EARLIER_MACHINE_RELATIVE_PATH: &str = "run/checks/machines/alpha-box";
 /// How long before a tick a rewrite of a machine's file dates its folder: more than a step of the
 /// coarse clock, so that the tick after it does not read it again.
 const REWRITE_BEFORE_TICK_USEC: u64 = 3 * MICROSECONDS_PER_SECOND;
@@ -288,10 +290,31 @@ fn each_machine_holds_the_number_it_showed_itself() {
     assert_eq!(loads_shown, [Some(6), Some(7)]);
     // Each crosses the half the other way, and keeps its own number.
     let first_tick_usec = NOW_USEC + 10 * MICROSECONDS_PER_SECOND;
-    gate.tick_after_line(MACHINE_RELATIVE_PATH, first_tick_usec, "6.51");
+    let shown = gate.tick_after_line(MACHINE_RELATIVE_PATH, first_tick_usec, "6.51");
+    assert_eq!(shown, (TickOutcome::Unchanged, vec![Some(6), Some(7)]));
     let second_tick_usec = first_tick_usec + 10 * MICROSECONDS_PER_SECOND;
     let shown = gate.tick_after_line(SECOND_MACHINE_RELATIVE_PATH, second_tick_usec, "6.49");
     assert_eq!(shown, (TickOutcome::Unchanged, vec![Some(6), Some(7)]));
+}
+
+#[test]
+fn a_machine_listed_before_a_held_one_takes_nothing_of_its_number() {
+    let mut gate = Gate::new(true);
+    gate.root.write(
+        MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.49", ""),
+    );
+    gate.date_folders(EARLIER_USEC);
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    // A machine whose name sorts first arrives at the read of the held one's next line: the held
+    // one is second in the list now, and each number stays with its own machine.
+    let tick_usec = NOW_USEC + 10 * MICROSECONDS_PER_SECOND;
+    gate.root.write(
+        EARLIER_MACHINE_RELATIVE_PATH,
+        &machine_text(tick_usec / MICROSECONDS_PER_SECOND, "6.51", ""),
+    );
+    let shown = gate.tick_after_line(MACHINE_RELATIVE_PATH, tick_usec, "6.51");
+    assert_eq!(shown, (TickOutcome::Read, vec![Some(7), Some(6)]));
 }
 
 #[test]
