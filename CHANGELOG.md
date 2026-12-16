@@ -40,6 +40,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The update restarts the cockpit service once, since `lib/cockpitConfig.js` and `lib/cockpitProtocol.js` now read
   `vpnApp`.
 
+### Fixed
+
+- The checks queue's tile counts every check again with checks-gate 0.4.0 and later. The sampler read the column that
+  gate added after `detail`, the repository a check ran in, as the name of another machine, and left out each line
+  that had one: the checks were missing from the tile's hour and from its last check while idle. Every line of the
+  gate's journal is now read as this machine's, and the columns after the ones the sampler reads are ignored.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

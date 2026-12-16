@@ -5,7 +5,7 @@ fn line_of(columns: &[&str]) -> String {
     columns.join("\t")
 }
 
-/// An `ended` line of today's gate: fifteen columns, `detail` last.
+/// An `ended` line of a gate before its `repository` column: fifteen columns, `detail` last.
 fn ended_line(time: &str, run_seconds: &str) -> String {
     line_of(&[
         time,
@@ -104,14 +104,28 @@ fn other_events_say_nothing_of_a_run() {
 }
 
 #[test]
-fn a_line_whose_machine_column_is_not_empty_is_left_out() {
-    let local_line = format!("{}\t\t\t", ended_line("2025-12-13T18:20:00+0000", "1.000"));
-    assert!(parse_journal_line(&local_line).is_some());
-    let remote_line = format!(
-        "{}\tbuild-box\t4.100\tr-17",
-        ended_line("2025-12-13T18:20:00+0000", "1.000")
+fn a_line_with_a_repository_after_detail_is_read_as_this_machines() {
+    let fifteen_column_line = ended_line("2025-12-13T18:20:00+0000", "1.000");
+    let expected = parse_journal_line(&fifteen_column_line);
+    assert!(expected.is_some());
+    for repository in ["owner/name", "/home/user/scratch"] {
+        let sixteen_column_line = format!("{fifteen_column_line}\t{repository}");
+        assert_eq!(
+            parse_journal_line(&sixteen_column_line),
+            expected,
+            "{repository}"
+        );
+    }
+}
+
+#[test]
+fn columns_after_the_ones_read_are_ignored() {
+    let fifteen_column_line = ended_line("2025-12-13T18:20:00+0000", "1.000");
+    let longer_line = format!("{fifteen_column_line}\towner/name\ta later column\t");
+    assert_eq!(
+        parse_journal_line(&longer_line),
+        parse_journal_line(&fifteen_column_line)
     );
-    assert_eq!(parse_journal_line(&remote_line), None);
 }
 
 #[test]

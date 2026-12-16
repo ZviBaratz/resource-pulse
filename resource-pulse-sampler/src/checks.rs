@@ -29,8 +29,8 @@
 //! - [`checks_fixture`] and [`checks_origin`]: what the bus serves the checks from: the gate, no
 //!   gate, or a fixture file.
 //!
-//! Lines the journal writes for a run on another machine are left out: the queue is that of the
-//! machine it runs on, and what runs elsewhere is the machines' alone.
+//! Every line of the journal is a run on this machine: the gate keeps what other machines run in
+//! files of their own, never in its journal.
 
 pub mod check_sessions;
 pub mod checks_fixture;
