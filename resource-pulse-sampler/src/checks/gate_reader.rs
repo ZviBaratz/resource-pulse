@@ -17,7 +17,7 @@
 //!   10 s is looked at about once in 50 s.
 //! - **Other machines** are looked at on every tick too, by their own two folders
 //!   ([`super::machines_reader`]): a change there makes the checks again with the queue as it
-//!   was read, and reads nothing of the queue.
+//!   was read, and reads nothing of the queue, unless the machines' read could not be made whole.
 //! - **The read.** Both folders are listed; a ticket is read when its name is new, and so is the
 //!   first one's, whose reason is shown; each record whose name is a run's, as a record can
 //!   outlive its run; and the journal's new lines. Each ticket's time is looked at, for the order
@@ -100,7 +100,8 @@ struct KeptTicket {
 pub struct ChecksGateReader<Files: GateFiles> {
     paths: GatePaths,
     files: Files,
-    /// The two folders' times as last read, when neither was within a clock step of its read.
+    /// The two folders' times as last read, when neither was within a clock step of its read and
+    /// the read was whole.
     seen_folder_times: Option<(Option<u64>, Option<u64>)>,
     /// Each ticket listed and read, by its file's name.
     tickets: HashMap<String, KeptTicket>,

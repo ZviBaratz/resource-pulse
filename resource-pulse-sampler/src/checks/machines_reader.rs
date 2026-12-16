@@ -20,12 +20,13 @@
 //!   were tried; in `remote-runs/` each name that is a run's, at most
 //!   [`REMOTE_RUN_FILE_MOST_BYTES`] of it, with its process's `stat` line. A folder that is not
 //!   there holds nothing, and is not listed.
-//! - **A folder that cannot be read** holds no fewer machines. A look at either folder, or at a
-//!   file the read reads, that fails for any reason but the path not being there (a folder whose
-//!   mode refuses the reader, say) is kept as [`MachinesReader::read_failure`], which leaves the
-//!   gate reader's read unmade, never a gate with no other machine linked. The two folders are
-//!   read again at each tick until a read is whole again, as a folder's mode changed back leaves
-//!   its time as it was.
+//! - **A folder that cannot be read** is never read as holding fewer machines. A look at either
+//!   folder, or at a file the read reads, that fails for any reason but the path not being there
+//!   (a folder whose mode refuses the reader, say) is kept as [`MachinesReader::read_failure`],
+//!   which leaves the gate reader's read unmade, never a gate with no other machine linked. The
+//!   machines stay as last read whole, so each one's load is held as before once a read is whole
+//!   again. The two folders are read again at each tick until it is, as a folder's mode changed
+//!   back leaves its time as it was.
 //! - **The join.** A live remote run naming machine M and run R is the job of M's file whose
 //!   `remote_run` is R, which then gains the run's phase and its `checks` process. With no such
 //!   job the run is one more job of M's, made from the run. A run whose machine has no file is not
@@ -66,7 +67,8 @@ const MACHINE_NAME_PUNCTUATION: &[u8] = b"._-";
 /// The other machines' part of the reader, and what it keeps between ticks.
 #[derive(Debug, Default)]
 pub struct MachinesReader {
-    /// The two folders' times as last read, when neither was within a clock step of its read.
+    /// The two folders' times as last read, when neither was within a clock step of its read and
+    /// the read was whole.
     seen_folder_times: Option<(Option<u64>, Option<u64>)>,
     /// Each machine's file as last read, by name.
     machine_files: Vec<GateMachine>,
@@ -85,8 +87,9 @@ impl MachinesReader {
         MachinesReader::default()
     }
 
-    /// The machines, as last worked out. While [`MachinesReader::read_failure`] says the last read
-    /// could not be made whole, they may lack machines that are linked.
+    /// The machines, as last worked out from a whole read. While [`MachinesReader::read_failure`]
+    /// says the last read could not be made whole, they are not the gate's now and are not to be
+    /// shown.
     pub fn machines(&self) -> &[Machine] {
         &self.machines
     }
@@ -99,8 +102,9 @@ impl MachinesReader {
     }
 
     /// Looks at the gate at `paths` through `files` at `now_usec`, wall-clock microseconds since
-    /// 1970, and reads its two folders again when one changed. Returns whether the machines
-    /// differ from those worked out before, or the read's failure from the last one.
+    /// 1970, and reads its two folders again when one changed, or when the last read could not be
+    /// made whole. Returns whether the machines differ from those worked out before, or the read's
+    /// failure from the last one.
     pub fn tick(&mut self, files: &impl GateFiles, paths: &GatePaths, now_usec: u64) -> bool {
         let folder_looks = (
             modified_usec_or_failure(files, &paths.machines_folder),
@@ -126,6 +130,11 @@ impl MachinesReader {
             // again.
             let is_read_whole = self.read_failure.is_none();
             self.seen_folder_times = (!is_racy && is_read_whole).then_some(folder_times);
+            if !is_read_whole {
+                // The machines stay as last read whole, each one's load the number the next whole
+                // read holds it against.
+                return has_read_failure_changed;
+            }
         }
         let machines = joined_machines(
             &self.machine_files,

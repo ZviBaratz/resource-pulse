@@ -59,11 +59,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   now serves checks it could not read, which the tile draws as "no data", and its log says which path failed and why.
   It reads the gate again at each watched tick until it can, so the queue is drawn again at the tick after the gate
   can be read. A gate whose folders are not there is still no gate.
-- Another machine's folder that cannot be read no longer looks like no machine. The gate's `machines/` or
-  `remote-runs/` folder, or a file in them, refusing the sampler was read as empty, so the tile showed no other machine,
-  as if none were linked, or lost where a check sent to one stands. The sampler now serves the whole checks as checks it could
-  not read, which the tile draws as "no data", and its log says which path failed and why, as it does for the gate's
-  own folders. Those folders not there still mean no other machine.
+- A checks gate's folders for other machines that cannot be read no longer look like no machine. The gate's
+  `machines/` or `remote-runs/` folder, or a file in them, refusing the sampler was read as empty, so the tile showed
+  no other machine, as if none were linked, or lost where a check sent to one stands. The sampler now serves the whole
+  checks as checks it could not read, which the tile draws as "no data", and its log says which path failed and why,
+  as it does for the gate's own folders. Those folders not there still mean no other machine.
 
 ## [0.6.0] - 2026-12-15
 
