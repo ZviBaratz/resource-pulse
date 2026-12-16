@@ -18,7 +18,11 @@
 //   apps change (Shell.AppSystem's installed-changed). The opener is made at enable and destroyed at disable, which
 //   lets go of that signal.
 // - A launch that fails is one journal line, rate-limited, never thrown into the click's handler.
+// - A desktop app is known by GioUnix.DesktopAppInfo, not Gio's: gjs warns at every shell start that the class has
+//   moved there (Gio's own typelib dropped it in GLib 2.86). There is no Gio fallback, and none is needed:
+//   metadata.json supports GNOME Shell 50 only, whose GLib ships gi://GioUnix.
 import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
@@ -48,7 +52,7 @@ const OPEN_FAILURE_CONTEXT = 'could not open where a cockpit click goes';
  * @returns {boolean} True for a sandboxed app, and for one that is no desktop app, whose launch is not known.
  */
 function isSandboxedOrUnknownApp(appInfo) {
-    if (!(appInfo instanceof Gio.DesktopAppInfo))
+    if (!(appInfo instanceof GioUnix.DesktopAppInfo))
         return true;
     return SANDBOXED_APP_KEYS.some(key => appInfo.has_key(key));
 }

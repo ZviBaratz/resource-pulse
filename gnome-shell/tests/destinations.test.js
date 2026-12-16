@@ -3,6 +3,7 @@
 // tile's links, which take a click only where one goes somewhere. The modules import St and the Shell, which plain gjs
 // cannot load, so each runs from its own text on stand-ins, with the pure modules it calls imported for real.
 import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import {test, assertEqual} from './harness.js';
 import {
@@ -34,8 +35,12 @@ const EXTENSION_DIRECTORY_URI =
 const [EXTENSION_DIRECTORY_PATH] = GLib.filename_from_uri(EXTENSION_DIRECTORY_URI);
 const SERVICE_DIRECTORY_NAME = 'service';
 const JS_FILE_SUFFIX = '.js';
+/** The class's old name, which gjs warns about at each use: Gio's own typelib dropped it in GLib 2.86. */
+const MOVED_DESKTOP_APP_INFO = 'Gio.DesktopAppInfo';
+/** A use of the old home, not GioUnix's own class, whose name ends the same way. */
+const MOVED_DESKTOP_APP_INFO_PATTERN = /(?<![\w.])Gio\.DesktopAppInfo\b/;
 
-/** A stand-in for Gio.DesktopAppInfo, of which a folder app must be one: its desktop file's keys are its own. */
+/** A stand-in for GioUnix.DesktopAppInfo, of which a folder app must be one: its desktop file's keys are its own. */
 class DesktopAppInfoStandIn {
     /**
      * @param {string} name - The app's name.
@@ -139,8 +144,9 @@ function openerOn({
     };
     const {DestinationOpener} = exportedClassesOf(DESTINATIONS_SOURCE_FILE, {
         DestinationKind, runLoggingFailure,
+        GioUnix: {DesktopAppInfo: DesktopAppInfoStandIn},
         Gio: {
-            DesktopAppInfo: DesktopAppInfoStandIn, File: untouchable('Gio.File'),
+            DesktopAppInfo: untouchable(MOVED_DESKTOP_APP_INFO), File: untouchable('Gio.File'),
             AppInfo: {
                 get_default_for_type: (contentType, mustSupportUris) => {
                     folderLookupCount++;
@@ -334,6 +340,32 @@ test('the shell side never launches by a path\'s type (launch_default_for_uri as
         scansTheOpener: true, scansNoServiceFile: false, launchingByType: [], planted: ['planted.js'],
         pathReadsInTheOpener: [], launchesWithAddresses: 1,
     });
+});
+
+/**
+ * @param {Object<string, string>} codeByFile - Each file's code, comments removed, by its path.
+ * @returns {string[]} The files that use Gio.DesktopAppInfo, which gjs warns has moved to GioUnix.
+ */
+function filesUsingMovedDesktopAppInfo(codeByFile) {
+    return Object.entries(codeByFile).filter(([, code]) => MOVED_DESKTOP_APP_INFO_PATTERN.test(code))
+        .map(([fileName]) => fileName);
+}
+
+test('the shell side knows a desktop app by GioUnix.DesktopAppInfo, never Gio.DesktopAppInfo (gjs warns at each ' +
+    'shell start that it moved): no shell file outside service/ uses the old one, the scan finds one planted and ' +
+    'passes GioUnix\'s own, and this GLib has the class there', () => {
+    const codeByFile = Object.fromEntries(shellSideSourceFiles().map(fileName =>
+        [fileName, readExtensionFile(fileName).replace(JS_COMMENT_PATTERN, '')]));
+    const withPlanted = {
+        ...codeByFile,
+        'planted.js': `const isDesktopApp = appInfo instanceof ${MOVED_DESKTOP_APP_INFO};`,
+        'plantedGioUnix.js': 'const isDesktopApp = appInfo instanceof GioUnix.DesktopAppInfo;',
+    };
+    assertEqual({
+        usingTheMovedClass: filesUsingMovedDesktopAppInfo(codeByFile),
+        planted: filesUsingMovedDesktopAppInfo(withPlanted),
+        isAClassOnThisGLib: typeof GioUnix.DesktopAppInfo === 'function',
+    }, {usingTheMovedClass: [], planted: ['planted.js'], isAClassOnThisGLib: true});
 });
 
 /**
