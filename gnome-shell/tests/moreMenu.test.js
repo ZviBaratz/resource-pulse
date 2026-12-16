@@ -144,9 +144,9 @@ function roomOfLine(lineTopPx, workAreaTopPx, workAreaHeightPx) {
     };
 }
 
-test('lib/moreMenuEntries.js: the menu is held to the room on the larger side of its line, from the line\'s edge to ' +
-    'the work area\'s, less the gap and its margins, in the stage\'s logical pixels; a pixel short of the room above, ' +
-    'since only a menu shorter than that moves there', () => {
+test('lib/moreMenuEntries.js: the menu is held to the room on the larger side of its line, from the line\'s edge ' +
+    'to the work area\'s, less the gap and its margins, in the stage\'s logical pixels; a pixel short of the room ' +
+    'above, since only a menu shorter than that moves there', () => {
     const workArea = {workAreaTopPx: 32, workAreaHeightPx: 688};
     assertEqual({
         nearTheBottom: moreMenuMostHeightPx(roomOfLine(635, 32, 688)),
@@ -195,7 +195,7 @@ test('lib/moreMenuEntries.js: wherever its line is, at any scale, and with a gap
     const naturalHeightsPx = [VERY_TALL_MENU_PX];
     for (let naturalHeightPx = 1; naturalHeightPx <= workAreaHeightPx + 100; naturalHeightPx += NATURAL_HEIGHT_STEP_PX)
         naturalHeightsPx.push(naturalHeightPx);
-    for (const scaleFactor of [1, 2]) {
+    for (const scaleFactor of [1, 2, 3]) {
         for (const [gapPx, verticalMarginsPx] of GAPS_AND_MARGINS_PX) {
             for (let lineTopPx = workAreaTopPx; lineTopPx + LINE_HEIGHT_PX <= workAreaBottomPx; lineTopPx++) {
                 const room = {
@@ -448,8 +448,8 @@ function openedMenu() {
 
 test('moreMenu.js: nothing is built before a click; a click opens a menu of exactly its entries in order, each ' +
     'with its mark, under a manager of its own, on the stage above every window, pointing at the line, at once with ' +
-    'no animation, its rows in a scrolled view held to the room on the larger side of its line; a click with no entry ' +
-    'opens nothing', () => {
+    'no animation, its rows in a scrolled view held to the room on the larger side of its line; a click with no ' +
+    'entry opens nothing', () => {
     const idleShell = standInShell();
     const idleMenu = new idleShell.MoreMenu();
     idleMenu.open({sourceActor: new StandInActor(), entries: [], onEntryActivated: () => {}});
