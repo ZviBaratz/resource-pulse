@@ -15,7 +15,8 @@
 //! - [`gate_machine`] and [`gate_remote_run`]: one other machine's file, which its link to that
 //!   machine keeps current, and one run sent to another machine; [`machines_reader`]: what of them
 //!   is looked at on each tick, and how a run is joined to its machine's job;
-//!   [`machines_state`]: the machines, as the tile reads them.
+//!   [`machines_state`]: the machines, as the tile reads them, each one's load held near a half by
+//!   [`shown_load`].
 //! - [`checks_state`]: the model, as the tile reads it.
 //! - [`gate_reader`]: the reader, which looks at the gate on each tick it is given and reads it
 //!   again only when the gate's folders changed, a running check ended or a ticket went stale or
@@ -56,5 +57,6 @@ pub mod published_machines;
 pub mod published_machines_reading;
 pub mod published_machines_text;
 pub mod same_checks;
+pub mod shown_load;
 #[cfg(test)]
 pub(crate) mod test_support;

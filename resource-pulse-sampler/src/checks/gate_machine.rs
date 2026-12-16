@@ -35,8 +35,9 @@ pub struct GateMachine {
     pub is_accepting: Option<bool>,
     /// Why it would not.
     pub refuses_because: Option<MachineRefusal>,
-    /// Its load over the last minute, rounded to a whole number.
-    pub load: Option<u64>,
+    /// Its load over the last minute, as the file gives it: the reader works out the whole number
+    /// shown ([`super::shown_load`]), which needs the one shown before.
+    pub load_over_last_minute: Option<f64>,
     /// The load above which it takes no check.
     pub load_limit: Option<f64>,
     /// Its processors.
@@ -86,7 +87,7 @@ pub fn parse_machine(name: &str, text: &str) -> Option<GateMachine> {
             .get("refuses_because")
             .and_then(Value::as_str)
             .and_then(MachineRefusal::from_word),
-        load: non_negative_number_of(machine, "load1").map(|load| load.round() as u64),
+        load_over_last_minute: non_negative_number_of(machine, "load1"),
         load_limit: non_negative_number_of(machine, "load_limit"),
         cpu_count: machine.get("cpus").and_then(Value::as_u64),
         available_memory_gib: non_negative_number_of(machine, "mem_available_mib")

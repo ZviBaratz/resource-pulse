@@ -9,12 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- The checks queue's tile says what the other machines run, after the laptop's own checks in its first line, so the
-  tile keeps its size: each machine's jobs and their ages, or that it is idle, busy, or has not answered since a time,
-  then its load and free memory. Where the line is short, the machines' figures give way first, then the rest in a
-  fixed order, until the machines can give no more room; only then is the laptop's own label cut. A machine's
-  tooltip says its slots, its load against its cores, its free memory and whether it would take another check now; a
-  job's says its project and the session that sent it, which a click goes to.
+- The checks queue's tile says what the other machines run, after the laptop's own checks in its first line, so the tile
+  keeps its size: each machine's jobs and their ages, or that it is idle, busy, or has not answered since a time, then
+  its load and free memory. A load that sits near a half keeps its whole number until it is 0.2 past the half, so the
+  number does not change at every line the machine's link writes. Where the line is short, the machines' figures give
+  way first, then the rest in a fixed order, until the machines can give no more room; only then is the laptop's own
+  label cut. A machine's tooltip says its slots, its load against its cores, its free memory and whether it would take
+  another check now; a job's says its project and the session that sent it, which a click goes to.
 - The Connections tile takes a click. The uplink opens Wi-Fi settings on a Wi-Fi link, or with no link while offline,
   and Network settings otherwise; the VPN opens the app the layout names, else Network settings; a mount that answers
   opens its folder in the default app for folders, handed the folder's address alone, so the shell never reads the

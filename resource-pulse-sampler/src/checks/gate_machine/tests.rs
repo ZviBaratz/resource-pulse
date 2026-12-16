@@ -4,7 +4,7 @@ use super::*;
 const MACHINE_TEXT: &str = r#"{"format":1,"machine":"build-box","checked_at":1765650000,"reachable":true,"state_at":1765649990,"accepting":true,"refuses_because":null,"load1":6.49,"load_limit":14,"cpus":16,"mem_available_mib":22527,"slots_total":2,"waiting":1,"jobs":[{"label":"npm test","project":"web","started_at":1765649700,"source":"checks","remote_run":"r-17"},{"label":"","project":"","started_at":null,"source":"other","remote_run":""}]}"#;
 
 #[test]
-fn a_file_reads_its_values_its_figures_as_coarse_as_they_are_published() {
+fn a_file_reads_its_values_its_load_as_given_and_its_memory_as_coarse_as_it_is_published() {
     let machine = parse_machine("build-box", MACHINE_TEXT).unwrap();
     assert_eq!(machine.name, "build-box");
     assert_eq!(machine.checked_at_usec, 1_765_650_000_000_000);
@@ -12,7 +12,7 @@ fn a_file_reads_its_values_its_figures_as_coarse_as_they_are_published() {
     assert_eq!(machine.state_at_usec, Some(1_765_649_990_000_000));
     assert_eq!(machine.is_accepting, Some(true));
     assert_eq!(machine.refuses_because, None);
-    assert_eq!(machine.load, Some(6));
+    assert_eq!(machine.load_over_last_minute, Some(6.49));
     assert_eq!(machine.load_limit, Some(14.0));
     assert_eq!(machine.cpu_count, Some(16));
     // 22527 MiB is 21.999 GiB: rounded down.
@@ -75,7 +75,7 @@ fn a_value_of_another_type_is_not_known_for_itself_alone_and_an_unknown_key_is_i
         machine.state_at_usec,
         machine.is_accepting,
         machine.refuses_because,
-        machine.load,
+        machine.load_over_last_minute,
         machine.load_limit,
         machine.cpu_count,
         machine.available_memory_gib,
@@ -99,7 +99,7 @@ fn a_value_of_another_type_is_not_known_for_itself_alone_and_an_unknown_key_is_i
 }
 
 #[test]
-fn a_time_past_what_microseconds_hold_is_none_and_a_load_rounds_half_up() {
+fn a_time_past_what_microseconds_hold_is_none_and_free_memory_rounds_down() {
     assert_eq!(seconds_as_usec(&serde_json::json!(u64::MAX)), None);
     assert_eq!(seconds_as_usec(&serde_json::json!(1e300)), None);
     assert_eq!(seconds_as_usec(&serde_json::json!(0)), Some(0));
@@ -107,7 +107,7 @@ fn a_time_past_what_microseconds_hold_is_none_and_a_load_rounds_half_up() {
         r#"{"format":1,"checked_at":1,"reachable":true,"load1":6.5,"mem_available_mib":1023}"#;
     let machine = parse_machine("build-box", text).unwrap();
     assert_eq!(
-        (machine.load, machine.available_memory_gib),
-        (Some(7), Some(0))
+        (machine.load_over_last_minute, machine.available_memory_gib),
+        (Some(6.5), Some(0))
     );
 }

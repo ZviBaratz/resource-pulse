@@ -122,7 +122,8 @@ pub struct Machine {
     pub is_accepting: Option<bool>,
     /// Why it would not.
     pub refuses_because: Option<MachineRefusal>,
-    /// Its load over the last minute, rounded to a whole number.
+    /// Its load over the last minute as a whole number: rounded, and held while the load sits near
+    /// a half ([`super::shown_load`]).
     pub load: Option<u64>,
     /// The load above which it takes no check, as its file gives it.
     pub load_limit: Option<f64>,

@@ -5,7 +5,10 @@
 //!   within one step of the coarse clock ([`super::gate_reader::FOLDER_TIME_STEP_USEC`]). A
 //!   machine's link replaces its file whole on every good line, about every 10 s, so a machine that
 //!   answers changes its folder that often: the file is read again then, and its figures are kept
-//!   as coarse as they are published, so a line with nothing new in it reads the same.
+//!   as coarse as they are published, so a line with nothing new in it reads the same. Its load is
+//!   a whole number held near a half ([`super::shown_load`]): each machine's is worked out from the
+//!   number it showed at the last read, so a load that sits at a half does not change the checks at
+//!   every line.
 //! - **With neither folder changed** a machine can still go silent, by its age alone, and a run
 //!   sent to a machine can still end, when its `checks` is killed. So each live remote run's
 //!   process is looked at, and each machine's silence is worked out from the `checked_at` kept at
@@ -30,6 +33,7 @@ use super::gate_reader::{is_within_clock_step, modified_usec_of};
 use super::gate_remote_run::{parse_remote_run, GateRemoteRun};
 use super::gate_run::{is_process_alive, run_name_parts};
 use super::machines_state::{Machine, MachineJob, CHECKS_MACHINES_MOST_LISTED};
+use super::shown_load::shown_whole_load;
 
 /// How long a machine may go unheard before it is silent: its link hears from it at least once a
 /// minute while it answers, so 150 s is two lines missed and some.
@@ -92,7 +96,12 @@ impl MachinesReader {
                 || is_within_clock_step(folder_times.1, now_usec);
             self.seen_folder_times = (!is_racy).then_some(folder_times);
         }
-        let machines = joined_machines(&self.machine_files, &self.live_remote_runs, now_usec);
+        let machines = joined_machines(
+            &self.machine_files,
+            &self.live_remote_runs,
+            &self.machines,
+            now_usec,
+        );
         if machines == self.machines {
             return false;
         }
@@ -214,25 +223,39 @@ fn is_answering_at(machine_file: &GateMachine, now_usec: u64) -> bool {
     machine_file.is_reachable && unheard_usec <= MACHINE_SILENCE_AGE_USEC
 }
 
-/// The machines of these files, each joined to the live remote runs that name it, at `now_usec`.
+/// The machines of these files, each joined to the live remote runs that name it, at `now_usec`,
+/// each one's load held against the number it showed among `machines_before`, the machines as last
+/// worked out.
 fn joined_machines(
     machine_files: &[GateMachine],
     live_remote_runs: &[GateRemoteRun],
+    machines_before: &[Machine],
     now_usec: u64,
 ) -> Vec<Machine> {
     machine_files
         .iter()
-        .map(|machine_file| machine_of(machine_file, live_remote_runs, now_usec))
+        .map(|machine_file| {
+            let load_shown_before = machines_before
+                .iter()
+                .find(|machine_before| machine_before.name == machine_file.name)
+                .and_then(|machine_before| machine_before.load);
+            machine_of(machine_file, live_remote_runs, load_shown_before, now_usec)
+        })
         .collect()
 }
 
-/// One machine, its jobs joined to the live remote runs that name it, the earliest started first.
+/// One machine, its jobs joined to the live remote runs that name it, the earliest started first,
+/// its load held against `load_shown_before`, the number it showed at the last read.
 fn machine_of(
     machine_file: &GateMachine,
     live_remote_runs: &[GateRemoteRun],
+    load_shown_before: Option<u64>,
     now_usec: u64,
 ) -> Machine {
     let is_answering = is_answering_at(machine_file, now_usec);
+    let load = machine_file
+        .load_over_last_minute
+        .map(|load_over_last_minute| shown_whole_load(load_over_last_minute, load_shown_before));
     let mut jobs: Vec<MachineJob> = machine_file
         .jobs
         .iter()
@@ -273,7 +296,7 @@ fn machine_of(
         },
         is_accepting: machine_file.is_accepting,
         refuses_because: machine_file.refuses_because,
-        load: machine_file.load,
+        load,
         load_limit: machine_file.load_limit,
         cpu_count: machine_file.cpu_count,
         available_memory_gib: machine_file.available_memory_gib,
