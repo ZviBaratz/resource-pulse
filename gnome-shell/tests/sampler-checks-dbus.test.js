@@ -261,8 +261,9 @@ test('program: while a watch is held, a ticket touched or a later ticket rewritt
     }));
 
 test('program: while a watch is held, another machine\'s file added sends one ChecksChanged with the machine in it, ' +
-    'its figures coarse; the same file rewritten by its link with only its times and its load from 6.2 to 6.3 moved ' +
-    'sends nothing; its link\'s half-written file, held for some ticks alone and then beside it, is never served', () =>
+    'its figures coarse; the same file rewritten by its link with only its times and its load from 6.49 to 6.51 ' +
+    'moved, across the half, sends nothing; its link\'s half-written file, held for some ticks alone and then beside ' +
+    'it, is never served', () =>
     withServedChecks(async ({ownerName, openClient, writeTicket, gate}) => {
         writeTicket('npm test');
         const record = await startChecksRecord(openClient(), ownerName);
@@ -271,14 +272,14 @@ test('program: while a watch is held, another machine\'s file added sends one Ch
         const heardAtSeconds = Math.floor(GLib.get_real_time() / MICROSECONDS_PER_SECOND);
         const jobStartedAtSeconds = heardAtSeconds - MACHINE_JOB_AGE_SECONDS;
         const addMachine = gate.writeHalfWrittenMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds,
-            load1: 6.2, jobStartedAtSeconds});
+            load1: 6.49, jobStartedAtSeconds});
         await delay(QUIET_WAIT_MS);
         const changeCountWhileHalfWritten = record.changes.length;
         addMachine();
         await awaitProgram('send the added machine', () => record.changes.length > 0);
         await delay(QUIET_WAIT_MS);
         const rewriteMachine = gate.writeHalfWrittenMachine({name: MACHINE_NAME, checkedAtSeconds: heardAtSeconds + 1,
-            load1: 6.3, jobStartedAtSeconds});
+            load1: 6.51, jobStartedAtSeconds});
         await delay(QUIET_WAIT_MS);
         rewriteMachine();
         await delay(QUIET_WAIT_MS);

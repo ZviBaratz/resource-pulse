@@ -527,9 +527,9 @@ the queue on the same bus name and object, as `io.github.zvibaratz.ResourcePulse
   and how many, the hold, the latest check to end, the gate's last hour and its other machines; null for checks it
   could not read. On a machine without the gate it says so (`isGateInstalled` false) and the rest is empty.
 - `ChecksChanged`: the checks, when a look at the gate changed what the tile draws. A ticket's heartbeat, a ticket
-  rewritten with nothing drawn changed, or a machine's file rewritten with only its times or a load within the same
-  whole number, sends nothing. It leaves at a tick, just after that tick's Sample where there is one, so the cockpit
-  draws it at the next Sample, in the frame that Sample draws, rather than in a frame of its own.
+  rewritten with nothing drawn changed, or a machine's file rewritten with only its times or a load that keeps the
+  whole number shown, sends nothing. It leaves at a tick, just after that tick's Sample where there is one, so the
+  cockpit draws it at the next Sample, in the frame that Sample draws, rather than in a frame of its own.
 - `WatchChecks` / `UnwatchChecks`: held while the tile or its plate's "Checks held" is seen, counted per caller apart
   from the other watches, and dropped with them when the caller leaves the bus.
 
@@ -548,7 +548,7 @@ name, each with:
 - `name`, guarded and cut as a label is; `isAnswering`, false once its link has no connection or has not heard from it
   for over 150 s, and `lastAnswerAtUsec`, null while it answers, else when its figures last arrived;
 - `isAccepting` and `refusesBecause`, `slots`, `load` or `memory` (`MachineRefusal`), why it would take no check now;
-- `load`, its load over the last minute rounded to a whole number, beside `loadLimit` and `cpuCount`;
+- `load`, its load over the last minute as a whole number, beside `loadLimit` and `cpuCount`;
   `availableMemoryGib`, whole GiB rounded down; `slotCount` and `waitingCount`;
 - `jobs`, at most 16, the earliest started first: `label` and `project`, null when not given, `startedAtUsec`,
   `isSentByChecks`, true for a check sent through `checks` and false for one started on the machine directly, and for a
@@ -562,10 +562,14 @@ A value of the wrong type is null; a file of another format or one over 16 KiB i
 order until 8 could be or 16 were tried, so up to 8 files left alone hide no good one after them. A check sent to a
 machine with no file is not shown, and a sent check's file over 8 KiB is left alone. The figures are kept as coarse as
 they are sent, so the file's rewrite at each heartbeat is read once and sends nothing until a figure the cockpit draws
-moves. A change of machines looks at the runtime folder again, to decide whether the gate is still there. A look at the
-machines adds two calls to each watched tick, the times of `machines/` and `remote-runs/`, there or not; with neither
-changed it looks at each sent check's process, as for a check running here, and works out a machine's silence from its
-age with no call.
+moves. The load is rounded, then held near a half: the number shown changes only once the load is 0.2 past the half, so
+after 6 a load of 6.7 shows 7, and after 7 a load of 6.3 shows 6 again, and a load that moves further is shown at once.
+So a load that sits at 6.5, across the half and back at each of the link's lines, keeps one number in the tile and its
+tooltip. Each machine's load is held against the number it showed at the last read, found by its name; the load of a
+machine that showed none then, not listed or its load not known, is rounded. A change of machines looks at the runtime
+folder again, to decide whether the gate is still there. A look at the machines adds two calls to each watched tick, the
+times of `machines/` and `remote-runs/`, there or not; with neither changed it looks at each sent check's process, as
+for a check running here, and works out a machine's silence from its age with no call.
 
 A label and the gate's reason pass the free-text guard first, so one holding a control character, a line separator, a
 bidirectional control or the shape of a credential reads as the redacted name, whole; then a label is cut to 64
@@ -689,7 +693,7 @@ only, so they do not cover this.
 The program's state tables run in the `resource-pulse-sampler-test` CI job, each a step of its own, and share
 `scripts/resource-pulse-sampler-table-lib.sh`:
 
-- `scripts/test-resource-pulse-sampler.sh` (838 checks): each `cargo test` as a row (the golden files' among them),
+- `scripts/test-resource-pulse-sampler.sh` (847 checks): each `cargo test` as a row (the golden files' among them),
   the program's build, and its flags and exit statuses.
 - `scripts/test-resource-pulse-sampler-constants.sh` (68 checks): the constants against the extension's
   (`lib/constants.js`, `lib/protocol.js`, `lib/cockpitProtocol.js`, `lib/sessionsProtocol.js`,

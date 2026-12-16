@@ -31,6 +31,13 @@ const NO_CHANGE_LOOKS: [&str; 4] = [
 ];
 /// The machine's file under the root.
 const MACHINE_RELATIVE_PATH: &str = "run/checks/machines/build-box";
+/// A second machine's file under the root, listed after the first.
+const SECOND_MACHINE_RELATIVE_PATH: &str = "run/checks/machines/test-box";
+/// A machine's file under the root, listed before the first.
+const EARLIER_MACHINE_RELATIVE_PATH: &str = "run/checks/machines/alpha-box";
+/// How long before a tick a rewrite of a machine's file dates its folder: more than a step of the
+/// coarse clock, so that the tick after it does not read it again.
+const REWRITE_BEFORE_TICK_USEC: u64 = 3 * MICROSECONDS_PER_SECOND;
 /// A remote run's file under the root.
 const REMOTE_RUN_RELATIVE_PATH: &str = "run/checks/remote-runs/4100-912345";
 /// A job a `checks` call sent, as the machine's file lists it.
@@ -120,6 +127,26 @@ impl Gate {
     fn machines(&self) -> &[Machine] {
         &self.reader.checks().machines
     }
+
+    /// Rewrites the machine's file at `relative_path` as its link's next line, heard from at the
+    /// tick `tick_usec` with the load `load1`, and ticks then: what it did, and the loads shown.
+    fn tick_after_line(
+        &mut self,
+        relative_path: &str,
+        tick_usec: u64,
+        load1: &str,
+    ) -> (TickOutcome, Vec<Option<u64>>) {
+        let heard_at_seconds = tick_usec / MICROSECONDS_PER_SECOND;
+        self.root
+            .write(relative_path, &machine_text(heard_at_seconds, load1, ""));
+        set_modified_usec(
+            &self.root.gate_paths().machines_folder,
+            tick_usec - REWRITE_BEFORE_TICK_USEC,
+        );
+        let (outcome, _) = self.tick(tick_usec);
+        let loads_shown = self.machines().iter().map(|machine| machine.load).collect();
+        (outcome, loads_shown)
+    }
 }
 
 #[test]
@@ -183,10 +210,10 @@ fn a_heartbeat_rewrite_is_read_once_and_reads_the_same_until_a_figure_published_
         reads,
         ["list machines", "span build-box", "list remote-runs"]
     );
-    // A load of 6.6 is published as 7: that changes the checks.
+    // A load of 6.7, 0.2 past the half, is published as 7: that changes the checks.
     gate.root.write(
         MACHINE_RELATIVE_PATH,
-        &machine_text(NOW_SECONDS + 10, "6.6", ""),
+        &machine_text(NOW_SECONDS + 10, "6.7", ""),
     );
     set_modified_usec(&gate.root.gate_paths().machines_folder, NOW_USEC);
     assert_eq!(
@@ -194,6 +221,100 @@ fn a_heartbeat_rewrite_is_read_once_and_reads_the_same_until_a_figure_published_
         TickOutcome::Read
     );
     assert_eq!(gate.machines()[0].load, Some(7));
+}
+
+#[test]
+fn a_load_that_alternates_across_a_half_is_read_at_each_line_and_changes_nothing() {
+    let mut gate = Gate::new(true);
+    gate.root.write(
+        MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.49", ""),
+    );
+    gate.date_folders(EARLIER_USEC);
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    assert_eq!(gate.machines()[0].load, Some(6));
+    let lines_across_the_half = ["6.51", "6.49", "6.51", "6.5", "6.69", "6.49", "6.51"];
+    for (line_index, load1) in lines_across_the_half.into_iter().enumerate() {
+        let tick_usec = NOW_USEC + (line_index as u64 + 1) * 10 * MICROSECONDS_PER_SECOND;
+        let shown = gate.tick_after_line(MACHINE_RELATIVE_PATH, tick_usec, load1);
+        assert_eq!(
+            shown,
+            (TickOutcome::Unchanged, vec![Some(6)]),
+            "load {load1}"
+        );
+    }
+}
+
+#[test]
+fn the_number_moves_at_0_2_past_the_half_both_ways_and_a_load_that_moves_on_is_shown_at_once() {
+    let mut gate = Gate::new(true);
+    gate.root.write(
+        MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.2", ""),
+    );
+    gate.date_folders(EARLIER_USEC);
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    assert_eq!(gate.machines()[0].load, Some(6));
+    let lines_and_shown = [
+        ("7.0", TickOutcome::Read, Some(7)),
+        ("6.49", TickOutcome::Unchanged, Some(7)),
+        ("6.31", TickOutcome::Unchanged, Some(7)),
+        ("6.3", TickOutcome::Read, Some(6)),
+        ("6.69", TickOutcome::Unchanged, Some(6)),
+        ("6.7", TickOutcome::Read, Some(7)),
+        ("9.2", TickOutcome::Read, Some(9)),
+        ("2.4", TickOutcome::Read, Some(2)),
+    ];
+    for (line_index, (load1, outcome, load_shown)) in lines_and_shown.into_iter().enumerate() {
+        let tick_usec = NOW_USEC + (line_index as u64 + 1) * 10 * MICROSECONDS_PER_SECOND;
+        let shown = gate.tick_after_line(MACHINE_RELATIVE_PATH, tick_usec, load1);
+        assert_eq!(shown, (outcome, vec![load_shown]), "load {load1}");
+    }
+}
+
+#[test]
+fn each_machine_holds_the_number_it_showed_itself() {
+    let mut gate = Gate::new(true);
+    gate.root.write(
+        MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.49", ""),
+    );
+    gate.root.write(
+        SECOND_MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.51", ""),
+    );
+    gate.date_folders(EARLIER_USEC);
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    let loads_shown: Vec<Option<u64>> =
+        gate.machines().iter().map(|machine| machine.load).collect();
+    assert_eq!(loads_shown, [Some(6), Some(7)]);
+    // Each crosses the half the other way, and keeps its own number.
+    let first_tick_usec = NOW_USEC + 10 * MICROSECONDS_PER_SECOND;
+    let shown = gate.tick_after_line(MACHINE_RELATIVE_PATH, first_tick_usec, "6.51");
+    assert_eq!(shown, (TickOutcome::Unchanged, vec![Some(6), Some(7)]));
+    let second_tick_usec = first_tick_usec + 10 * MICROSECONDS_PER_SECOND;
+    let shown = gate.tick_after_line(SECOND_MACHINE_RELATIVE_PATH, second_tick_usec, "6.49");
+    assert_eq!(shown, (TickOutcome::Unchanged, vec![Some(6), Some(7)]));
+}
+
+#[test]
+fn a_machine_listed_before_a_held_one_takes_nothing_of_its_number() {
+    let mut gate = Gate::new(true);
+    gate.root.write(
+        MACHINE_RELATIVE_PATH,
+        &machine_text(NOW_SECONDS - 10, "6.49", ""),
+    );
+    gate.date_folders(EARLIER_USEC);
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    // A machine whose name sorts first arrives at the read of the held one's next line: the held
+    // one is second in the list now, and each number stays with its own machine.
+    let tick_usec = NOW_USEC + 10 * MICROSECONDS_PER_SECOND;
+    gate.root.write(
+        EARLIER_MACHINE_RELATIVE_PATH,
+        &machine_text(tick_usec / MICROSECONDS_PER_SECOND, "6.51", ""),
+    );
+    let shown = gate.tick_after_line(MACHINE_RELATIVE_PATH, tick_usec, "6.51");
+    assert_eq!(shown, (TickOutcome::Read, vec![Some(7), Some(6)]));
 }
 
 #[test]

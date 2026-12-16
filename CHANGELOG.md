@@ -14,7 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   then its load and free memory. Where the line is short, the machines' figures give way first, then the rest in a
   fixed order, until the machines can give no more room; only then is the laptop's own label cut. A machine's
   tooltip says its slots, its load against its cores, its free memory and whether it would take another check now; a
-  job's says its project and the session that sent it, which a click goes to.
+  job's says its project and the session that sent it, which a click goes to. A machine's load that sits near a half
+  keeps its whole number until the load is 0.2 past the half, so the number does not change at every line the
+  machine's link writes.
 - The Connections tile takes a click. The uplink opens Wi-Fi settings on a Wi-Fi link, or with no link while offline,
   and Network settings otherwise; the VPN opens the app the layout names, else Network settings; a mount that answers
   opens its folder in the default app for folders, handed the folder's address alone, so the shell never reads the
