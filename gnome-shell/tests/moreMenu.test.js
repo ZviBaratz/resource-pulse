@@ -1,8 +1,9 @@
 // The "+N more" menus: what a line's menu lists (lib/moreMenuEntries.js), the menu itself (moreMenu.js) on a stand-in
 // shell whose menu and manager do what GNOME Shell's popupMenu.js does for each step a row here takes (Esc and a press
 // elsewhere close the open menu, a row's activation closes it after its own handlers, the manager holds the stage's
-// grab while its menu is open), and the two tiles' lines that open it (sessionsTileColumns.js, connectionsTile.js),
-// each compiled from its own text onto stand-ins with the pure modules it calls imported for real.
+// grab while its menu is open) and whose pointer does what Clutter's does (a press under that grab goes to the menu,
+// and its release goes where the press went), and the two tiles' lines that open it (sessionsTileColumns.js,
+// connectionsTile.js), each compiled from its own text onto stand-ins with the pure modules it calls imported for real.
 import {test, assertEqual} from './harness.js';
 import {compiledMethodOf, exportedClassesOf} from './shellSourceReading.js';
 import {moreLineTooltipLines} from '../extensions/resource-pulse@zvibaratz.github.io/lib/cockpitTooltipLines.js';
@@ -23,8 +24,6 @@ const WORK_AREA_HEIGHT_PX = 2400;
 const SCALE_FACTOR = 2;
 const MENU_MARGIN_TOP_PX = 4;
 const MENU_MARGIN_BOTTOM_PX = 6;
-/** A release this long after the press before it: a click of its own. */
-const LATER_CLICK_MS = 5000;
 
 /**
  * A session row as the service lists it, with what the tile's content reads.
@@ -172,7 +171,10 @@ class StandInActor {
  * @returns {object} The shell, with `MoreMenu` built on it.
  */
 function standInShell() {
-    const shell = {menusMade: [], grabCount: 0, currentEvent: null, uiGroup: new StandInActor({name: 'ui group'})};
+    const shell = {
+        menusMade: [], grabCount: 0, grabActor: null, pressReceiver: null, currentEvent: null,
+        uiGroup: new StandInActor({name: 'ui group'}),
+    };
     /** GNOME's PopupBaseMenuItem: it takes a click only where reactive; activating it emits 'activate'. */
     class PopupBaseMenuItem extends StandInActor {
         constructor(params) {
@@ -224,12 +226,16 @@ function standInShell() {
             this.handlers = [];
         }
     }
-    /** GNOME's PopupMenuManager: the stage's grab while its menu is open; Esc, or a press outside it, closes it. */
+    /**
+     * GNOME's PopupMenuManager: the stage's grab, on the menu's actor, while its menu is open; Esc, or a press outside
+     * it, closes it.
+     */
     class PopupMenuManager {
         addMenu(menu) {
             menu.manager = this;
             menu.connect('open-state-changed', (_menu, isOpen) => {
                 shell.grabCount += isOpen ? 1 : -1;
+                shell.grabActor = isOpen ? menu.actor : null;
             });
         }
     }
@@ -243,10 +249,25 @@ function standInShell() {
         for (const menu of openMenus())
             menu.close(POPUP_ANIMATION.FULL);
     });
-    shell.pressOn = (actor, timeMs) => shell.handle({type: EVENT_TYPE.BUTTON_PRESS, actor, timeMs}, () => {
-        for (const menu of openMenus().filter(openMenu => !openMenu.actor.contains(actor)))
-            menu.close(POPUP_ANIMATION.FULL);
-    });
+    // Clutter's implicit grab: a press goes to the grab's actor where a grab is held and to the actor under the pointer
+    // where none is, and its release goes to the same receiver, wherever the pointer is and whatever has closed since.
+    shell.pressOn = (actor, timeMs) => {
+        shell.pressReceiver = shell.grabActor ?? actor;
+        shell.handle({type: EVENT_TYPE.BUTTON_PRESS, actor, timeMs}, () => {
+            for (const menu of openMenus().filter(openMenu => !openMenu.actor.contains(actor)))
+                menu.close(POPUP_ANIMATION.FULL);
+        });
+    };
+    shell.release = timeMs => {
+        const receiver = shell.pressReceiver;
+        shell.pressReceiver = null;
+        const event = {type: EVENT_TYPE.BUTTON_RELEASE, actor: receiver, timeMs};
+        shell.handle(event, () => receiver.emit('button-release-event', event));
+    };
+    shell.clickOn = (actor, pressTimeMs, releaseTimeMs) => {
+        shell.pressOn(actor, pressTimeMs);
+        shell.release(releaseTimeMs);
+    };
     const Clutter = {
         ActorAlign: {CENTER: 'centre'}, EventType: EVENT_TYPE, get_current_event: () => shell.currentEvent === null
             ? null : {type: () => shell.currentEvent.type, get_time: () => shell.currentEvent.timeMs},
@@ -289,21 +310,31 @@ const ENTRIES = Object.freeze([
 ]);
 
 /**
- * Opens a stand-in shell's menu from a line, the clicks it activates collected.
+ * A "+N more" line as the tiles make one: a release that reaches it opens the menu of its entries.
  *
- * @param {object} [click] - The click's own parts, over the defaults.
+ * @param {object} moreMenu - The stand-in shell's menu.
+ * @param {string} name - The line's name.
+ * @param {function(string): void} onEntryActivated - Called with an entry's id when its row is clicked.
+ * @returns {StandInActor} The line.
+ */
+function moreLine(moreMenu, name, onEntryActivated = () => {}) {
+    const line = new StandInActor({name});
+    line.connect('button-release-event', () => moreMenu.open({sourceActor: line, entries: ENTRIES, onEntryActivated}));
+    return line;
+}
+
+/**
+ * Opens a stand-in shell's menu by a click on a line, the clicks it activates collected.
+ *
  * @returns {{shell: object, moreMenu: object, line: StandInActor, activated: string[]}} The shell, the menu, the line
  *     clicked and each id activated.
  */
-function openedMenu(click = {}) {
+function openedMenu() {
     const shell = standInShell();
     const moreMenu = new shell.MoreMenu();
-    const line = new StandInActor({name: '+3 more'});
     const activated = [];
-    moreMenu.open({
-        sourceActor: line, entries: ENTRIES, onEntryActivated: entryId => activated.push(entryId), releaseTimeMs: 100,
-        ...click,
-    });
+    const line = moreLine(moreMenu, '+3 more', entryId => activated.push(entryId));
+    shell.clickOn(line, 0, 100);
     return {shell, moreMenu, line, activated};
 }
 
@@ -312,7 +343,7 @@ test('moreMenu.js: nothing is built before a click; a click opens a menu of exac
     'no animation, its rows in a scrolled view held to the work area; a click with no entry opens nothing', () => {
     const idleShell = standInShell();
     const idleMenu = new idleShell.MoreMenu();
-    idleMenu.open({sourceActor: new StandInActor(), entries: [], onEntryActivated: () => {}, releaseTimeMs: 0});
+    idleMenu.open({sourceActor: new StandInActor(), entries: [], onEntryActivated: () => {}});
     const {shell, moreMenu, line} = openedMenu();
     const [menu] = shell.menusMade;
     const scrollView = menu.actor.bin.child;
@@ -359,22 +390,20 @@ test('moreMenu.js: Esc closes the menu, and so does a press anywhere else: each 
     }, {escape: closed, pressElsewhere: closed});
 });
 
-test('moreMenu.js: the press on its own line that closes the menu does not open it again at its release; a later ' +
-    'click on the line does, as does a click on another line at once; a new menu replaces one open, and destroy() ' +
-    'closes one open and does nothing with none', () => {
+test('moreMenu.js: the press on its own line that closes the menu does not open it again at its release, which ' +
+    'goes to the menu, off the line or on it; a later click on the line does, as does a click on another line; a new ' +
+    'menu replaces one open, and destroy() closes one open and does nothing with none', () => {
     const {shell, moreMenu, line} = openedMenu();
-    const click = (sourceActor, releaseTimeMs) =>
-        moreMenu.open({sourceActor, entries: ENTRIES, onEntryActivated: () => {}, releaseTimeMs});
-    shell.pressOn(line, 300);
-    click(line, 320);
+    shell.clickOn(line, 300, 320);
     const afterTheClosingRelease = moreMenu.isOpen;
-    click(line, 320 + LATER_CLICK_MS);
+    shell.clickOn(line, 5300, 5320);
     const afterALaterClick = moreMenu.isOpen;
     shell.pressOn(line, 6000);
-    const otherLine = new StandInActor({name: 'other +2 more'});
-    click(otherLine, 6010);
+    shell.release(6400);
+    const otherLine = moreLine(moreMenu, 'other +2 more');
+    shell.clickOn(otherLine, 6500, 6510);
     const afterAnotherLine = moreMenu.isOpen;
-    click(line, 6100);
+    moreMenu.open({sourceActor: line, entries: ENTRIES, onEntryActivated: () => {}});
     const replaced = shell.menusMade.map(menu => menu.isDestroyed);
     moreMenu.destroy();
     moreMenu.destroy();
@@ -385,6 +414,16 @@ test('moreMenu.js: the press on its own line that closes the menu does not open 
         afterTheClosingRelease: false, afterALaterClick: true, afterAnotherLine: true,
         replaced: [true, true, true, false], isOpen: false, grabs: 0, allDestroyed: true,
     });
+});
+
+test('moreMenu.js: a click on the line well within a second of the press that closed its menu there opens the menu ' +
+    'again: the closing press\'s release never reaches the line, so no click of the line is taken for it', () => {
+    const {shell, moreMenu, line} = openedMenu();
+    shell.clickOn(line, 1000, 1171);
+    const afterTheClosingClick = moreMenu.isOpen;
+    shell.clickOn(line, 1621, 1700);
+    assertEqual({afterTheClosingClick, afterTheNextClick: moreMenu.isOpen, menusMade: shell.menusMade.length},
+        {afterTheClosingClick: false, afterTheNextClick: true, menusMade: 2});
 });
 
 /**
@@ -402,7 +441,7 @@ function columnsStandIn(openMoreMenu) {
     };
     for (const [declarationLine, parameterNames] of [
         ['_hiddenRowsOf(state) {', ['state']], ['_moreLineTooltipLinesNow(state) {', ['state']],
-        ['_openMoreMenuOf(state, slot, event) {', ['state', 'slot', 'event']],
+        ['_openMoreMenuOf(state, slot) {', ['state', 'slot']],
     ]) {
         const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
         columns[methodName] = compiledMethodOf(COLUMNS_SOURCE_FILE, declarationLine, parameterNames, scope);
@@ -414,14 +453,15 @@ test('sessionsTileColumns.js: a group\'s "+N more" opens a menu of exactly the s
     'as last placed, pointing at its line; its tooltip ends with where a click goes only where it opens one', () => {
     const clicks = [];
     const columns = columnsStandIn(click => clicks.push(click));
-    columns._openMoreMenuOf('working', {actor: 'the line'}, {get_time: () => 4200});
+    columns._openMoreMenuOf('working', {actor: 'the line'});
     const [click] = clicks;
     assertEqual({
         entries: click.entries.map(entry => entry.entryId), sourceActor: click.sourceActor,
-        releaseTimeMs: click.releaseTimeMs, tooltipEnd: columns._moreLineTooltipLinesNow('working').at(-1),
+        parts: Object.keys(click).sort(), tooltipEnd: columns._moreLineTooltipLinesNow('working').at(-1),
         dropdownTooltipEnd: columnsStandIn(null)._moreLineTooltipLinesNow('working').at(-1),
     }, {
-        entries: ['c', 'd', 'e'], sourceActor: 'the line', releaseTimeMs: 4200, tooltipEnd: '↗ a list of them',
+        entries: ['c', 'd', 'e'], sourceActor: 'the line', parts: ['entries', 'sourceActor'],
+        tooltipEnd: '↗ a list of them',
         dropdownTooltipEnd: moreLineTooltipLines(['c', 'd', 'e'].map(id => sessionRow(id, 'working'))).at(-1),
     });
 });
@@ -453,7 +493,7 @@ function connectionsStandIn(openMoreMenu) {
     };
     for (const [declarationLine, parameterNames] of [
         ['_showMoreRow(moreRow, hiddenMountLinks) {', ['moreRow', 'hiddenMountLinks']],
-        ['_openMoreMenuOf(moreRow, event) {', ['moreRow', 'event']], ['_onLinkActivated(linkId) {', ['linkId']],
+        ['_openMoreMenuOf(moreRow) {', ['moreRow']], ['_onLinkActivated(linkId) {', ['linkId']],
     ]) {
         const methodName = declarationLine.slice(0, declarationLine.indexOf('('));
         tile[methodName] = compiledMethodOf(CONNECTIONS_TILE_SOURCE_FILE, declarationLine, parameterNames, scope);
@@ -474,7 +514,7 @@ test('connectionsTile.js: "+N more" names the mounts it stands for and, with a m
     const shown = calls.splice(0);
     tile._showMoreRow(moreRow, [nas, silent]);
     const shownAgain = calls.splice(0);
-    moreRow.rowAction({get_time: () => 900});
+    moreRow.rowAction({});
     const [click] = clicks;
     click.onEntryActivated(nas.linkId);
     tile._destinationsByLinkId.clear();
@@ -485,13 +525,14 @@ test('connectionsTile.js: "+N more" names the mounts it stands for and, with a m
     withoutOpener.tile._showMoreRow({actor: 'a +N more', rowAction: null}, [nas]);
     assertEqual({
         shown, shownAgain, entries: click.entries.map(entry => [entry.entryId, entry.isActivatable]),
-        sourceActor: click.sourceActor, releaseTimeMs: click.releaseTimeMs, activations, emptied,
+        sourceActor: click.sourceActor, parts: Object.keys(click).sort(), activations, emptied,
         withoutOpener: withoutOpener.calls,
     }, {
         shown: ['text "+2 more"', 'opaque', 'lines /mnt/nas, /mnt/silent, ↗ a list of them', 'action'],
         shownAgain: ['text "+2 more"', 'opaque', 'lines /mnt/nas, /mnt/silent, ↗ a list of them'],
         entries: [['mount:/mnt/nas', true], ['mount:/mnt/silent', false]], sourceActor: 'the line\'s +N more',
-        releaseTimeMs: 900, activations: [FOLDER], emptied: ['text ""', 'transparent', 'lines ', 'no action'],
+        parts: ['entries', 'onEntryActivated', 'sourceActor'], activations: [FOLDER],
+        emptied: ['text ""', 'transparent', 'lines ', 'no action'],
         withoutOpener: ['text "+1 more"', 'opaque', 'lines /mnt/nas, ↗ a list of them'],
     });
 });

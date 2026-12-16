@@ -670,7 +670,7 @@ class ConnectionsTile extends CockpitTileBase {
         this._showHoverRow(moreRow, mountMoreLineTooltipLines(hiddenMountLinks));
         const opensMenu = hasHiddenMount && this._openMoreMenu !== null;
         if (opensMenu !== (moreRow.rowAction !== null))
-            this._setRowAction(moreRow, opensMenu ? event => this._openMoreMenuOf(moreRow, event) : null);
+            this._setRowAction(moreRow, opensMenu ? () => this._openMoreMenuOf(moreRow) : null);
     }
 
     /**
@@ -678,14 +678,13 @@ class ConnectionsTile extends CockpitTileBase {
      * now, by its id, so a mount gone since goes nowhere.
      *
      * @param {import('./cockpitTileBase.js').HoverRow} moreRow - The "+N more" clicked, which the menu points at.
-     * @param {Clutter.Event} event - The release that clicked it.
      * @returns {void}
      */
-    _openMoreMenuOf(moreRow, event) {
+    _openMoreMenuOf(moreRow) {
         this._openMoreMenu({
             sourceActor: moreRow.actor,
             entries: mountMoreMenuEntries(this._hiddenMountLinksByMoreRow.get(moreRow) ?? []),
-            onEntryActivated: linkId => this._onLinkActivated(linkId), releaseTimeMs: event.get_time(),
+            onEntryActivated: linkId => this._onLinkActivated(linkId),
         });
     }
 
