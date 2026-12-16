@@ -5,14 +5,15 @@
 //! extension's rule (`isSameChecks`) is one `ChecksChanged`. With no watch held a tick touches
 //! nothing of the gate. Every read is on the loop's thread, inside a catch: a look that panicked
 //! costs that look alone, is logged under one key, and counts as checks that could not be read,
-//! which are sent once.
+//! which are sent once. So does a gate that is there but could not be read, logged under a key of
+//! its own; the checks are sent again once a read is whole.
 
 use std::path::Path;
 
 use crate::caught_panic::catching_panic;
 use crate::checks::checks_fixture::ChecksFixture;
 use crate::checks::checks_origin::{
-    ChecksLook, ChecksOrigin, ChecksSessions, GateLook, GateOrigin,
+    ChecksLook, ChecksOrigin, ChecksSessions, GateLook, GateOrigin, LookFailure,
 };
 use crate::checks::gate_files::RealGateFiles;
 use crate::checks::gate_paths::GatePaths;
@@ -23,7 +24,9 @@ use crate::sessions::sessions_source::SessionsSource;
 use crate::sessions::sessions_turns::SessionsTurns;
 
 use super::sampler_service::SamplerService;
-use super::{CHECKS_FIXTURE_FAILURE_LOG_KEY, CHECKS_LOOK_FAILURE_LOG_KEY};
+use super::{
+    CHECKS_FIXTURE_FAILURE_LOG_KEY, CHECKS_GATE_UNREADABLE_LOG_KEY, CHECKS_LOOK_FAILURE_LOG_KEY,
+};
 
 /// Where the program reads the checks: checks-gate's files where the environment names a runtime
 /// directory (`XDG_RUNTIME_DIR`, and the state directory for its journal), `/proc` and the cgroups
@@ -121,7 +124,8 @@ impl SamplerService {
 
     /// One look at the checks, inside a catch. A fixture that no longer serves is logged, and its
     /// checks before kept. A panic is logged under one key, the gate's reader starts again, and the
-    /// look counts as checks that could not be read.
+    /// look counts as checks that could not be read. A gate that could not be read is logged under
+    /// a key of its own, and counts as checks that could not be read too.
     fn look_at_checks_inside_catch(&mut self) -> ChecksLook {
         let now_usec = self.real_usec();
         let source = self
@@ -140,9 +144,16 @@ impl SamplerService {
         let looked = catching_panic(|| checks_origin.look(now_usec, &sessions));
         match looked {
             Ok(Ok(checks_look)) => checks_look,
-            Ok(Err(failure_line)) => {
+            Ok(Err(LookFailure::FixtureNotServed(failure_line))) => {
                 self.log_failure(&failure_line, CHECKS_FIXTURE_FAILURE_LOG_KEY);
                 ChecksLook::Unchanged
+            }
+            Ok(Err(LookFailure::GateUnreadable(failure_line))) => {
+                self.log_failure(
+                    &format!("the checks gate could not be read: {failure_line}"),
+                    CHECKS_GATE_UNREADABLE_LOG_KEY,
+                );
+                ChecksLook::Made(None::<Box<PublishedChecks>>)
             }
             Err(panic_text) => {
                 checks_origin.start_again();

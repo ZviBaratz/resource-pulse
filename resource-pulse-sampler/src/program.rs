@@ -122,6 +122,7 @@ const SESSIONS_OUTCOME_FAILURE_LOG_KEY: &str = "taking a sessions sample failed"
 const SESSIONS_FIXTURE_FAILURE_LOG_KEY: &str = "the sessions fixture no longer serves";
 const CHECKS_LOOK_FAILURE_LOG_KEY: &str = "looking at the checks failed";
 const CHECKS_FIXTURE_FAILURE_LOG_KEY: &str = "the checks fixture no longer serves";
+const CHECKS_GATE_UNREADABLE_LOG_KEY: &str = "the checks gate could not be read";
 const CHECKS_SEND_FAILURE_LOG_KEY: &str = "cannot send the checks";
 const MESSAGE_FAILURE_LOG_KEY: &str = "receiving a message failed";
 

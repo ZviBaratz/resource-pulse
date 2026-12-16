@@ -3,7 +3,7 @@ use std::fs;
 use std::rc::Rc;
 
 use super::super::checks_state::ChecksWait;
-use super::super::gate_files::RealGateFiles;
+use super::super::gate_files::{FileSpan, RealGateFiles, SpanStart};
 use super::super::test_support::{file_name, set_modified_usec, LoggedFiles, TestRoot};
 use super::*;
 
@@ -24,11 +24,57 @@ const NO_CHANGE_LOOKS: [&str; 4] = [
 /// A running check's scope, as its record names it and under a fixture root.
 const SCOPE_DIR: &str = "/sys/fs/cgroup/checks.slice/checks-4100-912345.scope";
 
-/// A gate under a fixture root, its reader, and the reader's log.
+/// Paths whose looks fail, and how: each look at one, or at a path under it, fails so.
+type PathFailures = Rc<RefCell<Vec<(PathBuf, ReadFailure)>>>;
+
+/// The logged files, but that a look at a path the row made fail fails, and is not logged: a
+/// folder whose mode refuses the reader, or a file that went.
+struct FailingFiles {
+    files: LoggedFiles,
+    failures: PathFailures,
+}
+
+impl FailingFiles {
+    /// How a look at `path` fails; `None` when it is looked at.
+    fn failure_at(&self, path: &Path) -> Option<ReadFailure> {
+        self.failures
+            .borrow()
+            .iter()
+            .find(|(failing_path, _)| path.starts_with(failing_path))
+            .map(|(_, failure)| failure.clone())
+    }
+}
+
+impl GateFiles for FailingFiles {
+    fn modified_nsec(&self, path: &Path) -> Result<u64, ReadFailure> {
+        self.failure_at(path)
+            .map_or_else(|| self.files.modified_nsec(path), Err)
+    }
+    fn entry_names(&self, folder_path: &Path) -> Result<Vec<String>, ReadFailure> {
+        self.failure_at(folder_path)
+            .map_or_else(|| self.files.entry_names(folder_path), Err)
+    }
+    fn read_to_text(&self, path: &Path) -> Result<String, ReadFailure> {
+        self.failure_at(path)
+            .map_or_else(|| self.files.read_to_text(path), Err)
+    }
+    fn read_span(
+        &self,
+        path: &Path,
+        start: SpanStart,
+        most_bytes: u64,
+    ) -> Result<FileSpan, ReadFailure> {
+        self.failure_at(path)
+            .map_or_else(|| self.files.read_span(path, start, most_bytes), Err)
+    }
+}
+
+/// A gate under a fixture root, its reader, the reader's log, and the paths whose looks fail.
 struct Gate {
     root: TestRoot,
-    reader: ChecksGateReader<LoggedFiles>,
+    reader: ChecksGateReader<FailingFiles>,
     log: Rc<RefCell<Vec<String>>>,
+    failures: PathFailures,
 }
 
 impl Gate {
@@ -37,13 +83,20 @@ impl Gate {
         let root = TestRoot::new();
         root.make_gate_folders();
         let log = Rc::new(RefCell::new(Vec::new()));
-        let reader = ChecksGateReader::new(
-            root.gate_paths(),
-            LoggedFiles {
+        let failures = PathFailures::default();
+        let files = FailingFiles {
+            files: LoggedFiles {
                 log: Rc::clone(&log),
             },
-        );
-        let gate = Gate { root, reader, log };
+            failures: Rc::clone(&failures),
+        };
+        let reader = ChecksGateReader::new(root.gate_paths(), files);
+        let gate = Gate {
+            root,
+            reader,
+            log,
+            failures,
+        };
         gate.date_folders(EARLIER_USEC);
         gate
     }
@@ -81,6 +134,25 @@ impl Gate {
             &format!("{}/cgroup.events", SCOPE_DIR.trim_start_matches('/')),
             "populated 1\n",
         );
+    }
+
+    /// Makes each look at `relative_path`, and under it, fail as the real files fail for a folder
+    /// whose mode refuses the reader.
+    fn refuse(&self, relative_path: &str) {
+        let path = self.root.path.join(relative_path);
+        let failure_line = format!("{}: Permission denied (os error 13)", path.display());
+        self.fail_looks_at(relative_path, ReadFailure::Other(failure_line));
+    }
+
+    /// Makes each look at `relative_path`, and under it, fail with `failure`.
+    fn fail_looks_at(&self, relative_path: &str, failure: ReadFailure) {
+        let path = self.root.path.join(relative_path);
+        self.failures.borrow_mut().push((path, failure));
+    }
+
+    /// Lets every path be looked at again.
+    fn allow_all(&self) {
+        self.failures.borrow_mut().clear();
     }
 
     /// Ticks at `now_usec`, and gives what it did and what it read.
@@ -317,10 +389,12 @@ fn a_gate_installed_later_is_read_once_its_folders_appear() {
     let mut reader = ChecksGateReader::new(root.gate_paths(), RealGateFiles);
     assert_eq!(reader.tick(NOW_USEC), TickOutcome::Read);
     assert!(!reader.checks().is_gate_installed);
+    assert_eq!(reader.read_failure(), None);
     assert_eq!(reader.tick(NOW_USEC + TICK_USEC), TickOutcome::Unchanged);
     root.make_gate_folders();
     assert_eq!(reader.tick(NOW_USEC + 2 * TICK_USEC), TickOutcome::Read);
     assert!(reader.checks().is_gate_installed);
+    assert_eq!(reader.read_failure(), None);
 }
 
 /// A machine's link makes `machines/`, and the runtime folder with it, before any `checks` call
@@ -440,4 +514,170 @@ fn after_the_clock_was_set_back_a_tickets_time_ahead_of_the_tick_is_looked_at() 
         TickOutcome::Read
     );
     assert_eq!(gate.reader.checks().waiting_count, 0);
+}
+
+/// Whether the read's failure names `relative_path`.
+fn is_failure_of(gate: &Gate, relative_path: &str) -> bool {
+    gate.reader
+        .read_failure()
+        .is_some_and(|failure_line| failure_line.contains(relative_path))
+}
+
+/// A queue folder that refuses the reader leaves the read unmade, never an empty queue; the gate is
+/// read again at each tick, as a mode changed back leaves the folder's time as it was; and once it
+/// can be listed, the next tick reads the queue whole again.
+#[test]
+fn a_queue_folder_that_refuses_the_reader_is_read_again_at_each_tick_until_it_can_be() {
+    let mut gate = Gate::new();
+    gate.write_ticket(EARLIER_USEC, 11, "", NOW_USEC);
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    assert_eq!(
+        (
+            gate.reader.checks().waiting_count,
+            gate.reader.read_failure()
+        ),
+        (1, None)
+    );
+    gate.refuse("run/checks/queue");
+    assert_eq!(gate.tick(NOW_USEC + TICK_USEC).0, TickOutcome::Read);
+    assert!(
+        is_failure_of(&gate, "run/checks/queue"),
+        "{:?}",
+        gate.reader.read_failure()
+    );
+    assert_eq!(gate.tick(NOW_USEC + 2 * TICK_USEC).0, TickOutcome::Read);
+    assert!(is_failure_of(&gate, "run/checks/queue"));
+    gate.allow_all();
+    assert_eq!(gate.tick(NOW_USEC + 3 * TICK_USEC).0, TickOutcome::Read);
+    assert_eq!(
+        (
+            gate.reader.checks().waiting_count,
+            gate.reader.read_failure()
+        ),
+        (1, None)
+    );
+    assert_eq!(
+        gate.tick(NOW_USEC + 4 * TICK_USEC).0,
+        TickOutcome::Unchanged
+    );
+}
+
+/// A runs folder that refuses the reader leaves the read unmade, never a queue with nothing
+/// running.
+#[test]
+fn a_runs_folder_that_refuses_the_reader_leaves_the_read_unmade() {
+    let mut gate = Gate::new();
+    gate.write_running_check();
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    assert_eq!(gate.reader.checks().running.len(), 1);
+    gate.refuse("run/checks/runs");
+    gate.tick(NOW_USEC + TICK_USEC);
+    assert!(
+        is_failure_of(&gate, "run/checks/runs"),
+        "{:?}",
+        gate.reader.read_failure()
+    );
+}
+
+/// A ticket the folder lists but that refuses the reader leaves the read unmade; one that went
+/// between the listing and its read is no failure, and is not listed.
+#[test]
+fn a_ticket_that_refuses_the_reader_leaves_the_read_unmade_and_one_gone_does_not() {
+    let mut gate = Gate::new();
+    let refused_name = gate.write_ticket(EARLIER_USEC, 11, "", NOW_USEC);
+    gate.fail_looks_at(
+        &format!("run/checks/queue/{refused_name}"),
+        ReadFailure::NotFound,
+    );
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    assert_eq!(
+        (
+            gate.reader.checks().waiting_count,
+            gate.reader.read_failure()
+        ),
+        (0, None)
+    );
+    gate.allow_all();
+    gate.refuse(&format!("run/checks/queue/{refused_name}"));
+    gate.date_folders(EARLIER_USEC + 1);
+    gate.tick(NOW_USEC + TICK_USEC);
+    assert!(
+        is_failure_of(&gate, &refused_name),
+        "{:?}",
+        gate.reader.read_failure()
+    );
+}
+
+/// A ticket read before whose time can no longer be looked at, as when the queue folder's mode
+/// lets it be listed but no file in it be opened, leaves the read unmade at the tick that looks.
+#[test]
+fn a_kept_ticket_whose_time_refuses_the_reader_leaves_the_read_unmade() {
+    let mut gate = Gate::new();
+    let name = gate.write_ticket(EARLIER_USEC, 11, "", EARLIER_USEC);
+    gate.date_folders(EARLIER_USEC);
+    gate.tick(NOW_USEC);
+    assert_eq!(gate.reader.checks().waiting_count, 1);
+    gate.refuse(&format!("run/checks/queue/{name}"));
+    // Its time as last seen is 30 s old: it is looked at again once it may have gone stale.
+    let (outcome, _) = gate.tick(NOW_USEC + STALE_TICKET_AGE_USEC);
+    assert_eq!(outcome, TickOutcome::Read);
+    assert!(
+        is_failure_of(&gate, &name),
+        "{:?}",
+        gate.reader.read_failure()
+    );
+}
+
+/// A runtime folder that cannot be looked at, for a reason other than its not being there, is a
+/// gate that could not be read: not no gate, which would take the tile away. With the journal not
+/// there either, the runtime folder's failure is the one said.
+#[test]
+fn a_runtime_folder_that_refuses_the_reader_is_a_gate_that_could_not_be_read_not_none() {
+    let mut gate = Gate::new();
+    gate.refuse("run/checks");
+    assert_eq!(gate.tick(NOW_USEC).0, TickOutcome::Read);
+    assert!(
+        is_failure_of(&gate, "run/checks"),
+        "{:?}",
+        gate.reader.read_failure()
+    );
+    assert_eq!(gate.tick(NOW_USEC + TICK_USEC).0, TickOutcome::Read);
+    gate.allow_all();
+    gate.tick(NOW_USEC + 2 * TICK_USEC);
+    assert!(gate.reader.checks().is_gate_installed);
+    assert_eq!(gate.reader.read_failure(), None);
+}
+
+/// A journal that refuses the reader leaves the read unmade; one that is not there is no failure.
+#[test]
+fn a_journal_that_refuses_the_reader_leaves_the_read_unmade() {
+    let mut gate = Gate::new();
+    gate.tick(NOW_USEC);
+    assert_eq!(gate.reader.read_failure(), None);
+    gate.root.write("state/checks/journal.tsv", "");
+    gate.refuse("state");
+    gate.date_folders(EARLIER_USEC + 1);
+    gate.tick(NOW_USEC + TICK_USEC);
+    assert!(
+        is_failure_of(&gate, "state"),
+        "{:?}",
+        gate.reader.read_failure()
+    );
+}
+
+/// A gate that goes, after one that could not be read, is no gate, with no failure.
+#[test]
+fn a_gate_that_went_after_it_could_not_be_read_is_no_gate() {
+    let mut gate = Gate::new();
+    gate.refuse("run/checks/queue");
+    gate.tick(NOW_USEC);
+    assert!(gate.reader.read_failure().is_some());
+    gate.allow_all();
+    fs::remove_dir_all(gate.root.path.join("run")).unwrap();
+    gate.tick(NOW_USEC + TICK_USEC);
+    assert!(!gate.reader.checks().is_gate_installed);
+    assert_eq!(gate.reader.read_failure(), None);
 }

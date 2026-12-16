@@ -12,6 +12,9 @@ import GLib from 'gi://GLib';
 import {removeTree} from './fixtureTrees.js';
 
 const DIRECTORY_MODE = 0o700;
+/** The mode of a folder that refuses every look inside it, its owner's included. */
+const REFUSING_DIRECTORY_MODE = 0o000;
+const UNIX_MODE_ATTRIBUTE = 'unix::mode';
 const FILE_MODE = 0o600;
 const RUNTIME_DIRECTORY_VARIABLE = 'XDG_RUNTIME_DIR';
 const STATE_DIRECTORY_VARIABLE = 'XDG_STATE_HOME';
@@ -88,6 +91,7 @@ export class TemporaryGate {
         this._rootPath = GLib.dir_make_tmp('resource-pulse-checks-gate-XXXXXX');
         this.runtimePath = GLib.build_filenamev([this._rootPath, 'run']);
         this.statePath = GLib.build_filenamev([this._rootPath, 'state']);
+        this._gateRuntimePath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME]);
         this.queuePath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, QUEUE_FOLDER_NAME]);
         const runsPath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, RUNS_FOLDER_NAME]);
         this.machinesPath = GLib.build_filenamev([this.runtimePath, GATE_RUNTIME_FOLDER_NAME, MACHINES_FOLDER_NAME]);
@@ -162,11 +166,25 @@ export class TemporaryGate {
     }
 
     /**
-     * Removes the gate and its directories.
+     * Makes the gate's folder in the runtime directory refuse every look inside it, as a folder whose mode was changed
+     * does, or lets it be looked in again. Only its mode changes, which leaves its time and its folders' as they were.
+     *
+     * @param {boolean} isRefusing - Whether it refuses.
+     * @returns {void}
+     */
+    setGateFolderRefusing(isRefusing) {
+        const mode = isRefusing ? REFUSING_DIRECTORY_MODE : DIRECTORY_MODE;
+        Gio.File.new_for_path(this._gateRuntimePath)
+            .set_attribute_uint32(UNIX_MODE_ATTRIBUTE, mode, Gio.FileQueryInfoFlags.NONE, null);
+    }
+
+    /**
+     * Removes the gate and its directories, its folder let be looked in again first.
      *
      * @returns {void}
      */
     remove() {
+        this.setGateFolderRefusing(false);
         removeTree(this._rootPath);
     }
 }

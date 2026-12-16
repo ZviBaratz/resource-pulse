@@ -311,6 +311,35 @@ test('program: with no watch held, ticks send nothing as the gate changes; GetCh
             {firstCount: 1, changeCount: 0, laterCount: 2});
     }));
 
+test('program: while a watch is held, a gate whose folder refuses the program sends one ChecksChanged with checks ' +
+    'that could not be read, never an empty queue; let be read again, the next tick sends the queue, no file of the ' +
+    'gate changed', () =>
+    withServedChecks(async ({ownerName, openClient, writeTicket, gate}) => {
+        writeTicket('npm test');
+        const record = await startChecksRecord(openClient(), ownerName);
+        await record.call(WATCH_CHECKS_METHOD_NAME);
+        await delay(QUIET_WAIT_MS);
+        gate.setGateFolderRefusing(true);
+        // A user the mode cannot refuse (root) still sees the queue: the row would prove nothing.
+        const isQueueHidden = !GLib.file_test(gate.queuePath, GLib.FileTest.EXISTS);
+        try {
+            await awaitProgram('send checks that could not be read', () => record.changes.length > 0);
+            await delay(QUIET_WAIT_MS);
+        } finally {
+            gate.setGateFolderRefusing(false);
+        }
+        await awaitProgram('send the queue again', () => record.changes.length > 1);
+        await delay(QUIET_WAIT_MS);
+        record.stop();
+        assertEqual({
+            isQueueHidden,
+            changedCounts: record.changes.map(change => change.checks?.waitingCount ?? null),
+        }, {
+            isQueueHidden: true,
+            changedCounts: [null, 1],
+        });
+    }));
+
 test('program: a checks watch held and ticking starts no thread: the program has as many as with none', () =>
     withServedChecks(async ({program, ownerName, openClient, writeTicket}) => {
         writeTicket('npm test');
