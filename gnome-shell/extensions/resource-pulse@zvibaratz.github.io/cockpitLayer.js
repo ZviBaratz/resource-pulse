@@ -30,14 +30,16 @@
 //   sources (pullIfSuspicious).
 //   The checks queue's tile draws the checks the extension's source holds (cockpitChecksSource.js, read through
 //   checksSourceNow): at each Sample, so its ages move with no message, and at each answer the source tells
-//   (onChecksChanged); never while its checks are not watched (its tile and plate covered, or the overview open: the
-//   source then holds none) nor while the read that begins as they are watched again is on its way, so coming back
-//   into view it keeps what it drew, and a frozen tile records nothing to show at its reveal. Held long enough to be
-//   amber, it lights "Checks held" on its group's plate (lib/plateCells.js plateLightsWithChecksHeld), which keeps its
-//   light by the same rule, and the layer answers that caption's tooltip itself, as the indicator does not show the
-//   queue. A tile the composition leaves out (the checks queue's, where its group has no room for it) is hidden, its
-//   plate carries no "Checks held" (lib/cockpitLayerParts.js cockpitLayerPlatesAsPlaced: the one plate whose captions
-//   change is built again as a placement leaves the tile out or places it again), and no part of it asks for a watch.
+//   (onChecksChanged); a change the sampler sends just after a Sample is not told, so the next Sample draws it, in the
+//   frame that Sample draws and none of its own; never while its checks are not watched (its tile and plate covered,
+//   or the overview open: the source then holds none) nor while the read that begins as they are watched again is on
+//   its way, so coming back into view it keeps what it drew, and a frozen tile records nothing to show at its reveal.
+//   Held long enough to be amber, it lights "Checks held" on its group's plate (lib/plateCells.js
+//   plateLightsWithChecksHeld), which keeps its light by the same rule, and the layer answers that caption's tooltip
+//   itself, as the indicator does not show the queue. A tile the composition leaves out (the checks queue's, where
+//   its group has no room for it) is hidden, its plate carries no "Checks held" (lib/cockpitLayerParts.js
+//   cockpitLayerPlatesAsPlaced: the one plate whose captions change is built again as a placement leaves the tile
+//   out or places it again), and no part of it asks for a watch.
 //   The plates show what is lit, as the layer is told it (setLights), and whether its change may fade "Waiting on
 //   you" in; a plate built at a layout change is given what is lit with no fade.
 // - A click on the monitor, or on a plate's wait or Swapping lit, opens the system monitor on the page that shows more
@@ -387,8 +389,8 @@ class CockpitLayer extends St.Widget {
     }
 
     /**
-     * The checks queue's source told of an answer or a change: the tile draws it, and the plates' "Checks held"
-     * follows.
+     * The checks queue's source told of the answer to a read, whatever came of it: the tile draws it, and the plates'
+     * "Checks held" follows. A change the sampler sends beside a Sample is not told here: the next Sample draws it.
      *
      * @returns {void}
      */

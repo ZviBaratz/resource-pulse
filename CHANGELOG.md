@@ -47,6 +47,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   gate added after `detail`, the repository a check ran in, as the name of another machine, and left out each line
   that had one: the checks were missing from the tile's hour and from its last check while idle. Every line of the
   gate's journal is now read as this machine's, and the columns after the ones the sampler reads are ignored.
+- A change in the checks queue no longer costs the shell a frame of its own. The sampler sends it just after a
+  Sample, so drawing it at once painted a frame apart from that Sample's; the tile now draws it at the next Sample, in
+  that Sample's frame, at most two seconds later. What a read answers, as the tile comes back into view, still shows
+  at once.
 
 ## [0.6.0] - 2026-12-15
 

@@ -97,12 +97,14 @@ class FakeLink {
  * @param {object} [options] - The fixture's shape.
  * @param {boolean} [options.isWatchWanted] - Whether the watch is wanted before the owner is reported.
  * @param {() => void} [options.onChecksChanged] - Run at each telling.
- * @returns {{client: object, link: FakeLink, logged: string[], told: object[]}} told has the client's checks and
- *     isAbsent at each telling.
+ * @returns {{client: object, link: FakeLink, logged: string[], told: object[], tellingsBesideASample: boolean[]}}
+ *     told has the client's checks and isAbsent at each telling, tellingsBesideASample whether each was of a change
+ *     sent beside a Sample.
  */
 function makeFixture({isWatchWanted = true, onChecksChanged = () => {}} = {}) {
     let link = null;
     const told = [];
+    const tellingsBesideASample = [];
     const logged = [];
     const client = new samplerChecksClientModule.SamplerChecksClient({isFakeConnection: true}, {
         createLink: (_connection, callbacks) => {
@@ -110,14 +112,15 @@ function makeFixture({isWatchWanted = true, onChecksChanged = () => {}} = {}) {
             return link;
         },
         errorLog: new RateLimitedLogger({nowUsec: () => STARTED_AT_USEC, write: line => logged.push(line)}),
-        onChecksChanged: () => {
+        onChecksChanged: ({isBesideASample}) => {
             told.push({checks: client.checks, isAbsent: client.isAbsent});
+            tellingsBesideASample.push(isBesideASample);
             onChecksChanged();
         },
     });
     client.setWatchWanted(isWatchWanted);
     link.setNameOwner(OWNER);
-    return {client, link, logged, told};
+    return {client, link, logged, told, tellingsBesideASample};
 }
 
 /**
@@ -227,6 +230,17 @@ test('sampler checks client: each change is held and told; one that comes with n
     client.setWatchWanted(false);
     link.emitChecks(CHECKS);
     assertEqual([told.map(({checks}) => checks.waitingCount), client.checks], [[18, 17], null]);
+});
+
+test('sampler checks client: a change the sampler sent is told as beside a Sample, since it leaves just after its ' +
+    'tick\'s Sample; the answer to a read is not, whatever came of it', () => {
+    const {link, told, tellingsBesideASample} = makeFixture();
+    link.refuse(GET, NO_REPLY);
+    link.emitChecks(CHECKS);
+    link.answerChecks(CHECKS);
+    link.emitChecks(CHANGED_CHECKS);
+    assertEqual([told.map(({checks}) => checks?.waitingCount ?? null), tellingsBesideASample],
+        [[null, 18, 17], [false, false, true]]);
 });
 
 test('sampler checks client: a sampler from before Checks1 refuses both calls: no tile, no line in the journal and ' +

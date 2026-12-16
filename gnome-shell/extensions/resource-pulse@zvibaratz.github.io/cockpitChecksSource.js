@@ -14,6 +14,10 @@
 //   it drew too, so it is seen again as it was left. A new answer is told (onChecksChanged); readAgainIfFailed is
 //   asked at each Sample (onSample), which also reads the presence again, since the client tells an answer while the
 //   checks are covered only where isAbsent changed.
+// - A change the sampler sends is not told: it leaves at a tick, just after that tick's Sample where there is one, and
+//   the drawing draws the checks at each Sample, so the next one draws it in that Sample's frame. Told at once, it
+//   would show nearly one Sample interval sooner, but in a frame of its own. Whether the card is drawn follows it at
+//   once all the same.
 // - It adds no timeout, poll or animation. destroy() destroys the client, whose own destroy lets its watch go.
 import Gio from 'gi://Gio';
 
@@ -25,7 +29,8 @@ import {SamplerChecksClient} from './samplerChecksClient.js';
  *
  * @param {object} callbacks - The client's.
  * @param {import('./lib/errorLog.js').RateLimitedLogger} callbacks.errorLog - Where its failures go.
- * @param {function(): void} callbacks.onChecksChanged - Called at each change it tells.
+ * @param {function({isBesideASample: boolean}): void} callbacks.onChecksChanged - Called at each change it tells,
+ *     with whether the change came beside a Sample.
  * @returns {SamplerChecksClient} The client.
  */
 function createSessionBusChecksClient({errorLog, onChecksChanged}) {
@@ -40,7 +45,8 @@ export class CockpitChecksSource {
      * @param {import('./lib/errorLog.js').RateLimitedLogger} options.errorLog - Where the client's failures go.
      * @param {boolean} options.isAbsentAtStart - What the last enable last knew: true where it drew no card.
      * @param {function(): void} options.onPresenceChanged - Called once each time whether the card is drawn changes.
-     * @param {function(): void} options.onChecksChanged - Called at each answer or change the client tells.
+     * @param {function(): void} options.onChecksChanged - Called at each answer the client tells; never for a change
+     *     the sampler sent beside a Sample, which the drawing's next Sample draws.
      * @param {Function} [options.createClient] - Makes the client, given {errorLog, onChecksChanged}: one of the
      *     session bus unless a row passes a fake.
      */
@@ -101,7 +107,7 @@ export class CockpitChecksSource {
         const isNamed = layoutNamesTheChecksCard(layout);
         if (isNamed && this._client === null) {
             this._client = this._createClient({
-                errorLog: this._errorLog, onChecksChanged: () => this._onClientChanged(),
+                errorLog: this._errorLog, onChecksChanged: telling => this._onClientChanged(telling),
             });
         } else if (!isNamed && this._client !== null) {
             this._destroyClient();
@@ -161,15 +167,17 @@ export class CockpitChecksSource {
 
     /**
      * The client told of an answer or a change: the presence first, so a card that comes or goes is composed before
-     * it draws, then the checks.
+     * it draws, then the checks, unless the sampler sent them beside a Sample: the drawing's next Sample draws those.
      *
+     * @param {{isBesideASample: boolean}} telling - Whether the client's telling is of a change sent beside a Sample.
      * @returns {void}
      */
-    _onClientChanged() {
+    _onClientChanged({isBesideASample}) {
         if (this._isDestroyed)
             return;
         this._followPresence();
-        this._onChecksChanged();
+        if (!isBesideASample)
+            this._onChecksChanged();
     }
 
     /**
