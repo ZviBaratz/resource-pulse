@@ -21,6 +21,10 @@ const NO_CHANGE_LOOKS: [&str; 4] = [
     "time machines",
     "time remote-runs",
 ];
+/// Another machine's file, as its link writes it, and where under a fixture root.
+const MACHINE_FILE_RELATIVE_PATH: &str = "run/checks/machines/build-box";
+const MACHINE_FILE_TEXT: &str =
+    r#"{"format":1,"checked_at":1765650020,"reachable":true,"jobs":[]}"#;
 /// A running check's scope, as its record names it and under a fixture root.
 const SCOPE_DIR: &str = "/sys/fs/cgroup/checks.slice/checks-4100-912345.scope";
 
@@ -411,10 +415,7 @@ fn a_machine_whose_folder_comes_before_the_queues_is_listed_and_the_gate_is_ther
     let mut reader = ChecksGateReader::new(root.gate_paths(), RealGateFiles);
     assert_eq!(reader.tick(NOW_USEC), TickOutcome::Read);
     assert!(!reader.checks().is_gate_installed);
-    root.write(
-        "run/checks/machines/build-box",
-        r#"{"format":1,"checked_at":1765650020,"reachable":true,"jobs":[]}"#,
-    );
+    root.write(MACHINE_FILE_RELATIVE_PATH, MACHINE_FILE_TEXT);
     set_modified_usec(&root.gate_paths().machines_folder, EARLIER_USEC);
     assert_eq!(reader.tick(NOW_USEC + TICK_USEC), TickOutcome::Read);
     let machine_names: Vec<&str> = reader
@@ -704,10 +705,8 @@ fn a_read_that_failed_at_a_change_of_machines_alone_is_read_again_at_the_next_ti
     let mut gate = Gate::with_no_folders();
     gate.tick(NOW_USEC);
     assert!(!gate.reader.checks().is_gate_installed);
-    gate.root.write(
-        "run/checks/machines/build-box",
-        r#"{"format":1,"checked_at":1765650020,"reachable":true,"jobs":[]}"#,
-    );
+    gate.root
+        .write(MACHINE_FILE_RELATIVE_PATH, MACHINE_FILE_TEXT);
     set_modified_usec(&gate.root.gate_paths().machines_folder, EARLIER_USEC);
     gate.root.write("state/checks/journal.tsv", "");
     gate.refuse("state/checks/journal.tsv");

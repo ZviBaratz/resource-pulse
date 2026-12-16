@@ -53,12 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Sample, so drawing it at once painted a frame apart from that Sample's; the tile now draws it at the next Sample, in
   that Sample's frame, at most two seconds later. What a read answers, as the tile comes back into view, still shows
   at once.
-- A checks gate whose folders cannot be read no longer looks like a quiet one. The gate's queue or runs folder, a file
-  in them, or its journal, refusing the sampler as a folder whose mode shuts its user out does, was read as empty, so
-  the tile said "no checks running" and "none waiting" while checks might run and wait. The sampler now serves checks it could not read, which the tile
-  draws as "no data", and its log says which path failed and why. It reads the gate again at each watched tick until
-  it can, so the queue is drawn again at the tick after the folder can be read. A gate whose folders are not there is
-  still no gate.
+- A checks gate whose folders cannot be read no longer looks like a quiet one. The gate's runtime folder, its queue or
+  runs folder, a file in them, or its journal, refusing the sampler as a folder whose mode shuts its user out does, was
+  read as empty, so the tile said "no checks running" and "none waiting" while checks might run and wait. The sampler
+  now serves checks it could not read, which the tile draws as "no data", and its log says which path failed and why.
+  It reads the gate again at each watched tick until it can, so the queue is drawn again at the tick after the gate
+  can be read. A gate whose folders are not there is still no gate.
 
 ## [0.6.0] - 2026-12-15
 

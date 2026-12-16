@@ -264,8 +264,8 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
     }
 
     /// After a read that could not be made, keeps no folder times, so the next tick reads the gate
-    /// again: a mode changed back leaves the folders' times as they were. A read a change of
-    /// machines alone started keeps them too, so it is here and not at the tick.
+    /// again: a mode changed back leaves the folders' times as they were. A read that a change of
+    /// machines alone started sets no folder times at the tick, so the read itself forgets them.
     fn forget_folder_times_unless_read_whole(&mut self) {
         if self.read_failure.is_some() {
             self.seen_folder_times = None;
