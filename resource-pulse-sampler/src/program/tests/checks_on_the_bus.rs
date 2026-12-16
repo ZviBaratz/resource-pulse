@@ -1,7 +1,8 @@
 //! The checks as the bus serves them, through a bus the row fakes and a gate whose reader the row
 //! scripts: when the gate is read (never with no watch; at the first watch of all; at a
-//! `GetChecks` with none), which ticks send a change and where, what a vanished caller leaves, and
-//! what a look that panicked costs, and what a gate that could not be read sends. Each row holds `checksDouble.js`'s rule for the same steps.
+//! `GetChecks` with none), which ticks send a change and where, what a vanished caller leaves,
+//! what a look that panicked costs, and what a gate that could not be read sends. Each row holds
+//! `checksDouble.js`'s rule for the same steps.
 
 use super::*;
 use crate::checks::checks_origin::{ChecksOrigin, GateLook, GateOrigin, MakeGateLook};

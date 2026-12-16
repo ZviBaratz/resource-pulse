@@ -94,6 +94,21 @@ async function withServedChecks(body, extraArguments = []) {
 }
 
 /**
+ * Whether a file can be opened for reading.
+ *
+ * @param {string} path - Its path.
+ * @returns {boolean} Whether it opened.
+ */
+function isReadable(path) {
+    try {
+        Gio.File.new_for_path(path).read(null).close(null);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
  * A state of the nested harness's checks states with its times stamped as the harness stamps them.
  *
  * @param {*} value - The state, or a value inside it.
@@ -320,9 +335,9 @@ test('program: while a watch is held, a gate whose folder refuses the program se
         await record.call(WATCH_CHECKS_METHOD_NAME);
         await delay(QUIET_WAIT_MS);
         gate.setGateFolderRefusing(true);
-        // A user the mode cannot refuse (root) still sees the queue: the row would prove nothing.
-        const isQueueHidden = !GLib.file_test(gate.queuePath, GLib.FileTest.EXISTS);
         try {
+            // A user the mode cannot refuse (root) still sees the queue: the row would prove nothing.
+            assertEqual({isQueueHidden: !GLib.file_test(gate.queuePath, GLib.FileTest.EXISTS)}, {isQueueHidden: true});
             await awaitProgram('send checks that could not be read', () => record.changes.length > 0);
             await delay(QUIET_WAIT_MS);
         } finally {
@@ -331,13 +346,31 @@ test('program: while a watch is held, a gate whose folder refuses the program se
         await awaitProgram('send the queue again', () => record.changes.length > 1);
         await delay(QUIET_WAIT_MS);
         record.stop();
-        assertEqual({
-            isQueueHidden,
-            changedCounts: record.changes.map(change => change.checks?.waitingCount ?? null),
-        }, {
-            isQueueHidden: true,
-            changedCounts: [null, 1],
-        });
+        assertEqual(record.changes.map(change => change.checks?.waitingCount ?? null), [null, 1]);
+    }));
+
+test('program: while a watch is held, a ticket that refuses the program sends checks that could not be read at the ' +
+    'next read; let be read again, with no folder\'s time changed, the next tick sends the queue', () =>
+    withServedChecks(async ({ownerName, openClient, writeTicket, gate}) => {
+        const headTicketPath = writeTicket('npm test');
+        const record = await startChecksRecord(openClient(), ownerName);
+        await record.call(WATCH_CHECKS_METHOD_NAME);
+        await delay(QUIET_WAIT_MS);
+        gate.setTicketRefusing(headTicketPath, true);
+        try {
+            // A user the mode cannot refuse (root) still reads the ticket: the row would prove nothing.
+            assertEqual({isTicketRefused: !isReadable(headTicketPath)}, {isTicketRefused: true});
+            // A later ticket changes the queue's folder, so the gate is read, the head ticket's reason with it.
+            writeTicket('cargo test');
+            await awaitProgram('send checks that could not be read', () => record.changes.length > 0);
+            await delay(QUIET_WAIT_MS);
+        } finally {
+            gate.setTicketRefusing(headTicketPath, false);
+        }
+        await awaitProgram('send the queue again', () => record.changes.length > 1);
+        await delay(QUIET_WAIT_MS);
+        record.stop();
+        assertEqual(record.changes.map(change => change.checks?.waitingCount ?? null), [null, 2]);
     }));
 
 test('program: a checks watch held and ticking starts no thread: the program has as many as with none', () =>

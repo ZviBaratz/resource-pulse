@@ -80,8 +80,15 @@ struct Gate {
 impl Gate {
     /// An empty gate, its folders dated well before the first tick.
     fn new() -> Gate {
+        let gate = Gate::with_no_folders();
+        gate.root.make_gate_folders();
+        gate.date_folders(EARLIER_USEC);
+        gate
+    }
+
+    /// A root with no gate's folder in it yet, and its reader.
+    fn with_no_folders() -> Gate {
         let root = TestRoot::new();
-        root.make_gate_folders();
         let log = Rc::new(RefCell::new(Vec::new()));
         let failures = PathFailures::default();
         let files = FailingFiles {
@@ -91,14 +98,12 @@ impl Gate {
             failures: Rc::clone(&failures),
         };
         let reader = ChecksGateReader::new(root.gate_paths(), files);
-        let gate = Gate {
+        Gate {
             root,
             reader,
             log,
             failures,
-        };
-        gate.date_folders(EARLIER_USEC);
-        gate
+        }
     }
 
     /// Sets both folders' times.
@@ -609,6 +614,16 @@ fn a_ticket_that_refuses_the_reader_leaves_the_read_unmade_and_one_gone_does_not
         "{:?}",
         gate.reader.read_failure()
     );
+    // Let be read again, with no folder's time changed: the next tick reads it.
+    gate.allow_all();
+    assert_eq!(gate.tick(NOW_USEC + 2 * TICK_USEC).0, TickOutcome::Read);
+    assert_eq!(
+        (
+            gate.reader.checks().waiting_count,
+            gate.reader.read_failure()
+        ),
+        (1, None)
+    );
 }
 
 /// A ticket read before whose time can no longer be looked at, as when the queue folder's mode
@@ -680,4 +695,49 @@ fn a_gate_that_went_after_it_could_not_be_read_is_no_gate() {
     gate.tick(NOW_USEC + TICK_USEC);
     assert!(!gate.reader.checks().is_gate_installed);
     assert_eq!(gate.reader.read_failure(), None);
+}
+
+/// A read that a change of machines alone started, and that failed, keeps no folder times either:
+/// once the journal can be read again, the next tick reads the gate whole.
+#[test]
+fn a_read_that_failed_at_a_change_of_machines_alone_is_read_again_at_the_next_tick() {
+    let mut gate = Gate::with_no_folders();
+    gate.tick(NOW_USEC);
+    assert!(!gate.reader.checks().is_gate_installed);
+    gate.root.write(
+        "run/checks/machines/build-box",
+        r#"{"format":1,"checked_at":1765650020,"reachable":true,"jobs":[]}"#,
+    );
+    set_modified_usec(&gate.root.gate_paths().machines_folder, EARLIER_USEC);
+    gate.root.write("state/checks/journal.tsv", "");
+    gate.refuse("state/checks/journal.tsv");
+    assert_eq!(gate.tick(NOW_USEC + TICK_USEC).0, TickOutcome::Read);
+    assert!(
+        is_failure_of(&gate, "journal.tsv"),
+        "{:?}",
+        gate.reader.read_failure()
+    );
+    gate.allow_all();
+    assert_eq!(gate.tick(NOW_USEC + 2 * TICK_USEC).0, TickOutcome::Read);
+    assert_eq!(
+        (
+            gate.reader.checks().is_gate_installed,
+            gate.reader.read_failure()
+        ),
+        (true, None)
+    );
+}
+
+/// A file where the gate's state folder would be is no gate, as before: a path under a file is not
+/// there, and no failure of the read.
+#[test]
+fn a_file_where_the_gates_folder_would_be_is_no_gate() {
+    let root = TestRoot::new();
+    root.write("state/checks", "");
+    let mut reader = ChecksGateReader::new(root.gate_paths(), RealGateFiles);
+    reader.tick(NOW_USEC);
+    assert_eq!(
+        (reader.checks().is_gate_installed, reader.read_failure()),
+        (false, None)
+    );
 }

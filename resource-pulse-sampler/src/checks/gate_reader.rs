@@ -242,6 +242,7 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
             }
             GatePresence::Unreadable(failure_line) => {
                 self.read_failure = Some(failure_line);
+                self.forget_folder_times_unless_read_whole();
                 return;
             }
             GatePresence::Installed => {}
@@ -259,6 +260,16 @@ impl<Files: GateFiles> ChecksGateReader<Files> {
         }
         self.checks = self.checks_from(&waiting_tickets, now_usec);
         self.read_failure = first_failure;
+        self.forget_folder_times_unless_read_whole();
+    }
+
+    /// After a read that could not be made, keeps no folder times, so the next tick reads the gate
+    /// again: a mode changed back leaves the folders' times as they were. A read a change of
+    /// machines alone started keeps them too, so it is here and not at the tick.
+    fn forget_folder_times_unless_read_whole(&mut self) {
+        if self.read_failure.is_some() {
+            self.seen_folder_times = None;
+        }
     }
 
     /// Whether the gate is there: its runtime folder or its journal. The journal is looked at only

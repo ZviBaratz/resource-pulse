@@ -540,13 +540,14 @@ program's one thread: no thread, timer or file watch of its own. A look reads on
 queue folder's time, the head ticket, a new ticket's name. The gate's folders are found as checks-gate finds them,
 under `$XDG_RUNTIME_DIR/checks` and `$XDG_STATE_HOME/checks` (`~/.local/state` without it).
 
-**A gate it cannot read is not a quiet one.** When a folder or file of the gate's is there but cannot be read (a
-folder whose mode shuts the user out, or any failure but the path not being there), the checks are null, which the
-tile draws as "no data", never as "no checks running"; the program's log says which path failed and why, at most once
-in a while. Until a read is whole again each watched tick reads the gate again, as a mode changed back leaves the
-folders' times as they were, so the queue is drawn again at the tick after it can be read. A gate whose folders are
-not there is no gate, as before. A mode changed on the queue's or the runs' folder alone, with nothing in it changed,
-is seen at the next look that reaches inside it: a change in the queue, or a waiting ticket's time looked at.
+**A gate it cannot read is not a quiet one.** When the gate's runtime folder, its `queue/` or `runs/` folder, a
+ticket or run record in them, or its journal is there but cannot be read (a folder whose mode shuts the user out, or
+any failure but the path not being there), the checks are null, which the tile draws as "no data", never as "no checks
+running"; the program's log says which path failed and why, at most once in a while. Until a read is whole again each
+watched tick reads the gate again, as a mode changed back leaves the folders' times as they were, so the queue is drawn
+again at the tick after it can be read. A gate whose folders are not there is no gate, as before. A mode changed on
+`queue/` or `runs/` alone, with nothing in them changed, is seen at the next read: the next change to the queue, or,
+for `queue/`, a waiting ticket's time looked at.
 
 **Other machines.** checks-gate can send a check to another machine over ssh, and keeps one file for each such machine,
 `machines/<name>`, which the machine's link replaces whole each time it hears from it, about every 10 s, and one for

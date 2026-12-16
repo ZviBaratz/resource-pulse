@@ -12,9 +12,8 @@ import GLib from 'gi://GLib';
 import {removeTree} from './fixtureTrees.js';
 
 const DIRECTORY_MODE = 0o700;
-/** The mode of a folder that refuses every look inside it, its owner's included. */
-const REFUSING_DIRECTORY_MODE = 0o000;
-const UNIX_MODE_ATTRIBUTE = 'unix::mode';
+/** The mode of a folder or file that refuses every look inside it or read of it, its owner's included. */
+const REFUSING_MODE = 0o000;
 const FILE_MODE = 0o600;
 const RUNTIME_DIRECTORY_VARIABLE = 'XDG_RUNTIME_DIR';
 const STATE_DIRECTORY_VARIABLE = 'XDG_STATE_HOME';
@@ -82,6 +81,18 @@ function writeHalfWritten(filePath, fileText) {
     GLib.file_set_contents_full(halfWrittenPath, fileText, GLib.FileSetContentsFlags.NONE, FILE_MODE);
     return () => Gio.File.new_for_path(halfWrittenPath).move(Gio.File.new_for_path(filePath),
         Gio.FileCopyFlags.OVERWRITE, null, null);
+}
+
+/**
+ * Sets the mode of a file or folder.
+ *
+ * @param {string} path - Its path.
+ * @param {number} mode - Its new mode.
+ * @returns {void}
+ */
+function setMode(path, mode) {
+    Gio.File.new_for_path(path)
+        .set_attribute_uint32(Gio.FILE_ATTRIBUTE_UNIX_MODE, mode, Gio.FileQueryInfoFlags.NONE, null);
 }
 
 /** A gate under a temporary directory, until remove(). */
@@ -173,9 +184,19 @@ export class TemporaryGate {
      * @returns {void}
      */
     setGateFolderRefusing(isRefusing) {
-        const mode = isRefusing ? REFUSING_DIRECTORY_MODE : DIRECTORY_MODE;
-        Gio.File.new_for_path(this._gateRuntimePath)
-            .set_attribute_uint32(UNIX_MODE_ATTRIBUTE, mode, Gio.FileQueryInfoFlags.NONE, null);
+        setMode(this._gateRuntimePath, isRefusing ? REFUSING_MODE : DIRECTORY_MODE);
+    }
+
+    /**
+     * Makes a ticket refuse every read, as a file whose mode was changed does, or lets it be read again. Only its mode
+     * changes: its time, and its folder's, stay as they were.
+     *
+     * @param {string} ticketPath - The ticket's path, as writeTicket gave it.
+     * @param {boolean} isRefusing - Whether it refuses.
+     * @returns {void}
+     */
+    setTicketRefusing(ticketPath, isRefusing) {
+        setMode(ticketPath, isRefusing ? REFUSING_MODE : FILE_MODE);
     }
 
     /**

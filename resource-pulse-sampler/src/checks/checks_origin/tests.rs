@@ -18,6 +18,8 @@ use crate::checks::test_support::TestRoot;
 const CHECK_PID: u32 = 4_100;
 const CLAUDE_PID: u32 = 4_000;
 const NOW_USEC: u64 = 1_794_000_000_000_000;
+/// Why the scripted gate could not be read, as a real reader's failure says it.
+const UNREADABLE_GATE_LINE: &str = "/run/user/1000/checks/queue: Permission denied (os error 13)";
 
 /// What the rows' readers share: what the next tick says, why the last read could not be made,
 /// and how many ticks and readers there were.
@@ -205,8 +207,7 @@ fn a_gate_that_could_not_be_read_makes_no_checks_and_says_why() {
         sample_key: Some(7),
         make: &counted_sessions,
     };
-    let failure_line = "/run/user/1000/checks/queue: Permission denied (os error 13)";
-    script.borrow_mut().read_failure = Some(failure_line.to_string());
+    script.borrow_mut().read_failure = Some(UNREADABLE_GATE_LINE.to_string());
     script.borrow_mut().next_outcome = Some(TickOutcome::Read);
     let unreadable = origin.look(NOW_USEC, &sampled);
     let sessions_made_while_unreadable = *sessions_made_count.borrow();
@@ -219,7 +220,7 @@ fn a_gate_that_could_not_be_read_makes_no_checks_and_says_why() {
             sessions_made_while_unreadable,
             matches!(read_whole, Ok(ChecksLook::Made(Some(_)))),
         ),
-        (Err(failure_line.to_string()), 0, true)
+        (Err(UNREADABLE_GATE_LINE.to_string()), 0, true)
     );
 }
 
@@ -235,12 +236,12 @@ fn the_origins_look_says_a_gate_that_could_not_be_read_as_such() {
         sample_key: None,
         make: &no_sessions,
     };
-    script.borrow_mut().read_failure = Some("queue: Permission denied".to_string());
+    script.borrow_mut().read_failure = Some(UNREADABLE_GATE_LINE.to_string());
     script.borrow_mut().next_outcome = Some(TickOutcome::Read);
     assert_eq!(
         origin.look(NOW_USEC, &unsampled),
         Err(LookFailure::GateUnreadable(
-            "queue: Permission denied".to_string()
+            UNREADABLE_GATE_LINE.to_string()
         ))
     );
 }
