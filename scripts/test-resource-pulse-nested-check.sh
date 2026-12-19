@@ -48,8 +48,8 @@ printf '\nresource-pulse-nested.sh window, pointer and check cockpit (hermetic: 
 check_stub_run "$CHECK_ANSWERS"
 usage_summary="window=$(grep -c -x -F '       scripts/resource-pulse-nested.sh window <title>' <<<"$CHECK_STUB_OUTPUT")"
 usage_summary+=" pointer=$(grep -c -x -F '       scripts/resource-pulse-nested.sh pointer <x> <y> [click]' <<<"$CHECK_STUB_OUTPUT")"
-usage_summary+=" check=$(grep -c -x -F '       scripts/resource-pulse-nested.sh check cockpit' <<<"$CHECK_STUB_OUTPUT")"
-check "nested: the usage lists window <title>, pointer <x> <y> [click] and check cockpit" "$usage_summary" \
+usage_summary+=" check=$(grep -c -x -F '       scripts/resource-pulse-nested.sh check cockpit [--no-budgets]' <<<"$CHECK_STUB_OUTPUT")"
+check "nested: the usage lists window <title>, pointer <x> <y> [click] and check cockpit [--no-budgets]" "$usage_summary" \
   "window=1 pointer=1 check=1"
 
 # What a request hands the nested shell's Eval: its in-shell file's code without the whole-line comments (after the
@@ -166,6 +166,8 @@ check "nested: pointer refuses (exit 2) words that are not a point or click (bef
 
 check_refusal_summary="alone=$(check_refusal_verdict 'check takes one word: cockpit' none check)"
 check_refusal_summary+=" other-word=$(check_refusal_verdict 'check takes one word: cockpit' none check perf)"
+check_refusal_summary+=" other-option=$(check_refusal_verdict 'after it only --no-budgets' none check cockpit --no-perf)"
+check_refusal_summary+=" option-alone=$(check_refusal_verdict 'check takes one word: cockpit' none check --no-budgets)"
 check_refusal_summary+=" no-run=$(check_refusal_verdict 'no live run' none check cockpit)"
 check_refusal_summary+=" no-fixture=$(check_refusal_verdict 'not started in fixture mode' no check cockpit)"
 check_refusal_summary+=" cockpit-gone=$(check_refusal_verdict "cockpit service is not running" yes check cockpit -- \
@@ -182,9 +184,9 @@ check_stub_run "$two_windows_answers" check cockpit
 CHECK_STUB_RUN_DIR=""
 check_refusal_summary+=" windows-open=$CHECK_STUB_EXIT/$(grep -c -F 'has 2 window(s) already' <<<"$CHECK_STUB_OUTPUT")"
 check_refusal_summary+="/$(check_stub_call_count '^resourcePulseCockpitCheck window-count$')/$(check_stub_call_count '^resourcePulse')"
-check "nested: check takes the one word cockpit, and refuses (exit 2) no live run, a run whose cockpit is not in fixture mode or not running, a run started without --gc-log or --replay (its perf pass needs both) or with --no-cockpit, and a session with windows already, before it clicks anything" \
+check "nested: check takes the one word cockpit, and after it only --no-budgets, and refuses (exit 2) no live run, a run whose cockpit is not in fixture mode or not running, a run started without --gc-log or --replay (its perf pass needs both) or with --no-cockpit, and a session with windows already, before it clicks anything" \
   "$check_refusal_summary" \
-  "alone=2/1/0/0 other-word=2/1/0/0 no-run=2/1/0/0 no-fixture=2/1/0/0 cockpit-gone=2/1/0/0 no-gc-log=2/1/0/0 no-replay=2/1/0/0 no-cockpit=2/1/0/0 windows-open=2/1/1/1"
+  "alone=2/1/0/0 other-word=2/1/0/0 other-option=2/1/0/0 option-alone=2/1/0/0 no-run=2/1/0/0 no-fixture=2/1/0/0 cockpit-gone=2/1/0/0 no-gc-log=2/1/0/0 no-replay=2/1/0/0 no-cockpit=2/1/0/0 windows-open=2/1/1/1"
 
 # window on a live fixture run: the stand-in started as probe-window.js with
 # the title, with only the run's environment plus its Wayland display, backend
@@ -398,6 +400,22 @@ rm -rf "$CHECK_LIST_RUN"
 check "nested: check cockpit takes the cards it judges the composition by from the run's fixture as the check starts: without the checks tile as before, with it once start lays it out, without it once it is dropped from both copies; a served layout other than start's, or none, is refused before the first request (needs jq)" \
   "$check_list_summary" \
   "no-checks=apps,connections,sessions,system checks=apps,checks,connections,sessions,system served-not-start=refused dropped=apps,connections,sessions,system no-layout=refused read-before-asking=yes"
+
+# check cockpit --no-budgets, through the script's own arguments: every step but the last judged as before, perf never
+# started, the step left out named and in no count, exit 0.
+CHECK_STUB_OVERRIDES='run_perf_for_check_cockpit() { printf "perf: started\n"; }
+  main check cockpit --no-budgets; exit $?'
+check_cockpit_stubbed "$CHECK_ANSWERS"
+CHECK_STUB_OVERRIDES=""
+no_budgets_summary="exit=$CHECK_STUB_EXIT steps=[$(check_steps_seen)]"
+no_budgets_summary+=" left-out=$(grep -c -x -F 'left out count-budgets: asked with --no-budgets' <<<"$CHECK_STUB_OUTPUT")"
+no_budgets_summary+=" perf=$(grep -c '^perf: ' <<<"$CHECK_STUB_OUTPUT")"
+no_budgets_summary+=" summary=$(grep -c -x -F 'check cockpit: 53 ok, 0 bad, 0 could not judge' <<<"$CHECK_STUB_OUTPUT")"
+no_budgets_summary+=" fixture=$(cmp -s "$CHECK_RUN_FIXTURE" "$CHECK_RUN/state/cockpit-fixture.start.json" \
+  && printf restored || printf changed)"
+check "nested: check cockpit --no-budgets judges every step but count-budgets, starts no perf, names the step it left out and counts it nowhere, and exits 0 with the run's fixture put back" \
+  "$no_budgets_summary" \
+  "exit=0 steps=[${CHECK_STEP_NAMES% count-budgets} ] left-out=1 perf=0 summary=1 fixture=restored"
 
 # The room one Eval keeps: every request of check cockpit sends the shared file and the file that holds it
 # (cockpit-check.js or cockpit-layout-check.js) whole, then its call, in one argument of at most EVAL_CODE_MAX_BYTES.
@@ -1750,7 +1768,7 @@ check "nested: check cockpit's layer-rebuild is bad for a layer left with its ol
   "not-rebuilt=1/layer-rebuild:bad,dropdown-text-size:ok,lock-path:ok/1/geometry-asked=$CHECK_STATE_SETTLE_ATTEMPTS/fixture=restored not-noted=1/layer-rebuild:bad/1/edited-seen=0/fixture=restored edit-not-written=2/layer-rebuild:unjudged,lock-path:ok,count-budgets:ok/1/noted=1/edited-seen=0/fixture=restored one-letter-caption=2/layer-rebuild:unjudged/1/noted=0 rename-not-written=2/composition-kept:unjudged,hover:ok/1/armed=1/reads=0/first-row-asked=2/fixture=restored"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=54
+EXPECTED_ROWS=55
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
