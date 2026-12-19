@@ -502,6 +502,13 @@ EXPECTED_SCREENSHOTS+='connections-line-moving-after.png connections-line-moving
 check "more-menu: a run's records are its lines, its answers, its screenshots, and the shell's log to its last line" \
   "${CLEAN_SCREENSHOTS}ok=$CLEAN_OK_LINES answers=$ARE_ANSWERS_KEPT log=$LAST_LOG_LINES" \
   "${EXPECTED_SCREENSHOTS}ok=59 answers=true log=the shell stopped"
+# What an ok step read, as the shell's answer or the judgement of its reads puts it: a step that says ok and gives none
+# of it has not read what it claims.
+OK_READING_PATTERN='open with [0-9]+ rows|closed; nothing grabbed, not modal, normal mode'
+OK_READING_PATTERN+='|.*, each press on the line: after [0-9]+ ms|(above|below) its line \(rows [0-9]+ px'
+OK_READING_PATTERN+='|it scrolls: before|the layer.s .* shows the hover'
+check 'more-menu: each ok step of the clean run says what it read' \
+  "$(cat "$CLEAN_RECORDS"/*/steps.txt | grep '^ok ' | grep -vE ": ($OK_READING_PATTERN)")" ''
 # The planned gaps are those between the steps' planned times; the slow loop runs each step 120 ms late.
 check 'more-menu: a main loop that runs late never brings two steps of a sequence closer together than planned' \
   "$(jq -s '[.[] | select(.request == "sequence-read") | .answer | fromjson | .steps
@@ -543,7 +550,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=66
+EXPECTED_ROWS=67
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
