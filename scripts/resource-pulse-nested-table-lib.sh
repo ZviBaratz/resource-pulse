@@ -27,7 +27,7 @@ if [[ "$(type -t start_table)" != function ]]; then
   exit 2
 fi
 
-# The nested-shell harness itself needs gnome-shell and a GPU, so it never runs
+# The nested-shell harness itself needs gnome-shell, so it never runs
 # here. The nested tables cover what it decides before anything starts: its
 # usage, the bus configs it renders, the environment allowlist, and its
 # refusals. Every run of it here has busctl, gsettings and gnome-shell replaced

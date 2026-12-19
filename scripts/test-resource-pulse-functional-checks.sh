@@ -10,8 +10,8 @@
 # Each row runs copies of the three scripts, in a checkout of its own that holds nothing else of this one. No row
 # builds an image, starts a container or starts a gnome-shell.
 #
-# What it cannot show: that the image builds, that docker takes the options it is given, and what the checks find in a
-# real GNOME Shell. A run of the runner itself shows those.
+# What it cannot show: that the image builds, that docker takes the options it is given, what the checks find in a real
+# GNOME Shell (a run of the runner itself shows those), and that the runner refuses root, since it is never run as root.
 #
 # "Could not run" is exit 2, never a pass: a missing tool, a run as root (which the runner refuses), or a stand-in that
 # could not be laid out, is fatal. The table asserts its own row total. Its shared helpers and constants are
@@ -48,7 +48,7 @@ RUNNER_CACHE_FOLDER='resource-pulse-functional-checks'
 # A run that takes longer hangs: it is ended, with a KILL when a TERM is not enough, and its status is timeout's.
 RUN_BOUND_SECONDS=60
 RUN_KILL_AFTER_SECONDS=5
-# A row that sends a TERM holds the stand-in under way this long, unless something ends it; a script that takes the
+# A row that sends a signal holds the stand-in under way this long, unless something ends it; a script that takes the
 # signal only once the stand-in has ended is then far past the prompt end.
 HELD_STAND_IN_SECONDS=20
 PROMPT_END_SECONDS=10
@@ -60,8 +60,9 @@ STAND_IN_END_WAIT_TENTHS=20
 # what it was asked in the row's case folder, STAND_IN_CASE_DIR.
 # ---------------------------------------------------------------------------
 RUNNER_BIN="$WIRING_TMP/runner-bin"
-# docker: `info`, `image inspect` (the images built so far in the case), `build`, `run`, `stop` and `rm`. `run` lists
-# the copy of the checkout it is given, after the checkout itself was edited, as someone at work in it would.
+# docker: `info`, `image inspect` (the images built so far in the case), `build`, `run`, `stop` and `rm`. `build` and
+# `run` edit the checkout, as someone at work in it would; `run` then lists the copy of it that it is given. `stop` can
+# send signals to the runner that called it, so that they come in the middle of its clean-up.
 install_stub "$RUNNER_BIN" docker "$(cat <<'DOCKER_STAND_IN'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -72,6 +73,12 @@ case "$1" in
   image) grep -Fxqs -- "$3" "$STAND_IN_CASE_DIR/images" ;;
   build)
     printf 'the last line of the build\n'
+    printf 'an edit made during the build\n' >>"$STAND_IN_CASE_DIR/checkout/$STAND_IN_EXAMPLE_PATH"
+    if [[ -n "${STAND_IN_BUILD_SECONDS:-}" ]]; then
+      mkfifo "$STAND_IN_CASE_DIR/held-build"
+      printf '%s' "$$" >"$STAND_IN_CASE_DIR/held-pid"
+      read -r -t "$STAND_IN_BUILD_SECONDS" _ <>"$STAND_IN_CASE_DIR/held-build"
+    fi
     (( ${STAND_IN_BUILD_STATUS:-0} == 0 )) || exit "$STAND_IN_BUILD_STATUS"
     while (( $# > 0 )); do
       [[ "$1" == --tag ]] && printf '%s\n' "$2" >>"$STAND_IN_CASE_DIR/images"
@@ -103,6 +110,9 @@ case "$1" in
     fi
     exit "${STAND_IN_RUN_STATUS:-0}" ;;
   stop | rm)
+    if [[ "$1" == stop ]]; then
+      for signal in ${STAND_IN_SIGNALS_DURING_STOP:-}; do kill -"$signal" "$PPID"; done
+    fi
     # As for a container that is not there, when none is held.
     [[ -p "$held_fifo" ]] || exit 1
     printf 'end\n' 1<>"$held_fifo" ;;
@@ -119,7 +129,15 @@ install_stub "$RUNNER_BIN" git '#!/usr/bin/env bash
 printf "git %s\n" "$*" >>"$STAND_IN_CASE_DIR/git-calls"
 exit 1'
 
+# timeout, for both scripts: the limit it is given, and what it runs, recorded, then the real one.
+REAL_TIMEOUT_PATH="$(command -v timeout)"
+TIMEOUT_STAND_IN="#!/usr/bin/env bash
+printf '%s\n' \"\${*:1:3}\" >>\"\$STAND_IN_CASE_DIR/limits\"
+exec '$REAL_TIMEOUT_PATH' \"\$@\""
+install_stub "$RUNNER_BIN" timeout "$TIMEOUT_STAND_IN"
+
 CONTAINER_BIN="$WIRING_TMP/container-bin"
+install_stub "$CONTAINER_BIN" timeout "$TIMEOUT_STAND_IN"
 # What the container's own programs answer for environment.txt. The waits take no time.
 install_stub "$CONTAINER_BIN" sleep '#!/usr/bin/env bash
 exit 0'
@@ -276,7 +294,7 @@ image_of() {
   printf 'resource-pulse-nested-shell:%s-%s' "${recipe_sum:0:IMAGE_TAG_LENGTH}" "$UID"
 }
 # container_options <case folder> <image>: the options `docker run` was given before the image, each with its value,
-# sorted, a "|" after each; the process id in the container's name and the copy's random letters are left out.
+# sorted, a "|" after each; the two numbers in the container's name and the copy's random letters are left out.
 container_options() {
   local argument
   local -a option_lines=()
@@ -289,19 +307,21 @@ container_options() {
     esac
   done <"$1/run-arguments"
   printf '%s\n' "${option_lines[@]}" | LC_ALL=C sort | tr '\n' '|' |
-    sed -E 's/(--name [a-z-]+)-[0-9]+\|/\1-<pid>|/; s#/checkout\.[A-Za-z0-9]{6}:#/<copy>:#'
+    sed -E 's/(--name [a-z-]+)-[0-9]+-[0-9]+\|/\1-<pid>-<random>|/; s#/checkout\.[A-Za-z0-9]{6}:#/<copy>:#'
 }
 # container_command <case folder> <image>: what `docker run` was told to run in the image.
 container_command() { sed -n "\\|^$2\$|,\$p" "$1/run-arguments" | tail -n +2 | tr '\n' ' '; }
 
 # is_stand_in_running <pid> <script>: whether that process is still the stand-in, by the script its bash holds open.
 is_stand_in_running() { [[ "$(readlink "/proc/$1/fd/255" 2>/dev/null)" == "$2" ]]; }
-# end_with_term <case folder> <held stand-in's script>: starts SCRIPT_COMMAND, waits until the stand-in is held, sends
-# the script one TERM and waits for its end. Prints its status, whether it ended promptly, and whether the stand-in
-# ended with it.
-end_with_term() {
-  local case_dir="$1" stand_in_script="$2" script_pid stand_in_pid='' script_status tenth signalled_at_seconds
-  local promptness=late stand_in_fate=running
+# end_with_signal <signal> <case folder> <held stand-in's script>: starts SCRIPT_COMMAND, waits until the stand-in is
+# held, sends the script the signal once and waits for its end. Prints its status, whether it ended promptly, and whether
+# the stand-in ended with it. Called in a subshell: its job control is what starts the script with INT not ignored, as
+# a terminal does.
+end_with_signal() {
+  local signal="$1" case_dir="$2" stand_in_script="$3" script_pid stand_in_pid='' script_status tenth
+  local signalled_at_seconds promptness=late stand_in_fate=running
+  set -m
   "${SCRIPT_COMMAND[@]}" </dev/null >"$case_dir/output" 2>&1 &
   script_pid=$!
   for (( tenth = 0; tenth < HELD_WAIT_TENTHS; tenth++ )); do
@@ -310,8 +330,8 @@ end_with_term() {
   done
   [[ -n "$stand_in_pid" ]] && register_stand_in "$stand_in_pid" "$stand_in_script"
   signalled_at_seconds=$SECONDS
-  kill -TERM "$script_pid" 2>/dev/null
-  wait "$script_pid"
+  kill -"$signal" "$script_pid" 2>/dev/null
+  wait "$script_pid" 2>/dev/null
   script_status=$?
   (( SECONDS - signalled_at_seconds > PROMPT_END_SECONDS )) || promptness=promptly
   for (( tenth = 0; tenth < STAND_IN_END_WAIT_TENTHS; tenth++ )); do
@@ -345,7 +365,7 @@ EXPECTED_CONTAINER_OPTIONS=(
   '--init'
   '--memory 4g'
   '--memory-swap 4g'
-  '--name resource-pulse-functional-checks-<pid>'
+  '--name resource-pulse-functional-checks-<pid>-<random>'
   '--network none'
   '--oom-score-adj 500'
   '--pids-limit 2048'
@@ -456,22 +476,43 @@ expected_refusals+="no-daemon: $REFUSED the docker daemon does not answer this u
 check "exit 2 with nothing started: a records folder in use, an unknown word, --records with no folder, no daemon" \
   "$refusals" "$expected_refusals"
 
-new_case runner-term
-RUNNER_TERM_CASE="$CASE_DIR"
-set_runner_command "$RUNNER_TERM_CASE" --records "$RUNNER_TERM_CASE/records"
-runner_term_end="$(STAND_IN_HELD_SECONDS="$HELD_STAND_IN_SECONDS" \
-  end_with_term "$RUNNER_TERM_CASE" "$RUNNER_BIN/docker")"
-# The calls after `run`, each as its first word and its last, which names the container.
-ending_calls="$(sed '1,/^run /d' "$RUNNER_TERM_CASE/docker-calls" | sed -E 's/^([a-z]+) .* /\1 /' | tr '\n' '|')"
-held_container_name="$(grep -A1 -x -- --name "$RUNNER_TERM_CASE/run-arguments" | tail -1)"
-check "a TERM while the container runs stops it, then removes it and the copy, and ends with 143 promptly" \
-  "$runner_term_end; calls=$ending_calls left=[$(leftovers "$RUNNER_TERM_CASE")]" \
-  "exit=143 promptly, what was under way ended; calls=stop $held_container_name|rm $held_container_name| left=[]"
+# calls_after_run <case folder>: the docker calls after `run`, a "|" after each, the container's name as <container>
+# where it is the one `run` was given.
+calls_after_run() {
+  local container_name
+  container_name="$(grep -A1 -x -- --name "$1/run-arguments" | tail -1)"
+  sed '1,/^run /d' "$1/docker-calls" | sed "s/ $container_name\$/ <container>/" | tr '\n' '|'
+}
+# signalled_runner <signal>: a runner that takes it while the container runs: how it ends, its last docker calls, and
+# what it leaves.
+signalled_runner() {
+  new_case "runner-$1"
+  set_runner_command "$CASE_DIR" --records "$CASE_DIR/records"
+  printf '%s: %s; calls=%s left=[%s]; ' "$1" \
+    "$(STAND_IN_HELD_SECONDS="$HELD_STAND_IN_SECONDS" end_with_signal "$1" "$CASE_DIR" "$RUNNER_BIN/docker")" \
+    "$(calls_after_run "$CASE_DIR")" "$(leftovers "$CASE_DIR")"
+}
+# The 6 s are the container's, to keep the records of the check under way.
+ENDED_CLEANLY='promptly, what was under way ended; calls=stop -t 6 <container>|rm --force <container>| left=[]; '
+check "a TERM, an INT or a HUP while the container runs stops it, removes it and the copy, and ends promptly" \
+  "$(signalled_runner TERM; signalled_runner INT; signalled_runner HUP)" \
+  "TERM: exit=143 ${ENDED_CLEANLY}INT: exit=130 ${ENDED_CLEANLY}HUP: exit=129 $ENDED_CLEANLY"
+check "signals that come during the clean-up cut nothing short: the container and the copy are still removed" \
+  "$(STAND_IN_SIGNALS_DURING_STOP='HUP TERM INT' signalled_runner HUP)" "HUP: exit=129 $ENDED_CLEANLY"
+
+new_case runner-term-while-building
+BUILDING_TERM_CASE="$CASE_DIR"
+set_runner_command "$BUILDING_TERM_CASE" --records "$BUILDING_TERM_CASE/records"
+building_term_end="$(STAND_IN_BUILD_SECONDS="$HELD_STAND_IN_SECONDS" \
+  end_with_signal TERM "$BUILDING_TERM_CASE" "$RUNNER_BIN/docker")"
+check "a TERM while the image is built ends the build too, promptly, runs no container and leaves no copy" \
+  "$building_term_end; $(building_calls "$BUILDING_TERM_CASE")left=[$(leftovers "$BUILDING_TERM_CASE")]" \
+  "exit=143 promptly, what was under way ended; build left=[]"
 
 new_case runner-term-while-making
 MAKING_TERM_CASE="$CASE_DIR"
 set_runner_command "$MAKING_TERM_CASE" --records "$MAKING_TERM_CASE/records"
-making_term_end="$(STAND_IN_MAKING_SECONDS=1 end_with_term "$MAKING_TERM_CASE" "$RUNNER_BIN/docker")"
+making_term_end="$(STAND_IN_MAKING_SECONDS=1 end_with_signal TERM "$MAKING_TERM_CASE" "$RUNNER_BIN/docker")"
 check "a TERM while docker still makes the container leaves none: its last removal comes once docker is done" \
   "$making_term_end; calls=$(sed '1,/^run /d' "$MAKING_TERM_CASE/docker-calls" | cut -d' ' -f1-4 |
     sed -E 's/^(stop|rm) .*/\1/' | tr '\n' '|')" \
@@ -594,18 +635,31 @@ check "a start that fails is exit 2 with the end of its log, its run stopped and
     joined_lines "$START_FAILS_CASE/check-calls") run=$(kept_run_files "$START_FAILS_CASE")" \
   "$expected_start_failure"
 
-new_case container-term
-CONTAINER_TERM_CASE="$CASE_DIR"
-set_container_command "$CONTAINER_TERM_CASE" cockpit more-menu
-container_term_end="$(STAND_IN_HELD_SECONDS="$HELD_STAND_IN_SECONDS" \
-  end_with_term "$CONTAINER_TERM_CASE" "$CONTAINER_TERM_CASE/checkout/scripts/$NESTED_HARNESS_NAME")"
-check "a TERM during a check ends it and keeps its records, starts no other check, and ends with 143 promptly" \
-  "$container_term_end; lines=$(joined_lines "$CONTAINER_TERM_CASE/records/cockpit/check.txt") run=$(
-    kept_run_files "$CONTAINER_TERM_CASE") last=$(tail -1 "$CONTAINER_TERM_CASE/check-calls")" \
-  "exit=143 promptly, what was under way ended; lines=ok cards| run=$KEPT_LOG$KEPT_SHOT$KEPT_VALUES last=check cockpit --no-budgets"
+# signalled_in_container <signal>: the script in the container, taking it during its first check: how it ends, the
+# check's lines, what is kept of its run, and the last call made.
+signalled_in_container() {
+  new_case "container-$1"
+  set_container_command "$CASE_DIR" cockpit more-menu
+  printf '%s: %s; lines=%s run=%s last=%s; ' "$1" \
+    "$(STAND_IN_HELD_SECONDS="$HELD_STAND_IN_SECONDS" \
+      end_with_signal "$1" "$CASE_DIR" "$CASE_DIR/checkout/scripts/$NESTED_HARNESS_NAME")" \
+    "$(joined_lines "$CASE_DIR/records/cockpit/check.txt")" "$(kept_run_files "$CASE_DIR")" \
+    "$(tail -1 "$CASE_DIR/check-calls")"
+}
+ENDED_WITH_RECORDS="exit=143 promptly, what was under way ended; lines=ok cards| run=$KEPT_LOG$KEPT_SHOT$KEPT_VALUES"
+ENDED_WITH_RECORDS+=' last=check cockpit --no-budgets; '
+check "a TERM or an INT during a check ends it, keeps its records, starts no other check and ends with 143 promptly" \
+  "$(signalled_in_container TERM; signalled_in_container INT)" "TERM: ${ENDED_WITH_RECORDS}INT: $ENDED_WITH_RECORDS"
+
+# Both checks' 900 s fit in the container's 2400, with their runs' starts and stops, so a check ends by its own limit.
+# The one-check stage is the script in the container itself, called again under each limit.
+limits_of() { sed -E "s#$1/##" "$1/limits" | tr '\n' '|'; }
+CHECK_LIMIT="--kill-after=30 900 checkout/scripts/$IN_CONTAINER_NAME|"
+check "the limits: 900 s for each check and 2400 s for the container of both, each with a KILL 30 s after its TERM" \
+  "$(limits_of "$NO_IMAGE_CASE")$(limits_of "$PASS_CASE")" "--kill-after=30 2400 docker|$CHECK_LIMIT$CHECK_LIMIT"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=17
+EXPECTED_ROWS=20
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

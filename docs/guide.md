@@ -1938,7 +1938,7 @@ sampler started, exactly as before.
   judged. It rewrites only the run's copy of the fixture. It may run again in the same run: each pass judges the log
   from where the last one stopped reading, and cannot judge the clicks whose one journal line the extension's 10-minute
   limit still holds from an earlier pass, and says how long is left. `--no-budgets` leaves the count budgets out, with
-  a line that says so, and takes about 3 minutes. A pass takes about 9 minutes, its `perf` pass
+  a line that says so, and takes about 3 minutes. A whole pass takes about 12 minutes, its `perf` pass
   included, and a run lives 20 minutes by default, so start a run meant for it with
   `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised, as above: an hour holds a pass, a fix and a second pass.
 
@@ -1971,15 +1971,16 @@ It prints each check's lines and ends with a verdict for each: exit 0 when every
 fault, 2 when one could not run or could not judge a step, which is never a pass. The records, screenshots and logs
 among them, go to a new folder under `~/.cache/resource-pulse-functional-checks/`, or to `--records <folder>`.
 
-**What runs** is the checkout as it is when the command starts, changes not committed included. The image holds
-Ubuntu's GNOME Shell, settings, fonts and icons, with a file manager and a system monitor, since the cockpit draws
-differently without them (`gnome-shell/tests/nested-container/Dockerfile`). It is built once for each state of that
-file and keeps the GNOME Shell it was built with; `docker image ls resource-pulse-nested-shell` lists the ones there
-are, about 2 GB each, and `docker rmi` removes one.
+**What runs** is the checkout as it is when the command starts: every file in `examples/`, `gnome-shell/` and
+`scripts/`, committed or not. The image holds Ubuntu's GNOME Shell, settings, fonts and icons, with a file manager and
+a system monitor, since the cockpit draws differently without them (`gnome-shell/tests/nested-container/Dockerfile`).
+It is built once for each state of that file, over the host's network, and keeps the GNOME Shell it was built with.
+`docker image ls resource-pulse-nested-shell` lists the ones there are, about 2 GB each, and `docker rmi` removes one;
+the one `--rebuild` replaced has lost its name, and goes with `docker image prune`.
 
 **What it takes.** A container with no GPU, no network, no capability and nothing of the desktop's session: it sees a
 copy of the checkout and the records folder. It is held to 3 CPUs, 4 GiB of memory and 2048 tasks, and is removed
-however the command ends.
+however the command ends, short of a KILL.
 
 **What it cannot show:** animations, frame counts, the GPU's work, and any CPU or memory figure. Those need a nested
 shell on a desktop with a GPU, and `perf`.
@@ -2903,7 +2904,7 @@ and CI's steps, to every table.
   its TERMs, the exit trap and their own lifetimes.
 - `scripts/test-resource-pulse-more-menu-check.sh` (42 checks): the "+N more" menu's check against a stand-in shell:
   its steps on a menu that behaves and on ones that do not, its exit statuses, and what ends it.
-- `scripts/test-resource-pulse-functional-checks.sh` (17 checks): the functional checks' runner against a stand-in
+- `scripts/test-resource-pulse-functional-checks.sh` (20 checks): the functional checks' runner against a stand-in
   docker, and the script it runs in the container against a stand-in harness: what the container is given, how a check
   is judged, what is kept, and that a signal leaves no container
   ([Functional checks in a container](#functional-checks-in-a-container)).

@@ -21,7 +21,7 @@
 # The container reaches nothing of the caller's desktop: no GPU, no network, no bus and no runtime folder is passed in,
 # every capability is dropped, and it sees two folders, the copy of the checkout (read-only) and the records. It is held
 # to 3 CPUs (fewer where the machine has fewer), 4 GiB of memory with no swap and 2048 tasks, and is the first to go
-# when memory runs out. It is removed however the script ends.
+# when memory runs out. It is removed however the script ends, short of a KILL of the script itself.
 #
 # Usage: scripts/resource-pulse-functional-checks.sh [--records <folder>] [--rebuild] [cockpit] [more-menu]
 #   --records   where the records go: an empty folder, or one to make (default: a new one under
@@ -51,6 +51,7 @@ readonly KNOWN_CHECKS=(cockpit more-menu)
 
 readonly EXIT_FAULT_FOUND=1
 readonly EXIT_NOT_JUDGED=2
+readonly EXIT_HUNG_UP=129
 readonly EXIT_INTERRUPTED=130
 readonly EXIT_TERMINATED=143
 
@@ -69,7 +70,8 @@ readonly CONTAINER_KILL_AFTER_SECONDS=30
 # Between the TERM that lets the container keep the records of the check under way and its end.
 readonly CONTAINER_STOP_SECONDS=6
 
-CONTAINER_NAME="resource-pulse-functional-checks-$$"
+# The process id alone can be that of another run on the same daemon, from a container of its own.
+CONTAINER_NAME="resource-pulse-functional-checks-$$-$RANDOM"
 readonly CONTAINER_NAME
 CHECKOUT_COPY_PATH=""
 RECORDS_PATH=""
@@ -178,11 +180,12 @@ copy_checkout() {
 #######################################
 # However the script ends: the container gone, first with the time to keep the records of a check under way, and the copy
 # of the checkout removed. The docker command under way is ended too and waited for, so that a signal taken while it was
-# still making the container leaves none: the last removal comes after it.
+# still making the container leaves none: the last removal comes after it. A second signal changes nothing: a closed
+# terminal can send two.
 #######################################
 # shellcheck disable=SC2317,SC2329  # Called by the trap.
 clean_up() {
-    trap '' TERM INT
+    trap '' TERM INT HUP
     [[ -n "$DOCKER_CLIENT_PID" ]] && kill -TERM "$DOCKER_CLIENT_PID" 2>/dev/null
     docker stop -t "$CONTAINER_STOP_SECONDS" "$CONTAINER_NAME" > /dev/null 2>&1
     [[ -n "$DOCKER_CLIENT_PID" ]] && wait "$DOCKER_CLIENT_PID" 2>/dev/null
@@ -235,8 +238,10 @@ main() {
     trap clean_up EXIT
     trap 'exit "$EXIT_TERMINATED"' TERM
     trap 'exit "$EXIT_INTERRUPTED"' INT
-    build_image "$image"
+    trap 'exit "$EXIT_HUNG_UP"' HUP
+    # Copied before the image is built, which can take minutes someone works in.
     copy_checkout
+    build_image "$image"
     run_container "$image"
     checks_status=$?
     printf 'records: %s\n' "$RECORDS_PATH"

@@ -183,7 +183,7 @@ run_check() {
     check_lines_path="$check_records_path/check.txt"
     printf '\n%s: starts\n' "$check_name"
     # The check in a shell of its own under timeout. Its lines go to the file that is judged, and are shown from it as
-    # they come: the verdict never waits on what shows them.
+    # they come: the verdict is never read from what shows them.
     timeout --kill-after="$CHECK_KILL_AFTER_SECONDS" "$CHECK_TIMEOUT_SECONDS" \
         "${BASH_SOURCE[0]}" "$ONE_CHECK_STAGE" "$check_name" "$check_records_path" > "$check_lines_path" 2>&1 &
     CHECK_PID=$!
