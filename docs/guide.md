@@ -1707,6 +1707,7 @@ scripts/resource-pulse-nested.sh scenario idle   # with --replay: idle, light, b
 scripts/resource-pulse-nested.sh checks held   # with --checks fixture: another state of the checks queue
 RESOURCE_PULSE_NESTED_LIFETIME_SECONDS=3600 scripts/resource-pulse-nested.sh start --gc-log --replay   # for check cockpit
 nohup scripts/resource-pulse-nested.sh check cockpit >check.txt 2>&1   # with --gc-log --replay and no window yet
+scripts/resource-pulse-nested.sh check cockpit --no-budgets            # the same without its measured last step
 scripts/resource-pulse-nested.sh window herdr-probe   # a small window, the cockpit's one window candidate
 scripts/resource-pulse-nested.sh pointer 1200 400 click   # the nested pointer to x y (stage pixels), and a click
 scripts/resource-pulse-nested.sh stop         # logs and screenshots stay in the run directory
@@ -1777,8 +1778,11 @@ that already ended is just cleaned up, since its session id may since belong to 
 step that fails stops the run with exit 2, and a shell whose unsafe-mode helper did not load is reported
 within 15 s. `start` returns once the shell answers with unsafe mode on and its own startup complete: until
 then its startup animation scales the stage and the extension has not placed the cockpit for good, so a request
-made at once would read a cockpit in passing. It needs gnome-shell and a GPU, so CI does not run it; its hermetic
-rows are in the suite below.
+made at once would read a cockpit in passing. A shell drawn by the CPU has no startup animation to wait for, so
+there `start` can return while the extension still loads: wait until the `eval` above prints 1. It needs
+gnome-shell, and a GPU for anything that is measured or animated; what needs neither runs in a container, on a
+desktop in use and in CI alike ([Functional checks in a container](#functional-checks-in-a-container)), and the
+harness's hermetic rows are in the suite below.
 
 **The monitor's size and scale.** The nested monitor is 3072 × 1920 unless `start --monitor-size
 <width>x<height>` asks for another, in whole pixels, from 640x480 to 7680x4320; anything else is a usage error,
@@ -1933,7 +1937,8 @@ sampler started, exactly as before.
   and the count budgets through `perf`, about nine minutes more. Exit 1 when a step is bad, else 2 when one could not be
   judged. It rewrites only the run's copy of the fixture. It may run again in the same run: each pass judges the log
   from where the last one stopped reading, and cannot judge the clicks whose one journal line the extension's 10-minute
-  limit still holds from an earlier pass, and says how long is left. A pass takes about 9 minutes, its `perf` pass
+  limit still holds from an earlier pass, and says how long is left. `--no-budgets` leaves the count budgets out, with
+  a line that says so, and takes about 3 minutes. A pass takes about 9 minutes, its `perf` pass
   included, and a run lives 20 minutes by default, so start a run meant for it with
   `RESOURCE_PULSE_NESTED_LIFETIME_SECONDS` raised, as above: an hour holds a pass, a fix and a second pass.
 
@@ -1943,6 +1948,45 @@ minutes when the nested shell does not answer; it says so on stderr. Leave it to
 `TERM` and `INT` until then, but a `HUP` or a `QUIT` (a closed terminal) still ends it, and a `KILL`
 leaves the run changed. So start either one under `nohup`, with its output sent to a file, as above,
 never through a pipe such as `| tee`: a pipe whose reader has gone can cut the put-back short.
+
+### Functional checks in a container
+
+`scripts/resource-pulse-functional-checks.sh` runs the checks that judge what the cockpit does, not what it costs, in
+a real GNOME Shell drawn by the CPU inside a container. They need no GPU, no seat and no logged-in desktop, so they
+run while the desktop is in use:
+
+```bash
+scripts/resource-pulse-functional-checks.sh              # every check; the first time it builds the image too
+scripts/resource-pulse-functional-checks.sh more-menu    # one of them
+scripts/resource-pulse-functional-checks.sh --rebuild    # after the desktop's GNOME Shell was upgraded
+```
+
+- **`cockpit`** is `check cockpit --no-budgets`: every step above but the count budgets.
+- **`more-menu`** is `scripts/resource-pulse-more-menu-check.sh`, the menu of a "+N more" line, at two monitor sizes:
+  one where Sessions and Connections both overflow, and the default one, where Connections is a single line. It opens
+  the menu on each of those lines and closes it each way; a press on the line that closes it, and a click right
+  after; a long list, on the side with more room, scrolling; and a line that moves or goes while its menu is open.
+
+It prints each check's lines and ends with a verdict for each: exit 0 when every check passed, 1 when one found a
+fault, 2 when one could not run or could not judge a step, which is never a pass. The records, screenshots and logs
+among them, go to a new folder under `~/.cache/resource-pulse-functional-checks/`, or to `--records <folder>`.
+
+**What runs** is the checkout as it is when the command starts, changes not committed included. The image holds
+Ubuntu's GNOME Shell, settings, fonts and icons, with a file manager and a system monitor, since the cockpit draws
+differently without them (`gnome-shell/tests/nested-container/Dockerfile`). It is built once for each state of that
+file and keeps the GNOME Shell it was built with; `docker image ls resource-pulse-nested-shell` lists the ones there
+are, about 2 GB each, and `docker rmi` removes one.
+
+**What it takes.** A container with no GPU, no network, no capability and nothing of the desktop's session: it sees a
+copy of the checkout and the records folder. It is held to 3 CPUs, 4 GiB of memory and 2048 tasks, and is removed
+however the command ends.
+
+**What it cannot show:** animations, frame counts, the GPU's work, and any CPU or memory figure. Those need a nested
+shell on a desktop with a GPU, and `perf`.
+
+CI runs the same command on a pull request that touches the extension, the nested harness or these checks
+(`.github/workflows/functional-checks.yml`), and keeps the records with the run for 14 days. It does not hold a merge:
+a required check that a paths filter skips would stay pending on every other pull request.
 
 ## What it costs
 
@@ -2821,9 +2865,9 @@ Memory is in KiB. A value that cannot be read, or belongs to a unit that is not 
 
 ## Tests
 
-Resource Pulse has these twenty state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total, and CI
-runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states, and
-CI's steps, to every table.
+Resource Pulse has these twenty-three state tables, `scripts/test-resource-pulse*.sh`. Each asserts its own total,
+and CI runs each one by name, as a step of its own. `scripts/test-repo-checks.sh` holds the totals this guide states,
+and CI's steps, to every table.
 
 - `scripts/test-resource-pulse-gjs.sh` (2000 checks): the `gjs -m` unit tests. Among them, the cockpit's composition
   is walked one pixel at a time along each length of the work area, for a sample of layouts.
@@ -2853,11 +2897,17 @@ CI's steps, to every table.
   their verdict included.
 - `scripts/test-resource-pulse-nested-runs.sh` (73 checks): the harness's stop and start, the supervisor's exit, and
   the run start prepares: its buses, environment, services, build, fixture, checks queue and monitor config.
-- `scripts/test-resource-pulse-nested-check.sh` (54 checks): the harness's window, pointer and `check cockpit`,
+- `scripts/test-resource-pulse-nested-check.sh` (55 checks): the harness's window, pointer and `check cockpit`,
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (13 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
-- The compiled sampler's eight tables, each with its total under [The state tables](#the-state-tables).
+- `scripts/test-resource-pulse-more-menu-check.sh` (42 checks): the "+N more" menu's check against a stand-in shell:
+  its steps on a menu that behaves and on ones that do not, its exit statuses, and what ends it.
+- `scripts/test-resource-pulse-functional-checks.sh` (17 checks): the functional checks' runner against a stand-in
+  docker, and the script it runs in the container against a stand-in harness: what the container is given, how a check
+  is judged, what is kept, and that a signal leaves no container
+  ([Functional checks in a container](#functional-checks-in-a-container)).
+- The compiled sampler's nine tables, each with its total under [The state tables](#the-state-tables).
 
 `nameGuard.test.js` holds a sample to each of `lib/nameGuard.js`'s `SECRET_SHAPE_PATTERNS`, and a row fails when a
 pattern has no sample there, so a new shape needs one.
