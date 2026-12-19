@@ -85,10 +85,16 @@ default_monitor_steps() { moving_connections_steps line; }'
 SESSIONS_CHANGE_STEPS='
 small_monitor_steps() { long_sessions_steps working; moving_sessions_steps working; }
 default_monitor_steps() { :; }'
+MOVING_LINE_THEN_HOVER='
+small_monitor_steps() { moving_sessions_steps working; hover_step; }
+default_monitor_steps() { :; }'
+# An open and its close before them: the click of the first open ends what that close was read as.
 # shellcheck disable=SC2016
 OPEN_TWICE='
 small_monitor_steps() {
-    open_by_click "$LINE_NOT_READ_YET" "$(sessions_place working)" "the first open"
+    open_by_click "$LINE_NOT_READ_YET" "$(sessions_place working)" "an earlier open"
+    close_by_escape "its close"
+    open_by_click "$LINE_READ_BEFORE" "$(sessions_place working)" "the first open"
     open_by_click "$LINE_READ_BEFORE" "$(sessions_place working)" "the second open"
     close_by_escape "the close"
 }
@@ -296,11 +302,32 @@ expect_round swallows-click 'a click soon after a closing press that opens nothi
   '^bad +Sessions working: a click 0.6 s after a closing press released on .*: read open closed closed closed' \
   '^bad +Sessions working: a click 0.6 s after a closing press released off .*: read open closed closed closed' \
   '^ok +Sessions working: the last Esc closes it'
-start_round reopens-itself '{"menuReopensItselfAfterEvals": 3}' "$PLACE_STEPS"
+start_round reopens-itself '{"menuReopensItself": {"close": 1, "afterEvals": 3}}' "$PLACE_STEPS"
 expect_round reopens-itself 'a menu that opens by itself after a close read closed is bad, and is sent no click' 1 \
   '^ok +Sessions working: Esc closes it' \
   '^bad +Sessions working: a click after Esc opens it .*: a menu opened by itself' \
   '^noted +Sessions working: a menu left open'
+# The sixth is that of the place's last Esc.
+start_round reopens-after-last-esc '{"menuReopensItself": {"close": 6, "afterEvals": 3}}' "$PLACE_STEPS"
+expect_round reopens-after-last-esc "a menu that opens by itself after a place's last Esc is bad, every step ok" 1 \
+  '^ok +Sessions working: the last Esc closes it' '^bad +Sessions working: a menu left open: a menu opened by itself' \
+  "^check more-menu: $PLACE_STEPS_COUNT ok, 1 bad, 0 could not judge\$"
+start_round reopens-after-long-list '{"menuReopensItself": {"close": 1, "afterEvals": 3}}' "$LONG_LIST_STEPS"
+expect_round reopens-after-long-list 'a long menu that opens by itself after its Esc is bad' 1 \
+  '^ok +Sessions working: the long list: Esc closes it' '!^could-not-judge' \
+  '^bad +Sessions working: the long list: a menu left open: a menu opened by itself'
+start_round reopens-after-move '{"menuReopensItself": {"close": 1, "afterEvals": 3}}' "$MOVING_LINE_STEPS"
+expect_round reopens-after-move 'a menu that opens by itself after the Esc that followed the move is bad' 1 \
+  '^ok +Sessions working: Esc after the move closes it' '!^could-not-judge' \
+  '^bad +Sessions working: a menu left open: a menu opened by itself'
+start_round reopens-closed-by-move '{"movedLineHides": true, "menuReopensItself": {"close": 1, "afterEvals": 3}}' \
+  "$MOVING_LINE_STEPS"
+expect_round reopens-closed-by-move 'a menu the move closed that opens again by itself is bad' 1 \
+  '^ok +Sessions working: closed by the move' '^bad +Sessions working: a menu left open: a menu opened by itself'
+start_round reopens-before-hover '{"menuReopensItself": {"close": 1, "afterEvals": 4}}' "$MOVING_LINE_THEN_HOVER"
+expect_round reopens-before-hover "a menu that opens by itself after a run's last close was looked at is bad" 1 \
+  '^ok +Sessions working: Esc after the move closes it' '!Sessions working: a menu left open' \
+  '^bad +after the last close: a menu left open: a menu opened by itself'
 start_round long-menu-below '{"longMenuBelow": true}' "$LONG_LIST_STEPS"
 expect_round long-menu-below 'a long menu that runs off the monitor below its line is bad, on every line' 1 \
   '^bad +Sessions working: the long list: a click opens it.*stands out of the monitor' \
@@ -353,8 +380,9 @@ expect_round acts-over-the-menu 'a press or a release over the open menu is neve
   '^could-not-judge +a release over the menu: release at 300 ms: refused a release .*; released at .* instead'
 start_round opens-twice '{}' "$OPEN_TWICE"
 expect_round opens-twice 'a line whose menu is open already is sent no click, and its open is not judged' 2 \
-  '^ok +the first open' '^could-not-judge +the second open: a menu is still open' '^ok +the close'
-start_round lost-reading-before-click '{"losesRequests": {"menu-reading": 2}}' "$OPEN_TWICE"
+  '^ok +its close' '^ok +the first open' '^could-not-judge +the second open: a menu is still open' '^ok +the close' \
+  '!^bad'
+start_round lost-reading-before-click '{"losesRequests": {"menu-reading": 3}}' "$OPEN_TWICE"
 expect_round lost-reading-before-click 'a line with no word on whether its menu is open is sent no click either' 2 \
   '^ok +the first open' '^could-not-judge +the second open: no answer to menu-reading' '^ok +the close' '!^bad'
 start_round no-hover '{"hoverNeverShows": true}' "$HOVER_STEP"
@@ -563,7 +591,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=70
+EXPECTED_ROWS=75
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

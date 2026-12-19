@@ -74,6 +74,19 @@ is_menu_of_line_open() {
 }
 
 #######################################
+# The step that finds a menu open which was read closed, with nothing pressed since: bad. The next one to find it open
+# takes it for one left open, so it is one bad step.
+# Arguments:
+#   $1 - the step
+#######################################
+judge_opened_by_itself() {
+    IS_MENU_READ_CLOSED=false
+    VERDICT="$BAD_VERDICT"
+    DETAIL='a menu opened by itself: the last close was read closed, and nothing was pressed since'
+    judge "$1"
+}
+
+#######################################
 # The step of a click that opens a place's menu: once the click ran, a menu that does not open, does not list what its
 # line stands for, is not on screen or holds no grab is bad. With a menu open already, this line's or another's, or with
 # no word on it, no click is made, since it could be a closing press: the step could not be judged, or is bad where the
@@ -97,9 +110,7 @@ open_by_click() {
     fi
     if [[ "$(answer_field isOpen)" == true ]]; then
         if [[ "$IS_MENU_READ_CLOSED" == true ]]; then
-            VERDICT="$BAD_VERDICT"
-            DETAIL='a menu opened by itself: the last close was read closed, and nothing was pressed since'
-            judge "$step"
+            judge_opened_by_itself "$step"
         else
             could_not_judge "$step" 'a menu is still open from an earlier step, so no click is made'
         fi
@@ -138,7 +149,8 @@ close_by_escape() {
 }
 
 #######################################
-# Close with Esc a menu a step left open, before the next step; a noted line says so.
+# Close with Esc a menu still open after a step, before the next step; a noted line says so, after a bad one where the
+# menu opened by itself.
 # Arguments:
 #   $1 - the place, in words
 # Returns:
@@ -147,6 +159,7 @@ close_by_escape() {
 close_left_menu() {
     ask menu-closed
     [[ "$VERDICT" == "$PENDING_VERDICT" ]] || return 0
+    [[ "$IS_MENU_READ_CLOSED" == false ]] || judge_opened_by_itself "$1: a menu left open"
     press_escape && poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed
     # Asked again: a close that kept the grab is bad too, and judged by the step that closes.
     ask menu-closed
@@ -155,7 +168,7 @@ close_left_menu() {
         return 1
     fi
     VERDICT="$NOTED_VERDICT"
-    DETAIL='a step left the menu open; Esc closed it before the next step'
+    DETAIL='a menu was open after a step; Esc closed it before the next one'
     judge "$1: a menu left open"
     return 0
 }
@@ -325,10 +338,11 @@ last_escape_step() {
 }
 
 #######################################
-# After a run's last close the pointer still reaches the layer: a session row shows the hover.
+# After a run's last close no menu is open, and the pointer still reaches the layer: a session row shows the hover.
 #######################################
 hover_step() {
     local step='after the last close, the pointer reaches the layer (a session row shows the hover)' row_point
+    close_left_menu 'after the last close'
     ask session-row-point
     [[ "$VERDICT" == "$OK_VERDICT" ]] || { judge "$step"; return; }
     row_point="$(jq -c '{x, y}' <<< "$ANSWER")"

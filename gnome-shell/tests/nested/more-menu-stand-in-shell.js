@@ -31,7 +31,8 @@
 //   menuTallerThanWorkArea        the menu is taller than the work area, and on the monitor
 //   menuHasNoScrolledView         the menu holds no scrolled view
 //   menuClosesItselfAfterEvals: <n>   the menu closes by itself <n> Evals after the one that opened it
-//   menuReopensItselfAfterEvals: <n>   the first menu that closed opens again by itself, once, <n> Evals later
+//   menuReopensItself: {close, afterEvals}   the menu of the <close>th close, counted from 1, opens again by itself,
+//                                 once, that many Evals later
 //   releaseReopens                the closing press's release reaches the line and opens the menu again
 //   keepsGrab                     a close leaves the shell modal
 //   keepsStageGrab, keepsActionMode   a close leaves the stage grabbed, or the action mode that of a menu
@@ -127,8 +128,9 @@ const state = {
     isStageGrabKept: false, isActionModeKept: false,
     /** How many times each request of losesRequests was made. */
     lossyRequestCounts: {},
-    /** The first close of a menu: the menu, the Eval's number and whether reopenClosedMenu undid it. */
-    firstClose: null,
+    closeCount: 0,
+    /** The close that menuReopensItself undoes, from then until it has: the menu and the Eval's number. */
+    closeToUndo: null,
     /** The last fixture drawn that is not the one the run started with. */
     changedFixtureText: null,
     /** The open menu: {key, names, rect, scrollValue, fixtureTextAtOpen, openedAtEval}, or null. */
@@ -351,7 +353,9 @@ function layOutCockpit() {
 function closeMenu() {
     if (faults.closeHidesLine || faults.closeDisarmsLine)
         state.spoiltLine = {key: state.menu.key, fixtureText: scene.fixtureText};
-    state.firstClose ??= {menu: state.menu, evalNumber: state.evalCount, isUndone: false};
+    state.closeCount += 1;
+    if (state.closeCount === faults.menuReopensItself?.close)
+        state.closeToUndo = {menu: state.menu, evalNumber: state.evalCount};
     state.menu = null;
     if (!faults.keepsGrab && !faults.opensWithNoGrab)
         state.modalCount -= 1;
@@ -366,14 +370,14 @@ function closeOldMenu() {
         closeMenu();
 }
 
-/** With menuReopensItselfAfterEvals, opens the first menu that closed again, once it has been closed for that long. */
+/** With menuReopensItself, opens the menu of the close it names again, once it has been closed for that long. */
 function reopenClosedMenu() {
-    if (state.menu !== null || state.firstClose === null || state.firstClose.isUndone)
+    if (state.menu !== null || state.closeToUndo === null)
         return;
-    if (state.evalCount - state.firstClose.evalNumber < (faults.menuReopensItselfAfterEvals ?? Infinity))
+    if (state.evalCount - state.closeToUndo.evalNumber < faults.menuReopensItself.afterEvals)
         return;
-    state.firstClose.isUndone = true;
-    state.menu = {...state.firstClose.menu, openedAtEval: state.evalCount};
+    state.menu = {...state.closeToUndo.menu, openedAtEval: state.evalCount, fixtureTextAtOpen: scene.fixtureText};
+    state.closeToUndo = null;
     state.modalCount += 1;
 }
 

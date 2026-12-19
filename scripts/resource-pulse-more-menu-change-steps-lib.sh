@@ -217,9 +217,11 @@ note_moved_line() {
 #######################################
 close_after_move_step() {
     ask menu-closed
+    # shellcheck disable=SC2034  # Read by the place-steps library.
     case "$VERDICT" in
         "$PENDING_VERDICT") close_by_escape "$1: Esc after the move closes it and gives the grab back" ;;
-        "$OK_VERDICT" | "$BAD_VERDICT") judge "$1: closed by the move, the grab given back" ;;
+        "$OK_VERDICT" | "$BAD_VERDICT")
+            judge "$1: closed by the move, the grab given back" && IS_MENU_READ_CLOSED=true ;;
         *) judge "$1: the close after the move" ;;
     esac
     close_left_menu "$1"
