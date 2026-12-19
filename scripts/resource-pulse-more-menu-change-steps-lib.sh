@@ -14,6 +14,8 @@
 readonly WHEEL_STEPS='[{"atMs": 200, "act": "scroll-down"}, {"atMs": 300, "act": "scroll-down"},
     {"atMs": 400, "act": "scroll-down"}, {"atMs": 500, "act": "scroll-down"}, {"atMs": 600, "act": "scroll-down"}]'
 readonly LONG_LIST_LEAST_HIDDEN=40
+# The scroll a reading of the menu gives, when each of its numbers was read; nothing otherwise.
+readonly READ_SCROLL_JQ_PROGRAM='.scroll | select([.value, .upper, .pageSize] | all(type == "number"))'
 # Extra sessions, and extra mounts by the form that stands for them: the line form is drawn on the taller monitor, where
 # twice as many are needed for the menu to outgrow the room.
 readonly EXTRA_SESSION_COUNT=40
@@ -28,8 +30,9 @@ readonly LONGER_MOUNT_LABEL_SUFFIX='-renamed-to-a-much-longer-mount-name'
 #######################################
 # A long list behind a place's line: the fixture adds to it until its menu is taller than the room beside its line. The
 # menu stays inside the work area, opens on the side of its line with room for it, and a wheel over it scrolls it. The
-# side and the scroll are judged whenever the click opened the line's menu, even where the open step found a fault. The
-# fixture is then put back.
+# side, the scroll and the close are judged whenever the click opened the line's menu, even where the open step found a
+# fault; after an open step that was ok, a menu that is not read open any more is a step not judged. The fixture is then
+# put back.
 # Arguments:
 #   $1 - the place, as JSON
 #   $2 - what its screenshots' names start with
@@ -37,7 +40,7 @@ readonly LONGER_MOUNT_LABEL_SUFFIX='-renamed-to-a-much-longer-mount-name'
 #   $4... - jq's options and the program that adds to the list
 #######################################
 long_list_steps() {
-    local place="$1" shot_prefix="$2" words="$3" count_before hidden_count
+    local place="$1" shot_prefix="$2" words="$3" count_before hidden_count open_status
     shift 3
     count_before="$(hidden_count_of "$place")"
     if ! serve_changed_fixture "$@"; then
@@ -48,11 +51,13 @@ long_list_steps() {
         open_by_click "$LINE_NOT_READ_YET" "$place" \
             "$words: the long list: a click opens it, on screen, no taller than the work area" \
             "$shot_prefix-long-list-open"
+        open_status=$?
         ask menu-reading "$(place_options "$place")"
         if [[ "$IS_OPEN_CLICK_MADE" == true ]] && is_menu_of_line_open; then
             long_list_side_and_scroll_steps "$place" "$shot_prefix" "$words"
-            press_escape
-            expect_closed "$words: the long list: Esc closes it and gives the grab back"
+            close_by_escape "$words: the long list: Esc closes it and gives the grab back"
+        elif (( open_status == 0 )); then
+            could_not_judge "$words: the long list's side, scroll and close" "$(not_read_open_words)"
         fi
         close_left_menu "$words: the long list"
     else
@@ -63,8 +68,15 @@ long_list_steps() {
 }
 
 #######################################
-# The side a long menu stands on, then five wheel steps over its middle, which must scroll it. Its answer, to
-# menu-reading, was just asked.
+# Print that the last answer, to menu-reading, does not have the menu an open step just found open, and what it says.
+#######################################
+not_read_open_words() {
+    printf 'its menu, open a moment before, was not read open: %s' "$DETAIL"
+}
+
+#######################################
+# The side a long menu stands on, then five wheel steps over its middle, which must scroll it: not judged with no scroll
+# read before them. The menu's answer, to menu-reading, was just asked.
 # Arguments:
 #   $1 - the place, as JSON
 #   $2 - what its screenshots' names start with
@@ -75,18 +87,22 @@ long_list_side_and_scroll_steps() {
     side_step="$words: the long list opens on the side of its line with room for it (above where the room below is"
     side_step+=" short), inside the work area"
     scroll_step="$words: the long list scrolls under five wheel steps"
-    scroll_before="$(answer_field scroll)"
+    scroll_before="$(jq -c "$READ_SCROLL_JQ_PROGRAM" <<< "$ANSWER" 2>/dev/null)"
     wheel_sequence="$(jq -c --argjson wheelSteps "$WHEEL_STEPS" '.menuRect
         | [{atMs: 0, act: "move", x: (.x + .width / 2 | floor), y: (.y + .height / 2 | floor)}] + $wheelSteps' \
         <<< "$ANSWER")"
     ask menu-side "$(place_options "$place")"
     judge "$side_step"
+    if [[ -z "$scroll_before" ]]; then
+        could_not_judge "$scroll_step" 'the scroll of its view could not be read before the wheel steps'
+        return
+    fi
     if ! run_sequence "$wheel_sequence"; then
         judge "$scroll_step"
         return
     fi
     sleep "$SETTLE_SECONDS"
-    judge_scrolled "$place" "$scroll_step" "${scroll_before:-null}"
+    judge_scrolled "$place" "$scroll_step" "$scroll_before"
     shot "$shot_prefix-long-list-scrolled" "$(answer_field box)"
 }
 
@@ -101,7 +117,7 @@ judge_scrolled() {
     local place="$1" step="$2" scroll_before="$3" attempt
     for (( attempt = 0; attempt < SHORT_ATTEMPTS; attempt++ )); do
         ask menu-reading "$(place_options "$place")"
-        if jq -e --argjson before "$scroll_before" '$before != null and .scroll != null and .isOpen
+        if jq -e --argjson before "$scroll_before" '.scroll != null and .isOpen
                 and .scroll.upper > .scroll.pageSize + 1 and .scroll.value > $before.value' <<< "$ANSWER" \
                 > /dev/null 2>&1; then
             DETAIL="it scrolls: before $scroll_before, after five wheel steps $(answer_field scroll)"
@@ -121,7 +137,8 @@ judge_scrolled() {
 #######################################
 # Where the menu stays when its line moves: with it open, the fixture changes so that the line moves. Where the line and
 # the menu then are is noted, not judged: the menu is a picture of the moment it opened. A line that is not shown after
-# the change, that is another form's or that did not move is a step not judged. The fixture is then put back.
+# the change, that is another form's or that did not move is a step not judged, and so is a menu not read open before
+# the change, which is then not made. The fixture is then put back.
 # Arguments:
 #   $1 - the place, as JSON
 #   $2 - what its screenshots' names start with
@@ -133,8 +150,13 @@ moving_line_steps() {
     shift 3
     step="$words: where the menu is after its line moved"
     open_by_click "$LINE_NOT_READ_YET" "$place" "$words: the menu open before the line moves" "$shot_prefix-before" \
-        || return
+        || { close_left_menu "$words"; return; }
     ask menu-reading "$(place_options "$place")"
+    if ! is_menu_of_line_open; then
+        could_not_judge "$step" "$(not_read_open_words)"
+        close_left_menu "$words"
+        return
+    fi
     before="$(jq -c '{menuRect, lineRect, hiddenCount, lineForm}' <<< "$ANSWER")"
     rect_before="$(answer_field lineRect)"
     count_before="$(answer_field hiddenCount)"
@@ -188,18 +210,18 @@ note_moved_line() {
 }
 
 #######################################
-# The close after a line moved: by Esc, or by the move itself, which hid the line.
+# The close after a line moved, the menu read open before: by Esc, or by the move itself, which hid the line. Not judged
+# where nothing says whether the menu is still open.
 # Arguments:
 #   $1 - the place, in words
 #######################################
 close_after_move_step() {
     ask menu-closed
-    if [[ "$VERDICT" == "$PENDING_VERDICT" ]]; then
-        press_escape
-        expect_closed "$1: Esc after the move closes it and gives the grab back"
-    else
-        expect_closed "$1: closed by the move, the grab given back"
-    fi
+    case "$VERDICT" in
+        "$PENDING_VERDICT") close_by_escape "$1: Esc after the move closes it and gives the grab back" ;;
+        "$OK_VERDICT" | "$BAD_VERDICT") judge "$1: closed by the move, the grab given back" ;;
+        *) judge "$1: the close after the move" ;;
+    esac
     close_left_menu "$1"
 }
 

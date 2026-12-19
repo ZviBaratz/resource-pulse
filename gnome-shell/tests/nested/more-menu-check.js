@@ -19,7 +19,7 @@
 //   line-rect {place}            the line's rectangle and count, on screen or not
 //   away-point                   a point of the work area off every part of the cockpit and off the open menu
 //   menu-open {place,            the place's menu is open, lists what its line stands for, is on screen and holds the
-//     mountLabels?}              shell's grab; pending while none is open, or while it has no place yet
+//     mountLabels?}              shell's grab; pending while none is open, or while it has no place or is not shown
 //   menu-closed                  no menu is open and the grab was given back; pending while one is open
 //   menu-reading {place}         the open menu's place and scroll and its line's, for the record: judges nothing
 //   menu-side {place}            the open menu stands on the side of its line with room for it, inside the work area
@@ -162,11 +162,15 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             : `Connections' ${connectionsFormNow()} "+N more"`;
     }
 
-    /** @returns {boolean} Whether a line is on screen and drawn: mapped, opaque, and of some size. */
-    function isLineShown(line) {
-        const rect = stageRect(line.actor);
-        return line.actor.mapped && line.actor.opacity > 0 && rect.width > 0 && rect.height > 0;
+    /** @returns {boolean} Whether an actor is on screen and drawn: mapped, not wholly transparent, and of some size. */
+    function isActorShown(actor) {
+        const rect = stageRect(actor);
+        return actor.mapped && actor.opacity > 0 && rect.width > 0 && rect.height > 0;
     }
+
+    /** @returns {string} What isActorShown reads of an actor, in words. */
+    const shownWords = actor =>
+        `mapped ${actor.mapped}, opacity ${actor.opacity}, at ${describeRect(stageRect(actor))}`;
 
     /**
      * A line the pointer can reach.
@@ -177,7 +181,7 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
      */
     function reachableLine(place) {
         const line = lineOf(place);
-        if (!isLineShown(line))
+        if (!isActorShown(line.actor))
             throw new MissingPartError(`${placeWords(place)} is not on screen`);
         if (line.hiddenCount === 0)
             throw new MissingPartError(`${placeWords(place)} stands for nothing: '${line.text}'`);
@@ -606,6 +610,9 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
         // Until the shell's next frame lays it out, a menu just opened stands nowhere yet.
         if (shellMenu.actor.has_allocation?.() === false)
             return pendingAnswer('the menu is open and not laid out yet');
+        // An animation may still be bringing it in: one that is never shown is bad once the check's reads run out.
+        if (!isActorShown(shellMenu.actor))
+            return pendingAnswer(`the menu is open and not shown: ${shownWords(shellMenu.actor)}`);
         const line = lineOf(place);
         const {names, activatableCount} = menuRows(shellMenu);
         const menuRect = stageRect(shellMenu.actor);
@@ -639,7 +646,8 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
         const line = lineOf(place);
         const lineRect = stageRect(line.actor);
         const lineFacts = {
-            lineRect, isLineMapped: line.actor.mapped, isLineShown: isLineShown(line), hiddenCount: line.hiddenCount,
+            lineRect, isLineMapped: line.actor.mapped, isLineShown: isActorShown(line.actor),
+            hiddenCount: line.hiddenCount,
             // A Connections place follows the form the tile shows now: the form is kept, so a change of it is seen.
             lineForm: place.kind === 'connections' ? connectionsFormNow() : null,
         };

@@ -54,7 +54,8 @@ sessions_place() {
 line_point() {
     local line_reading="$2" point_options
     point_options="$(place_options "$1" | jq -c '. + {avoidsMenu: true}')"
-    if ! poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" line-point "$point_options"; then
+    ask line-point "$point_options"
+    if [[ "$VERDICT" != "$OK_VERDICT" ]]; then
         if [[ "$line_reading" == "$LINE_NOT_READ_YET" ]]; then
             VERDICT="$UNJUDGED_VERDICT"
             DETAIL="not there to act on, before the step acted: $DETAIL"
@@ -75,7 +76,7 @@ is_menu_of_line_open() {
 #######################################
 # The step of a click that opens a place's menu: once the click ran, a menu that does not open, does not list what its
 # line stands for, is not on screen or holds no grab is bad. With the place's own menu open already, no click is made:
-# it would be a closing press.
+# it would be a closing press. A screenshot that fails is a step of its own, and leaves this one's status as it is.
 # Arguments:
 #   $1 - LINE_NOT_READ_YET or LINE_READ_BEFORE
 #   $2 - the place, as JSON
@@ -101,6 +102,7 @@ open_by_click() {
     menu_box="$(answer_field box)"
     judge "$step" || return 1
     [[ -z "$shot_name" ]] || shot "$shot_name" "$menu_box"
+    return 0
 }
 
 #######################################
@@ -111,6 +113,16 @@ open_by_click() {
 expect_closed() {
     poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed
     judge "$1"
+}
+
+#######################################
+# The step of a close by Esc (expect_closed); with no word that Esc was sent, it could not be judged.
+# Arguments:
+#   $1 - the step
+#######################################
+close_by_escape() {
+    press_escape || { judge "$1"; return 1; }
+    expect_closed "$1"
 }
 
 #######################################
@@ -213,8 +225,7 @@ open_and_close_steps() {
     local place="$1" shot_prefix="$2" words="$3"
     open_by_click "$LINE_NOT_READ_YET" "$place" "$words: a click opens it, listing the hidden ones, on screen" \
         "$shot_prefix-open" || return 1
-    press_escape || { judge "$words: Esc"; return 1; }
-    expect_closed "$words: Esc closes it and gives the grab back" || return 1
+    close_by_escape "$words: Esc closes it and gives the grab back" || return 1
     sleep "$SETTLE_SECONDS"
     open_by_click "$LINE_READ_BEFORE" "$place" "$words: a click after Esc opens it (the click reached the layer)" \
         || return 1
@@ -298,8 +309,7 @@ click_after_release_off_line_step() {
 #   $1 - the place, in words
 #######################################
 last_escape_step() {
-    press_escape || { judge "$1: the last Esc"; return 1; }
-    expect_closed "$1: the last Esc closes it and gives the grab back"
+    close_by_escape "$1: the last Esc closes it and gives the grab back"
 }
 
 #######################################
@@ -307,7 +317,8 @@ last_escape_step() {
 #######################################
 hover_step() {
     local step='after the last close, the pointer reaches the layer (a session row shows the hover)' row_point
-    poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" session-row-point || { judge "$step"; return; }
+    ask session-row-point
+    [[ "$VERDICT" == "$OK_VERDICT" ]] || { judge "$step"; return; }
     row_point="$(jq -c '{x, y}' <<< "$ANSWER")"
     run_sequence "$(jq -c '[{atMs: 0, act: "move", x, y}]' <<< "$row_point")" || { judge "$step"; return; }
     poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" hover-at "$row_point"

@@ -15,7 +15,7 @@
 
 readonly MENU_CHECK_FUNCTION_NAME='resourcePulseMoreMenuCheck'
 
-# The verdicts of an answer and of a step's line. A line that only records (noted) is in no count.
+# The verdicts of an answer and of a step's line. A line that only records (noted) judges nothing, and is counted apart.
 readonly OK_VERDICT='ok'
 readonly BAD_VERDICT='bad'
 readonly UNJUDGED_VERDICT='could-not-judge'
@@ -37,6 +37,7 @@ DETAIL=''
 OK_COUNT=0
 BAD_COUNT=0
 UNJUDGED_COUNT=0
+NOTED_COUNT=0
 
 #######################################
 # Print a line of the check, and keep it in the records of the run under way.
@@ -120,7 +121,7 @@ judge() {
     case "$VERDICT" in
         "$OK_VERDICT") OK_COUNT=$(( OK_COUNT + 1 )) ;;
         "$BAD_VERDICT") BAD_COUNT=$(( BAD_COUNT + 1 )) ;;
-        "$NOTED_VERDICT") ;;
+        "$NOTED_VERDICT") NOTED_COUNT=$(( NOTED_COUNT + 1 )) ;;
         *)
             VERDICT="$UNJUDGED_VERDICT"
             UNJUDGED_COUNT=$(( UNJUDGED_COUNT + 1 )) ;;
@@ -185,7 +186,11 @@ click_at() {
 
 #######################################
 # Press Esc.
+# Returns:
+#   0 once it was sent; else 1, with VERDICT and DETAIL of a step not judged
 #######################################
 press_escape() {
-    run_sequence '[{"atMs": 0, "act": "escape"}]'
+    run_sequence '[{"atMs": 0, "act": "escape"}]' && return 0
+    DETAIL="nothing says that Esc was sent: $DETAIL"
+    return 1
 }

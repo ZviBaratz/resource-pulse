@@ -16,7 +16,13 @@
 #
 # Each step prints one line: its verdict, its name and what was read. ok; bad, the extension did something else;
 # could-not-judge, what the step needed was not there, or the shell was too late to tell, which is never a pass; noted,
-# a reading nobody judges, in no count. What a step opened, moved or served is put back before the next one.
+# a reading nobody judges, counted on a line of its own. What a step opened, moved or served is put back before the next
+# one. How many steps a whole run judges is held here (WHOLE_RUN_STEP_COUNT), so one that silently did not run is not a
+# pass.
+#
+# After each run its shell's log is read: an error or a warning of the extension, or a reparenting warning of the
+# toolkit, is a bad step; a call of the extension that timed out, or a toolkit critical nothing ties to it, is one that
+# could not be judged.
 #
 # The records folder gets a folder a run, with the lines (steps.txt), every answer of the shell (answers.jsonl), the
 # screenshots, the shell's log (shell.log) and the extension's errors in it (extension-errors.txt), and what start and
@@ -32,8 +38,8 @@
 # An inherited RESOURCE_PULSE_NESTED_DIR is not used: the check acts only on the runs it starts.
 #
 # Its last line is "check more-menu: <n> ok, <n> bad, <n> could not judge".
-# Exit: 0 every step is ok; 1 a step is bad, or the extension logged an error; 2 a step could not be judged, or the
-# check could not run (1 wins).
+# Exit: 0 every step ran and is ok; 1 a step is bad; 2 a step could not be judged or did not run, or the check could not
+# run (1 wins).
 
 set -uo pipefail
 
@@ -58,6 +64,12 @@ readonly SMALL_MONITOR_SIZE='1280x720'
 readonly SMALL_MONITOR_SESSIONS_GROUP='working'
 readonly REQUIRED_TOOLS=(jq setsid awk)
 
+# How many steps the two runs judge when each does what it should, so every one ok; a noted one is not among them.
+readonly WHOLE_RUN_STEP_COUNT=59
+# In place of a number: a caller that sources the check and replaces its lists of steps says so with it.
+readonly ANY_STEP_COUNT='any'
+EXPECTED_STEP_COUNT="$WHOLE_RUN_STEP_COUNT"
+
 # What `start` says of its run, in start.log, and the mark of a run that `stop` stopped, in its directory.
 readonly START_RUN_DIRECTORY_SED='s/^.*; run directory: //p'
 readonly NESTED_STOPPED_MARKER='state/stopped'
@@ -67,10 +79,15 @@ readonly RENDERER_LINE_PATTERN='Created [A-Za-z]+ renderer.*'
 
 # The extension's own warnings in the shell's log, beside the errors resource-pulse-nested.sh shell_log_faults finds:
 # each says that something of the extension's failed. A nested session has no systemd, so its calls of StartUnit fail in
-# every run, and are no fault.
+# every run, and are no fault. A call that timed out says as much of a slow machine as of the extension.
 readonly EXTENSION_WARNING_PATTERN='-WARNING \*\*: ([0-9:.]+: )?resource-pulse:'
 readonly EXPECTED_WARNING_PATTERN='StartUnit [^ ]+ failed: GDBus\.Error:org\.freedesktop\.DBus\.Error\.NameHasNoOwner'
-readonly SHOWN_EXTENSION_ERRORS_LIMIT=20
+readonly TIMED_OUT_CALL_PATTERN='Timeout was reached'
+# What leads a line of extension-errors.txt that could not be judged: shell_log_faults' own kind for a toolkit critical
+# no stack ties to the extension, and the check's for a call that timed out. Every other line is a fault.
+readonly UNATTRIBUTED_LINE_LEAD='unattributed: '
+readonly TIMED_OUT_LINE_LEAD='timed-out: '
+readonly SHOWN_LOG_FAULTS_LIMIT=20
 
 # shellcheck source=SCRIPTDIR/resource-pulse-nested-wait-lib.sh
 source "$SCRIPTS_DIR/resource-pulse-nested-wait-lib.sh" || exit "$EXIT_UNJUDGED"
@@ -93,7 +110,6 @@ IS_RUN_STARTED=false
 IS_SHELL_LOG_JUDGED=false
 # A nested run that did not stop: no other is started beside it.
 IS_RUN_LEFT_RUNNING=false
-EXTENSION_ERROR_COUNT=0
 # The "+N more" lines on screen when a run's steps begin, as a JSON array, and the form Connections shows then.
 SHOWN_PLACES='[]'
 CONNECTIONS_FORM=''
@@ -191,42 +207,64 @@ stop_run() {
 }
 
 #######################################
-# Print the extension's errors in a shell's log, each led by its kind as resource-pulse-nested.sh shell_log_faults
-# prints it, then the extension's own warnings but the expected ones.
+# Print what is wrong in a shell's log, each line led by its kind: the extension's errors and the toolkit's reparenting
+# warnings, as resource-pulse-nested.sh shell_log_faults prints them for check cockpit's log step, then the extension's
+# own warnings but the expected ones.
 # Arguments:
 #   $1 - the log
 # Returns:
 #   non-zero when the log could not be read
 #######################################
-extension_errors_in() {
+shell_log_errors_in() {
     # shellcheck disable=SC2016  # The other shell's own names.
-    bash -c 'source "$1" && shell_log_faults "$2" 0 "$EXTENSION_LOG_FAULT_KIND"' bash "$NESTED_SCRIPT_PATH" "$1" \
-        || return 1
-    grep -E -- "$EXTENSION_WARNING_PATTERN" "$1" | grep -vE -- "$EXPECTED_WARNING_PATTERN" | sed 's/^/extension: /'
+    bash -c 'source "$1" && shell_log_faults "$2" 0 "$EXTENSION_LOG_FAULT_KIND,$CLUTTER_LOG_FAULT_KIND"' bash \
+        "$NESTED_SCRIPT_PATH" "$1" || return 1
+    grep -E -- "$EXTENSION_WARNING_PATTERN" "$1" | grep -vE -- "$EXPECTED_WARNING_PATTERN" \
+        | sed -e "/$TIMED_OUT_CALL_PATTERN/s/^/$TIMED_OUT_LINE_LEAD/" -e "/$TIMED_OUT_CALL_PATTERN/!s/^/extension: /"
     return 0
 }
 
 #######################################
-# Count the extension's errors in the log of the run just stopped, and keep them in extension-errors.txt. A log that is
-# missing, empty or unreadable could not be judged, and nor could a toolkit critical no stack ties to the extension.
+# The lines of a run's extension-errors.txt with one lead, as a step not judged; nothing with none.
+# Arguments:
+#   $1 - the step
+#   $2 - the lead
+#   $3 - what such a line is, after how many there are
+#######################################
+could_not_judge_log_lines() {
+    local line_count
+    line_count="$(grep -c "^$2" "$RUN_RECORDS_PATH/extension-errors.txt")"
+    (( line_count == 0 )) || could_not_judge "$1" \
+        "$line_count $3: $(grep -m1 "^$2" "$RUN_RECORDS_PATH/extension-errors.txt")"
+}
+
+#######################################
+# Judge the log of the run just stopped, and keep what is wrong in it in extension-errors.txt (shell_log_errors_in). A
+# fault makes a bad step; with none, a line that is no step says so. A log that is missing, empty or unreadable could
+# not be judged, and nor could a toolkit critical no stack ties to the extension, or a call of it that timed out.
 #######################################
 judge_shell_log() {
     local log_path="$RUN_RECORDS_PATH/shell.log" errors_path="$RUN_RECORDS_PATH/extension-errors.txt"
-    local log_step="$RUN_NAME: the shell's log" error_count unattributed_count
+    local log_step="$RUN_NAME: the shell's log" fault_lines
     IS_SHELL_LOG_JUDGED=true
     if [[ ! -s "$log_path" ]] \
-        || ! extension_errors_in "$log_path" > "$errors_path" 2>> "$RUN_RECORDS_PATH/stop.log"; then
+        || ! shell_log_errors_in "$log_path" > "$errors_path" 2>> "$RUN_RECORDS_PATH/stop.log"; then
         could_not_judge "$log_step" "it could not be read, so the extension's errors are not counted"
         return
     fi
-    error_count="$(grep -c '^extension: ' "$errors_path")"
-    unattributed_count="$(grep -c '^unattributed: ' "$errors_path")"
-    EXTENSION_ERROR_COUNT=$(( EXTENSION_ERROR_COUNT + error_count ))
-    record_line "$RUN_NAME: the extension's errors in the shell's log: $error_count (in extension-errors.txt)"
-    (( error_count == 0 )) || record_line "$(head -n "$SHOWN_EXTENSION_ERRORS_LIMIT" "$errors_path")"
-    (( unattributed_count == 0 )) || could_not_judge "$log_step" \
-        "$unattributed_count toolkit critical(s) that no stack ties to the extension: $(grep -m1 '^unattributed: ' \
-            "$errors_path")"
+    fault_lines="$(grep -vE "^($UNATTRIBUTED_LINE_LEAD|$TIMED_OUT_LINE_LEAD)" "$errors_path")"
+    if [[ -z "$fault_lines" ]]; then
+        record_line "$RUN_NAME: the extension's errors in the shell's log: 0 (in extension-errors.txt)"
+    else
+        VERDICT="$BAD_VERDICT"
+        DETAIL="$(wc -l <<< "$fault_lines") error(s) of the extension, reparenting warnings included"
+        DETAIL+=' (in extension-errors.txt)'
+        judge "$log_step"
+        record_line "$(head -n "$SHOWN_LOG_FAULTS_LIMIT" <<< "$fault_lines")"
+    fi
+    could_not_judge_log_lines "$log_step" "$UNATTRIBUTED_LINE_LEAD" \
+        'toolkit critical(s) that no stack ties to the extension'
+    could_not_judge_log_lines "$log_step" "$TIMED_OUT_LINE_LEAD" 'call(s) of the extension that timed out'
 }
 
 #######################################
@@ -340,13 +378,26 @@ default_monitor_steps() {
 }
 
 #######################################
-# Print the check's last line.
+# With every step that ran ok, hold how many ran: another number than EXPECTED_STEP_COUNT is a step not judged. After a
+# step that was bad or could not be judged, that step says why others did not run.
+#######################################
+judge_step_count() {
+    (( BAD_COUNT == 0 && UNJUDGED_COUNT == 0 )) || return 0
+    [[ "$EXPECTED_STEP_COUNT" == "$ANY_STEP_COUNT" || "$OK_COUNT" == "$EXPECTED_STEP_COUNT" ]] \
+        || could_not_judge 'the whole check' \
+        "it judged $OK_COUNT steps, not $EXPECTED_STEP_COUNT, with nothing to say why"
+}
+
+#######################################
+# Print how many steps were only noted, then the check's last line.
 # Returns:
 #   the check's exit status: 0, EXIT_BAD or EXIT_UNJUDGED
 #######################################
 conclude() {
+    judge_step_count
+    printf 'noted, judged by nothing: %d\n' "$NOTED_COUNT"
     printf 'check more-menu: %d ok, %d bad, %d could not judge\n' "$OK_COUNT" "$BAD_COUNT" "$UNJUDGED_COUNT"
-    (( BAD_COUNT == 0 && EXTENSION_ERROR_COUNT == 0 )) || return "$EXIT_BAD"
+    (( BAD_COUNT == 0 )) || return "$EXIT_BAD"
     (( UNJUDGED_COUNT == 0 && OK_COUNT > 0 )) || return "$EXIT_UNJUDGED"
 }
 

@@ -15,14 +15,26 @@
 // nothing else, so the line's next click opens it again, however soon. Its height is held to the room on the larger
 // side of its line; it stands below the line where it fits, else above. It stays where it opened while its line moves.
 //
-// The clock is simulated: the timers an Eval sets, and those they set, run at once, in their order, before its answer.
+// Where it is kinder than a real shell:
+// - The clock is simulated: the timers an Eval sets, and those they set, run at once, in their order, before its
+//   answer. So a sequence is always over when it is asked for, and the check never reads one that still runs.
+// - A pointer or key event acts at once, so no read comes before the shell handled the press ahead of it: a fault that
+//   leaves the menu as it was stands in for that.
 //
 // The faults, each a way the menu, the shell or the machine can misbehave:
 //   neverOpens                    a click on a line opens nothing
 //   opensWithNoGrab               the open menu holds no grab of the shell
 //   listsTooFew                   the menu leaves out the last one its line stands for
+//   listsWrongNames               the menu lists as many as its line stands for, under other names
+//   opensAnotherLinesMenu         the menu that opens is another line's
+//   menuShownAs: {<field>: ...}   these fields of the open menu's actor, in place of its own: mapped, opacity, height
+//   menuTallerThanWorkArea        the menu is taller than the work area, and on the monitor
+//   menuHasNoScrolledView         the menu holds no scrolled view
+//   menuClosesItselfAfterEvals: <n>   the menu closes by itself <n> Evals after the one that opened it
 //   releaseReopens                the closing press's release reaches the line and opens the menu again
 //   keepsGrab                     a close leaves the shell modal
+//   keepsStageGrab, keepsActionMode   a close leaves the stage grabbed, or the action mode that of a menu
+//   leaksGrabAtQuickReopen        an open within a second of a closing press takes one grab too many
 //   escIgnored                    Esc leaves the menu open
 //   pressDoesNotClose             a press on the menu's own line leaves it open
 //   swallowsClickAfterClosingPress   the line's next click within a second of its closing press opens nothing
@@ -35,14 +47,20 @@
 //   movedLineStays                while a menu is open, every line stays where it stood when the menu opened
 //   formChangesOnMove             a fixture served while a menu is open changes the form Connections reports
 //   closeHidesLine                a close hides the menu's line until another fixture is served
+//   closeDisarmsLine              a close leaves the menu's line with no click to take, as long
+//   hoverNeverShows               nothing of the layer shows the hover
 //   ignoresServedFixture          the cockpit goes on drawing the fixture the run started with
+//   ignoresFixturePutBack         the cockpit goes on drawing a changed fixture once the first one is back
 //   startsInOverview              the overview is open, and holds the grab, until it is asked to hide
+//   startsWithWindow, startsGrabbed   a window is open, or the shell is modal, all along
 //   extensionState: <n>           the extension's state, in place of 1 (active)
 //   mountsLateEvals: <n>          Connections has no mount for the first <n> Evals
 //   layoutLateEvals: <n>          a menu has no place on the stage until <n> Evals after the one that opened it
+//   fadesInForEvals: <n>          a menu is wholly transparent until <n> Evals after the one that opened it
 //   timerLagMs: <ms>              each timer runs that much later than it was due
 //   lateTimer: {number, lagMs}    only that timer of an Eval does, counted from 1
 //   evalsFailAfter: <n>           every Eval after the first <n> fails
+//   losesRequest: {request, number}   the Eval that makes this request for the <number>th time fails, and no other
 //   terminatesAtEval: <n>         asks more-menu-stand-in-nested.sh, at that Eval, to send the check a TERM
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -61,6 +79,9 @@ const {connectionsListHeightsPx, listMountCountThatFits, lineMountCountThatFits}
 
 const FIXTURE_FILE_NAME = faults.ignoresServedFixture ? 'cockpit-fixture.start.json' : 'cockpit-fixture.json';
 const FIXTURE_PATH = `${runDirectory}/state/${FIXTURE_FILE_NAME}`;
+const START_FIXTURE_PATH = `${runDirectory}/state/cockpit-fixture.start.json`;
+/** The call the code of an Eval ends in: its request is the first group. */
+const REQUEST_CALL_PATTERN = /resourcePulseMoreMenuCheck\('([a-z-]+)', .*\);\s*$/;
 const TERMINATE_MARK_PATH = `${runDirectory}/state/terminate-the-check`;
 const DEFAULT_MONITOR_SIZE = '3072x1920';
 const stageSize = monitorSize === 'default' ? DEFAULT_MONITOR_SIZE : monitorSize;
@@ -68,6 +89,7 @@ const [stageWidth, stageHeight] = stageSize.split('x').map(Number);
 const TOP_BAR_PX = 32;
 const WORK_AREA = {x: 0, y: TOP_BAR_PX, width: stageWidth, height: stageHeight - TOP_BAR_PX};
 const ACTIVE_STATE = 1;
+const NORMAL_WINDOW_TYPE = 0;
 const USEC_PER_MS = 1000;
 const PAUSE_BETWEEN_EVALS_USEC = 1_000_000;
 
@@ -93,17 +115,25 @@ const LINE_LINK_COUNT = 3;
 const MOUNT_LINE_SLOT_COUNT = 8;
 const LINK_ROWS_ABOVE_MOUNTS = 3;
 const NO_RECT = {x: 0, y: 0, width: 0, height: 0};
+const OPAQUE = 255;
 
 // What lasts from one Eval to the next.
 const state = {
     evalCount: 0, clockUsec: 1_000_000_000, timers: [], timerNumber: 0, pointer: {x: 0, y: 0},
-    isOverviewVisible: Boolean(faults.startsInOverview), modalCount: faults.startsInOverview ? 1 : 0,
+    isOverviewVisible: Boolean(faults.startsInOverview),
+    /** How many grabs the shell holds, as Main.modalCount. */
+    modalCount: faults.startsInOverview || faults.startsGrabbed ? 1 : 0,
+    isStageGrabKept: false, isActionModeKept: false,
+    /** How many times the request of losesRequest was made. */
+    lossyRequestCount: 0,
+    /** The last fixture drawn that is not the one the run started with. */
+    changedFixtureText: null,
     /** The open menu: {key, names, rect, scrollValue, fixtureTextAtOpen, openedAtEval}, or null. */
     menu: null,
     /** The press whose release has not come: {key: <its line's, or null>, isGrabbed}. */
     press: null, isPressMissingLine: false, lastClosingPress: null,
-    /** A line a fault hides while the fixture stays the same: {key, fixtureText}. */
-    hiddenLine: null,
+    /** A line a fault hides, or takes the click from, while the fixture stays the same: {key, fixtureText}. */
+    spoiltLine: null,
 };
 /** What the Eval under way sees: the fixture's text and the cockpit laid out for it (layOutCockpit). */
 let scene = null;
@@ -120,9 +150,9 @@ const contains = (rect, {x, y}) => x >= rect.x && x < rect.x + rect.width && y >
  */
 function actorOf(rect, extra = {}) {
     const actor = {
-        mapped: true, visible: true, opacity: 255, rect, track_hover: false, has_allocation: () => true,
+        mapped: true, visible: true, opacity: OPAQUE, rect, track_hover: false, has_allocation: () => true,
         get hover() {
-            return contains(rect, state.pointer);
+            return !faults.hoverNeverShows && contains(rect, state.pointer);
         },
         get_transformed_position: () => [rect.x, rect.y], get_transformed_size: () => [rect.width, rect.height],
         get_parent: () => scene.layer, has_style_class_name: () => false, ...extra,
@@ -180,7 +210,7 @@ function layOutSessions(sessionsRect, columnCount, sessionRows, sessionCountBySt
         moreSlotByState[group] = {actor, label: {text: line === null ? '' : `+${line.hiddenCount} more`},
             hoverRow: {actor, rowAction: line === null ? null : () => {}}};
         const names = rowsByState[group].slice(flow.listedCountByState[group]).map(row => row.name);
-        return {key: `sessions:${group}`, actor, names};
+        return {key: `sessions:${group}`, actor, names, hoverRow: moreSlotByState[group].hoverRow};
     });
     const tile = actorOf(sessionsRect,
         {_columns: {_moreSlotByState: moreSlotByState, _rowsByState: rowsByState, _rows: tileRows}});
@@ -253,7 +283,7 @@ function layOutConnections(tileRect, form, reportedForm, mountLabels) {
     const moreRow = {actor, rowAction: isMoreShown ? () => {} : null};
     const tile = actorOf(tileRect, {_form: reportedForm, _listMoreRow: moreRow, _lineMoreRow: moreRow,
         _listMountSlots: mountSlots, _lineMountSlots: mountSlots});
-    return {tile, line: {key: 'connections', actor, names}};
+    return {tile, line: {key: 'connections', actor, names, hoverRow: moreRow}};
 }
 
 /** @returns {string} The form Connections reports: another than its own with formChangesOnMove. */
@@ -264,6 +294,14 @@ function reportedFormOf(form, fixtureText) {
     return form === 'list' ? 'line' : 'list';
 }
 
+/** @returns {string} The fixture the cockpit draws: the one served, or with ignoresFixturePutBack the changed one. */
+function drawnFixtureText() {
+    const servedText = readText(FIXTURE_PATH);
+    if (servedText !== readText(START_FIXTURE_PATH))
+        state.changedFixtureText = servedText;
+    return faults.ignoresFixturePutBack ? state.changedFixtureText ?? servedText : servedText;
+}
+
 /**
  * Lays the cockpit out for the fixture served now: the scene of the Eval under way. With movedLineStays and a menu
  * open, for the fixture it opened on.
@@ -271,7 +309,7 @@ function reportedFormOf(form, fixtureText) {
  * @returns {object} The scene: {fixtureText, layer, lines, tileRows}.
  */
 function layOutCockpit() {
-    const fixtureText = readText(FIXTURE_PATH);
+    const fixtureText = drawnFixtureText();
     const isLayoutFrozen = Boolean(faults.movedLineStays) && state.menu !== null;
     const fixture = JSON.parse(isLayoutFrozen ? state.menu.fixtureTextAtOpen : fixtureText);
     const sessionRows = fixture.state.sources.sessions.rows;
@@ -306,23 +344,37 @@ function layOutCockpit() {
     return {fixtureText, layer, lines: [...sessions.lines, connections.line], tileRows};
 }
 
-/** Closes the open menu, and with it the grab. */
+/** Closes the open menu, and gives its grab back. */
 function closeMenu() {
-    if (faults.closeHidesLine && state.menu !== null)
-        state.hiddenLine = {key: state.menu.key, fixtureText: scene.fixtureText};
+    if (faults.closeHidesLine || faults.closeDisarmsLine)
+        state.spoiltLine = {key: state.menu.key, fixtureText: scene.fixtureText};
     state.menu = null;
-    state.modalCount = faults.keepsGrab ? 1 : 0;
+    if (!faults.keepsGrab && !faults.opensWithNoGrab)
+        state.modalCount -= 1;
+    state.isStageGrabKept = Boolean(faults.keepsStageGrab);
+    state.isActionModeKept = Boolean(faults.keepsActionMode);
 }
 
-/** Hides the line a fault hides, for as long as the fixture stays the one it was hidden on. */
-function applyHiddenLine() {
+/** With menuClosesItselfAfterEvals, closes a menu open for that long. */
+function closeOldMenu() {
+    const openForEvals = state.menu === null ? 0 : state.evalCount - state.menu.openedAtEval;
+    if (openForEvals > 0 && openForEvals >= (faults.menuClosesItselfAfterEvals ?? Infinity))
+        closeMenu();
+}
+
+/** Hides the line a fault hides, or takes its click, for as long as the fixture stays the one that began on. */
+function applySpoiltLine() {
     if (faults.movedLineHides && state.menu !== null && scene.fixtureText !== state.menu.fixtureTextAtOpen) {
-        state.hiddenLine = {key: state.menu.key, fixtureText: scene.fixtureText};
+        state.spoiltLine = {key: state.menu.key, fixtureText: scene.fixtureText};
         closeMenu();
     }
-    if (state.hiddenLine === null || state.hiddenLine.fixtureText !== scene.fixtureText)
+    if (state.spoiltLine === null || state.spoiltLine.fixtureText !== scene.fixtureText)
         return;
-    const {actor} = scene.lines.find(line => line.key === state.hiddenLine.key);
+    const {actor, hoverRow} = scene.lines.find(line => line.key === state.spoiltLine.key);
+    if (faults.closeDisarmsLine) {
+        hoverRow.rowAction = null;
+        return;
+    }
     actor.mapped = false;
     actor.visible = false;
 }
@@ -333,6 +385,8 @@ const lineAt = point => scene.lines.find(({actor, names}) => actor.mapped && nam
 
 /** @returns {object} Where a menu stands at its open, for its line and its rows. */
 function menuRectFor(lineRect, rowCount) {
+    if (faults.menuTallerThanWorkArea)
+        return {x: lineRect.x, y: 0, width: MENU_WIDTH_PX, height: WORK_AREA.height + TOP_BAR_PX / 2};
     const areaBottomPx = WORK_AREA.y + WORK_AREA.height;
     const lineBottomPx = lineRect.y + lineRect.height;
     const roomBelowPx = areaBottomPx - lineBottomPx;
@@ -346,18 +400,28 @@ function menuRectFor(lineRect, rowCount) {
         width: MENU_WIDTH_PX, height};
 }
 
-/** A click on a line opens its menu, unless a fault has it otherwise. */
+/** @returns {string[]} What a line's menu lists: the names it stands for, unless a fault has it otherwise. */
+function listedNames(names) {
+    if (faults.listsWrongNames)
+        return names.map(name => `not ${name}`);
+    return faults.listsTooFew ? names.slice(0, -1) : names;
+}
+
+/** A click on a line opens its menu in place of any menu open, unless a fault has it otherwise. */
 function openMenu(line, timeMs) {
     const closingPress = state.lastClosingPress;
-    const isSwallowed = Boolean(faults.swallowsClickAfterClosingPress) && closingPress?.key === line.key &&
+    const isQuickReopen = closingPress?.key === line.key &&
         timeMs - closingPress.timeMs <= SOON_AFTER_CLOSING_PRESS_MS;
     state.lastClosingPress = null;
-    if (isSwallowed || faults.neverOpens)
+    if ((isQuickReopen && faults.swallowsClickAfterClosingPress) || faults.neverOpens)
         return;
-    state.menu = {key: line.key, names: faults.listsTooFew ? line.names.slice(0, -1) : line.names, scrollValue: 0,
+    if (state.menu !== null)
+        closeMenu();
+    state.menu = {key: line.key, names: listedNames(line.names), scrollValue: 0,
         rect: menuRectFor(line.actor.rect, line.names.length), fixtureTextAtOpen: scene.fixtureText,
         openedAtEval: state.evalCount};
-    state.modalCount = faults.opensWithNoGrab ? 0 : 1;
+    if (!faults.opensWithNoGrab)
+        state.modalCount += isQuickReopen && faults.leaksGrabAtQuickReopen ? 2 : 1;
 }
 
 /** @returns {boolean} Whether a press at a time lands beside the line it is meant for. */
@@ -425,16 +489,22 @@ class StandInScrollView {
 
 /** @returns {object} The open menu's actor, with no place on the stage until it is laid out (layoutLateEvals). */
 function menuActorOf(menu) {
-    const isLaidOut = state.evalCount - menu.openedAtEval >= (faults.layoutLateEvals ?? 0);
-    return actorOf(isLaidOut ? menu.rect : NO_RECT, {has_allocation: () => isLaidOut,
-        bin: {get_child: () => new StandInScrollView(menu)}, toString: () => 'the open menu'});
+    const openForEvals = state.evalCount - menu.openedAtEval;
+    const isLaidOut = openForEvals >= (faults.layoutLateEvals ?? 0);
+    const {height = menu.rect.height, ...shownAs} = faults.menuShownAs ?? {};
+    return actorOf(isLaidOut ? {...menu.rect, height} : NO_RECT, {has_allocation: () => isLaidOut,
+        opacity: openForEvals >= (faults.fadesInForEvals ?? 0) ? OPAQUE : 0,
+        bin: {get_child: () => (faults.menuHasNoScrolledView ? null : new StandInScrollView(menu))},
+        toString: () => 'the open menu', ...shownAs});
 }
 
 /** @returns {object} The shell's menu for the open one. */
 function shellMenuOf(menu) {
     const rowOf = name => ({reactive: true, get_children: () =>
         [{has_style_class_name: styleClass => styleClass === 'rp-more-menu-name', text: name}]});
-    return {sourceActor: scene.lines.find(line => line.key === menu.key).actor, isOpen: true, actor: menuActorOf(menu),
+    const {actor: sourceActor} = scene.lines.find(line =>
+        (line.key === menu.key) !== Boolean(faults.opensAnotherLinesMenu));
+    return {sourceActor, isOpen: true, actor: menuActorOf(menu),
         _getMenuItems: () => menu.names.map(rowOf)};
 }
 
@@ -460,7 +530,7 @@ const standInImports = {gi: {
     },
     St: {ScrollView: StandInScrollView},
     Shell: {ActionMode: {NORMAL: 'normal'}},
-    Meta: {WindowType: {NORMAL: 0}},
+    Meta: {WindowType: {NORMAL: NORMAL_WINDOW_TYPE}},
 }};
 const standInMain = {
     extensionManager: {
@@ -470,7 +540,7 @@ const standInMain = {
         return state.modalCount;
     },
     get actionMode() {
-        return state.modalCount === 0 ? 'normal' : 'popup';
+        return state.modalCount === 0 && !state.isActionModeKept ? 'normal' : 'popup';
     },
     overview: {
         get visible() {
@@ -489,10 +559,10 @@ const standInGlobal = {
     stage: {
         width: stageWidth, height: stageHeight,
         context: {get_backend: () => ({get_default_seat: () => clutterSeat})},
-        get_grab_actor: () => (state.modalCount === 0 ? null : 'a grab'),
+        get_grab_actor: () => (state.modalCount === 0 && !state.isStageGrabKept ? null : 'a grab'),
         get_actor_at_pos: (_mode, x, y) => actorAt(x, y),
     },
-    display: {list_all_windows: () => []},
+    display: {list_all_windows: () => (faults.startsWithWindow ? [{get_window_type: () => NORMAL_WINDOW_TYPE}] : [])},
 };
 const standInGLib = {
     SOURCE_REMOVE: false, PRIORITY_DEFAULT: 0,
@@ -515,6 +585,14 @@ function runTimers() {
     }
 }
 
+/** @returns {boolean} Whether an Eval's code is the one losesRequest has fail. */
+function isLostRequest(code) {
+    if (faults.losesRequest === undefined || REQUEST_CALL_PATTERN.exec(code)?.[1] !== faults.losesRequest.request)
+        return false;
+    state.lossyRequestCount += 1;
+    return state.lossyRequestCount === faults.losesRequest.number;
+}
+
 /**
  * Answers one Eval: the code runs as the shell runs it, then its timers.
  *
@@ -527,8 +605,11 @@ async function answerEval(code) {
         GLib.file_set_contents(TERMINATE_MARK_PATH, '');
     if (state.evalCount > (faults.evalsFailAfter ?? Infinity))
         throw new Error('the stand-in shell no longer answers');
+    if (isLostRequest(code))
+        throw new Error('the stand-in shell lost this request');
     scene = layOutCockpit();
-    applyHiddenLine();
+    closeOldMenu();
+    applySpoiltLine();
     // The check's own files and one call, as GNOME Shell's Eval runs them.
     const answer = await new Function('Main', 'global', 'GLib', 'imports', 'code',
         "'use strict'; return eval(code);")(standInMain, standInGlobal, standInGLib, standInImports, code);

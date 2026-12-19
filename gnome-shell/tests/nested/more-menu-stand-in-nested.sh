@@ -18,6 +18,7 @@
 #     shellLogSample: <path>         lines added to the shell's log
 #     losesShellLog                  the shell's log is gone once the run is stopped
 #     stopFails                      stop says why and leaves the run
+#     screenshotsFail                screenshot says why and takes none
 #   MORE_MENU_STAND_IN_CHECK_GROUP   the check's process group, for the faults that send it a TERM
 #   RESOURCE_PULSE_NESTED_BASE, RESOURCE_PULSE_NESTED_DIR   as the real script reads them
 
@@ -125,6 +126,18 @@ evaluate() {
 }
 
 #######################################
+# Take a screenshot: the area asked for, under its name.
+# Arguments:
+#   $1 - the run directory
+#   $2 - its name
+#   $3... - the area
+#######################################
+screenshot() {
+    [[ -z "$(fault screenshotsFail)" ]] || fail 'the Screenshot call failed'
+    printf '%s\n' "${*:3}" > "$1/shots/$2"
+}
+
+#######################################
 # Stop a run: its stand-in shell ends, and the run is marked as stopped.
 # Arguments:
 #   $1 - the run directory
@@ -142,7 +155,7 @@ shift
 case "$SUBCOMMAND" in
     start) start "$@" ;;
     eval) evaluate "${RESOURCE_PULSE_NESTED_DIR:?}" "$1" ;;
-    screenshot) printf '%s\n' "${*:2}" > "${RESOURCE_PULSE_NESTED_DIR:?}/shots/$1" ;;
+    screenshot) screenshot "${RESOURCE_PULSE_NESTED_DIR:?}" "$@" ;;
     stop) stop "${RESOURCE_PULSE_NESTED_DIR:?}" ;;
     *) fail "no such subcommand in the stand-in: $SUBCOMMAND" ;;
 esac

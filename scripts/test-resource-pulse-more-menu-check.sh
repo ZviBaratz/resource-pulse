@@ -8,12 +8,13 @@
 # place, and more-menu-stand-in-shell.js for the shell), whose menu can be made to misbehave. It holds that
 #   - a menu that does what the extension's does passes every step, in both runs, and the records are kept;
 #   - each judgement goes bad on the misbehaviour it is there for;
-#   - what could not be read, or came too late to tell, is never a pass and never a fault of the menu;
+#   - what could not be read, came too late to tell or silently did not run is never a pass, nor a fault of the menu;
 #   - the exit status and the last line are the documented ones, also after a signal, which stops the nested run.
 #
 # Each round is one run of the check with one fault, in a folder of its own; a few run side by side. The stand-in's
 # clock is simulated and the check's sleeps are a stub's, so a busy machine changes no result. A round that needs only
-# some of the check's steps sources the check and names them (STEPS below).
+# some of the check's steps sources the check and names them (STEPS below), and how many a whole run judges is then not
+# held.
 #
 # "Could not run" is exit 2, never a pass. The table asserts its own row total.
 #
@@ -36,8 +37,13 @@ NESTED_TESTS_DIR="$REPO_ROOT/gnome-shell/tests/nested"
 EXTENSION_ERRORS_LOG="$REPO_ROOT/gnome-shell/tests/fixtures/cockpit/shell-log-with-extension-errors.txt"
 NO_EXTENSION_ERRORS_LOG="$REPO_ROOT/gnome-shell/tests/fixtures/cockpit/shell-log-without-extension-errors.txt"
 # What EXTENSION_ERRORS_LOG holds of the extension: three stacks and a failed enable that name its folder, two errors
-# and two warnings it logged itself.
+# and two warnings it logged itself; and two reparenting warnings of the toolkit, added by the round.
 EXTENSION_ERRORS_LOG_COUNT=8
+REPARENTING_WARNINGS=$'(gnome-shell:4242): Clutter-WARNING **: 10:00:15.000: The actor already has a parent\n'
+REPARENTING_WARNINGS+=$'(gnome-shell:4242): Clutter-CRITICAL **: 10:00:15.100: the box needs an allocation\n'
+REPARENTING_WARNINGS_COUNT=2
+# How many steps PLACE_STEPS judges.
+PLACE_STEPS_COUNT=13
 
 # How many rounds run side by side, and the longest one may take.
 PARALLEL_ROUNDS=4
@@ -74,6 +80,24 @@ default_monitor_steps() { long_connections_steps line; }'
 MOVING_LINE_STEPS='
 small_monitor_steps() { moving_sessions_steps working; moving_connections_steps list; }
 default_monitor_steps() { moving_connections_steps line; }'
+# The long list and the moving line of one group, whose order the check keeps.
+# shellcheck disable=SC2016
+SESSIONS_CHANGE_STEPS='
+small_monitor_steps() { long_sessions_steps working; moving_sessions_steps working; }
+default_monitor_steps() { :; }'
+# shellcheck disable=SC2016
+OPEN_TWICE='
+small_monitor_steps() {
+    open_by_click "$LINE_NOT_READ_YET" "$(sessions_place working)" "the first open"
+    open_by_click "$LINE_READ_BEFORE" "$(sessions_place working)" "the second open"
+    close_by_escape "the close"
+}
+default_monitor_steps() { :; }'
+# The check's own steps but Connections' long lists, with the count of a whole run held as in a run of its own.
+# shellcheck disable=SC2016
+LONG_LIST_LEFT_OUT='
+long_connections_steps() { :; }
+EXPECTED_STEP_COUNT="$WHOLE_RUN_STEP_COUNT"'
 HOVER_STEP='
 small_monitor_steps() { hover_step; }
 default_monitor_steps() { hover_step; }'
@@ -108,9 +132,9 @@ default_monitor_steps() { :; }'
 ROUND_NAMES=()
 
 # run_round <round> <steps> runs the check in the round's folder: as it is with no steps named, else sourced with them
-# in place of its own. Its output goes to out.txt and its status to status. It has a process group of its own
-# (timeout's), which the stand-in sends a TERM where a fault asks for one: the bash around the check outlives it, to
-# write the check's own status. The run directory it inherits is one the check must not use.
+# in place of its own, and then with any count of steps. Its output goes to out.txt and its status to status. It has a
+# process group of its own (timeout's), which the stand-in sends a TERM where a fault asks for one: the bash around the
+# check outlives it, to write the check's own status. The run directory it inherits is one the check must not use.
 run_round() {
   local round_dir="$ROUNDS_DIR/$1" steps="$2"
   printf 'none\n' >"$round_dir/status"
@@ -121,7 +145,9 @@ run_round() {
     timeout --kill-after="$ROUND_KILL_AFTER_SECONDS" "$ROUND_TIMEOUT_SECONDS" bash -c '
       export MORE_MENU_STAND_IN_CHECK_GROUP="$PPID"
       trap : TERM
-      if [[ -z "$2" ]]; then "$1" "$3"; else (source "$1" && eval "$2" && main "$3"); fi
+      if [[ -z "$2" ]]; then "$1" "$3"; else
+        (source "$1" && EXPECTED_STEP_COUNT="$ANY_STEP_COUNT" && eval "$2" && main "$3")
+      fi
       printf "%s\n" "$?" >"$4"' more-menu-check "$CHECK_PATH" "$steps" "$round_dir/records" "$round_dir/status" \
     >"$round_dir/out.txt" 2>&1
 }
@@ -183,9 +209,10 @@ printf '\nresource-pulse-more-menu-check.sh: the "+N more" menu, over a stand-in
 # A menu that does what the extension's does
 # ---------------------------------------------------------------------------
 start_round clean "$(jq -cn --arg log "$NO_EXTENSION_ERRORS_LOG" \
-  '{startsInOverview: true, mountsLateEvals: 8, layoutLateEvals: 3, shellLogSample: $log}')" ''
-expect_round clean "the extension's menu passes every step in both runs, also where mounts and layouts come late" 0 \
-  '^check more-menu: 59 ok, 0 bad, 0 could not judge$' \
+  '{startsInOverview: true, mountsLateEvals: 8, layoutLateEvals: 3, fadesInForEvals: 5, shellLogSample: $log}')" ''
+expect_round clean \
+  "the extension's menu passes every step in both runs, also where mounts, layouts and the menu's fade come late" 0 \
+  '^check more-menu: 59 ok, 0 bad, 0 could not judge$' '^noted, judged by nothing: 3$' \
   '^ok +Sessions working: a click opens it, listing the hidden ones, on screen: open with 5 rows' \
   '^ok +Sessions working: a press on the line closes it, and its release does not reopen it: .*each press on the line' \
   '^ok +Connections: a click 0.6 s after a closing press released off the line opens it' \
@@ -199,7 +226,8 @@ expect_round clean "the extension's menu passes every step in both runs, also wh
   "^default-monitor: the extension's errors in the shell's log: 0 " '^renderer: Created surfaceless renderer' \
   '!^(bad|could-not-judge)' '!a menu left open'
 start_round one-late-step '{"lateTimer": {"number": 4, "lagMs": 150}}' "$PLACE_STEPS"
-expect_round one-late-step 'a step of a sequence that runs late spoils no expected reading' 0 '!^(bad|could-not-judge)'
+expect_round one-late-step 'a step of a sequence that runs late spoils no expected reading' 0 \
+  "^check more-menu: $PLACE_STEPS_COUNT ok, 0 bad, 0 could not judge\$" '!^(bad|could-not-judge)'
 
 # ---------------------------------------------------------------------------
 # A menu that misbehaves: each judgement goes bad
@@ -213,6 +241,24 @@ expect_round no-grab 'a menu open with no grab is bad' 1 \
 start_round lists-too-few '{"listsTooFew": true}' "$PLACE_STEPS"
 expect_round lists-too-few 'a menu that leaves out one its line stands for is bad' 1 \
   '^bad +Sessions working: a click opens it, .*it lists 4 for "\+5 more"'
+start_round lists-wrong-names '{"listsWrongNames": true}' "$PLACE_STEPS"
+expect_round lists-wrong-names 'a menu that lists others than its line stands for, as many of them, is bad' 1 \
+  '^bad +Sessions working: a click opens it, .*it lists \["not [^]]*\], not the hidden \["' '!it lists [0-9]'
+start_round another-lines-menu '{"opensAnotherLinesMenu": true}' "$PLACE_STEPS"
+expect_round another-lines-menu "a click that opens another line's menu is bad" 1 \
+  "^bad +Sessions working: a click opens it, .*: the menu open is not this line's"
+start_round taller-than-work-area '{"menuTallerThanWorkArea": true}' "$PLACE_STEPS"
+expect_round taller-than-work-area 'a menu taller than the work area, on the monitor, is bad' 1 \
+  '^bad +Sessions working: a click opens it, .*it is taller than the work area: 704 > 688' '!stands out of'
+start_round menu-unmapped '{"menuShownAs": {"mapped": false}}' "$PLACE_STEPS"
+expect_round menu-unmapped 'an open menu that is never mapped is bad' 1 \
+  '^bad +Sessions working: a click opens it, .*still so after 20 reads: the menu is open and not shown: mapped false'
+start_round menu-transparent '{"menuShownAs": {"opacity": 0}}' "$PLACE_STEPS"
+expect_round menu-transparent 'an open menu that stays wholly transparent is bad' 1 \
+  '^bad +Sessions working: a click opens it, .*still so after 20 reads: the menu is open and not shown: .*opacity 0,'
+start_round menu-of-no-height '{"menuShownAs": {"height": 0}}' "$PLACE_STEPS"
+expect_round menu-of-no-height 'an open menu of no height is bad' 1 \
+  '^bad +Sessions working: a click opens it, .*still so after 20 reads: the menu is open and not shown: .*at 300x0'
 start_round esc-ignored '{"escIgnored": true}' "$PLACE_STEPS"
 expect_round esc-ignored 'a menu Esc leaves open is bad, and no more clicks are made on its line' 1 \
   '^bad +Sessions working: Esc closes it' '^could-not-judge +Sessions working: a menu left open: it stayed open' \
@@ -220,9 +266,22 @@ expect_round esc-ignored 'a menu Esc leaves open is bad, and no more clicks are 
 start_round keeps-grab '{"keepsGrab": true}' "$PLACE_STEPS"
 expect_round keeps-grab 'a close that keeps the grab is bad' 1 \
   '^bad +Sessions working: Esc closes it and gives the grab back: the shell is still modal \(1\)'
+start_round keeps-stage-grab '{"keepsStageGrab": true}' "$PLACE_STEPS"
+expect_round keeps-stage-grab 'a close that keeps the stage grabbed is bad, the shell not modal' 1 \
+  '^bad +Sessions working: Esc closes it and gives the grab back: the stage is still grabbed by a grab$'
+start_round keeps-action-mode '{"keepsActionMode": true}' "$PLACE_STEPS"
+expect_round keeps-action-mode "a close that keeps a menu's action mode is bad, nothing grabbed" 1 \
+  '^bad +Sessions working: Esc closes it and gives the grab back: the action mode is popup, not normal$'
+start_round leaks-grab '{"leaksGrabAtQuickReopen": true}' "$PLACE_STEPS"
+expect_round leaks-grab 'a grab a click soon after a closing press leaks is bad at the last close' 1 \
+  '^ok +Sessions working: a click 0.6 s after a closing press released off the line opens it' \
+  '^bad +Sessions working: the last Esc closes it .*: the shell is still modal \(2\)'
 start_round close-hides-line '{"closeHidesLine": true}' "$PLACE_STEPS"
 expect_round close-hides-line 'a line gone after its menu closed is bad' 1 \
   '^bad +Sessions working: a click after Esc opens it .*is not on screen'
+start_round close-disarms-line '{"closeDisarmsLine": true}' "$PLACE_STEPS"
+expect_round close-disarms-line 'a line that takes no click after its menu closed is bad' 1 \
+  '^bad +Sessions working: a click after Esc opens it .*takes no click'
 start_round release-reopens '{"releaseReopens": true}' "$PLACE_STEPS"
 expect_round release-reopens 'a closing press whose release opens the menu again is bad' 1 \
   '^bad +Sessions working: a press on the line closes it, .*: read open closed open, not open closed closed' \
@@ -252,11 +311,16 @@ expect_round long-menu-does-not-scroll 'a long menu a wheel does not scroll is b
   '^bad +Sessions working: the long list scrolls under five wheel steps' \
   '^bad +Connections list: the long list scrolls under five wheel steps' \
   '^bad +Connections line: the long list scrolls under five wheel steps'
-start_round extension-errors "$(jq -cn --arg log "$EXTENSION_ERRORS_LOG" '{shellLogSample: $log}')" "$HOVER_STEP"
-expect_round extension-errors 'an error the extension logged is exit 1, with every step ok' 1 \
-  "^small-monitor: the extension's errors in the shell's log: $EXTENSION_ERRORS_LOG_COUNT " \
-  "^default-monitor: the extension's errors in the shell's log: $EXTENSION_ERRORS_LOG_COUNT " \
-  '^extension: .*could not read the cockpit layout' '^check more-menu: 2 ok, 0 bad, 0 could not judge$'
+FAULTY_SHELL_LOG="$WIRING_TMP/shell-log-with-faults.txt"
+{ cat "$EXTENSION_ERRORS_LOG" && printf '%s' "$REPARENTING_WARNINGS"; } >"$FAULTY_SHELL_LOG" \
+  || fatal 'cannot write the log with faults'
+LOG_FAULTS_COUNT=$(( EXTENSION_ERRORS_LOG_COUNT + REPARENTING_WARNINGS_COUNT ))
+start_round extension-errors "$(jq -cn --arg log "$FAULTY_SHELL_LOG" '{shellLogSample: $log}')" "$HOVER_STEP"
+expect_round extension-errors 'an error the extension logged, or a reparenting warning, is bad, with every step ok' 1 \
+  "^bad +small-monitor: the shell's log: $LOG_FAULTS_COUNT error\(s\) of the extension" \
+  "^bad +default-monitor: the shell's log: $LOG_FAULTS_COUNT error\(s\) of the extension" \
+  '^extension: .*could not read the cockpit layout' '^clutter: .*already has a parent' '^clutter: .*needs an alloc' \
+  '^check more-menu: 2 ok, 2 bad, 0 could not judge$' '!errors in the shell'
 
 # ---------------------------------------------------------------------------
 # What could not be read, or came too late: never a pass, never a fault of the menu
@@ -282,6 +346,44 @@ start_round acts-over-the-menu '{"pressDoesNotClose": true}' "$ACTS_OVER_THE_MEN
 expect_round acts-over-the-menu 'a press or a release over the open menu is never sent, so no row is activated' 2 \
   '^could-not-judge +a press over the menu: press at 100 ms: refused a press at .* could activate a row' \
   '^could-not-judge +a release over the menu: release at 300 ms: refused a release .*; released at .* instead'
+start_round opens-twice '{}' "$OPEN_TWICE"
+expect_round opens-twice 'a line whose menu is open already is sent no click, and its open is not judged' 2 \
+  '^ok +the first open' '^could-not-judge +the second open: its menu is still open' '^ok +the close'
+start_round no-hover '{"hoverNeverShows": true}' "$HOVER_STEP"
+expect_round no-hover 'a pointer whose hover never shows could not be judged' 2 '!^(ok|bad)' \
+  '^could-not-judge +after the last close, the pointer reaches the layer .*does not show the hover'
+start_round screenshots-fail '{"screenshotsFail": true}' ''
+expect_round screenshots-fail 'a screenshot that fails could not be judged, and no step is left out or bad for it' 2 \
+  '^could-not-judge +shot sessions-open: not taken: .*the Screenshot call failed' \
+  '^could-not-judge +shot sessions-moving-before: not taken' '^check more-menu: 59 ok, 0 bad, 15 could not judge$' \
+  '!a menu left open'
+start_round lost-reading '{"losesRequest": {"request": "menu-reading", "number": 2}}' "$LONG_LIST_STEPS"
+expect_round lost-reading 'a long list whose menu was not read again once open could not be judged' 2 '!^bad' \
+  "^could-not-judge +Sessions working: the long list's side, scroll and close: .*no answer to menu-reading" \
+  '^ok +Connections list: the long list: Esc closes it'
+start_round closes-itself '{"menuClosesItselfAfterEvals": 3}' "$SESSIONS_CHANGE_STEPS"
+expect_round closes-itself 'a menu that closed by itself is no pass of the rest, nor said to be closed by the move' 2 \
+  "^could-not-judge +Sessions working: the long list's side, scroll and close: .*not read open: no menu open" \
+  '^could-not-judge +Sessions working: where the menu is after its line moved: .*not read open: no menu open' \
+  '!closed by the move' '!^bad'
+start_round lost-escape '{"losesRequest": {"request": "sequence", "number": 3}}' "$SESSIONS_CHANGE_STEPS"
+expect_round lost-escape 'an Esc that was not sent could not be judged' 2 '!^bad' \
+  '^could-not-judge +Sessions working: the long list: Esc closes it .*: nothing says that Esc was sent: no answer' \
+  '^ok +Sessions working: Esc after the move closes it'
+start_round lost-close-reading '{"losesRequest": {"request": "menu-closed", "number": 1}}' "$MOVING_LINE_STEPS"
+expect_round lost-close-reading 'a menu nothing says the move closed, or left open, could not be judged' 2 '!^bad' \
+  '^could-not-judge +Sessions working: the close after the move: no answer to menu-closed' '!closed by the move' \
+  '^ok +Connections list: Esc after the move closes it'
+start_round lost-open-reading '{"losesRequest": {"request": "menu-open", "number": 1}}' "$MOVING_LINE_STEPS"
+expect_round lost-open-reading "a menu left open by a step not judged is closed before the next line's" 2 '!^bad' \
+  '^could-not-judge +Sessions working: the menu open before the line moves' \
+  '^noted +Sessions working: a menu left open' '^ok +Connections list: the menu open before the line moves'
+start_round no-scrolled-view '{"menuHasNoScrolledView": true}' "$LONG_LIST_STEPS"
+expect_round no-scrolled-view 'a scroll that could not be read before the wheel steps could not be judged' 2 '!^bad' \
+  '^could-not-judge +Sessions working: the long list scrolls under five wheel steps: the scroll .* could not be read'
+start_round steps-left-out '{}' "$LONG_LIST_LEFT_OUT"
+expect_round steps-left-out 'steps that silently did not run are no pass' 2 '!^bad' \
+  '^could-not-judge +the whole check: it judged 51 steps, not 59' '^check more-menu: 51 ok, 0 bad, 1 could not judge$'
 start_round moved-line-hides '{"movedLineHides": true}' "$MOVING_LINE_STEPS"
 expect_round moved-line-hides 'a line gone after the move could not be judged, and the close it made is' 2 '!^bad' \
   '^could-not-judge +Sessions working: where the menu is after its line moved: the line is not shown' \
@@ -301,6 +403,10 @@ start_round fixture-ignored '{"ignoresServedFixture": true}' "$LONG_LIST_STEPS"
 expect_round fixture-ignored 'a long list the cockpit never drew could not be judged' 2 '!^(ok|bad)' \
   '^could-not-judge +Sessions working: the long list: the line stands for 5, not 40 or more' \
   '^could-not-judge +Connections line: the long list: the line stands for 4, not 40 or more'
+start_round fixture-not-back '{"ignoresFixturePutBack": true}' "$LONG_LIST_STEPS"
+expect_round fixture-not-back 'a fixture whose put-back the cockpit never drew could not be judged' 2 '!^bad' \
+  '^could-not-judge +Sessions working: the fixture put back: the line stands for 45 .*, not for 5 and shown as before' \
+  '^could-not-judge +Connections line: the fixture put back: the line stands for '
 # One working session leaves that group no "+N more", and no mount ever comes.
 # shellcheck disable=SC2016  # A jq program.
 start_round lines-missing "$(jq -cn --arg program '.state.sources.sessions.rows |= (map(select(.state != "working"))
@@ -317,6 +423,12 @@ start_round start-state-unread '{"evalsFailAfter": 1}' "$HOVER_STEP"
 expect_round start-state-unread 'a start state that could not be read ends the run before its steps' 2 \
   '!pointer reaches' \
   '^could-not-judge +small-monitor: the start: not the state the steps start from: no answer to start-state'
+start_round starts-with-window '{"startsWithWindow": true}' "$HOVER_STEP"
+expect_round starts-with-window 'a window open at the start ends the run before its steps' 2 '!pointer reaches' \
+  '^could-not-judge +small-monitor: the start: not the state the steps start from: .*"windowCount":1'
+start_round starts-grabbed '{"startsGrabbed": true}' "$HOVER_STEP"
+expect_round starts-grabbed 'a shell grabbed at the start ends the run before its steps' 2 '!pointer reaches' \
+  '^could-not-judge +small-monitor: the start: not the state the steps start from: .*the shell is still modal'
 start_round never-active '{"extensionState": 3}' "$HOVER_STEP"
 expect_round never-active 'an extension that never becomes active ends the run before its steps' 2 '!pointer reaches' \
   '^could-not-judge +small-monitor: the start: the extension did not become active: its state is 3'
@@ -337,6 +449,15 @@ start_round unattributed-critical "$(jq -cn --arg log "$UNATTRIBUTED_CRITICAL_LO
   "$HOVER_STEP"
 expect_round unattributed-critical 'a toolkit critical nothing ties to the extension could not be judged' 2 \
   "^could-not-judge +small-monitor: the shell's log: 1 toolkit critical" \
+  "^small-monitor: the extension's errors in the shell's log: 0 "
+TIMED_OUT_CALLS_LOG="$WIRING_TMP/shell-log-with-calls-that-timed-out.txt"
+for call in 'cockpit GetState' 'StartUnit resource-pulse.service'; do
+  printf '(gnome-shell:4242): GNOME Shell-WARNING **: 10:00:00.000: resource-pulse: %s failed: %s\n' "$call" \
+    'Gio.IOErrorEnum: Timeout was reached'
+done >"$TIMED_OUT_CALLS_LOG"
+start_round calls-timed-out "$(jq -cn --arg log "$TIMED_OUT_CALLS_LOG" '{shellLogSample: $log}')" "$HOVER_STEP"
+expect_round calls-timed-out 'a call of the extension that timed out could not be judged' 2 '!^bad' \
+  "^could-not-judge +small-monitor: the shell's log: 2 call\(s\) of the extension that timed out: .*GetState failed" \
   "^small-monitor: the extension's errors in the shell's log: 0 "
 
 # ---------------------------------------------------------------------------
@@ -422,7 +543,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=42
+EXPECTED_ROWS=66
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
