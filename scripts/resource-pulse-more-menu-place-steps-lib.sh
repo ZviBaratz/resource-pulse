@@ -76,8 +76,9 @@ is_menu_of_line_open() {
 #######################################
 # The step of a click that opens a place's menu: once the click ran, a menu that does not open, does not list what its
 # line stands for, is not on screen or holds no grab is bad. With a menu open already, this line's or another's, or with
-# no word on it, no click is made, since it could be a closing press: the step could not be judged. A screenshot that
-# fails is a step of its own, and leaves this one's status as it is.
+# no word on it, no click is made, since it could be a closing press: the step could not be judged, or is bad where the
+# last close was read closed and the menu opened by itself. A screenshot that fails is a step of its own, and leaves
+# this one's status as it is.
 # Arguments:
 #   $1 - LINE_NOT_READ_YET or LINE_READ_BEFORE
 #   $2 - the place, as JSON
@@ -95,7 +96,13 @@ open_by_click() {
         return 1
     fi
     if [[ "$(answer_field isOpen)" == true ]]; then
-        could_not_judge "$step" 'a menu is still open from an earlier step, so no click is made'
+        if [[ "$IS_MENU_READ_CLOSED" == true ]]; then
+            VERDICT="$BAD_VERDICT"
+            DETAIL='a menu opened by itself: the last close was read closed, and nothing was pressed since'
+            judge "$step"
+        else
+            could_not_judge "$step" 'a menu is still open from an earlier step, so no click is made'
+        fi
         return 1
     fi
     if ! line_point "$place" "$line_reading" || ! click_at "$LINE_X" "$LINE_Y"; then
@@ -116,7 +123,7 @@ open_by_click() {
 #   $1 - the step
 #######################################
 expect_closed() {
-    poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed
+    poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed && IS_MENU_READ_CLOSED=true
     judge "$1"
 }
 

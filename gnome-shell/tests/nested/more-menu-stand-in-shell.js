@@ -31,6 +31,7 @@
 //   menuTallerThanWorkArea        the menu is taller than the work area, and on the monitor
 //   menuHasNoScrolledView         the menu holds no scrolled view
 //   menuClosesItselfAfterEvals: <n>   the menu closes by itself <n> Evals after the one that opened it
+//   menuReopensItselfAfterEvals: <n>   the first menu that closed opens again by itself, once, <n> Evals later
 //   releaseReopens                the closing press's release reaches the line and opens the menu again
 //   keepsGrab                     a close leaves the shell modal
 //   keepsStageGrab, keepsActionMode   a close leaves the stage grabbed, or the action mode that of a menu
@@ -126,6 +127,8 @@ const state = {
     isStageGrabKept: false, isActionModeKept: false,
     /** How many times each request of losesRequests was made. */
     lossyRequestCounts: {},
+    /** The first close of a menu: the menu, the Eval's number and whether reopenClosedMenu undid it. */
+    firstClose: null,
     /** The last fixture drawn that is not the one the run started with. */
     changedFixtureText: null,
     /** The open menu: {key, names, rect, scrollValue, fixtureTextAtOpen, openedAtEval}, or null. */
@@ -348,6 +351,7 @@ function layOutCockpit() {
 function closeMenu() {
     if (faults.closeHidesLine || faults.closeDisarmsLine)
         state.spoiltLine = {key: state.menu.key, fixtureText: scene.fixtureText};
+    state.firstClose ??= {menu: state.menu, evalNumber: state.evalCount, isUndone: false};
     state.menu = null;
     if (!faults.keepsGrab && !faults.opensWithNoGrab)
         state.modalCount -= 1;
@@ -360,6 +364,17 @@ function closeOldMenu() {
     const openForEvals = state.menu === null ? 0 : state.evalCount - state.menu.openedAtEval;
     if (openForEvals > 0 && openForEvals >= (faults.menuClosesItselfAfterEvals ?? Infinity))
         closeMenu();
+}
+
+/** With menuReopensItselfAfterEvals, opens the first menu that closed again, once it has been closed for that long. */
+function reopenClosedMenu() {
+    if (state.menu !== null || state.firstClose === null || state.firstClose.isUndone)
+        return;
+    if (state.evalCount - state.firstClose.evalNumber < (faults.menuReopensItselfAfterEvals ?? Infinity))
+        return;
+    state.firstClose.isUndone = true;
+    state.menu = {...state.firstClose.menu, openedAtEval: state.evalCount};
+    state.modalCount += 1;
 }
 
 /** Hides the line a fault hides, or takes its click, for as long as the fixture stays the one that began on. */
@@ -611,6 +626,7 @@ async function answerEval(code) {
         throw new Error('the stand-in shell lost this request');
     scene = layOutCockpit();
     closeOldMenu();
+    reopenClosedMenu();
     applySpoiltLine();
     // The check's own files and one call, as GNOME Shell's Eval runs them.
     const answer = await new Function('Main', 'global', 'GLib', 'imports', 'code',

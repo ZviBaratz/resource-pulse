@@ -198,6 +198,8 @@ docker_apart() {
 # shellcheck disable=SC2317,SC2329  # Called by the traps.
 clean_up() {
     trap '' TERM INT HUP
+    # A signal can come between the start of a docker command and the line that keeps its process id.
+    [[ -n "$DOCKER_CLIENT_PID" ]] || DOCKER_CLIENT_PID="$(jobs -p)"
     [[ -n "$DOCKER_CLIENT_PID" ]] && kill -TERM "$DOCKER_CLIENT_PID" 2>/dev/null
     docker_apart stop -t "$CONTAINER_STOP_SECONDS" "$CONTAINER_NAME"
     [[ -n "$DOCKER_CLIENT_PID" ]] && wait "$DOCKER_CLIENT_PID" 2>/dev/null

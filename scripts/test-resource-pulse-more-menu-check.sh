@@ -296,6 +296,11 @@ expect_round swallows-click 'a click soon after a closing press that opens nothi
   '^bad +Sessions working: a click 0.6 s after a closing press released on .*: read open closed closed closed' \
   '^bad +Sessions working: a click 0.6 s after a closing press released off .*: read open closed closed closed' \
   '^ok +Sessions working: the last Esc closes it'
+start_round reopens-itself '{"menuReopensItselfAfterEvals": 3}' "$PLACE_STEPS"
+expect_round reopens-itself 'a menu that opens by itself after a close read closed is bad, and is sent no click' 1 \
+  '^ok +Sessions working: Esc closes it' \
+  '^bad +Sessions working: a click after Esc opens it .*: a menu opened by itself' \
+  '^noted +Sessions working: a menu left open'
 start_round long-menu-below '{"longMenuBelow": true}' "$LONG_LIST_STEPS"
 expect_round long-menu-below 'a long menu that runs off the monitor below its line is bad, on every line' 1 \
   '^bad +Sessions working: the long list: a click opens it.*stands out of the monitor' \
@@ -558,7 +563,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=69
+EXPECTED_ROWS=70
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

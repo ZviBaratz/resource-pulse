@@ -38,6 +38,8 @@ OK_COUNT=0
 BAD_COUNT=0
 UNJUDGED_COUNT=0
 NOTED_COUNT=0
+# Whether a close was read closed, with nothing sent to the shell since: a menu open then opened by itself.
+IS_MENU_READ_CLOSED=false
 
 #######################################
 # Print a line of the check, and keep it in the records of the run under way.
@@ -169,6 +171,7 @@ shot() {
 #   0 when every step ran
 #######################################
 run_sequence() {
+    IS_MENU_READ_CLOSED=false
     ask sequence "$(jq -cn --argjson steps "$1" --argjson place "${2:-null}" '{steps: $steps, place: $place}')"
     [[ "$VERDICT" == "$OK_VERDICT" ]] || return 1
     poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" sequence-read
