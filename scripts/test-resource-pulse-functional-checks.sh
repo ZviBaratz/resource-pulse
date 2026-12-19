@@ -62,12 +62,16 @@ STAND_IN_END_WAIT_TENTHS=20
 RUNNER_BIN="$WIRING_TMP/runner-bin"
 # docker: `info`, `image inspect` (the images built so far in the case), `build`, `run`, `stop` and `rm`. `build` and
 # `run` edit the checkout, as someone at work in it would; `run` then lists the copy of it that it is given. `stop` can
-# send signals to itself and to the runner that called it, as a Ctrl-C does to both, in the middle of the clean-up.
+# send signals to the runner that called it, in the middle of the clean-up, and ends at them itself, its work not done,
+# where it shares the runner's process group: a Ctrl-C reaches the whole group, and docker's own client takes an INT or
+# a TERM it was started with ignored.
 install_stub "$RUNNER_BIN" docker "$(cat <<'DOCKER_STAND_IN'
 #!/usr/bin/env bash
 set -uo pipefail
 printf '%s\n' "$*" >>"$STAND_IN_CASE_DIR/docker-calls"
 held_fifo="$STAND_IN_CASE_DIR/held"
+# The process group of a process: the third field after its name in /proc/<pid>/stat.
+process_group_of() { sed 's/.*) //' "/proc/$1/stat" | cut -d' ' -f3; }
 case "$1" in
   info) exit "${STAND_IN_INFO_STATUS:-0}" ;;
   image) grep -Fxqs -- "$3" "$STAND_IN_CASE_DIR/images" ;;
@@ -111,7 +115,8 @@ case "$1" in
     exit "${STAND_IN_RUN_STATUS:-0}" ;;
   stop | rm)
     if [[ "$1" == stop && -n "${STAND_IN_SIGNALS_DURING_STOP:-}" ]]; then
-      for signal in $STAND_IN_SIGNALS_DURING_STOP; do kill -"$signal" "$PPID" "$$"; done
+      for signal in $STAND_IN_SIGNALS_DURING_STOP; do kill -"$signal" "$PPID"; done
+      [[ "$(process_group_of "$$")" != "$(process_group_of "$PPID")" ]] || exit 130
       printf 'the stop goes on\n' >>"$STAND_IN_CASE_DIR/docker-calls"
     fi
     # As for a container that is not there, when none is held.
@@ -317,13 +322,14 @@ container_command() { sed -n "\\|^$2\$|,\$p" "$1/run-arguments" | tail -n +2 | t
 # is_stand_in_running <pid> <script>: whether that process is still the stand-in, by the script its bash holds open.
 is_stand_in_running() { [[ "$(readlink "/proc/$1/fd/255" 2>/dev/null)" == "$2" ]]; }
 # end_with_signal <signal> <case folder> <held stand-in's script>: starts SCRIPT_COMMAND, waits until the stand-in is
-# held, sends the script the signal once and waits for its end. Prints its status, whether it ended promptly, and whether
-# the stand-in ended with it. The script has INT at its default, as from a terminal: bash starts what it runs in the
-# background with INT ignored, and a script cannot trap a signal it was started with ignored.
+# held, sends the script the signal once and waits for its end. Prints its status, whether it ended promptly, and
+# whether the stand-in ended with it. The script has the three signals at their defaults, as from a terminal: a script
+# cannot trap a signal it was started with ignored, bash starts what it runs in the background with INT ignored, and
+# nohup starts this table with HUP ignored.
 end_with_signal() {
   local signal="$1" case_dir="$2" stand_in_script="$3" script_pid stand_in_pid='' script_status tenth
   local signalled_at_seconds promptness=late stand_in_fate=running
-  env --default-signal=INT "${SCRIPT_COMMAND[@]}" </dev/null >"$case_dir/output" 2>&1 &
+  env --default-signal=HUP,INT,TERM "${SCRIPT_COMMAND[@]}" </dev/null >"$case_dir/output" 2>&1 &
   script_pid=$!
   for (( tenth = 0; tenth < HELD_WAIT_TENTHS; tenth++ )); do
     [[ ! -s "$case_dir/held-pid" ]] || { stand_in_pid="$(<"$case_dir/held-pid")"; break; }
@@ -501,6 +507,29 @@ check "a TERM, an INT or a HUP while the container runs stops it, removes it and
 check "signals during the clean-up, to docker's stop too, cut nothing short: the container and the copy are removed" \
   "$(STAND_IN_SIGNALS_DURING_STOP='HUP TERM INT' signalled_runner HUP runner-hup-then-more)" \
   "HUP: exit=129 ${ENDED_CLEANLY/<container>|/<container>|the stop goes on|}"
+# Read by the runner's bash before its first line (BASH_ENV): a TERM, once, right before the clean-up's first command,
+# the moment at which no signal is ignored yet unless the trap of an earlier one did so.
+TERM_AT_CLEAN_UP_START="$WIRING_TMP/term-at-clean-up-start.sh"
+cat >"$TERM_AT_CLEAN_UP_START" <<'TERM_AT_CLEAN_UP_START' || fatal 'cannot write what sends a TERM to the clean-up'
+set -o functrace
+send_term_at_clean_up() {
+  [[ "$1" == clean_up ]] || return 0
+  trap - DEBUG
+  printf 'a TERM at the start of the clean-up\n' >>"$STAND_IN_CASE_DIR/docker-calls"
+  kill -TERM "$$"
+}
+trap 'send_term_at_clean_up "${FUNCNAME[0]:-}"' DEBUG
+TERM_AT_CLEAN_UP_START
+new_case runner-term-at-its-end
+TERM_AT_END_CASE="$CASE_DIR"
+BASH_ENV="$TERM_AT_CLEAN_UP_START" run_runner "$TERM_AT_END_CASE" --records "$TERM_AT_END_CASE/records"
+term_after_hup="$(BASH_ENV="$TERM_AT_CLEAN_UP_START" signalled_runner HUP runner-hup-then-term-at-once)"
+term_at_end="at its end: exit=$(<"$TERM_AT_END_CASE/status") calls=$(calls_after_run "$TERM_AT_END_CASE")"
+WHOLE_CLEAN_UP='calls=a TERM at the start of the clean-up|stop -t 6 <container>|rm --force <container>|'
+check "a signal as the clean-up starts skips none of it, after another signal and at the runner's own end" \
+  "$term_after_hup$term_at_end left=[$(leftovers "$TERM_AT_END_CASE")]" \
+  "HUP: exit=129 promptly, what was under way ended; $WHOLE_CLEAN_UP left=[]; $(
+    )at its end: exit=143 $WHOLE_CLEAN_UP left=[]"
 
 new_case runner-term-while-building
 BUILDING_TERM_CASE="$CASE_DIR"
@@ -661,7 +690,7 @@ check "the limits: 900 s for each check and 2400 s for the container of both, ea
   "$(limits_of "$NO_IMAGE_CASE")$(limits_of "$PASS_CASE")" "--kill-after=30 2400 docker|$CHECK_LIMIT$CHECK_LIMIT"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=20
+EXPECTED_ROWS=21
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

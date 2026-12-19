@@ -2907,7 +2907,7 @@ and CI's steps, to every table.
   its TERMs, the exit trap and their own lifetimes.
 - `scripts/test-resource-pulse-more-menu-check.sh` (67 checks): the "+N more" menu's check against a stand-in shell:
   its steps on a menu that behaves and on ones that do not, its exit statuses, and what ends it.
-- `scripts/test-resource-pulse-functional-checks.sh` (20 checks): the functional checks' runner against a stand-in
+- `scripts/test-resource-pulse-functional-checks.sh` (21 checks): the functional checks' runner against a stand-in
   docker, and the script it runs in the container against a stand-in harness: what the container is given, how a check
   is judged, what is kept, and that a signal leaves no container
   ([Functional checks in a container](#functional-checks-in-a-container)).

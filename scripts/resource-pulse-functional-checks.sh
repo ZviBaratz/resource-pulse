@@ -32,7 +32,7 @@
 # what drew; nested-runs/, what each nested shell kept.
 #
 # Exit: 0 every check passed, 1 one found a fault, 2 one could not run or could not judge a step: never a pass
-# Requires: bash, docker (a daemon this user may call), sha256sum, timeout
+# Requires: bash, docker (a daemon this user may call), setsid, sha256sum, timeout
 
 set -uo pipefail
 
@@ -64,7 +64,8 @@ readonly CONTAINER_OOM_SCORE_ADJUSTMENT=500
 # Where the container sees the copy of the checkout and the records.
 readonly CONTAINER_CHECKOUT_PATH=/checkout
 readonly CONTAINER_RECORDS_PATH=/records
-# Over the checks' own limits (15 min each) and their runs' starts and stops, so a check ends by its own, with its records.
+# Over the checks' own limits (15 min each) and their runs' starts and stops, so a check ends by its own, with its
+# records.
 readonly CONTAINER_TIMEOUT_SECONDS=2400
 readonly CONTAINER_KILL_AFTER_SECONDS=30
 # Between the TERM that lets the container keep the records of the check under way and its end.
@@ -178,19 +179,44 @@ copy_checkout() {
 }
 
 #######################################
-# However the script ends: the container gone, first with the time to keep the records of a check under way, and the copy
-# of the checkout removed. The docker command under way is ended too and waited for, so that a signal taken while it was
-# still making the container leaves none: the last removal comes after it. A second signal changes nothing: a closed
-# terminal can send two.
+# Call docker, quietly, where the terminal's signals do not reach it: its client also takes an INT or a TERM it was
+# started with ignored.
+# Arguments:
+#   docker's own
 #######################################
-# shellcheck disable=SC2317,SC2329  # Called by the trap.
+# shellcheck disable=SC2317,SC2329  # Called by the traps.
+docker_apart() {
+    setsid --wait docker "$@" > /dev/null 2>&1
+}
+
+#######################################
+# However the script ends: the container gone, first with the time to keep the records of a check under way, and the
+# copy of the checkout removed. The docker command under way is ended too and waited for, so that a signal taken while
+# it was still making the container leaves none: the last removal comes after it. A signal meanwhile changes nothing: a
+# closed terminal can send two.
+#######################################
+# shellcheck disable=SC2317,SC2329  # Called by the traps.
 clean_up() {
     trap '' TERM INT HUP
     [[ -n "$DOCKER_CLIENT_PID" ]] && kill -TERM "$DOCKER_CLIENT_PID" 2>/dev/null
-    docker stop -t "$CONTAINER_STOP_SECONDS" "$CONTAINER_NAME" > /dev/null 2>&1
+    docker_apart stop -t "$CONTAINER_STOP_SECONDS" "$CONTAINER_NAME"
     [[ -n "$DOCKER_CLIENT_PID" ]] && wait "$DOCKER_CLIENT_PID" 2>/dev/null
-    docker rm --force "$CONTAINER_NAME" > /dev/null 2>&1
+    docker_apart rm --force "$CONTAINER_NAME"
     [[ -n "$CHECKOUT_COPY_PATH" ]] && rm -rf -- "$CHECKOUT_COPY_PATH"
+}
+
+#######################################
+# The trap of a signal. It cleans up itself, and leaves nothing to the EXIT trap: bash runs that one once, so a signal
+# taken when it has begun and ignores none yet would end the script with the clean-up not done.
+# Arguments:
+#   $1 - the status to exit with
+#######################################
+# shellcheck disable=SC2317,SC2329  # Called by the traps.
+end_on_signal() {
+    trap '' TERM INT HUP
+    trap - EXIT
+    clean_up
+    exit "$1"
 }
 
 #######################################
@@ -236,9 +262,9 @@ main() {
     prepare_records
     printf 'records: %s\n' "$RECORDS_PATH"
     trap clean_up EXIT
-    trap 'exit "$EXIT_TERMINATED"' TERM
-    trap 'exit "$EXIT_INTERRUPTED"' INT
-    trap 'exit "$EXIT_HUNG_UP"' HUP
+    trap 'end_on_signal "$EXIT_TERMINATED"' TERM
+    trap 'end_on_signal "$EXIT_INTERRUPTED"' INT
+    trap 'end_on_signal "$EXIT_HUNG_UP"' HUP
     # Copied before the image is built, which can take minutes someone works in.
     copy_checkout
     build_image "$image"
