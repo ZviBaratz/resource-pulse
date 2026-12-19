@@ -74,6 +74,13 @@ is_menu_of_line_open() {
 }
 
 #######################################
+# Keep that the last answer, to menu-reading, has no menu open, where it says so.
+#######################################
+keep_menu_read_closed() {
+    [[ "$(answer_field isOpen)" != false ]] || IS_MENU_READ_CLOSED=true
+}
+
+#######################################
 # The step that finds a menu open which was read closed, with nothing pressed since: bad. The next one to find it open
 # takes it for one left open, so it is one bad step.
 # Arguments:
@@ -150,7 +157,7 @@ close_by_escape() {
 
 #######################################
 # Close with Esc a menu still open after a step, before the next step; a noted line says so, after a bad one where the
-# menu opened by itself.
+# menu opened by itself. With no word on whether one is open, before that Esc or after it, that is a step not judged.
 # Arguments:
 #   $1 - the place, in words
 # Returns:
@@ -158,6 +165,7 @@ close_by_escape() {
 #######################################
 close_left_menu() {
     ask menu-closed
+    [[ "$VERDICT" != "$UNJUDGED_VERDICT" ]] || judge "$1: whether a menu was left open"
     [[ "$VERDICT" == "$PENDING_VERDICT" ]] || return 0
     [[ "$IS_MENU_READ_CLOSED" == false ]] || judge_opened_by_itself "$1: a menu left open"
     press_escape && poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed
@@ -167,8 +175,10 @@ close_left_menu() {
         could_not_judge "$1: a menu left open" 'it stayed open after Esc, so no more clicks are made on this place'
         return 1
     fi
-    VERDICT="$NOTED_VERDICT"
-    DETAIL='a menu was open after a step; Esc closed it before the next one'
+    if [[ "$VERDICT" != "$UNJUDGED_VERDICT" ]]; then
+        VERDICT="$NOTED_VERDICT"
+        DETAIL='a menu was open after a step; Esc closed it before the next one'
+    fi
     judge "$1: a menu left open"
     return 0
 }

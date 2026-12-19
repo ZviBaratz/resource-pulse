@@ -168,12 +168,14 @@ moving_line_steps() {
     # Until the line moves, or is no longer shown: either ends the wait.
     for (( attempt = 0; attempt < FIXTURE_ATTEMPTS; attempt++ )); do
         ask menu-reading "$(place_options "$place")"
+        keep_menu_read_closed
         jq -e --argjson before "${before:-null}" '.verdict == "ok" and .isLineShown and .hiddenCount > 0
             and .lineRect == $before.lineRect' <<< "$ANSWER" > /dev/null 2>&1 || break
         sleep "$POLL_INTERVAL_SECONDS"
     done
     sleep "$SETTLE_SECONDS"
     ask menu-reading "$(place_options "$place")"
+    keep_menu_read_closed
     note_moved_line "$step" "$before" "$shot_prefix-after"
     close_after_move_step "$words"
     put_fixture_back "$place" "$words: the fixture put back after the move" "${count_before:-0}" "$rect_before"
@@ -211,7 +213,8 @@ note_moved_line() {
 
 #######################################
 # The close after a line moved, the menu read open before: by Esc, or by the move itself, which hid the line. Not judged
-# where nothing says whether the menu is still open.
+# where nothing says whether the menu is still open. A menu open now that was read closed since the move opened by
+# itself: it is sent no Esc of a step's own, and close_left_menu calls it bad.
 # Arguments:
 #   $1 - the place, in words
 #######################################
@@ -219,7 +222,9 @@ close_after_move_step() {
     ask menu-closed
     # shellcheck disable=SC2034  # Read by the place-steps library.
     case "$VERDICT" in
-        "$PENDING_VERDICT") close_by_escape "$1: Esc after the move closes it and gives the grab back" ;;
+        "$PENDING_VERDICT")
+            [[ "$IS_MENU_READ_CLOSED" == true ]] \
+                || close_by_escape "$1: Esc after the move closes it and gives the grab back" ;;
         "$OK_VERDICT" | "$BAD_VERDICT")
             judge "$1: closed by the move, the grab given back" && IS_MENU_READ_CLOSED=true ;;
         *) judge "$1: the close after the move" ;;
