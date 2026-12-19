@@ -30,7 +30,7 @@ readonly LATER_CLICK_PAUSE_SECONDS=1.5
 # The point of a line the next press goes to (line_point).
 LINE_X=''
 LINE_Y=''
-# Whether open_by_click's last call made its click: one that finds the menu already open makes none.
+# Whether open_by_click's last call made its click: one that finds a menu open, or cannot tell, makes none.
 IS_OPEN_CLICK_MADE=false
 
 #######################################
@@ -75,8 +75,9 @@ is_menu_of_line_open() {
 
 #######################################
 # The step of a click that opens a place's menu: once the click ran, a menu that does not open, does not list what its
-# line stands for, is not on screen or holds no grab is bad. With the place's own menu open already, no click is made:
-# it would be a closing press. A screenshot that fails is a step of its own, and leaves this one's status as it is.
+# line stands for, is not on screen or holds no grab is bad. With a menu open already, this line's or another's, or with
+# no word on it, no click is made, since it could be a closing press: the step could not be judged. A screenshot that
+# fails is a step of its own, and leaves this one's status as it is.
 # Arguments:
 #   $1 - LINE_NOT_READ_YET or LINE_READ_BEFORE
 #   $2 - the place, as JSON
@@ -89,8 +90,12 @@ open_by_click() {
     local line_reading="$1" place="$2" step="$3" shot_name="${4:-}" menu_box
     IS_OPEN_CLICK_MADE=false
     ask menu-reading "$(place_options "$place")"
-    if is_menu_of_line_open; then
-        could_not_judge "$step" 'its menu is still open from an earlier step, so no click is made'
+    if [[ "$VERDICT" == "$UNJUDGED_VERDICT" ]]; then
+        judge "$step"
+        return 1
+    fi
+    if [[ "$(answer_field isOpen)" == true ]]; then
+        could_not_judge "$step" 'a menu is still open from an earlier step, so no click is made'
         return 1
     fi
     if ! line_point "$place" "$line_reading" || ! click_at "$LINE_X" "$LINE_Y"; then

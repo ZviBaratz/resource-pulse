@@ -60,7 +60,7 @@
 //   timerLagMs: <ms>              each timer runs that much later than it was due
 //   lateTimer: {number, lagMs}    only that timer of an Eval does, counted from 1
 //   evalsFailAfter: <n>           every Eval after the first <n> fails
-//   losesRequest: {request, number}   the Eval that makes this request for the <number>th time fails, and no other
+//   losesRequests: {<request>: <n>}   the Eval that makes such a request for the <n>th time fails, and no other of it
 //   terminatesAtEval: <n>         asks more-menu-stand-in-nested.sh, at that Eval, to send the check a TERM
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
@@ -124,8 +124,8 @@ const state = {
     /** How many grabs the shell holds, as Main.modalCount. */
     modalCount: faults.startsInOverview || faults.startsGrabbed ? 1 : 0,
     isStageGrabKept: false, isActionModeKept: false,
-    /** How many times the request of losesRequest was made. */
-    lossyRequestCount: 0,
+    /** How many times each request of losesRequests was made. */
+    lossyRequestCounts: {},
     /** The last fixture drawn that is not the one the run started with. */
     changedFixtureText: null,
     /** The open menu: {key, names, rect, scrollValue, fixtureTextAtOpen, openedAtEval}, or null. */
@@ -585,12 +585,14 @@ function runTimers() {
     }
 }
 
-/** @returns {boolean} Whether an Eval's code is the one losesRequest has fail. */
+/** @returns {boolean} Whether an Eval's code is one that losesRequests has fail. */
 function isLostRequest(code) {
-    if (faults.losesRequest === undefined || REQUEST_CALL_PATTERN.exec(code)?.[1] !== faults.losesRequest.request)
+    const request = REQUEST_CALL_PATTERN.exec(code)?.[1];
+    const lostNumber = faults.losesRequests?.[request];
+    if (lostNumber === undefined)
         return false;
-    state.lossyRequestCount += 1;
-    return state.lossyRequestCount === faults.losesRequest.number;
+    state.lossyRequestCounts[request] = (state.lossyRequestCounts[request] ?? 0) + 1;
+    return state.lossyRequestCounts[request] === lostNumber;
 }
 
 /**

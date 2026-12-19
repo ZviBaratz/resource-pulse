@@ -348,7 +348,10 @@ expect_round acts-over-the-menu 'a press or a release over the open menu is neve
   '^could-not-judge +a release over the menu: release at 300 ms: refused a release .*; released at .* instead'
 start_round opens-twice '{}' "$OPEN_TWICE"
 expect_round opens-twice 'a line whose menu is open already is sent no click, and its open is not judged' 2 \
-  '^ok +the first open' '^could-not-judge +the second open: its menu is still open' '^ok +the close'
+  '^ok +the first open' '^could-not-judge +the second open: a menu is still open' '^ok +the close'
+start_round lost-reading-before-click '{"losesRequests": {"menu-reading": 2}}' "$OPEN_TWICE"
+expect_round lost-reading-before-click 'a line with no word on whether its menu is open is sent no click either' 2 \
+  '^ok +the first open' '^could-not-judge +the second open: no answer to menu-reading' '^ok +the close' '!^bad'
 start_round no-hover '{"hoverNeverShows": true}' "$HOVER_STEP"
 expect_round no-hover 'a pointer whose hover never shows could not be judged' 2 '!^(ok|bad)' \
   '^could-not-judge +after the last close, the pointer reaches the layer .*does not show the hover'
@@ -357,7 +360,7 @@ expect_round screenshots-fail 'a screenshot that fails could not be judged, and 
   '^could-not-judge +shot sessions-open: not taken: .*the Screenshot call failed' \
   '^could-not-judge +shot sessions-moving-before: not taken' '^check more-menu: 59 ok, 0 bad, 15 could not judge$' \
   '!a menu left open'
-start_round lost-reading '{"losesRequest": {"request": "menu-reading", "number": 2}}' "$LONG_LIST_STEPS"
+start_round lost-reading '{"losesRequests": {"menu-reading": 2}}' "$LONG_LIST_STEPS"
 expect_round lost-reading 'a long list whose menu was not read again once open could not be judged' 2 '!^bad' \
   "^could-not-judge +Sessions working: the long list's side, scroll and close: .*no answer to menu-reading" \
   '^ok +Connections list: the long list: Esc closes it'
@@ -366,18 +369,23 @@ expect_round closes-itself 'a menu that closed by itself is no pass of the rest,
   "^could-not-judge +Sessions working: the long list's side, scroll and close: .*not read open: no menu open" \
   '^could-not-judge +Sessions working: where the menu is after its line moved: .*not read open: no menu open' \
   '!closed by the move' '!^bad'
-start_round lost-escape '{"losesRequest": {"request": "sequence", "number": 3}}' "$SESSIONS_CHANGE_STEPS"
+start_round lost-escape '{"losesRequests": {"sequence": 3}}' "$SESSIONS_CHANGE_STEPS"
 expect_round lost-escape 'an Esc that was not sent could not be judged' 2 '!^bad' \
   '^could-not-judge +Sessions working: the long list: Esc closes it .*: nothing says that Esc was sent: no answer' \
   '^ok +Sessions working: Esc after the move closes it'
-start_round lost-close-reading '{"losesRequest": {"request": "menu-closed", "number": 1}}' "$MOVING_LINE_STEPS"
+start_round lost-close-reading '{"losesRequests": {"menu-closed": 1}}' "$MOVING_LINE_STEPS"
 expect_round lost-close-reading 'a menu nothing says the move closed, or left open, could not be judged' 2 '!^bad' \
   '^could-not-judge +Sessions working: the close after the move: no answer to menu-closed' '!closed by the move' \
   '^ok +Connections list: Esc after the move closes it'
-start_round lost-open-reading '{"losesRequest": {"request": "menu-open", "number": 1}}' "$MOVING_LINE_STEPS"
+start_round lost-open-reading '{"losesRequests": {"menu-open": 1}}' "$MOVING_LINE_STEPS"
 expect_round lost-open-reading "a menu left open by a step not judged is closed before the next line's" 2 '!^bad' \
   '^could-not-judge +Sessions working: the menu open before the line moves' \
   '^noted +Sessions working: a menu left open' '^ok +Connections list: the menu open before the line moves'
+start_round lost-twice-in-a-row '{"losesRequests": {"menu-open": 1, "menu-closed": 1}}' "$MOVING_LINE_STEPS"
+expect_round lost-twice-in-a-row "another line's menu, left open with no word on it, is no fault of the next line" 2 \
+  '^could-not-judge +Sessions working: the menu open before the line moves: no answer to menu-open' '!^bad' \
+  '^could-not-judge +Connections list: the menu open before the line moves: a menu is still open from an earlier' \
+  '^noted +Connections list: a menu left open'
 start_round no-scrolled-view '{"menuHasNoScrolledView": true}' "$LONG_LIST_STEPS"
 expect_round no-scrolled-view 'a scroll that could not be read before the wheel steps could not be judged' 2 '!^bad' \
   '^could-not-judge +Sessions working: the long list scrolls under five wheel steps: the scroll .* could not be read'
@@ -550,7 +558,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=67
+EXPECTED_ROWS=69
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
