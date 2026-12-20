@@ -17,6 +17,8 @@ const MORE_MENU_SOURCE_FILE = 'moreMenu.js';
 const COLUMNS_SOURCE_FILE = 'sessionsTileColumns.js';
 const CONNECTIONS_TILE_SOURCE_FILE = 'connectionsTile.js';
 const TILE_BASE_SOURCE_FILE = 'cockpitTileBase.js';
+/** The class GNOME's PopupMenu gives its box, which the theme draws a menu's background, border and padding by. */
+const MENU_BOX_STYLE_CLASS = 'popup-menu-content';
 /** The stand-in shell's animations, by GNOME's BoxPointer.PopupAnimation names. */
 const POPUP_ANIMATION = Object.freeze({NONE: 'none', FULL: 'full'});
 /** The stand-in shell's work area and its "+N more" line, in physical pixels: more room above the line than below. */
@@ -294,11 +296,14 @@ function standInShell() {
             this.emit('activate');
         }
     }
-    /** GNOME's PopupMenu, as far as moreMenu.js reaches: its box in its box pointer's bin, and its open state. */
+    /**
+     * GNOME's PopupMenu, as far as moreMenu.js reaches: its box, which carries the class the theme draws a menu's
+     * background, border and padding by, in its box pointer's bin, and its open state.
+     */
     class PopupMenu extends StandInActor {
         constructor(sourceActor, arrowAlignment, arrowSide) {
             super({sourceActor, arrowAlignment, arrowSide, isOpen: false, openedWith: null, isDestroyed: false});
-            this.box = new StandInActor({name: 'box'});
+            this.box = new StandInActor({name: 'box', style_class: MENU_BOX_STYLE_CLASS});
             const bin = {child: this.box, set_child: child => {
                 bin.child = child;
             }};
@@ -448,8 +453,8 @@ function openedMenu() {
 
 test('moreMenu.js: nothing is built before a click; a click opens a menu of exactly its entries in order, each ' +
     'with its mark, under a manager of its own, on the stage above every window, pointing at the line, at once with ' +
-    'no animation, its rows in a scrolled view held to the room on the larger side of its line; a click with no ' +
-    'entry opens nothing', () => {
+    'no animation, its rows in a scrolled view held to the room on the larger side of its line, with the ' +
+    'theme\'s menu box drawn around that view; a click with no entry opens nothing', () => {
     const idleShell = standInShell();
     const idleMenu = new idleShell.MoreMenu();
     idleMenu.open({sourceActor: new StandInActor(), entries: [], onEntryActivated: () => {}});
@@ -463,13 +468,16 @@ test('moreMenu.js: nothing is built before a click; a click opens a menu of exac
         takesAClick: menu.box.children.map(row => row.reactive), isManaged: menu.manager !== undefined,
         grabs: shell.grabCount, onTheStage: menu.actor.parent === shell.uiGroup, pointsAt: menu.sourceActor === line,
         openedWith: menu.openedWith, scrolls: scrollView.child === menu.box && scrollView.vscrollbar_policy,
-        style: menu.actor.style,
+        style: menu.actor.style, scrolledViewStyleClass: scrollView.style_class,
+        rowsBoxStyleClass: menu.box.style_class,
     }, {
         builtIdle: 0, openIdle: false, made: 1, isOpen: true,
         rows: [['first', '3m', '1.2 GB'], ['second'], ['third', '40s']], marks: ['mark-one', 'mark-two', 'mark-three'],
         takesAClick: [true, false, true], isManaged: true, grabs: 1, onTheStage: true, pointsAt: true,
         // Below the line: 2464 - 1534 - 8 = 922; above: 1500 - 64 - 8 - 1 = 1427, less 10, halved, rounded down.
         openedWith: 'none', scrolls: 'automatic', style: 'max-height: 708px;',
+        // The theme's box is drawn around the scrolled view, its scrollbar inside, and not again around the rows.
+        scrolledViewStyleClass: MENU_BOX_STYLE_CLASS, rowsBoxStyleClass: null,
     });
 });
 
