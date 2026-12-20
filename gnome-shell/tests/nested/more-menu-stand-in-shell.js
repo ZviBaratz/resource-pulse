@@ -694,8 +694,11 @@ async function answerEval(code) {
 
 // Both held open for reading and writing, so neither this process nor a request waits for the other end to open.
 const openPipe = name => Gio.File.new_for_path(`${runDirectory}/${name}`).open_readwrite(null);
-const requestLines = new Gio.DataInputStream({base_stream: openPipe('requests').get_input_stream()});
-const replyStream = openPipe('replies').get_output_stream();
+// Each pipe is kept by a name of its own: once nothing holds it, the garbage collector closes it and its streams.
+const requestPipe = openPipe('requests');
+const replyPipe = openPipe('replies');
+const requestLines = new Gio.DataInputStream({base_stream: requestPipe.get_input_stream()});
+const replyStream = replyPipe.get_output_stream();
 const sendLine = line => replyStream.write_all(new TextEncoder().encode(`${line}\n`), null);
 
 sendLine('ready');
