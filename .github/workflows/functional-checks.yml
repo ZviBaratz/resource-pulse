@@ -20,7 +20,6 @@ on:
       - 'gnome-shell/tests/nested/**'
       - 'gnome-shell/tests/nested-container/**'
       - 'scripts/resource-pulse-functional-checks*.sh'
-      - 'scripts/resource-pulse-more-menu-*.sh'
       - 'scripts/resource-pulse-nested.sh'
       - 'scripts/resource-pulse-nested-wait-lib.sh'
 
@@ -36,8 +35,8 @@ jobs:
   functional-checks:
     name: Cockpit in a real GNOME Shell
     runs-on: ubuntu-latest
-    # The image takes some minutes to build and each check is ended after 15 by its own limit.
-    timeout-minutes: 60
+    # The image takes some minutes to build, and the runner ends its container after 20.
+    timeout-minutes: 45
     env:
       RECORDS_PATH: ${{ github.workspace }}/functional-check-records
     steps:

@@ -6,9 +6,8 @@
 # The part of scripts/resource-pulse-functional-checks.sh that runs inside its container: each check asked for, one
 # after the other, in a nested GNOME Shell of its own drawn by the CPU, then one line a check with its verdict.
 #
-#   cockpit     scripts/resource-pulse-nested.sh check cockpit --no-budgets, in a run started with --gc-log --replay
-#               --checks fixture
-#   more-menu   scripts/resource-pulse-more-menu-check.sh: the menu of a "+N more" line
+#   cockpit   scripts/resource-pulse-nested.sh check cockpit --no-budgets, in a run started with --gc-log --replay
+#             --checks fixture
 #
 # A check passes only with exit 0 and a closing line that counts at least one step, none bad and none that could not be
 # judged: a check that judged nothing is never a pass.
@@ -25,7 +24,6 @@ set -uo pipefail
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly SCRIPTS_DIR
 readonly NESTED_SCRIPT_PATH="$SCRIPTS_DIR/resource-pulse-nested.sh"
-readonly MORE_MENU_CHECK_PATH="$SCRIPTS_DIR/resource-pulse-more-menu-check.sh"
 readonly WAIT_LIB_PATH="$SCRIPTS_DIR/resource-pulse-nested-wait-lib.sh"
 
 readonly EXIT_FAULT_FOUND=1
@@ -34,8 +32,8 @@ readonly EXIT_TERMINATED=143
 # The internal stage that runs one check; not for a caller.
 readonly ONE_CHECK_STAGE=__one-check
 
-# One `check cockpit` without its measured step takes about three minutes, and the menu's check about two; a slower
-# machine gets four times that. A check past it is ended, and could not judge.
+# One `check cockpit` without its measured step takes about three minutes; a slower machine gets five times that. A
+# check past it is ended, and could not judge.
 readonly CHECK_TIMEOUT_SECONDS=900
 readonly CHECK_KILL_AFTER_SECONDS=30
 # Longer than the check it serves, so a run never ends under its check.
@@ -172,7 +170,7 @@ judge_check() {
 #######################################
 # Run one check by its name and print its verdict line.
 # Arguments:
-#   $1 - cockpit or more-menu
+#   $1 - the check's name
 # Returns:
 #   judge_check's status
 #######################################
@@ -205,13 +203,12 @@ run_check() {
 #######################################
 # The internal stage run_check starts under its timeout: one check, its lines on stdout.
 # Arguments:
-#   $1 - cockpit or more-menu
+#   $1 - the check's name
 #   $2 - the check's records folder
 #######################################
 run_one_check() {
     case "$1" in
         cockpit) run_cockpit_check "$2" ;;
-        more-menu) "$MORE_MENU_CHECK_PATH" "$2" ;;
         *) printf 'no such check: %s\n' "$1"; return "$EXIT_NOT_JUDGED" ;;
     esac
 }

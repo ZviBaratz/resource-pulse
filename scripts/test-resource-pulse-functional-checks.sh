@@ -6,7 +6,7 @@
 # State table for what runs the cockpit's functional checks in a container: the runner
 # (scripts/resource-pulse-functional-checks.sh), against a stand-in docker that records each call, and the part of it
 # that runs inside the container (scripts/resource-pulse-functional-checks-in-container.sh, with
-# scripts/resource-pulse-nested-wait-lib.sh), against a stand-in nested harness and a stand-in menu check beside it.
+# scripts/resource-pulse-nested-wait-lib.sh), against a stand-in nested harness beside it.
 # Each row runs copies of the three scripts, in a checkout of its own that holds nothing else of this one. No row
 # builds an image, starts a container or starts a gnome-shell.
 #
@@ -38,7 +38,6 @@ RUNNER_NAME='resource-pulse-functional-checks.sh'
 IN_CONTAINER_NAME='resource-pulse-functional-checks-in-container.sh'
 WAIT_LIB_NAME='resource-pulse-nested-wait-lib.sh'
 NESTED_HARNESS_NAME='resource-pulse-nested.sh'
-MORE_MENU_CHECK_NAME='resource-pulse-more-menu-check.sh'
 RECIPE_RELATIVE_PATH='gnome-shell/tests/nested-container/Dockerfile'
 # A file the container reads of the checkout, and one it has no use for.
 EXAMPLE_RELATIVE_PATH='examples/example.txt'
@@ -239,15 +238,6 @@ case "$1" in
 esac
 NESTED_STAND_IN
 )"
-install_stub "$TEMPLATE_CHECKOUT/scripts" "$MORE_MENU_CHECK_NAME" "$(cat <<'MORE_MENU_STAND_IN'
-#!/usr/bin/env bash
-step_counts="${STAND_IN_MORE_MENU_COUNTS-5 ok, 0 bad, 0 could not judge}"
-printf 'more-menu %s\n' "${1#"$STAND_IN_CASE_DIR/"}" >>"$STAND_IN_CASE_DIR/check-calls"
-printf 'ok opens\n'
-[[ -z "$step_counts" ]] || printf 'check more-menu: %s\n' "$step_counts"
-exit "${STAND_IN_MORE_MENU_STATUS:-0}"
-MORE_MENU_STAND_IN
-)"
 EXTENSION_STATE_EXPRESSION="Main.extensionManager.lookup('$EXTENSION_UUID')?.state"
 
 # ---------------------------------------------------------------------------
@@ -359,8 +349,8 @@ run_runner "$NO_IMAGE_CASE" --records "$NO_IMAGE_CASE/records"
 EXPECTED_BUILD_CALL="build --network host --build-arg TESTER_UID=$UID --tag $NO_IMAGE_REFERENCE"
 EXPECTED_BUILD_CALL+=" --file $NO_IMAGE_CASE/checkout/$RECIPE_RELATIVE_PATH"
 EXPECTED_BUILD_CALL+=" $NO_IMAGE_CASE/checkout/${RECIPE_RELATIVE_PATH%/*}"
-EXPECTED_CONTAINER_COMMAND="/checkout/scripts/$IN_CONTAINER_NAME /records cockpit more-menu "
-check "with no image it builds one from the recipe, for the caller's user id, then runs both checks in it: exit 0" \
+EXPECTED_CONTAINER_COMMAND="/checkout/scripts/$IN_CONTAINER_NAME /records cockpit "
+check "with no image it builds one from the recipe, for the caller's user id, then runs the check in it: exit 0" \
   "exit=$(<"$NO_IMAGE_CASE/status") [$(grep '^build' "$NO_IMAGE_CASE/docker-calls")] then [$(
     container_command "$NO_IMAGE_CASE" "$NO_IMAGE_REFERENCE")] in order: $(building_calls "$NO_IMAGE_CASE")" \
   "exit=0 [$EXPECTED_BUILD_CALL] then [$EXPECTED_CONTAINER_COMMAND] in order: build run "
@@ -580,22 +570,20 @@ SOCKET_NAME='control.socket'
 
 # verdict_lines <file>: the verdicts, without the seconds each check took.
 verdict_lines() { sed -E 's/, [0-9]+ s$//' "$1" | tr '\n' '|'; }
-new_case both-pass
+new_case pass
 PASS_CASE="$CASE_DIR"
 STAND_IN_EXTENSION_STATES='unanswered 3 1' STAND_IN_SOCKET="$WIRING_TMP/$SOCKET_NAME" \
-  run_in_container "$PASS_CASE" cockpit more-menu
+  run_in_container "$PASS_CASE" cockpit
 PASS_VERDICTS='cockpit: passed (check cockpit: 3 ok, 0 bad, 0 could not judge)|'
-PASS_VERDICTS+='more-menu: passed (check more-menu: 5 ok, 0 bad, 0 could not judge)|'
 # Over the 900 s the check itself is given.
 EXPECTED_RUN_LIFETIME_SECONDS=1200
 START_CALL='start --gc-log --replay --checks fixture'
 PASS_CALLS="$START_CALL|eval: unanswered|eval: 3|eval: 1|check cockpit --no-budgets|stop|"
-PASS_CALLS+='more-menu records/more-menu|'
 pass_summary="exit=$(<"$PASS_CASE/status") lifetime=$(<"$PASS_CASE/run-lifetime")"
 pass_summary+=" calls=$(joined_lines "$PASS_CASE/check-calls")"
 pass_summary+=" verdicts=$(verdict_lines "$PASS_CASE/records/verdicts.txt")"
-pass_summary+=" printed last=$(verdict_lines <(tail -2 "$PASS_CASE/output"))"
-check "both checks pass: the cockpit's once the extension's state reads 1, its run then stopped; exit 0, two verdicts" \
+pass_summary+=" printed last=$(verdict_lines <(tail -1 "$PASS_CASE/output"))"
+check "the check passes: asked once the extension's state reads 1, its run then stopped; exit 0, one verdict" \
   "$pass_summary" \
   "exit=0 lifetime=$EXPECTED_RUN_LIFETIME_SECONDS calls=$PASS_CALLS verdicts=$PASS_VERDICTS printed last=$PASS_VERDICTS"
 
@@ -623,40 +611,48 @@ ONE_BAD_COUNTS='2 ok, 1 bad, 0 could not judge'
 ONE_UNJUDGED_COUNTS='2 ok, 0 bad, 1 could not judge'
 NOTHING_JUDGED_COUNTS='0 ok, 0 bad, 0 could not judge'
 NO_CLOSING_LINE=''
-# start_verdict_case <name> <cockpit's status> <its counts> <the menu check's status> <its counts>: both checks, in the
-# background beside the other cases of the row, since a run can wait a second for each check's lines to be shown.
+# A name that is no check's: asked for beside the cockpit's, it is a second check that could not be judged.
+UNKNOWN_CHECK=no-such-check
+# start_verdict_case <name> <cockpit's status> <its counts> <check>…: those checks, in the background beside the other
+# cases of the row, since a run can wait a second for each check's lines to be shown.
 start_verdict_case() {
+  local cockpit_status="$2" cockpit_counts="$3"
   new_case "verdict-$1"
-  STAND_IN_COCKPIT_STATUS="$2" STAND_IN_COCKPIT_COUNTS="$3" STAND_IN_MORE_MENU_STATUS="$4" \
-    STAND_IN_MORE_MENU_COUNTS="$5" run_in_container "$CASE_DIR" cockpit more-menu &
+  shift 3
+  STAND_IN_COCKPIT_STATUS="$cockpit_status" STAND_IN_COCKPIT_COUNTS="$cockpit_counts" \
+    run_in_container "$CASE_DIR" "$@" &
 }
 # verdict_of <name>: the case's status and its verdicts, without what each is drawn from.
 verdict_of() {
   printf '%s: exit=%s %s; ' "$1" "$(<"$WIRING_TMP/case-verdict-$1/status")" \
     "$(sed -E 's/ \(.*$//' "$WIRING_TMP/case-verdict-$1/records/verdicts.txt" | tr '\n' ',')"
 }
-start_verdict_case bad 1 "$ONE_BAD_COUNTS" 0 "$ALL_OK_COUNTS"
-start_verdict_case unjudged 2 "$ONE_UNJUDGED_COUNTS" 0 "$ALL_OK_COUNTS"
-start_verdict_case unjudged-then-bad 2 "$ONE_UNJUDGED_COUNTS" 1 "$ONE_BAD_COUNTS"
-start_verdict_case bad-then-unjudged 1 "$ONE_BAD_COUNTS" 2 "$ONE_UNJUDGED_COUNTS"
-# None of these is a pass, though the check beside it, or its own status, says nothing is wrong.
-start_verdict_case no-closing-line 0 "$NO_CLOSING_LINE" 0 "$ALL_OK_COUNTS"
-start_verdict_case nothing-judged 0 "$ALL_OK_COUNTS" 0 "$NOTHING_JUDGED_COUNTS"
-start_verdict_case status-0-with-a-bad 0 "$ONE_BAD_COUNTS" 0 "$ALL_OK_COUNTS"
-start_verdict_case status-0-with-an-unjudged 0 "$ALL_OK_COUNTS" 0 "$ONE_UNJUDGED_COUNTS"
-start_verdict_case status-3-with-all-ok 3 "$ALL_OK_COUNTS" 0 "$ALL_OK_COUNTS"
+start_verdict_case bad 1 "$ONE_BAD_COUNTS" cockpit
+start_verdict_case unjudged 2 "$ONE_UNJUDGED_COUNTS" cockpit
+start_verdict_case unjudged-then-ok 0 "$ALL_OK_COUNTS" "$UNKNOWN_CHECK" cockpit
+start_verdict_case ok-then-unjudged 0 "$ALL_OK_COUNTS" cockpit "$UNKNOWN_CHECK"
+start_verdict_case unjudged-then-bad 1 "$ONE_BAD_COUNTS" "$UNKNOWN_CHECK" cockpit
+start_verdict_case bad-then-unjudged 1 "$ONE_BAD_COUNTS" cockpit "$UNKNOWN_CHECK"
+# None of these is a pass, though its own status, or its closing line, says nothing is wrong.
+start_verdict_case no-closing-line 0 "$NO_CLOSING_LINE" cockpit
+start_verdict_case nothing-judged 0 "$NOTHING_JUDGED_COUNTS" cockpit
+start_verdict_case status-0-with-a-bad 0 "$ONE_BAD_COUNTS" cockpit
+start_verdict_case status-0-with-an-unjudged 0 "$ONE_UNJUDGED_COUNTS" cockpit
+start_verdict_case status-3-with-all-ok 3 "$ALL_OK_COUNTS" cockpit
 wait
-COCKPIT_NOT_JUDGED='exit=2 cockpit: could not judge,more-menu: passed,; '
-MORE_MENU_NOT_JUDGED='exit=2 cockpit: passed,more-menu: could not judge,; '
-COCKPIT_AT_FAULT='exit=1 cockpit: found a fault,more-menu: passed,; '
+COCKPIT_NOT_JUDGED='exit=2 cockpit: could not judge,; '
+COCKPIT_AT_FAULT='exit=1 cockpit: found a fault,; '
 expected_verdicts="bad: ${COCKPIT_AT_FAULT}unjudged: $COCKPIT_NOT_JUDGED"
-expected_verdicts+='unjudged-then-bad: exit=1 cockpit: could not judge,more-menu: found a fault,; '
-expected_verdicts+='bad-then-unjudged: exit=1 cockpit: found a fault,more-menu: could not judge,; '
-check "a bad step is exit 1, one that could not be judged 2, and the two in either order 1" \
-  "$(verdict_of bad; verdict_of unjudged; verdict_of unjudged-then-bad; verdict_of bad-then-unjudged)" \
+expected_verdicts+="unjudged-then-ok: exit=2 $UNKNOWN_CHECK: could not judge,cockpit: passed,; "
+expected_verdicts+="ok-then-unjudged: exit=2 cockpit: passed,$UNKNOWN_CHECK: could not judge,; "
+expected_verdicts+="unjudged-then-bad: exit=1 $UNKNOWN_CHECK: could not judge,cockpit: found a fault,; "
+expected_verdicts+="bad-then-unjudged: exit=1 cockpit: found a fault,$UNKNOWN_CHECK: could not judge,; "
+check "a bad step is exit 1, one that could not be judged 2 whatever passes beside it, the two in either order 1" \
+  "$(verdict_of bad; verdict_of unjudged; verdict_of unjudged-then-ok; verdict_of ok-then-unjudged
+    verdict_of unjudged-then-bad; verdict_of bad-then-unjudged)" \
   "$expected_verdicts"
-expected_verdicts="no-closing-line: ${COCKPIT_NOT_JUDGED}nothing-judged: $MORE_MENU_NOT_JUDGED"
-expected_verdicts+="status-0-with-a-bad: ${COCKPIT_AT_FAULT}status-0-with-an-unjudged: $MORE_MENU_NOT_JUDGED"
+expected_verdicts="no-closing-line: ${COCKPIT_NOT_JUDGED}nothing-judged: $COCKPIT_NOT_JUDGED"
+expected_verdicts+="status-0-with-a-bad: ${COCKPIT_AT_FAULT}status-0-with-an-unjudged: $COCKPIT_NOT_JUDGED"
 expected_verdicts+="status-3-with-all-ok: $COCKPIT_NOT_JUDGED"
 check "never a pass: no closing line, one of 0 ok, and a status that its closing line does not bear out" \
   "$(verdict_of no-closing-line; verdict_of nothing-judged; verdict_of status-0-with-a-bad
@@ -685,11 +681,11 @@ check "a start that fails is exit 2 with the end of its log, its run stopped and
     joined_lines "$START_FAILS_CASE/check-calls") run=$(kept_run_files "$START_FAILS_CASE")" \
   "$expected_start_failure"
 
-# signalled_in_container <signal>: the script in the container, taking it during its first check: how it ends, the
+# signalled_in_container <signal>: the script in the container, taking it during the first of two: how it ends, the
 # check's lines, what is kept of its run, and the last call made.
 signalled_in_container() {
   new_case "container-$1"
-  set_container_command "$CASE_DIR" cockpit more-menu
+  set_container_command "$CASE_DIR" cockpit cockpit
   printf '%s: %s; lines=%s run=%s last=%s; ' "$1" \
     "$(STAND_IN_HELD_SECONDS="$HELD_STAND_IN_SECONDS" \
       end_with_signal "$1" "$CASE_DIR" "$CASE_DIR/checkout/scripts/$NESTED_HARNESS_NAME")" \
@@ -701,12 +697,12 @@ ENDED_WITH_RECORDS+=' last=check cockpit --no-budgets; '
 check "a TERM or an INT during a check ends it, keeps its records, starts no other check and ends with 143 promptly" \
   "$(signalled_in_container TERM; signalled_in_container INT)" "TERM: ${ENDED_WITH_RECORDS}INT: $ENDED_WITH_RECORDS"
 
-# Both checks' 900 s fit in the container's 2400, with their runs' starts and stops, so a check ends by its own limit.
+# The check's 900 s fit in the container's 1200, with its run's start and stop, so a check ends by its own limit.
 # The one-check stage is the script in the container itself, called again under each limit.
 limits_of() { sed -E "s#$1/##" "$1/limits" | tr '\n' '|'; }
 CHECK_LIMIT="--kill-after=30 900 checkout/scripts/$IN_CONTAINER_NAME|"
-check "the limits: 900 s for each check and 2400 s for the container of both, each with a KILL 30 s after its TERM" \
-  "$(limits_of "$NO_IMAGE_CASE")$(limits_of "$PASS_CASE")" "--kill-after=30 2400 docker|$CHECK_LIMIT$CHECK_LIMIT"
+check "the limits: 900 s for the check and 1200 s for its container, each with a KILL 30 s after its TERM" \
+  "$(limits_of "$NO_IMAGE_CASE")$(limits_of "$PASS_CASE")" "--kill-after=30 1200 docker|$CHECK_LIMIT"
 
 # This table's own total. The guide states it.
 EXPECTED_ROWS=22

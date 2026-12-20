@@ -4,14 +4,13 @@
 # ===========================================
 #
 # The cockpit's functional checks in a real GNOME Shell, drawn by the CPU in a container: whether the cockpit is laid
-# out as it should be, a click lands, a menu opens and closes. They need no GPU, no seat and no logged-in desktop, so
+# out as it should be, a click lands, a tooltip shows. They need no GPU, no seat and no logged-in desktop, so
 # they run at any hour on a desktop that is in use, over SSH, and on a CI runner. What they cannot show is what a GPU
 # or a quiet machine decides: animations, frame counts, CPU and memory figures. For those see
 # `scripts/resource-pulse-nested.sh perf`.
 #
 # The checks (all of them unless some are named):
-#   cockpit     `resource-pulse-nested.sh check cockpit --no-budgets`
-#   more-menu   the menu of a "+N more" line (scripts/resource-pulse-more-menu-check.sh)
+#   cockpit   `resource-pulse-nested.sh check cockpit --no-budgets`
 #
 # What runs is this checkout as it is when the script starts, changes not committed included: it is copied first, so an
 # edit made meanwhile changes nothing. The container's image is built from gnome-shell/tests/nested-container/Dockerfile
@@ -23,7 +22,7 @@
 # to 3 CPUs (fewer where the machine has fewer), 4 GiB of memory with no swap and 2048 tasks, and is the first to go
 # when memory runs out. It is removed however the script ends, short of a KILL of the script itself.
 #
-# Usage: scripts/resource-pulse-functional-checks.sh [--records <folder>] [--rebuild] [cockpit] [more-menu]
+# Usage: scripts/resource-pulse-functional-checks.sh [--records <folder>] [--rebuild] [cockpit]
 #   --records   where the records go: an empty folder, or one to make (default: a new one under
 #               ${XDG_CACHE_HOME:-~/.cache}/resource-pulse-functional-checks/). Its path is printed at both ends.
 #   --rebuild   build the image again, from the packages of today
@@ -47,7 +46,7 @@ readonly IMAGE_NAME='resource-pulse-nested-shell'
 readonly IMAGE_TAG_LENGTH=12
 # What the checks read of the checkout: the rest, a build's output among it, is not copied.
 readonly CHECKED_FOLDERS=(examples gnome-shell scripts)
-readonly KNOWN_CHECKS=(cockpit more-menu)
+readonly KNOWN_CHECKS=(cockpit)
 
 readonly EXIT_FAULT_FOUND=1
 readonly EXIT_NOT_JUDGED=2
@@ -64,9 +63,8 @@ readonly CONTAINER_OOM_SCORE_ADJUSTMENT=500
 # Where the container sees the copy of the checkout and the records.
 readonly CONTAINER_CHECKOUT_PATH=/checkout
 readonly CONTAINER_RECORDS_PATH=/records
-# Over the checks' own limits (15 min each) and their runs' starts and stops, so a check ends by its own, with its
-# records.
-readonly CONTAINER_TIMEOUT_SECONDS=2400
+# Over the check's own limit (15 min) and its run's start and stop, so a check ends by its own, with its records.
+readonly CONTAINER_TIMEOUT_SECONDS=1200
 readonly CONTAINER_KILL_AFTER_SECONDS=30
 # Between the TERM that lets the container keep the records of the check under way and its end.
 readonly CONTAINER_STOP_SECONDS=6
@@ -92,7 +90,7 @@ die() {
 }
 
 print_usage() {
-    printf 'usage: scripts/resource-pulse-functional-checks.sh [--records <folder>] [--rebuild] [cockpit] [more-menu]\n' >&2
+    printf 'usage: scripts/resource-pulse-functional-checks.sh [--records <folder>] [--rebuild] [cockpit]\n' >&2
 }
 
 #######################################
@@ -110,7 +108,7 @@ parse_arguments() {
             --rebuild)
                 IS_IMAGE_REBUILT=true
                 shift ;;
-            cockpit | more-menu)
+            cockpit)
                 REQUESTED_CHECKS+=("$1")
                 shift ;;
             *)

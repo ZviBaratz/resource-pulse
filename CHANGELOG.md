@@ -36,8 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The cockpit's functional checks run in a real GNOME Shell in a container, with no GPU, no seat and no logged-in
   desktop: `scripts/resource-pulse-functional-checks.sh` runs `check cockpit` without its measured step
-  (`--no-budgets`, new) and a new check of the "+N more" menu, and CI runs both on a pull request that touches the
-  extension. Nothing installed changes.
+  (`--no-budgets`, new), and CI runs the same on a pull request that touches the extension. Nothing installed changes.
 
 ### Changed
 

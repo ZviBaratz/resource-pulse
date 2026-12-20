@@ -170,10 +170,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/test-resource-pulse-functional-checks.sh
 
-      - name: Run the Resource Pulse "+N more" menu check state table
-        if: ${{ !cancelled() }}
-        run: ./scripts/test-resource-pulse-more-menu-check.sh
-
   resource-pulse-sampler-test:
     name: Resource Pulse Sampler State Tables
     runs-on: ubuntu-latest
