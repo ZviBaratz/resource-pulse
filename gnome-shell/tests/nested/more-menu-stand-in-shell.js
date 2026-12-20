@@ -31,6 +31,9 @@
 //   menuTallerThanWorkArea        the menu is taller than the work area, and on the monitor
 //   menuHasNoScrolledView         the menu holds no scrolled view
 //   menuClosesItselfAfterEvals: <n>   the menu closes by itself <n> Evals after the one that opened it
+//   menuClosesAsPointerMoves      the menu closes by itself as the pointer moves, before any press
+//   menuOpensItself: {atEval, closesAgainAfterEvals?}   a menu opens by itself at that Eval, counted from 1, none open
+//                                 before it, and may then close by itself again
 //   menuReopensItself: {close, afterEvals, closesAgainAfterEvals?}   the menu of the <close>th close, counted from 1,
 //                                 opens again by itself, that many Evals later, and may then close by itself again
 //   grabReturnsItself: {close, afterEvals}   the shell is modal again, that many Evals after the <close>th close
@@ -366,6 +369,18 @@ function closeMenu() {
     state.isActionModeKept = Boolean(faults.keepsActionMode);
 }
 
+/** With menuOpensItself, opens the menu of the cockpit's first line that has one, at its Eval. */
+function openMenuByItself() {
+    if (state.evalCount !== faults.menuOpensItself?.atEval || state.menu !== null)
+        return;
+    const line = scene.lines.find(({names}) => names.length > 0);
+    state.menu = {key: line.key, names: line.names, scrollValue: 0,
+        rect: menuRectFor(line.actor.rect, line.names.length), fixtureTextAtOpen: scene.fixtureText,
+        openedAtEval: state.evalCount,
+        closesItselfAfterEvals: faults.menuOpensItself.closesAgainAfterEvals ?? Infinity};
+    state.modalCount += 1;
+}
+
 /** Closes a menu that closes by itself, once it has been open for that long. */
 function closeOldMenu() {
     if (state.menu !== null && state.evalCount - state.menu.openedAtEval >= state.menu.closesItselfAfterEvals)
@@ -511,6 +526,8 @@ function onRelease(timeMs) {
 const virtualPointer = {
     notify_absolute_motion: (_timeUsec, x, y) => {
         state.pointer = {x, y};
+        if (faults.menuClosesAsPointerMoves && state.menu !== null)
+            closeMenu();
     },
     notify_button: (timeUsec, _button, buttonState) =>
         (buttonState === 'pressed' ? onPress : onRelease)(Math.floor(timeUsec / USEC_PER_MS)),
@@ -664,6 +681,7 @@ async function answerEval(code) {
     scene = layOutCockpit();
     makeLateChange();
     closeOldMenu();
+    openMenuByItself();
     undoClose();
     applySpoiltLine();
     // The check's own files and one call, as GNOME Shell's Eval runs them.

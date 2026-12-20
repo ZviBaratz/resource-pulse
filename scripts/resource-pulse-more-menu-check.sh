@@ -165,7 +165,7 @@ reach_start_state() {
     local attempt
     for (( attempt = 0; attempt < FIXTURE_ATTEMPTS; attempt++ )); do
         ask start-state
-        if jq -e '.verdict == "ok" and .windowCount == 0 and (.isOverviewVisible or .isMenuOpen | not)
+        if jq -e '.verdict == "ok" and .windowCount == 0 and (.isOverviewVisible or .isOpen | not)
                 and .grabFaults == []' <<< "$ANSWER" > /dev/null 2>&1; then
             record_line "start state: $ANSWER"
             sleep "$SETTLE_SECONDS"
@@ -276,8 +276,9 @@ begin_run_records() {
     RUN_NAME="$1"
     RUN_RECORDS_PATH="$RECORDS_PATH/$1"
     IS_SHELL_LOG_JUDGED=false
-    # Another shell: what the last one's menu was says nothing of it.
-    EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
+    # Another shell, which starts with no menu open: what the last one's menu was says nothing of it.
+    MENU_STATE="$MENU_CLOSED"
+    EXPECTED_MENU_CHANGES="$NO_MENU_CHANGE"
     mkdir "$RUN_RECORDS_PATH" && return 0
     RUN_RECORDS_PATH=''
     could_not_judge "$RUN_NAME" "its records folder could not be made in $RECORDS_PATH"

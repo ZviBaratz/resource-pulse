@@ -40,16 +40,16 @@ BAD_COUNT=0
 UNJUDGED_COUNT=0
 NOTED_COUNT=0
 
-# The menu as the last answer about it had it, and how many changes of it are still to be expected: one after an input,
-# until it is read; then none; any number where no answer can be held against the one before it, since a sequence may
-# still be running, or the shell may still have its presses to handle.
+# The menu as the last answer had it, and how many changes of it are still to be expected: none, until the first input,
+# and again once the change of an input was read; one after an input; any number after an input whose result was lost or
+# could not be judged, since the shell may still have its presses to handle. A shell that just started has no menu open.
 readonly MENU_OPEN='open'
 readonly MENU_CLOSED='closed'
 readonly NO_MENU_CHANGE='none'
 readonly ONE_MENU_CHANGE='one'
 readonly ANY_MENU_CHANGE='any'
-MENU_STATE=''
-EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
+MENU_STATE="$MENU_CLOSED"
+EXPECTED_MENU_CHANGES="$NO_MENU_CHANGE"
 
 #######################################
 # Print a line of the check, and keep it in the records of the run under way.
@@ -63,8 +63,8 @@ record_line() {
 
 #######################################
 # Ask the nested shell one request and keep its answer: ANSWER, VERDICT and DETAIL, and a line of answers.jsonl. A shell
-# that does not answer is could-not-judge. An answer about the menu is also held against the one before it
-# (judge_menu_change), so a request about the menu is never asked in a subshell.
+# that does not answer is could-not-judge. Every answer that says whether a menu is open is also held against the one
+# before it (judge_menu_change), so no request is ever asked in a subshell.
 # Arguments:
 #   $1 - request
 #   $2 - its options, as one JSON object (default {})
@@ -197,8 +197,26 @@ shot() {
 }
 
 #######################################
-# Run a timed sequence in the nested shell and wait for its last step; its steps are then in the answer. The menu may
-# change once by it, or in any way by one whose last step nothing says ran.
+# Wait for a sequence of which an answer was lost to end, so no press of it comes after a later input. Its answer may be
+# an earlier sequence's, so nothing is judged by it.
+#######################################
+wait_out_lost_sequence() {
+    local attempt
+    EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
+    for (( attempt = 1; attempt <= SHORT_ATTEMPTS; attempt++ )); do
+        case "$(answer_field verdict)" in
+            '' | "$PENDING_VERDICT") ;;
+            *) return ;;
+        esac
+        sleep "$POLL_INTERVAL_SECONDS"
+        ask sequence-read
+    done
+}
+
+#######################################
+# Run a timed sequence in the nested shell and wait for its last step; its steps are then in the answer. The answer also
+# has the menu as it was before the first press or Esc, held against the answer before it (ask); the sequence then
+# explains one change more, or none where it has neither. One whose last step nothing says ran explains any.
 # Arguments:
 #   $1 - the steps, as a JSON array (more-menu-check.js startSequence)
 #   $2 - the place its presses are meant for, each of which then records where it landed (default none)
@@ -206,11 +224,23 @@ shot() {
 #   0 when every step ran
 #######################################
 run_sequence() {
-    EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
+    local failed_verdict failed_detail
     ask sequence "$(jq -cn --argjson steps "$1" --argjson place "${2:-null}" '{steps: $steps, place: $place}')"
-    [[ "$VERDICT" == "$OK_VERDICT" ]] || return 1
-    poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" sequence-read || return 1
-    EXPECTED_MENU_CHANGES="$ONE_MENU_CHANGE"
+    if [[ "$VERDICT" != "$OK_VERDICT" ]] || ! poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" sequence-read; then
+        failed_verdict="$VERDICT"
+        failed_detail="$DETAIL"
+        wait_out_lost_sequence
+        VERDICT="$failed_verdict"
+        DETAIL="$failed_detail"
+        return 1
+    fi
+    [[ -n "$(answer_field isOpen)" ]] || return 0
+    if [[ "$EXPECTED_MENU_CHANGES" == "$NO_MENU_CHANGE" ]]; then
+        EXPECTED_MENU_CHANGES="$ONE_MENU_CHANGE"
+    else
+        # A change of the input before is still to come too.
+        EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
+    fi
 }
 
 #######################################

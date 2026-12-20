@@ -29,8 +29,9 @@
 //   shown-mounts {mountLabels}   the mounts Connections names, in its order
 //   session-row-point            the middle of the first session row shown
 //
-// The answers of the menu- requests also say whether a menu is open and, where none is, whether the line of the last
-// one is gone (isOpen, isItsLineGone): the check holds each against the answer before it.
+// Every answer also says whether a menu is open and, where none is, whether the line of the last one is gone (isOpen,
+// isItsLineGone): the check holds each against the answer before it. That of sequence-read says it of the moment before
+// the sequence's first press or Esc, and says nothing of it for a sequence with neither.
 //
 // The pointer and the keyboard are virtual devices of the nested seat. A press or a release over an open menu is
 // refused, so no row of a menu is ever activated.
@@ -409,6 +410,9 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
         sequence.isButtonDown = false;
     }
 
+    /** The steps that can change a menu: a release ends the press before it. */
+    const MENU_INPUT_ACTS = ['press', 'escape'];
+
     /** What each kind of step does, given the time, the step, its sequence and the record kept of it. */
     const SEQUENCE_ACTS = {
         'move': (nowUsec, {x, y}, sequence) => {
@@ -431,6 +435,20 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
     };
 
     /**
+     * Whether a menu is open and, where none is, whether the line of the last one found open here is unmapped now: the
+     * shell closes its menu with it.
+     *
+     * @returns {{isOpen: boolean, isItsLineGone: boolean}} Both.
+     */
+    function openStateNow() {
+        const shellMenu = openMenuNow();
+        if (shellMenu !== null)
+            menuCheckState.menuLine = shellMenu.sourceActor;
+        return {isOpen: shellMenu !== null,
+            isItsLineGone: shellMenu === null && menuCheckState.menuLine?.mapped === false};
+    }
+
+    /**
      * Runs one step of a sequence and keeps when it ran (ranAfterMs, since the start), how late that was (lateByMs) and
      * its label, for the check to measure by.
      *
@@ -447,6 +465,8 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             lateByMs: Math.round((nowUsec - dueUsec) / USEC_PER_MS),
         };
         const act = SEQUENCE_ACTS[step.act] ?? refuseToJudge(`unknown sequence step ${step.act}`);
+        if (MENU_INPUT_ACTS.includes(step.act))
+            sequence.openStateBeforeInput ??= openStateNow();
         act(nowUsec, step, sequence, doneStep);
         sequence.doneSteps.push(doneStep);
     }
@@ -501,14 +521,18 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             refuseToJudge(`not a sequence: ${JSON.stringify(steps)}`);
         const sequence = {
             steps, place: place ?? null, startUsec: GLib.get_monotonic_time(), nextStepIndex: 0, doneSteps: [],
-            failure: null, pointerAt: null, isButtonDown: false, isRunning: true,
+            failure: null, pointerAt: null, isButtonDown: false, isRunning: true, openStateBeforeInput: null,
         };
         menuCheckState.sequence = sequence;
         scheduleNextStep(sequence);
         return okAnswer(`started ${steps.length} steps`);
     }
 
-    /** @returns {object} The last sequence's steps, once its last one ran: the answer to sequence-read. */
+    /**
+     * The last sequence's steps, once its last one ran, and the menu as it was before its first press or Esc.
+     *
+     * @returns {object} The answer to sequence-read.
+     */
     function readSequence() {
         const {sequence} = menuCheckState;
         if (sequence === null)
@@ -517,7 +541,7 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             return pendingAnswer(`${sequence.nextStepIndex} of ${sequence.steps.length} steps ran`);
         if (sequence.failure !== null)
             return {verdict: COULD_NOT_JUDGE_VERDICT, detail: sequence.failure, steps: sequence.doneSteps};
-        return okAnswer('every step ran', {steps: sequence.doneSteps});
+        return okAnswer('every step ran', {steps: sequence.doneSteps, ...sequence.openStateBeforeInput});
     }
 
     /** @returns {object} What the steps start from: the answer to start-state. */
@@ -527,7 +551,7 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
         return okAnswer('read', {
             windowCount: normalWindows.length, isOverviewVisible: Main.overview.visible,
             stage: `${global.stage.width}x${global.stage.height}`, workArea: describeRect(workAreaRect()),
-            isMenuOpen: openMenuNow() !== null, grabFaults: grabFaults(),
+            grabFaults: grabFaults(),
         });
     }
 
@@ -735,21 +759,17 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
     }
 
     /**
-     * A request's handler whose answer also says whether a menu is open (isOpen) and, where none is, whether the line
-     * of the last one such an answer found open is unmapped now (isItsLineGone): the shell closes its menu with it.
+     * A request's handler whose answer also says whether a menu is open now (openStateNow).
      *
      * @param {function(object): object} handler - The request's own handler.
      * @returns {function(object): object} The handler.
      */
     const withOpenState = handler => options => {
-        const shellMenu = openMenuNow();
-        if (shellMenu !== null)
-            menuCheckState.menuLine = shellMenu.sourceActor;
-        const isItsLineGone = shellMenu === null && menuCheckState.menuLine?.mapped === false;
-        return {...handler(options), isOpen: shellMenu !== null, isItsLineGone};
+        const openState = openStateNow();
+        return {...handler(options), ...openState};
     };
 
-    /** @type {Object<string, function(object): object>} Each request's handler, by name. */
+    /** @type {Object<string, function(object): object>} The handler of each request about the shell as it is now. */
     const HANDLERS_BY_REQUEST = {
         'start-state': readStartState,
         'leave-overview': () => {
@@ -763,12 +783,11 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             const point = awayPoint() ?? refuseToJudge('no corner of the work area is off the cockpit and the menu');
             return okAnswer(`(${point.x}, ${point.y})`, point);
         },
-        'menu-open': withOpenState(judgeMenuOpen),
-        'menu-closed': withOpenState(judgeMenuClosed),
-        'menu-reading': withOpenState(readMenu),
-        'menu-side': withOpenState(judgeMenuSide),
+        'menu-open': judgeMenuOpen,
+        'menu-closed': judgeMenuClosed,
+        'menu-reading': readMenu,
+        'menu-side': judgeMenuSide,
         'sequence': ({steps, place}) => startSequence(steps, place),
-        'sequence-read': readSequence,
         'hover-at': judgeHoverAt,
         'shown-mounts': () => {
             const names = mountNamesShown();
@@ -782,5 +801,8 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
         },
     };
 
+    for (const [name, handler] of Object.entries(HANDLERS_BY_REQUEST))
+        HANDLERS_BY_REQUEST[name] = withOpenState(handler);
+    HANDLERS_BY_REQUEST['sequence-read'] = readSequence;
     return answerRequest(HANDLERS_BY_REQUEST, request, options);
 }

@@ -131,17 +131,28 @@ close_by_escape() {
 }
 
 #######################################
-# Look for a menu still open after a step, and close it with Esc before the next one; a noted line says so. A look that
-# finds the grab kept is bad, and one with no answer is a step not judged; so is the close by Esc.
+# Look for a menu still open after a step, and close it with Esc before the next one; a noted line says so. Where an
+# input's change was not read, the look is repeated for as long as any input is waited for: a late menu would meet the
+# next line's click. A look that finds the grab kept is bad, and one with no answer is a step not judged; so is the
+# close by Esc.
 # Arguments:
 #   $1 - the place, in words
 # Returns:
 #   1, with a step not judged, where nothing says that Esc closed it: no more clicks are then made on its place
 #######################################
 close_left_menu() {
+    local attempt
     ask menu-closed
+    for (( attempt = 1; attempt < SHORT_ATTEMPTS; attempt++ )); do
+        [[ "$VERDICT" == "$OK_VERDICT" && "$EXPECTED_MENU_CHANGES" != "$NO_MENU_CHANGE" ]] || break
+        sleep "$POLL_INTERVAL_SECONDS"
+        ask menu-closed
+    done
     case "$VERDICT" in
-        "$OK_VERDICT") return 0 ;;
+        "$OK_VERDICT")
+            EXPECTED_MENU_CHANGES="$NO_MENU_CHANGE"
+            return 0
+            ;;
         "$PENDING_VERDICT") ;;
         *) judge "$1: no menu left open, nothing grabbed"; return 0 ;;
     esac
