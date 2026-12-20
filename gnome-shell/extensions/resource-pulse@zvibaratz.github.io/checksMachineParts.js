@@ -8,11 +8,15 @@
 //   tooltip and, where a session sent it through checks, the click to that session, as a check on the laptop does.
 // - Texts and styles are set only where they changed, as everywhere in the tile; each "+N" is measured on a hidden
 //   twin of its own for each count it can show, so a Sample with nothing new sets no text.
+// - Each box whose last children come and go by visibility ends in an empty actor that stays shown
+//   (cockpitTileBase.js newAlwaysShownEnd), so showing or hiding one costs no second frame.
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {labelTextWidthPx, pixelLengthStyle, setActorStyle, setActorVisible, setLabelText} from './cockpitTileBase.js';
+import {
+    labelTextWidthPx, newAlwaysShownEnd, pixelLengthStyle, setActorStyle, setActorVisible, setLabelText,
+} from './cockpitTileBase.js';
 import {
     MOST_MACHINES_NAMED, MOST_MACHINE_JOBS_NAMED, checksMachinePartWords, checksMachinePointerWords,
     moreMachinesText, moreMachinesTooltipLines,
@@ -91,6 +95,8 @@ export class ChecksMachineParts {
         this._moreMachinesLabel = newLineLabel(MORE_STYLE_CLASS, false);
         moreActor.add_child(this._moreMachinesLabel);
         this._moreMachinesBox.add_child(moreActor);
+        // The row is hidden with its box, as every hover row is, which would leave the rule last.
+        this._moreMachinesBox.add_child(newAlwaysShownEnd());
         this._moreMachinesRow = hoverRows.add(moreActor);
         // Measure "+N machines" with every machine above given a part, with only the first, and with none; never
         // shown.
@@ -127,7 +133,8 @@ export class ChecksMachineParts {
             const labelLabel = newLineLabel(LABEL_STYLE_CLASS, jobIndex === 0, {style: MARK_GAP_STYLE});
             const ageLabel = newLineLabel(QUIET_STYLE_CLASS, false);
             const phaseLabel = newLineLabel(QUIET_STYLE_CLASS, false);
-            for (const jobPart of [newPlayMark(), labelLabel, ageLabel, phaseLabel])
+            // The age and the phase give way, which would leave the label last.
+            for (const jobPart of [newPlayMark(), labelLabel, ageLabel, phaseLabel, newAlwaysShownEnd()])
                 jobActor.add_child(jobPart);
             box.add_child(jobActor);
             return {hoverRow: this._hoverRows.add(jobActor), labelLabel, ageLabel, phaseLabel};
@@ -142,6 +149,8 @@ export class ChecksMachineParts {
         const figuresLabel = newLineLabel(MORE_STYLE_CLASS, false);
         figuresActor.add_child(figuresLabel);
         box.add_child(figuresActor);
+        // As jobs come and go and the figures give way, the head, a job, "+N" or the figures would be last.
+        box.add_child(newAlwaysShownEnd());
         line.add_child(box);
         const moreTwin = newLineLabel(MORE_STYLE_CLASS, false, {visible: false});
         const moreFoldedTwin = newLineLabel(MORE_STYLE_CLASS, false, {visible: false});
