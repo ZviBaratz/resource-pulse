@@ -74,6 +74,15 @@ install_stub "$STUB_BIN" sleep $'#!/bin/sh\nexit 0\n'
 PLACE_STEPS='
 small_monitor_steps() { read_places "$CONNECTIONS_LIST_FORM"; place_steps "$(sessions_place working)" sessions; }
 default_monitor_steps() { :; }'
+# The same, then a last look for a menu left open.
+# shellcheck disable=SC2016
+PLACE_THEN_HOVER='
+small_monitor_steps() {
+    read_places "$CONNECTIONS_LIST_FORM"
+    place_steps "$(sessions_place working)" sessions
+    hover_step
+}
+default_monitor_steps() { :; }'
 LONG_LIST_STEPS='
 small_monitor_steps() { long_sessions_steps working; long_connections_steps list; }
 default_monitor_steps() { long_connections_steps line; }'
@@ -469,6 +478,12 @@ start_round lost-end-of-click '{"losesRequests": {"sequence-read": 1}, "changesL
 expect_round lost-end-of-click 'what a click does after its sequence was lost sight of is no fault of the menu' 2 \
   '^could-not-judge +Sessions working: the menu open before the line moves: no answer to sequence-read' '!^bad' \
   '^could-not-judge +Connections list: the menu open before the line moves: a menu is open already'
+# The second click of the eighth sequence opens nothing in it, and opens the menu late, once a look has read it closed.
+start_round lost-end-of-presses '{"losesRequests": {"sequence-read": 8}, "swallowsClickAfterClosingPress": true,
+  "menuReopensItself": {"close": 4, "afterEvals": 3}}' "$PLACE_THEN_HOVER"
+expect_round lost-end-of-presses 'a late second click of presses lost sight of is no fault of the menu' 2 \
+  '^could-not-judge +Sessions working: a click inside the second: no answer to sequence-read' '!^bad' \
+  '^noted +.*: a menu left open: a menu was open after a step; Esc closed it'
 # The fourth close is the closing press's of the click inside the second, whose own press misses its line here.
 start_round opens-after-lost-presses \
   '{"secondPressMissesLine": true, "menuReopensItself": {"close": 4, "afterEvals": 3}}' "$PLACE_STEPS"
@@ -647,7 +662,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=86
+EXPECTED_ROWS=87
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
