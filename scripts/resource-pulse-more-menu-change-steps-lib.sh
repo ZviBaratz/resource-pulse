@@ -31,8 +31,8 @@ readonly LONGER_MOUNT_LABEL_SUFFIX='-renamed-to-a-much-longer-mount-name'
 # A long list behind a place's line: the fixture adds to it until its menu is taller than the room beside its line. The
 # menu stays inside the work area, opens on the side of its line with room for it, and a wheel over it scrolls it. The
 # side, the scroll and the close are judged whenever the click opened the line's menu, even where the open step found a
-# fault; after an open step that was ok, a menu that is not read open any more is a step not judged. The fixture is then
-# put back.
+# fault, but not where that step could not be judged: the menu may not be laid out yet. After an open step that was ok,
+# a menu that is not read open any more is a step not judged. The fixture is then put back.
 # Arguments:
 #   $1 - the place, as JSON
 #   $2 - what its screenshots' names start with
@@ -40,20 +40,23 @@ readonly LONGER_MOUNT_LABEL_SUFFIX='-renamed-to-a-much-longer-mount-name'
 #   $4... - jq's options and the program that adds to the list
 #######################################
 long_list_steps() {
-    local place="$1" shot_prefix="$2" words="$3" count_before hidden_count open_status
+    local place="$1" shot_prefix="$2" words="$3" count_before open_status is_open_judged
     shift 3
-    count_before="$(hidden_count_of "$place")"
+    read_hidden_count "$place"
+    count_before="$HIDDEN_COUNT"
     if ! serve_changed_fixture "$@"; then
         could_not_judge "$words: the long list" 'the fixture was not rewritten'
         return
     fi
-    if hidden_count="$(wait_for_hidden_count "$place" "$LONG_LIST_LEAST_HIDDEN")"; then
+    if wait_for_hidden_count "$place" "$LONG_LIST_LEAST_HIDDEN"; then
         open_by_click "$LINE_NOT_READ_YET" "$place" \
             "$words: the long list: a click opens it, on screen, no taller than the work area" \
             "$shot_prefix-long-list-open"
         open_status=$?
+        is_open_judged=true
+        (( open_status == 0 )) || [[ "$VERDICT" == "$BAD_VERDICT" ]] || is_open_judged=false
         ask menu-reading "$(place_options "$place")"
-        if [[ "$IS_OPEN_CLICK_MADE" == true ]] && is_menu_of_line_open; then
+        if [[ "$IS_OPEN_CLICK_MADE" == true && "$is_open_judged" == true ]] && is_menu_of_line_open; then
             long_list_side_and_scroll_steps "$place" "$shot_prefix" "$words"
             close_by_escape "$words: the long list: Esc closes it and gives the grab back"
         elif (( open_status == 0 )); then
@@ -62,7 +65,7 @@ long_list_steps() {
         close_left_menu "$words: the long list"
     else
         could_not_judge "$words: the long list" \
-            "the line stands for $hidden_count, not $LONG_LIST_LEAST_HIDDEN or more"
+            "the line stands for $HIDDEN_COUNT, not $LONG_LIST_LEAST_HIDDEN or more"
     fi
     put_fixture_back "$place" "$words: the fixture put back" "$count_before"
 }

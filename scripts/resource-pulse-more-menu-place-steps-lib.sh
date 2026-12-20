@@ -76,8 +76,9 @@ is_menu_of_line_open() {
 #######################################
 # The step of a click that opens a place's menu: once the click ran, a menu that does not open, does not list what its
 # line stands for, is not on screen or holds no grab is bad. With a menu open already, this line's or another's, or with
-# no word on it, no click is made, since it could be a closing press: the step could not be judged. A screenshot that
-# fails is a step of its own, and leaves this one's status as it is.
+# no word on it, no click is made, since it could be a closing press: the step could not be judged. Nor could it when a
+# menu was open right before the press, as a late one of an earlier click is. A screenshot that fails is a step of its
+# own, and leaves this one's status as it is.
 # Arguments:
 #   $1 - LINE_NOT_READ_YET or LINE_READ_BEFORE
 #   $2 - the place, as JSON
@@ -100,6 +101,10 @@ open_by_click() {
     fi
     if ! line_point "$place" "$line_reading" || ! click_at "$LINE_X" "$LINE_Y"; then
         judge "$step"
+        return 1
+    fi
+    if [[ "$(answer_field isOpen)" == true ]]; then
+        could_not_judge "$step" 'a menu was open right before the press, which so closed it'
         return 1
     fi
     IS_OPEN_CLICK_MADE=true

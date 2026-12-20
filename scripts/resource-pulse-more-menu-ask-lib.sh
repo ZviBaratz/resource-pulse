@@ -41,8 +41,9 @@ UNJUDGED_COUNT=0
 NOTED_COUNT=0
 
 # The menu as the last answer had it, and how many changes of it are still to be expected: none, until the first input,
-# and again once the change of an input was read; one after an input; any number after an input whose result was lost or
-# could not be judged, since the shell may still have its presses to handle. A shell that just started has no menu open.
+# and again once the change of an input was read; one after an input; any number after one whose result was lost, was
+# bad or could not be judged, or that was sent with the change of another still to come, since the shell may still have
+# presses to handle. A shell that just started has no menu open.
 readonly MENU_OPEN='open'
 readonly MENU_CLOSED='closed'
 readonly NO_MENU_CHANGE='none'
@@ -64,7 +65,7 @@ record_line() {
 #######################################
 # Ask the nested shell one request and keep its answer: ANSWER, VERDICT and DETAIL, and a line of answers.jsonl. A shell
 # that does not answer is could-not-judge. Every answer that says whether a menu is open is also held against the one
-# before it (judge_menu_change), so no request is ever asked in a subshell.
+# before it (judge_menu_change), so no request is ever asked in a subshell, which would lose what was judged.
 # Arguments:
 #   $1 - request
 #   $2 - its options, as one JSON object (default {})

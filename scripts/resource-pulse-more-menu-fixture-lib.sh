@@ -14,6 +14,9 @@
 readonly SERVED_FIXTURE_RELATIVE_PATH='state/cockpit-fixture.json'
 readonly START_FIXTURE_RELATIVE_PATH='state/cockpit-fixture.start.json'
 
+# The count of hidden items a place's line said when last read (read_hidden_count).
+HIDDEN_COUNT=0
+
 # Takes every session of the groups $leaving that waits on nobody off the desk, and adds $extra sessions of the group
 # $group: copies of its first one that waits on nobody, each with an id, a name and a pane of its own. The counts by
 # state are made again from the rows.
@@ -68,36 +71,33 @@ place_options() {
 }
 
 #######################################
-# Print the count a place's line says now; 0 for a line that says none.
+# Read the count a place's line says now into HIDDEN_COUNT; 0 for a line that says none.
 # Arguments:
 #   $1 - the place, as JSON
 #######################################
-hidden_count_of() {
-    local hidden_count
+read_hidden_count() {
     ask line-rect "$(place_options "$1")"
-    hidden_count="$(answer_field hiddenCount)"
-    printf '%s' "${hidden_count:-0}"
+    HIDDEN_COUNT="$(answer_field hiddenCount)"
+    HIDDEN_COUNT="${HIDDEN_COUNT:-0}"
 }
 
 #######################################
-# Wait until a place's line stands for at least a number of items, as the fixture just served gives it.
+# Wait until a place's line stands for at least a number of items, as the fixture just served gives it. The last count
+# read is in HIDDEN_COUNT.
 # Arguments:
 #   $1 - the place, as JSON
 #   $2 - the number
-# Outputs:
-#   the last count read
 # Returns:
 #   0 once it does, 1 when it does not in FIXTURE_ATTEMPTS reads
 #######################################
 wait_for_hidden_count() {
-    local place="$1" least_count="$2" hidden_count attempt
+    local place="$1" least_count="$2" attempt
     for (( attempt = 0; attempt < FIXTURE_ATTEMPTS; attempt++ )); do
-        hidden_count="$(hidden_count_of "$place")"
-        (( hidden_count >= least_count )) && break
+        read_hidden_count "$place"
+        (( HIDDEN_COUNT >= least_count )) && return 0
         sleep "$POLL_INTERVAL_SECONDS"
     done
-    printf '%s' "$hidden_count"
-    (( hidden_count >= least_count ))
+    return 1
 }
 
 #######################################

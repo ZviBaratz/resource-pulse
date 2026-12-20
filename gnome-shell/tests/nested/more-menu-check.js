@@ -29,9 +29,9 @@
 //   shown-mounts {mountLabels}   the mounts Connections names, in its order
 //   session-row-point            the middle of the first session row shown
 //
-// Every answer also says whether a menu is open and, where none is, whether the line of the last one is gone (isOpen,
-// isItsLineGone): the check holds each against the answer before it. That of sequence-read says it of the moment before
-// the sequence's first press or Esc, and says nothing of it for a sequence with neither.
+// Every answer but a refusal also says whether a menu is open and, where none is, whether the line of the last one is
+// gone (isOpen, isItsLineGone): the check holds each against the answer before it. sequence-read says it once every
+// step ran, of the moment before the first press or Esc; for a sequence with neither it does not.
 //
 // The pointer and the keyboard are virtual devices of the nested seat. A press or a release over an open menu is
 // refused, so no row of a menu is ever activated.

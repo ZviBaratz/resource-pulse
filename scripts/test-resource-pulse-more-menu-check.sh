@@ -464,6 +464,10 @@ start_round opens-before-steps '{"menuOpensItself": {"atEval": 2, "closesAgainAf
 expect_round opens-before-steps 'a menu open before anything was sent is bad, and so is its close' 1 \
   '^bad +the menu changed by itself: read closed, then open at start-state' \
   '^bad +the menu changed by itself: read open, then closed at start-state'
+start_round opens-before-long-list '{"menuOpensItself": {"atEval": 4, "closesAgainAfterEvals": 1}}' "$LONG_LIST_STEPS"
+expect_round opens-before-long-list "a menu that opens by itself while a line's count is read is bad" 1 \
+  '^bad +the menu changed by itself: read closed, then open at line-rect' \
+  '^bad +the menu changed by itself: read open, then closed at menu-reading'
 start_round lost-escape '{"losesRequests": {"sequence": 3}}' "$SESSIONS_CHANGE_STEPS"
 expect_round lost-escape 'an Esc that was not sent could not be judged' 2 '!^bad' \
   '^could-not-judge +Sessions working: the long list: Esc closes it .*: nothing says that Esc was sent: no answer' \
@@ -500,9 +504,16 @@ expect_round later-than-lost-click "a click lost sight of, whose menu opens late
 start_round later-than-lost-open '{"losesRequests": {"menu-open": 1}, "changesLateEvals": 5}' "$MOVING_LINE_STEPS"
 expect_round later-than-lost-open "a menu whose open was not read, and comes late, is no fault of the next line" 2 \
   '!^bad' '^noted +Sessions working: a menu left open: a menu was open after a step; Esc closed it'
+start_round later-than-lost-look '{"losesRequests": {"menu-open": 1, "menu-closed": 1}, "changesLateEvals": 5}' \
+  "$MOVING_LINE_STEPS"
+expect_round later-than-lost-look 'a click whose press met the late menu of another is not judged' 2 '!^bad' \
+  '^could-not-judge +Connections list: the menu open before the line moves: a menu was open right before the press'
+start_round lost-open-before-layout '{"losesRequests": {"menu-open": 1}, "layoutLateEvals": 3}' "$LONG_LIST_STEPS"
+expect_round lost-open-before-layout 'a long menu whose open was not read is not judged before its layout' 2 '!^bad' \
+  '^could-not-judge +Sessions working: the long list: a click opens it, .*: no answer to menu-open'
 # The second click of the eighth sequence opens nothing in it, and opens the menu late, once a look has read it closed.
 start_round lost-end-of-presses '{"losesRequests": {"sequence-read": 8}, "swallowsClickAfterClosingPress": true,
-  "menuReopensItself": {"close": 4, "afterEvals": 3}}' "$PLACE_THEN_HOVER"
+  "menuReopensItself": {"close": 4, "afterEvals": 4}}' "$PLACE_THEN_HOVER"
 expect_round lost-end-of-presses 'a late second click of presses lost sight of is no fault of the menu' 2 \
   '^could-not-judge +Sessions working: a click inside the second: no answer to sequence-read' '!^bad' \
   '^noted +.*: a menu left open: a menu was open after a step; Esc closed it'
@@ -685,7 +696,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=93
+EXPECTED_ROWS=96
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then
