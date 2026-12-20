@@ -9,7 +9,7 @@
 // - Texts and styles are set only where they changed, as everywhere in the tile; each "+N" is measured on a hidden
 //   twin of its own for each count it can show, so a Sample with nothing new sets no text.
 // - Each box whose last children come and go by visibility ends in an empty actor that stays shown
-//   (cockpitTileBase.js newAlwaysShownEnd), so a change on a machine draws one frame, its own.
+//   (cockpitTileBase.js newAlwaysShownEnd), so showing or hiding one costs no second frame.
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 import St from 'gi://St';

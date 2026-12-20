@@ -81,7 +81,8 @@ class StandInLabel extends StandInWidget {
 /** What stands for each module of the Shell's the tile's modules import. */
 const SHELL_MODULE_STAND_INS = Object.freeze({
     'gi://Clutter': {
-        ActorAlign: {CENTER: 'center'}, CursorType: {POINTER: 'pointer', INHERIT: 'inherit'}, Orientation: {HORIZONTAL: 'horizontal', VERTICAL: 'vertical'},
+        ActorAlign: {CENTER: 'center'}, CursorType: {POINTER: 'pointer', INHERIT: 'inherit'},
+        Orientation: {HORIZONTAL: 'horizontal', VERTICAL: 'vertical'},
         OffscreenRedirect: {ALWAYS: 'always', AUTOMATIC_FOR_OPACITY: 'automatic for opacity'},
     },
     'gi://GLib': GLib,

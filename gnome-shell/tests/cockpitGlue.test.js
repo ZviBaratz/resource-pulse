@@ -6750,10 +6750,11 @@ const RENDER_BUILDING_SOURCES = [
     '    _renderLine(links) {\n        this._lineBox.replace_child(this._lineMoreLabel, newUncutLabel());\n    }\n',
 ];
 /**
- * Where a tile may make an actor: its constructor, its builders, the base's title and hover row, and the label maker
- * they call.
+ * Where a tile may make an actor: its constructor, its builders, the base's title and hover row, and the two makers
+ * they call: a label's, and the base's of a box's empty end.
  */
-const ACTOR_BUILDING_FUNCTION_PATTERN = /^(?:_init|_build\w*|_addTitleLabel|_addTitleActor|_addHoverRow|newUncutLabel)$/;
+const ACTOR_BUILDING_FUNCTION_PATTERN = new RegExp('^(?:_init|_build\\w*|_addTitleLabel|_addTitleActor|_addHoverRow|' +
+    'newUncutLabel|newAlwaysShownEnd)$');
 /**
  * A declaration that sets a length: a font or its size, an icon size, a letter or word spacing, a line height, an
  * indent, a padding, margin, spacing or border, a width or a height.
@@ -7049,7 +7050,7 @@ test('checksTile.js and checksHourStrip.js: built once, as the other tiles: ever
     }, {outsideBuilders: [[], []], destroyCalls: [0, 0], buildersFound: [true, true]}));
 
 test('the tiles: built once: every actor is made and put in the tree in a constructor, a builder, the base\'s title ' +
-    'or hover row, or the label maker they call, and no other code calls a builder; nothing destroys an actor', () =>
+    'or hover row, or a maker they call, and no other code calls a builder; nothing destroys an actor', () =>
     assertEqual({
         outsideBuilders: TILE_SOURCE_FILES.map(fileName => actorBuildingFunctionNames(codeOf(fileName))
             .filter(name => !ACTOR_BUILDING_FUNCTION_PATTERN.test(name ?? ''))),

@@ -19,7 +19,7 @@
 //   tooltip. A check a session queued takes a click, "next:" too where it names one, which goes to that session's
 //   pane as a Sessions row does (onSessionActivated), with the hand; the others take none. The strip has no tooltip.
 // - A box whose last children come and go by visibility ends in an empty actor that stays shown (cockpitTileBase.js
-//   newAlwaysShownEnd), so a change of the queue draws one frame, its own.
+//   newAlwaysShownEnd), so showing or hiding one costs no second frame.
 // - Other machines checks-gate links to stand after the laptop's own part, each after a thin rule
 //   (checksMachineParts.js). With any, what the line names is decided as one: things give way in a fixed order, and the
 //   laptop's own label is the last to be cut (lib/checksMachinesFit.js). With none, the line is fitted as above.
