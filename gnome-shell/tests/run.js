@@ -103,6 +103,7 @@ import './displayConfig.test.js';
 import './cockpitSourceDrawing.test.js';
 import './cockpitGlue.test.js';
 import './sessionsTileGlue.test.js';
+import './checksTileGlue.test.js';
 import './waitingFadesGlue.test.js';
 import './waitingBayGlue.test.js';
 import './captionsLineFadeGlue.test.js';
