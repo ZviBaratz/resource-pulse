@@ -209,15 +209,20 @@ runs_of() {
   find "$ROUNDS_DIR/$1/base" -mindepth 2 -path "*/$2" | wc -l
 }
 
+# The line of a change of the menu that no input of the check's explains, up to the request whose answer showed it.
+OPENED_ITSELF='^bad +the menu changed by itself: read closed, then open'
+CLOSED_ITSELF='^bad +the menu changed by itself: read open, then closed'
+
 printf '\nresource-pulse-more-menu-check.sh: the "+N more" menu, over a stand-in shell (hermetic)\n'
 
 # ---------------------------------------------------------------------------
 # A menu that does what the extension's does
 # ---------------------------------------------------------------------------
 start_round clean "$(jq -cn --arg log "$NO_EXTENSION_ERRORS_LOG" \
-  '{startsInOverview: true, mountsLateEvals: 8, layoutLateEvals: 3, fadesInForEvals: 5, shellLogSample: $log}')" ''
+  '{startsInOverview: true, mountsLateEvals: 8, changesLateEvals: 4, layoutLateEvals: 6, fadesInForEvals: 8,
+    shellLogSample: $log}')" ''
 expect_round clean \
-  "the extension's menu passes every step in both runs, also where mounts, layouts and the menu's fade come late" 0 \
+  "the extension's menu passes every step in both runs, also where mounts, opens, closes and layouts come late" 0 \
   '^check more-menu: 59 ok, 0 bad, 0 could not judge$' '^noted, judged by nothing: 3$' \
   '^ok +Sessions working: a click opens it, listing the hidden ones, on screen: open with 5 rows' \
   '^ok +Sessions working: a press on the line closes it, and its release does not reopen it: .*each press on the line' \
@@ -267,7 +272,8 @@ expect_round menu-of-no-height 'an open menu of no height is bad' 1 \
   '^bad +Sessions working: a click opens it, .*still so after 20 reads: the menu is open and not shown: .*at 300x0'
 start_round esc-ignored '{"escIgnored": true}' "$PLACE_STEPS"
 expect_round esc-ignored 'a menu Esc leaves open is bad, and no more clicks are made on its line' 1 \
-  '^bad +Sessions working: Esc closes it' '^could-not-judge +Sessions working: a menu left open: it stayed open' \
+  '^bad +Sessions working: Esc closes it' \
+  '^could-not-judge +Sessions working: a menu left open: still so after 20 reads: a menu is still open' \
   '!a click after Esc opens it'
 start_round keeps-grab '{"keepsGrab": true}' "$PLACE_STEPS"
 expect_round keeps-grab 'a close that keeps the grab is bad' 1 \
@@ -302,38 +308,64 @@ expect_round swallows-click 'a click soon after a closing press that opens nothi
   '^bad +Sessions working: a click 0.6 s after a closing press released on .*: read open closed closed closed' \
   '^bad +Sessions working: a click 0.6 s after a closing press released off .*: read open closed closed closed' \
   '^ok +Sessions working: the last Esc closes it'
+# A menu that opens or closes with nothing sent: each round has another answer of the check be the one that sees it.
 start_round reopens-itself '{"menuReopensItself": {"close": 1, "afterEvals": 3}}' "$PLACE_STEPS"
-expect_round reopens-itself 'a menu that opens by itself after a close read closed is one bad step, and no click' 1 \
-  '^check more-menu: 2 ok, 1 bad, 0 could not judge$' \
-  '^ok +Sessions working: Esc closes it' \
-  '^bad +Sessions working: a click after Esc opens it .*: a menu opened by itself' \
+expect_round reopens-itself 'a menu that opens by itself after a close read closed is bad, and no click is made' 1 \
+  '^check more-menu: 2 ok, 1 bad, 1 could not judge$' "$OPENED_ITSELF at menu-reading" \
+  '^could-not-judge +Sessions working: a click after Esc opens it .*: a menu is open already' \
   '^noted +Sessions working: a menu left open'
 # The sixth is that of the place's last Esc.
 start_round reopens-after-last-esc '{"menuReopensItself": {"close": 6, "afterEvals": 3}}' "$PLACE_STEPS"
 expect_round reopens-after-last-esc "a menu that opens by itself after a place's last Esc is bad, every step ok" 1 \
-  '^ok +Sessions working: the last Esc closes it' '^bad +Sessions working: a menu left open: a menu opened by itself' \
+  '^ok +Sessions working: the last Esc closes it' "$OPENED_ITSELF at menu-closed" \
   "^check more-menu: $PLACE_STEPS_COUNT ok, 1 bad, 0 could not judge\$"
+# The third is the closing press's: the reads of its sequence end closed, and the next answer finds the menu open.
+start_round reopens-after-timed-reads \
+  '{"menuReopensItself": {"close": 3, "afterEvals": 2, "closesAgainAfterEvals": 1}}' "$PLACE_STEPS"
+expect_round reopens-after-timed-reads 'a menu that opens by itself after the closing press, then closes, is bad' 1 \
+  '^ok +Sessions working: a press on the line closes it' "$OPENED_ITSELF at menu-closed" \
+  '^ok +Sessions working: the grab given back after the closing press'
 start_round reopens-after-long-list '{"menuReopensItself": {"close": 1, "afterEvals": 3}}' "$LONG_LIST_STEPS"
 expect_round reopens-after-long-list 'a long menu that opens by itself after its Esc is bad' 1 \
-  '^ok +Sessions working: the long list: Esc closes it' '!^could-not-judge' \
-  '^bad +Sessions working: the long list: a menu left open: a menu opened by itself'
+  '^ok +Sessions working: the long list: Esc closes it' '!^could-not-judge' "$OPENED_ITSELF at menu-closed"
 start_round reopens-after-move '{"menuReopensItself": {"close": 1, "afterEvals": 3}}' "$MOVING_LINE_STEPS"
 expect_round reopens-after-move 'a menu that opens by itself after the Esc that followed the move is bad' 1 \
-  '^ok +Sessions working: Esc after the move closes it' '!^could-not-judge' \
-  '^bad +Sessions working: a menu left open: a menu opened by itself'
+  '^ok +Sessions working: Esc after the move closes it' '!^could-not-judge' "$OPENED_ITSELF at menu-closed"
 start_round reopens-closed-by-move '{"movedLineHides": true, "menuReopensItself": {"close": 1, "afterEvals": 3}}' \
   "$MOVING_LINE_STEPS"
 expect_round reopens-closed-by-move 'a menu the move closed that opens again by itself is bad' 1 \
-  '^ok +Sessions working: closed by the move' '^bad +Sessions working: a menu left open: a menu opened by itself'
-# The menu closes while the line is waited for, is read closed once, and opens again before the close is judged.
-start_round reopens-while-moving \
-  '{"menuClosesItselfAfterEvals": 4, "menuReopensItself": {"close": 1, "afterEvals": 1}}' "$MOVING_LINE_STEPS"
-expect_round reopens-while-moving 'a menu read closed while its line moved, then open again by itself, is bad' 1 \
-  '^bad +Sessions working: a menu left open: a menu opened by itself' '!Sessions working: Esc after the move'
+  '^ok +Sessions working: closed after the move' "$OPENED_ITSELF at menu-closed" "!$CLOSED_ITSELF"
 start_round reopens-before-hover '{"menuReopensItself": {"close": 1, "afterEvals": 4}}' "$MOVING_LINE_THEN_HOVER"
 expect_round reopens-before-hover "a menu that opens by itself after a run's last close was looked at is bad" 1 \
   '^ok +Sessions working: Esc after the move closes it' '!Sessions working: a menu left open' \
-  '^bad +after the last close: a menu left open: a menu opened by itself'
+  "$OPENED_ITSELF at menu-closed" '^noted +after the last close: a menu left open'
+start_round closes-while-moving '{"menuClosesItselfAfterEvals": 4}' "$MOVING_LINE_THEN_HOVER"
+expect_round closes-while-moving 'a menu that closes by itself while its line moves, and is still shown, is bad' 1 \
+  '^noted +Sessions working: where the menu is after its line moved' "$CLOSED_ITSELF at menu-reading" \
+  '^check more-menu: 3 ok, 1 bad, 0 could not judge$'
+# Read closed, then open, then closed, at the two readings of the moved line and the answer after them; then one later.
+start_round flickers-while-moving '{"menuClosesItselfAfterEvals": 4,
+  "menuReopensItself": {"close": 1, "afterEvals": 1, "closesAgainAfterEvals": 1}}' "$MOVING_LINE_THEN_HOVER"
+expect_round flickers-while-moving 'a menu that closes, opens and closes by itself while its line moves is bad' 1 \
+  "$CLOSED_ITSELF at menu-reading" "$OPENED_ITSELF at menu-reading" "$CLOSED_ITSELF at menu-closed"
+start_round flickers-after-move '{"menuClosesItselfAfterEvals": 5,
+  "menuReopensItself": {"close": 1, "afterEvals": 1, "closesAgainAfterEvals": 1}}' "$MOVING_LINE_THEN_HOVER"
+expect_round flickers-after-move 'a menu that closes, opens and closes by itself once its line has moved is bad' 1 \
+  "$CLOSED_ITSELF at menu-reading" "$OPENED_ITSELF at menu-closed"
+start_round flickers-before-laid-out \
+  '{"layoutLateEvals": 4, "menuClosesItselfAfterEvals": 3, "menuReopensItself": {"close": 1, "afterEvals": 1}}' \
+  "$MOVING_LINE_THEN_HOVER"
+expect_round flickers-before-laid-out 'a menu that closes and opens again by itself before it is laid out is bad' 1 \
+  "$CLOSED_ITSELF at menu-open" "$OPENED_ITSELF at menu-open" \
+  '^ok +Sessions working: the menu open before the line moves'
+start_round grab-returns '{"grabReturnsItself": {"close": 6, "afterEvals": 3}}' "$PLACE_STEPS"
+expect_round grab-returns 'a grab back by itself after a close that was read ok is bad' 1 \
+  '^ok +Sessions working: the last Esc closes it' \
+  '^bad +Sessions working: no menu left open, nothing grabbed: the shell is still modal \(1\)'
+start_round left-menu-keeps-grab '{"keepsGrab": true, "losesRequests": {"menu-open": 1}}' "$MOVING_LINE_STEPS"
+expect_round left-menu-keeps-grab 'a menu left open whose close keeps the grab is bad' 1 \
+  '^could-not-judge +Sessions working: the menu open before the line moves' \
+  '^bad +Sessions working: a menu left open: the shell is still modal \(1\)'
 start_round long-menu-below '{"longMenuBelow": true}' "$LONG_LIST_STEPS"
 expect_round long-menu-below 'a long menu that runs off the monitor below its line is bad, on every line' 1 \
   '^bad +Sessions working: the long list: a click opens it.*stands out of the monitor' \
@@ -386,7 +418,7 @@ expect_round acts-over-the-menu 'a press or a release over the open menu is neve
   '^could-not-judge +a release over the menu: release at 300 ms: refused a release .*; released at .* instead'
 start_round opens-twice '{}' "$OPEN_TWICE"
 expect_round opens-twice 'a line whose menu is open already is sent no click, and its open is not judged' 2 \
-  '^ok +its close' '^ok +the first open' '^could-not-judge +the second open: a menu is still open' '^ok +the close' \
+  '^ok +its close' '^ok +the first open' '^could-not-judge +the second open: a menu is open already' '^ok +the close' \
   '!^bad'
 start_round lost-reading-before-click '{"losesRequests": {"menu-reading": 3}}' "$OPEN_TWICE"
 expect_round lost-reading-before-click 'a line with no word on whether its menu is open is sent no click either' 2 \
@@ -404,17 +436,17 @@ expect_round lost-reading 'a long list whose menu was not read again once open c
   "^could-not-judge +Sessions working: the long list's side, scroll and close: .*no answer to menu-reading" \
   '^ok +Connections list: the long list: Esc closes it'
 start_round closes-itself '{"menuClosesItselfAfterEvals": 3}' "$SESSIONS_CHANGE_STEPS"
-expect_round closes-itself 'a menu that closed by itself is no pass of the rest, nor said to be closed by the move' 2 \
+expect_round closes-itself 'a menu that closed by itself is bad, and nothing is said of the rest of its steps' 1 \
   "^could-not-judge +Sessions working: the long list's side, scroll and close: .*not read open: no menu open" \
   '^could-not-judge +Sessions working: where the menu is after its line moved: .*not read open: no menu open' \
-  '!closed by the move' '!^bad'
+  '!closed after the move' "$CLOSED_ITSELF at menu-reading"
 start_round lost-escape '{"losesRequests": {"sequence": 3}}' "$SESSIONS_CHANGE_STEPS"
 expect_round lost-escape 'an Esc that was not sent could not be judged' 2 '!^bad' \
   '^could-not-judge +Sessions working: the long list: Esc closes it .*: nothing says that Esc was sent: no answer' \
   '^ok +Sessions working: Esc after the move closes it'
 start_round lost-close-reading '{"losesRequests": {"menu-closed": 1}}' "$MOVING_LINE_STEPS"
 expect_round lost-close-reading 'a menu nothing says the move closed, or left open, could not be judged' 2 '!^bad' \
-  '^could-not-judge +Sessions working: the close after the move: no answer to menu-closed' '!closed by the move' \
+  '^could-not-judge +Sessions working: the close after the move: no answer to menu-closed' '!closed after the move' \
   '^ok +Connections list: Esc after the move closes it'
 start_round lost-open-reading '{"losesRequests": {"menu-open": 1}}' "$MOVING_LINE_STEPS"
 expect_round lost-open-reading "a menu left open by a step not judged is closed before the next line's" 2 '!^bad' \
@@ -423,16 +455,26 @@ expect_round lost-open-reading "a menu left open by a step not judged is closed 
 start_round lost-twice-in-a-row '{"losesRequests": {"menu-open": 1, "menu-closed": 1}}' "$MOVING_LINE_STEPS"
 expect_round lost-twice-in-a-row "another line's menu, left open with no word on it, is no fault of the next line" 2 \
   '^could-not-judge +Sessions working: the menu open before the line moves: no answer to menu-open' '!^bad' \
-  '^could-not-judge +Connections list: the menu open before the line moves: a menu is still open from an earlier' \
+  '^could-not-judge +Connections list: the menu open before the line moves: a menu is open already' \
   '^noted +Connections list: a menu left open'
 start_round lost-last-look '{"losesRequests": {"menu-closed": 4}}' "$MOVING_LINE_THEN_HOVER"
 expect_round lost-last-look 'a run whose last look for a menu left open was lost is no pass' 2 '!^bad' \
-  '^could-not-judge +after the last close: whether a menu was left open: no answer to menu-closed' \
+  '^could-not-judge +after the last close: no menu left open, nothing grabbed: no answer to menu-closed' \
   '^ok +after the last close, the pointer reaches the layer'
-start_round lost-after-escape '{"losesRequests": {"menu-open": 1, "menu-closed": 3}}' "$MOVING_LINE_STEPS"
+start_round lost-after-escape '{"losesRequests": {"menu-open": 1, "menu-closed": 2}}' "$MOVING_LINE_STEPS"
 expect_round lost-after-escape 'a menu left open is not said to be closed by Esc where nothing says so' 2 '!^bad' \
   '^could-not-judge +Sessions working: a menu left open: no answer to menu-closed' \
   '!^noted +Sessions working: a menu left open'
+start_round lost-end-of-click '{"losesRequests": {"sequence-read": 1}, "changesLateEvals": 3}' "$MOVING_LINE_STEPS"
+expect_round lost-end-of-click 'what a click does after its sequence was lost sight of is no fault of the menu' 2 \
+  '^could-not-judge +Sessions working: the menu open before the line moves: no answer to sequence-read' '!^bad' \
+  '^could-not-judge +Connections list: the menu open before the line moves: a menu is open already'
+# The fourth close is the closing press's of the click inside the second, whose own press misses its line here.
+start_round opens-after-lost-presses \
+  '{"secondPressMissesLine": true, "menuReopensItself": {"close": 4, "afterEvals": 3}}' "$PLACE_STEPS"
+expect_round opens-after-lost-presses 'what a menu does after timed presses that could not be judged is no fault' 2 \
+  '^could-not-judge +Sessions working: a click 0.6 s after .* released on .*the second-press did not land' \
+  '^could-not-judge +Sessions working: a click opens it for .*: a menu is open already' '!^bad'
 start_round no-scrolled-view '{"menuHasNoScrolledView": true}' "$LONG_LIST_STEPS"
 expect_round no-scrolled-view 'a scroll that could not be read before the wheel steps could not be judged' 2 '!^bad' \
   '^could-not-judge +Sessions working: the long list scrolls under five wheel steps: the scroll .* could not be read'
@@ -444,7 +486,7 @@ expect_round moved-line-hides 'a line gone after the move could not be judged, a
   '^could-not-judge +Sessions working: where the menu is after its line moved: the line is not shown' \
   '^could-not-judge +Connections list: where the menu is after its line moved: the line is not shown' \
   '^could-not-judge +Connections line: where the menu is after its line moved: the line is not shown' \
-  '^ok +Sessions working: closed by the move, the grab given back'
+  '^ok +Sessions working: closed after the move, the grab given back'
 start_round moved-line-stays '{"movedLineStays": true}' "$MOVING_LINE_STEPS"
 expect_round moved-line-stays 'a line that did not move could not be judged' 2 '!^bad' \
   '^could-not-judge +Sessions working: where the menu is after its line moved: the line did not move' \
@@ -605,7 +647,7 @@ check 'more-menu: the check'\''s JavaScript and a request fit in one Eval' \
   "$(( REQUEST_CODE_BYTES + REQUEST_BYTES_ALLOWED <= EVAL_CODE_MAX_BYTES ))" 1
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=78
+EXPECTED_ROWS=86
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

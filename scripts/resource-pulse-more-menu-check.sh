@@ -16,9 +16,9 @@
 #
 # Each step prints one line: its verdict, its name and what was read. ok; bad, the extension did something else;
 # could-not-judge, what the step needed was not there, or the shell was too late to tell, which is never a pass; noted,
-# a reading nobody judges, counted on a line of its own. What a step opened, moved or served is put back before the next
-# one. How many steps a whole run judges is held here (WHOLE_RUN_STEP_COUNT), so one that silently did not run is not a
-# pass.
+# a reading nobody judges, counted on a line of its own. A menu that opens or closes between two answers with nothing
+# sent in between is a bad step of its own. What a step opened, moved or served is put back before the next one. How
+# many steps a whole run judges is held here (WHOLE_RUN_STEP_COUNT), so one that silently did not run is not a pass.
 #
 # After each run its shell's log is read: an error or a warning of the extension, or a reparenting warning of the
 # toolkit, is a bad step; a call of the extension that timed out, or a toolkit critical nothing ties to it, is one that
@@ -276,6 +276,8 @@ begin_run_records() {
     RUN_NAME="$1"
     RUN_RECORDS_PATH="$RECORDS_PATH/$1"
     IS_SHELL_LOG_JUDGED=false
+    # Another shell: what the last one's menu was says nothing of it.
+    EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
     mkdir "$RUN_RECORDS_PATH" && return 0
     RUN_RECORDS_PATH=''
     could_not_judge "$RUN_NAME" "its records folder could not be made in $RECORDS_PATH"

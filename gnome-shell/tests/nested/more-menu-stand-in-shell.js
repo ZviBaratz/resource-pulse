@@ -18,8 +18,8 @@
 // Where it is kinder than a real shell:
 // - The clock is simulated: the timers an Eval sets, and those they set, run at once, in their order, before its
 //   answer. So a sequence is always over when it is asked for, and the check never reads one that still runs.
-// - A pointer or key event acts at once, so no read comes before the shell handled the press ahead of it: a fault that
-//   leaves the menu as it was stands in for that.
+// - A pointer or key event acts at once, so no read of a sequence comes before the shell handled the press ahead of it:
+//   a fault that leaves the menu as it was stands in for that.
 //
 // The faults, each a way the menu, the shell or the machine can misbehave:
 //   neverOpens                    a click on a line opens nothing
@@ -31,8 +31,9 @@
 //   menuTallerThanWorkArea        the menu is taller than the work area, and on the monitor
 //   menuHasNoScrolledView         the menu holds no scrolled view
 //   menuClosesItselfAfterEvals: <n>   the menu closes by itself <n> Evals after the one that opened it
-//   menuReopensItself: {close, afterEvals}   the menu of the <close>th close, counted from 1, opens again by itself,
-//                                 once, that many Evals later
+//   menuReopensItself: {close, afterEvals, closesAgainAfterEvals?}   the menu of the <close>th close, counted from 1,
+//                                 opens again by itself, that many Evals later, and may then close by itself again
+//   grabReturnsItself: {close, afterEvals}   the shell is modal again, that many Evals after the <close>th close
 //   releaseReopens                the closing press's release reaches the line and opens the menu again
 //   keepsGrab                     a close leaves the shell modal
 //   keepsStageGrab, keepsActionMode   a close leaves the stage grabbed, or the action mode that of a menu
@@ -56,6 +57,7 @@
 //   startsInOverview              the overview is open, and holds the grab, until it is asked to hide
 //   startsWithWindow, startsGrabbed   a window is open, or the shell is modal, all along
 //   extensionState: <n>           the extension's state, in place of 1 (active)
+//   changesLateEvals: <n>         a lone click on a line, or Esc, does what it does to the menu <n> Evals later
 //   mountsLateEvals: <n>          Connections has no mount for the first <n> Evals
 //   layoutLateEvals: <n>          a menu has no place on the stage until <n> Evals after the one that opened it
 //   fadesInForEvals: <n>          a menu is wholly transparent until <n> Evals after the one that opened it
@@ -128,13 +130,16 @@ const state = {
     isStageGrabKept: false, isActionModeKept: false,
     /** How many times each request of losesRequests was made. */
     lossyRequestCounts: {},
-    closeCount: 0,
-    /** The close that menuReopensItself undoes, from then until it has: the menu and the Eval's number. */
-    closeToUndo: null,
+    /** Every close, in order: the menu closed and the Eval's number. */
+    closes: [],
+    /** What a click or Esc has still to do to the menu, and at which Eval (changesLateEvals). */
+    lateChange: null,
     /** The last fixture drawn that is not the one the run started with. */
     changedFixtureText: null,
-    /** The open menu: {key, names, rect, scrollValue, fixtureTextAtOpen, openedAtEval}, or null. */
+    /** The open menu: {key, names, rect, scrollValue, fixtureTextAtOpen, openedAtEval, closesItselfAfterEvals}. */
     menu: null,
+    /** The line of the last menu an Eval read. */
+    menuLineActor: null,
     /** The press whose release has not come: {key: <its line's, or null>, isGrabbed}. */
     press: null, isPressMissingLine: false, lastClosingPress: null,
     /** A line a fault hides, or takes the click from, while the fixture stays the same: {key, fixtureText}. */
@@ -353,9 +358,7 @@ function layOutCockpit() {
 function closeMenu() {
     if (faults.closeHidesLine || faults.closeDisarmsLine)
         state.spoiltLine = {key: state.menu.key, fixtureText: scene.fixtureText};
-    state.closeCount += 1;
-    if (state.closeCount === faults.menuReopensItself?.close)
-        state.closeToUndo = {menu: state.menu, evalNumber: state.evalCount};
+    state.closes.push({menu: state.menu, evalNumber: state.evalCount});
     state.menu = null;
     if (!faults.keepsGrab && !faults.opensWithNoGrab)
         state.modalCount -= 1;
@@ -363,28 +366,35 @@ function closeMenu() {
     state.isActionModeKept = Boolean(faults.keepsActionMode);
 }
 
-/** With menuClosesItselfAfterEvals, closes a menu open for that long. */
+/** Closes a menu that closes by itself, once it has been open for that long. */
 function closeOldMenu() {
-    const openForEvals = state.menu === null ? 0 : state.evalCount - state.menu.openedAtEval;
-    if (openForEvals > 0 && openForEvals >= (faults.menuClosesItselfAfterEvals ?? Infinity))
+    if (state.menu !== null && state.evalCount - state.menu.openedAtEval >= state.menu.closesItselfAfterEvals)
         closeMenu();
 }
 
-/** With menuReopensItself, opens the menu of the close it names again, once it has been closed for that long. */
-function reopenClosedMenu() {
-    if (state.menu !== null || state.closeToUndo === null)
-        return;
-    if (state.evalCount - state.closeToUndo.evalNumber < faults.menuReopensItself.afterEvals)
-        return;
-    state.menu = {...state.closeToUndo.menu, openedAtEval: state.evalCount, fixtureTextAtOpen: scene.fixtureText};
-    state.closeToUndo = null;
-    state.modalCount += 1;
+/** @returns {object|undefined} The close a fault names, at the Eval that fault's afterEvals after it. */
+const closeDueNow = fault => state.closes.find(({evalNumber}, index) =>
+    index + 1 === fault?.close && evalNumber + fault.afterEvals === state.evalCount);
+
+/** With menuReopensItself or grabReturnsItself, opens the menu of a close again, or takes its grab again. */
+function undoClose() {
+    const closeToUndo = closeDueNow(faults.menuReopensItself);
+    if (closeToUndo !== undefined && state.menu === null) {
+        state.menu = {...closeToUndo.menu, openedAtEval: state.evalCount, fixtureTextAtOpen: scene.fixtureText,
+            closesItselfAfterEvals: faults.menuReopensItself.closesAgainAfterEvals ?? Infinity};
+        state.modalCount += 1;
+    }
+    if (closeDueNow(faults.grabReturnsItself) !== undefined)
+        state.modalCount += 1;
 }
 
 /** Hides the line a fault hides, or takes its click, for as long as the fixture stays the one that began on. */
 function applySpoiltLine() {
     if (faults.movedLineHides && state.menu !== null && scene.fixtureText !== state.menu.fixtureTextAtOpen) {
         state.spoiltLine = {key: state.menu.key, fixtureText: scene.fixtureText};
+        // The line as an earlier Eval found it, which that Eval may have kept: the shell's own actor is one for good.
+        if (state.menuLineActor !== null)
+            state.menuLineActor.mapped = false;
         closeMenu();
     }
     if (state.spoiltLine === null || state.spoiltLine.fixtureText !== scene.fixtureText)
@@ -426,6 +436,22 @@ function listedNames(names) {
     return faults.listsTooFew ? names.slice(0, -1) : names;
 }
 
+/** Changes the menu as a lone click or Esc does: at once, or with changesLateEvals at a later Eval. */
+function changeMenu(change) {
+    if (faults.changesLateEvals === undefined)
+        change();
+    else
+        state.lateChange = {change, evalNumber: state.evalCount + faults.changesLateEvals};
+}
+
+/** With changesLateEvals, makes the change that is due. */
+function makeLateChange() {
+    if (state.evalCount !== state.lateChange?.evalNumber)
+        return;
+    state.lateChange.change();
+    state.lateChange = null;
+}
+
 /** A click on a line opens its menu in place of any menu open, unless a fault has it otherwise. */
 function openMenu(line, timeMs) {
     const closingPress = state.lastClosingPress;
@@ -434,13 +460,19 @@ function openMenu(line, timeMs) {
     state.lastClosingPress = null;
     if ((isQuickReopen && faults.swallowsClickAfterClosingPress) || faults.neverOpens)
         return;
-    if (state.menu !== null)
-        closeMenu();
-    state.menu = {key: line.key, names: listedNames(line.names), scrollValue: 0,
-        rect: menuRectFor(line.actor.rect, line.names.length), fixtureTextAtOpen: scene.fixtureText,
-        openedAtEval: state.evalCount};
-    if (!faults.opensWithNoGrab)
-        state.modalCount += isQuickReopen && faults.leaksGrabAtQuickReopen ? 2 : 1;
+    const showMenu = () => {
+        if (state.menu !== null)
+            closeMenu();
+        state.menu = {key: line.key, names: listedNames(line.names), scrollValue: 0,
+            rect: menuRectFor(line.actor.rect, line.names.length), fixtureTextAtOpen: scene.fixtureText,
+            openedAtEval: state.evalCount, closesItselfAfterEvals: faults.menuClosesItselfAfterEvals ?? Infinity};
+        if (!faults.opensWithNoGrab)
+            state.modalCount += isQuickReopen && faults.leaksGrabAtQuickReopen ? 2 : 1;
+    };
+    if (isQuickReopen)
+        showMenu();
+    else
+        changeMenu(showMenu);
 }
 
 /** @returns {boolean} Whether a press at a time lands beside the line it is meant for. */
@@ -493,7 +525,7 @@ const virtualPointer = {
 const virtualKeyboard = {
     notify_keyval: (_timeUsec, keyval, keyState) => {
         if (keyval === 'Escape' && keyState === 'pressed' && state.menu !== null && !faults.escIgnored)
-            closeMenu();
+            changeMenu(closeMenu);
     },
 };
 const clutterSeat = {create_virtual_device: type => (type === 'pointer' ? virtualPointer : virtualKeyboard)};
@@ -523,6 +555,7 @@ function shellMenuOf(menu) {
         [{has_style_class_name: styleClass => styleClass === 'rp-more-menu-name', text: name}]});
     const {actor: sourceActor} = scene.lines.find(line =>
         (line.key === menu.key) !== Boolean(faults.opensAnotherLinesMenu));
+    state.menuLineActor = sourceActor;
     return {sourceActor, isOpen: true, actor: menuActorOf(menu),
         _getMenuItems: () => menu.names.map(rowOf)};
 }
@@ -629,8 +662,9 @@ async function answerEval(code) {
     if (isLostRequest(code))
         throw new Error('the stand-in shell lost this request');
     scene = layOutCockpit();
+    makeLateChange();
     closeOldMenu();
-    reopenClosedMenu();
+    undoClose();
     applySpoiltLine();
     // The check's own files and one call, as GNOME Shell's Eval runs them.
     const answer = await new Function('Main', 'global', 'GLib', 'imports', 'code',

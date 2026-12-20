@@ -74,31 +74,10 @@ is_menu_of_line_open() {
 }
 
 #######################################
-# Keep that the last answer, to menu-reading, has no menu open, where it says so.
-#######################################
-keep_menu_read_closed() {
-    [[ "$(answer_field isOpen)" != false ]] || IS_MENU_READ_CLOSED=true
-}
-
-#######################################
-# The step that finds a menu open which was read closed, with nothing pressed since: bad. The next one to find it open
-# takes it for one left open, so it is one bad step.
-# Arguments:
-#   $1 - the step
-#######################################
-judge_opened_by_itself() {
-    IS_MENU_READ_CLOSED=false
-    VERDICT="$BAD_VERDICT"
-    DETAIL='a menu opened by itself: the last close was read closed, and nothing was pressed since'
-    judge "$1"
-}
-
-#######################################
 # The step of a click that opens a place's menu: once the click ran, a menu that does not open, does not list what its
 # line stands for, is not on screen or holds no grab is bad. With a menu open already, this line's or another's, or with
-# no word on it, no click is made, since it could be a closing press: the step could not be judged, or is bad where the
-# last close was read closed and the menu opened by itself. A screenshot that fails is a step of its own, and leaves
-# this one's status as it is.
+# no word on it, no click is made, since it could be a closing press: the step could not be judged. A screenshot that
+# fails is a step of its own, and leaves this one's status as it is.
 # Arguments:
 #   $1 - LINE_NOT_READ_YET or LINE_READ_BEFORE
 #   $2 - the place, as JSON
@@ -116,11 +95,7 @@ open_by_click() {
         return 1
     fi
     if [[ "$(answer_field isOpen)" == true ]]; then
-        if [[ "$IS_MENU_READ_CLOSED" == true ]]; then
-            judge_opened_by_itself "$step"
-        else
-            could_not_judge "$step" 'a menu is still open from an earlier step, so no click is made'
-        fi
+        could_not_judge "$step" 'a menu is open already, so no click is made'
         return 1
     fi
     if ! line_point "$place" "$line_reading" || ! click_at "$LINE_X" "$LINE_Y"; then
@@ -141,7 +116,7 @@ open_by_click() {
 #   $1 - the step
 #######################################
 expect_closed() {
-    poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed && IS_MENU_READ_CLOSED=true
+    poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed
     judge "$1"
 }
 
@@ -156,31 +131,26 @@ close_by_escape() {
 }
 
 #######################################
-# Close with Esc a menu still open after a step, before the next step; a noted line says so, after a bad one where the
-# menu opened by itself. With no word on whether one is open, before that Esc or after it, that is a step not judged.
+# Look for a menu still open after a step, and close it with Esc before the next one; a noted line says so. A look that
+# finds the grab kept is bad, and one with no answer is a step not judged; so is the close by Esc.
 # Arguments:
 #   $1 - the place, in words
 # Returns:
-#   1, with a step not judged, when it stays open: no more clicks are then made on its place
+#   1, with a step not judged, where nothing says that Esc closed it: no more clicks are then made on its place
 #######################################
 close_left_menu() {
     ask menu-closed
-    [[ "$VERDICT" != "$UNJUDGED_VERDICT" ]] || judge "$1: whether a menu was left open"
-    [[ "$VERDICT" == "$PENDING_VERDICT" ]] || return 0
-    [[ "$IS_MENU_READ_CLOSED" == false ]] || judge_opened_by_itself "$1: a menu left open"
-    press_escape && poll "$SHORT_ATTEMPTS" "$BAD_VERDICT" menu-closed
-    # Asked again: a close that kept the grab is bad too, and judged by the step that closes.
-    ask menu-closed
-    if [[ "$VERDICT" == "$PENDING_VERDICT" ]]; then
-        could_not_judge "$1: a menu left open" 'it stayed open after Esc, so no more clicks are made on this place'
-        return 1
-    fi
-    if [[ "$VERDICT" != "$UNJUDGED_VERDICT" ]]; then
+    case "$VERDICT" in
+        "$OK_VERDICT") return 0 ;;
+        "$PENDING_VERDICT") ;;
+        *) judge "$1: no menu left open, nothing grabbed"; return 0 ;;
+    esac
+    if press_escape && poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" menu-closed; then
         VERDICT="$NOTED_VERDICT"
         DETAIL='a menu was open after a step; Esc closed it before the next one'
     fi
     judge "$1: a menu left open"
-    return 0
+    [[ "$MENU_STATE" == "$MENU_CLOSED" ]]
 }
 
 #######################################

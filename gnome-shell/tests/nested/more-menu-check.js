@@ -29,6 +29,9 @@
 //   shown-mounts {mountLabels}   the mounts Connections names, in its order
 //   session-row-point            the middle of the first session row shown
 //
+// The answers of the menu- requests also say whether a menu is open and, where none is, whether the line of the last
+// one is gone (isOpen, isItsLineGone): the check holds each against the answer before it.
+//
 // The pointer and the keyboard are virtual devices of the nested seat. A press or a release over an open menu is
 // refused, so no row of a menu is ever activated.
 
@@ -62,7 +65,7 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
     /** The longest a sequence may be planned to run. */
     const MOST_SEQUENCE_MS = 10000;
 
-    globalThis[MENU_CHECK_STATE_KEY] ??= {virtualKeyboard: null, sequence: null};
+    globalThis[MENU_CHECK_STATE_KEY] ??= {virtualKeyboard: null, sequence: null, menuLine: null};
     globalThis[NESTED_POINTER_STATE_KEY] ??= {virtualPointer: null, sweep: null};
     const menuCheckState = globalThis[MENU_CHECK_STATE_KEY];
     const pointerState = globalThis[NESTED_POINTER_STATE_KEY];
@@ -652,10 +655,10 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             lineForm: place.kind === 'connections' ? connectionsFormNow() : null,
         };
         if (shellMenu === null)
-            return okAnswer(`no menu open, line ${describeRect(lineRect)}`, {isOpen: false, ...lineFacts});
+            return okAnswer(`no menu open, line ${describeRect(lineRect)}`, lineFacts);
         const menuRect = stageRect(shellMenu.actor);
         return okAnswer(`menu ${describeRect(menuRect)}, line ${describeRect(lineRect)}`, {
-            isOpen: true, menuRect, ...lineFacts, scroll: scrollStateOf(shellMenu),
+            menuRect, ...lineFacts, scroll: scrollStateOf(shellMenu),
             isMenuOfLine: shellMenu.sourceActor === line.actor, box: shotBoxAround([menuRect, lineRect]),
         });
     }
@@ -731,6 +734,21 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             : pendingAnswer(`the layer's ${hovered} does not show the hover`);
     }
 
+    /**
+     * A request's handler whose answer also says whether a menu is open (isOpen) and, where none is, whether the line
+     * of the last one such an answer found open is unmapped now (isItsLineGone): the shell closes its menu with it.
+     *
+     * @param {function(object): object} handler - The request's own handler.
+     * @returns {function(object): object} The handler.
+     */
+    const withOpenState = handler => options => {
+        const shellMenu = openMenuNow();
+        if (shellMenu !== null)
+            menuCheckState.menuLine = shellMenu.sourceActor;
+        const isItsLineGone = shellMenu === null && menuCheckState.menuLine?.mapped === false;
+        return {...handler(options), isOpen: shellMenu !== null, isItsLineGone};
+    };
+
     /** @type {Object<string, function(object): object>} Each request's handler, by name. */
     const HANDLERS_BY_REQUEST = {
         'start-state': readStartState,
@@ -745,10 +763,10 @@ function resourcePulseMoreMenuCheck(request, options = {}) {
             const point = awayPoint() ?? refuseToJudge('no corner of the work area is off the cockpit and the menu');
             return okAnswer(`(${point.x}, ${point.y})`, point);
         },
-        'menu-open': judgeMenuOpen,
-        'menu-closed': judgeMenuClosed,
-        'menu-reading': readMenu,
-        'menu-side': judgeMenuSide,
+        'menu-open': withOpenState(judgeMenuOpen),
+        'menu-closed': withOpenState(judgeMenuClosed),
+        'menu-reading': withOpenState(readMenu),
+        'menu-side': withOpenState(judgeMenuSide),
         'sequence': ({steps, place}) => startSequence(steps, place),
         'sequence-read': readSequence,
         'hover-at': judgeHoverAt,

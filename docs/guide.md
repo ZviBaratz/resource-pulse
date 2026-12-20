@@ -1965,7 +1965,8 @@ scripts/resource-pulse-functional-checks.sh --rebuild    # after the desktop's G
 - **`more-menu`** is `scripts/resource-pulse-more-menu-check.sh`, the menu of a "+N more" line, at two monitor sizes:
   one where Sessions and Connections both overflow, and the default one, where Connections is a single line. It opens
   the menu on each of those lines and closes it each way; a press on the line that closes it, and a click right
-  after; a long list, on the side with more room, scrolling; and a line that moves or goes while its menu is open.
+  after; a long list, on the side with more room, scrolling; and a line that moves or goes while its menu is open. A
+  menu that opens or closes with nothing sent to it is a fault, whichever step it happens in.
   It then reads the shell's log: an error or a warning of the extension, or a reparenting warning of the toolkit, is a
   fault; a D-Bus call of the extension that timed out could not be judged. It holds how many steps a whole run judges,
   so a step that did not run is not a pass, and says apart how many it only noted.
@@ -2905,7 +2906,7 @@ and CI's steps, to every table.
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (13 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
-- `scripts/test-resource-pulse-more-menu-check.sh` (78 checks): the "+N more" menu's check against a stand-in shell:
+- `scripts/test-resource-pulse-more-menu-check.sh` (86 checks): the "+N more" menu's check against a stand-in shell:
   its steps on a menu that behaves and on ones that do not, its exit statuses, and what ends it.
 - `scripts/test-resource-pulse-functional-checks.sh` (22 checks): the functional checks' runner against a stand-in
   docker, and the script it runs in the container against a stand-in harness: what the container is given, how a check

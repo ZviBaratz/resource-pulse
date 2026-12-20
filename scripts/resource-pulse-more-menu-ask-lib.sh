@@ -6,8 +6,9 @@
 # ===========================================
 #
 # How scripts/resource-pulse-more-menu-check.sh asks the nested shell and keeps what it answers: one request of
-# gnome-shell/tests/nested/more-menu-check.js (ask), the same again until it is settled (poll), a timed sequence of
-# pointer and key steps (run_sequence), a step's line and its count (judge), a screenshot (shot).
+# gnome-shell/tests/nested/more-menu-check.js (ask), which also holds that the menu changes by nothing but the check's
+# own input (judge_menu_change); the same again until it is settled (poll), a timed sequence of pointer and key steps
+# (run_sequence), a step's line and its count (judge), a screenshot (shot).
 #
 # Sourced, never run: sourcing it only defines names. Before that the check sets NESTED_SCRIPT_PATH, CHECK_TOOLS_JS_PATH
 # and MENU_CHECK_JS_PATH; before the first request, RUN_RECORDS_PATH (the folder of the run under way) and
@@ -38,8 +39,17 @@ OK_COUNT=0
 BAD_COUNT=0
 UNJUDGED_COUNT=0
 NOTED_COUNT=0
-# Whether a close was read closed, with nothing sent to the shell since: a menu open then opened by itself.
-IS_MENU_READ_CLOSED=false
+
+# The menu as the last answer about it had it, and how many changes of it are still to be expected: one after an input,
+# until it is read; then none; any number where no answer can be held against the one before it, since a sequence may
+# still be running, or the shell may still have its presses to handle.
+readonly MENU_OPEN='open'
+readonly MENU_CLOSED='closed'
+readonly NO_MENU_CHANGE='none'
+readonly ONE_MENU_CHANGE='one'
+readonly ANY_MENU_CHANGE='any'
+MENU_STATE=''
+EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
 
 #######################################
 # Print a line of the check, and keep it in the records of the run under way.
@@ -53,7 +63,8 @@ record_line() {
 
 #######################################
 # Ask the nested shell one request and keep its answer: ANSWER, VERDICT and DETAIL, and a line of answers.jsonl. A shell
-# that does not answer is could-not-judge.
+# that does not answer is could-not-judge. An answer about the menu is also held against the one before it
+# (judge_menu_change), so a request about the menu is never asked in a subshell.
 # Arguments:
 #   $1 - request
 #   $2 - its options, as one JSON object (default {})
@@ -73,6 +84,29 @@ ask() {
     jq -cn --arg time "$EPOCHREALTIME" --arg request "$request" --arg options "$options_json" --arg answer "$ANSWER" \
         --rawfile error "$error_path" '{time: $time, request: $request, options: $options, answer: $answer}
             + if $error == "" then {} else {error: $error} end' >> "$RUN_RECORDS_PATH/answers.jsonl"
+    judge_menu_change "$request"
+}
+
+#######################################
+# The one place that holds the menu to the check's own input. Where the last answer says whether a menu is open
+# (isOpen), that is kept, and another state than the one before it, with nothing that explains it, is a bad step of its
+# own. An input explains one change, whenever the shell comes to it. The menu's own line gone explains a close, since
+# the shell closes a menu as its line unmaps. VERDICT and DETAIL stay the answer's.
+# Arguments:
+#   $1 - the request answered
+#######################################
+judge_menu_change() {
+    local state_before="$MENU_STATE" expected_changes="$EXPECTED_MENU_CHANGES" VERDICT="$BAD_VERDICT" DETAIL
+    case "$(answer_field isOpen)" in
+        true) MENU_STATE="$MENU_OPEN" ;;
+        false) MENU_STATE="$MENU_CLOSED" ;;
+        *) return ;;
+    esac
+    [[ "$expected_changes" != "$ANY_MENU_CHANGE" && "$MENU_STATE" != "$state_before" ]] || return
+    EXPECTED_MENU_CHANGES="$NO_MENU_CHANGE"
+    [[ "$expected_changes" == "$NO_MENU_CHANGE" && "$(answer_field isItsLineGone)" != true ]] || return
+    DETAIL="read $state_before, then $MENU_STATE at $1, with nothing sent in between that does that"
+    judge 'the menu changed by itself'
 }
 
 #######################################
@@ -163,7 +197,8 @@ shot() {
 }
 
 #######################################
-# Run a timed sequence in the nested shell and wait for its last step; its steps are then in the answer.
+# Run a timed sequence in the nested shell and wait for its last step; its steps are then in the answer. The menu may
+# change once by it, or in any way by one whose last step nothing says ran.
 # Arguments:
 #   $1 - the steps, as a JSON array (more-menu-check.js startSequence)
 #   $2 - the place its presses are meant for, each of which then records where it landed (default none)
@@ -171,10 +206,11 @@ shot() {
 #   0 when every step ran
 #######################################
 run_sequence() {
-    IS_MENU_READ_CLOSED=false
+    EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
     ask sequence "$(jq -cn --argjson steps "$1" --argjson place "${2:-null}" '{steps: $steps, place: $place}')"
     [[ "$VERDICT" == "$OK_VERDICT" ]] || return 1
-    poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" sequence-read
+    poll "$SHORT_ATTEMPTS" "$UNJUDGED_VERDICT" sequence-read || return 1
+    EXPECTED_MENU_CHANGES="$ONE_MENU_CHANGE"
 }
 
 #######################################

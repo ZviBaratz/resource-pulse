@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
-# shellcheck disable=SC2034  # VERDICT and DETAIL are read by judge, of the ask library.
+# shellcheck disable=SC2034  # What it sets is read by the ask library.
 #
 # scripts/resource-pulse-more-menu-press-lib.sh
 # =============================================
@@ -118,6 +118,7 @@ press_landing_fault() {
 # Judge the last sequence by the menu's states at its reads. It could not be judged, whatever it read, when its click
 # came too late or one of its presses did not land on the line: each reads like a fault, or like none. With other states
 # than the expected ones it is bad, unless a step ran so late that the shell may not have handled a press by its read.
+# The last read of an ok sequence is the menu's state from there on; after any other, nothing says what it still does.
 # Arguments:
 #   $1 - the step
 #   $2 - the expected states, as read_open_states prints them
@@ -135,6 +136,7 @@ judge_timed_reads() {
     late_step="$(late_step_fault)"
     landing_fault="$(press_landing_fault "$@")"
     VERDICT="$UNJUDGED_VERDICT"
+    EXPECTED_MENU_CHANGES="$ANY_MENU_CHANGE"
     if [[ -n "$late_click" ]]; then
         DETAIL="the timing did not hold: $late_click; read $states: $reads"
     elif [[ -n "$landing_fault" ]]; then
@@ -142,6 +144,8 @@ judge_timed_reads() {
     elif [[ "$states" == "$expected_states" ]]; then
         VERDICT="$OK_VERDICT"
         DETAIL="$ok_words, each press on the line: $reads"
+        MENU_STATE="${states##* }"
+        EXPECTED_MENU_CHANGES="$NO_MENU_CHANGE"
     elif [[ -n "$late_step" ]]; then
         DETAIL="read $states, not $expected_states, but $late_step, so a read may have come before the shell"
         DETAIL+=" handled the press before it: $reads"
