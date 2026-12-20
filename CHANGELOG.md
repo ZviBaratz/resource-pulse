@@ -52,7 +52,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A change in the checks queue no longer costs the shell a frame of its own. The sampler sends it just after a
   Sample, so drawing it at once painted a frame apart from that Sample's; the tile now draws it at the next Sample, in
   that Sample's frame, at most two seconds later. What a read answers, as the tile comes back into view, still shows
-  at once.
+  at once. Nor does a change cost a second frame any more where it leaves another item last on one of the tile's
+  lines, as the queue going idle or coming back does: GNOME Shell styles the last item shown again a moment after the
+  change, so each of those lines now ends in an empty item that always stays.
 - A checks gate whose folders cannot be read no longer looks like a quiet one. The gate's runtime folder, its queue or
   runs folder, a file in them, or its journal, refusing the sampler as a folder whose mode shuts its user out does, was
   read as empty, so the tile said "no checks running" and "none waiting" while checks might run and wait. The sampler

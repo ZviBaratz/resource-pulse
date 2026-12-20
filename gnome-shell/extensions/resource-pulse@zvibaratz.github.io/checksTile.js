@@ -18,6 +18,8 @@
 // - Each named check, "+1", "+N more" and the lead while it has a tooltip ("held", "next:") is a hover row with its
 //   tooltip. A check a session queued takes a click, "next:" too where it names one, which goes to that session's
 //   pane as a Sessions row does (onSessionActivated), with the hand; the others take none. The strip has no tooltip.
+// - A box whose last children come and go by visibility ends in an empty actor that stays shown (cockpitTileBase.js
+//   newAlwaysShownEnd), so a change of the queue draws one frame, its own.
 // - Other machines checks-gate links to stand after the laptop's own part, each after a thin rule
 //   (checksMachineParts.js). With any, what the line names is decided as one: things give way in a fixed order, and the
 //   laptop's own label is the last to be cut (lib/checksMachinesFit.js). With none, the line is fitted as above.
@@ -30,8 +32,8 @@ import {newChecksHourStrip, showChecksHour} from './checksHourStrip.js';
 import {ChecksMachineParts} from './checksMachineParts.js';
 import {formatClockLabel} from './cockpitSourceDrawing.js';
 import {
-    CockpitTileBase, labelTextWidthPx, pixelLengthStyle, setActorOpaque, setActorStyle, setActorVisible, setLabelText,
-    swapStyleClass,
+    CockpitTileBase, labelTextWidthPx, newAlwaysShownEnd, pixelLengthStyle, setActorOpaque, setActorStyle,
+    setActorVisible, setLabelText, swapStyleClass,
 } from './cockpitTileBase.js';
 import {
     checksFirstRunningLabelMostPx, checksHourBlockWidthPx, checksItemWidthPx, checksLabelLineRoomPx,
@@ -242,6 +244,8 @@ class ChecksTile extends CockpitTileBase {
         this._detailLabel = newCutLabel(QUIET_STYLE_CLASS);
         leadActor.add_child(this._leadLabel);
         leadActor.add_child(this._detailLabel);
+        // The detail gives way beside other machines, which would leave the lead's label last.
+        leadActor.add_child(newAlwaysShownEnd());
         this._labelLine.add_child(leadActor);
         this._leadRow = this._addHoverRow(leadActor);
         this._leadLabelMostPx = null;
@@ -259,11 +263,14 @@ class ChecksTile extends CockpitTileBase {
         for (const hourPart of [this._scaleStartLabel, this._hourStrip.area, this._scaleEndLabel])
             this._hourBox.add_child(hourPart);
         this._labelLine.add_child(this._hourBox);
+        // The hour gives way beside other machines, which would leave the spacer last.
+        this._labelLine.add_child(newAlwaysShownEnd());
         this._dataBox.add_child(this._labelLine);
     }
 
     /**
-     * Builds the waiting line: the count and its words, four waiting checks, "+N more" and its hidden twin.
+     * Builds the waiting line: the count and its words, four waiting checks, "+N more", its hidden twin and the line's
+     * end.
      *
      * @returns {void}
      */
@@ -283,6 +290,8 @@ class ChecksTile extends CockpitTileBase {
         // Measures "+N more" at its widest for this line; never shown.
         this._moreWaitingTwinLabel = newUncutLabel(MORE_STYLE_CLASS, {visible: false});
         this._waitingLine.add_child(this._moreWaitingTwinLabel);
+        // By the queue's state "+N more", a waiting check or the words would be last.
+        this._waitingLine.add_child(newAlwaysShownEnd());
         this._dataBox.add_child(this._waitingLine);
     }
 

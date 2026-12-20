@@ -33,9 +33,13 @@
 //   under the pointer: a tile unmapped hides a hovered row's tooltip; a tile hides a row through _hideHoverRow; calls
 //   _hideTooltipIfHovered for a row it moves or hides with the box that holds it, after any _showHoverRow of that row
 //   in the same render; and calls _hideTooltipIfAnyRowHovered for a layout that moves its rows.
-// - A render shows or hides whole rows by visibility, and a leaf inside one (a bar, a drawing area, a label) by
-//   opacity (setActorOpaque), the leaf left visible: a leaf shown or hidden by visibility costs the tile a second
-//   frame.
+// - A render leaves the first and the last shown child of every St box where they are. St gives those two :first-child
+//   and :last-child, and moves the class a moment after a child is shown or hidden: that restyles the actor that takes
+//   or loses it and draws the tile a second frame, though no rule of the stylesheet names either class. A child shown
+//   or hidden between two that stay costs none. So one at an end goes by opacity (setActorOpaque), left visible; or,
+//   where it must give up its room, by visibility with an empty actor after it that stays shown (newAlwaysShownEnd).
+//   Two renders still move an end, seldom: the no-data line's, in place of the data (_setDataShown), and that of a
+//   ranking whose length changes (heaviestTile.js).
 // - Hover rows live in the data box or in a header box added through _addTitleActor; hiding the data hides the
 //   tooltip only for a row in the data box, so a header row keeps its own.
 // - A placement while frozen sets the tile's size at once (its size is not data) and only records its render.
@@ -133,8 +137,8 @@ export function setActorVisible(actor, isVisible) {
 
 /**
  * Shows or hides an actor that stays visible, by its opacity, only when that changed. For a leaf a render switches
- * (a bar, a drawing area, a label): showing or hiding one by visibility costs the tile a second frame, and an
- * opacity change does not.
+ * (a bar, a drawing area, a label) that may keep its room: by visibility, one that is the first or the last shown
+ * child of its St box costs the tile a second frame (this file's header), and an opacity change never does.
  *
  * @param {Clutter.Actor} actor - The actor, visible.
  * @param {boolean} isOpaque - True to show it.
@@ -144,6 +148,17 @@ export function setActorOpaque(actor, isOpaque) {
     const opacity = isOpaque ? OPAQUE_OPACITY : TRANSPARENT_OPACITY;
     if (actor.opacity !== opacity)
         actor.opacity = opacity;
+}
+
+/**
+ * An empty actor, always shown, to end a St box whose last children a render shows or hides by visibility: it keeps
+ * :last-child, so none of them takes or loses it, which would cost the tile a second frame (this file's header). It
+ * has no size, so in a box with no spacing it takes no room; it paints nothing and takes no pointer.
+ *
+ * @returns {St.Widget} The actor; St counts only its own widgets for the class.
+ */
+export function newAlwaysShownEnd() {
+    return new St.Widget();
 }
 
 /**
