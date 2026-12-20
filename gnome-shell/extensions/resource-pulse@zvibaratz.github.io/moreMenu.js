@@ -121,11 +121,16 @@ export class MoreMenu {
         for (const entry of entries)
             menu.addMenuItem(newEntryRow(entry, onEntryActivated));
         // The menu's box moves from the box pointer's bin into a scrolled view; the max-height set on the menu below
-        // is what makes it scroll, as for a submenu of the shell's own.
+        // is what makes it scroll, as for a submenu of the shell's own. The view takes over the box's style class, by
+        // which the theme draws the menu's background, border and padding: left on the box, they would end beside the
+        // view's scrollbar, which would then stand outside the menu drawn.
         const rowsBox = menu.box;
+        const menuBoxStyleClass = rowsBox.style_class;
+        rowsBox.style_class = null;
         menu.actor.bin.set_child(null);
         const scrollView = new St.ScrollView({
-            hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC, child: rowsBox,
+            style_class: menuBoxStyleClass, hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC, child: rowsBox,
         });
         menu.actor.bin.set_child(scrollView);
         Main.uiGroup.add_child(menu.actor);
