@@ -59,8 +59,9 @@ STAND_IN_END_WAIT_TENTHS=20
 # what it was asked in the row's case folder, STAND_IN_CASE_DIR.
 # ---------------------------------------------------------------------------
 RUNNER_BIN="$WIRING_TMP/runner-bin"
-# docker: `info`, `image inspect` (the images built so far in the case), `build`, `run`, `stop` and `rm`. `build` and
-# `run` edit the checkout, as someone at work in it would; `run` then lists the copy of it that it is given. `stop` can
+# docker: `info`, `image inspect` (the images built so far in the case), `build`, `run`, `container inspect`, `stop` and
+# `rm`. `build` and `run` edit the checkout, as someone at work in it would; `run` then lists the copy of it that it is
+# given, and writes the verdict the script in the container would, for its status or as it is told. `stop` can
 # send signals to the runner that called it, in the middle of the clean-up; it and the `rm` after it then end with their
 # work not done where they share the runner's process group: a Ctrl-C reaches the whole group, and docker's own client
 # takes an INT or a TERM it was started with ignored.
@@ -69,10 +70,12 @@ install_stub "$RUNNER_BIN" docker "$(cat <<'DOCKER_STAND_IN'
 set -uo pipefail
 printf '%s\n' "$*" >>"$STAND_IN_CASE_DIR/docker-calls"
 held_fifo="$STAND_IN_CASE_DIR/held"
+made_container="$STAND_IN_CASE_DIR/made-container"
 # The process group of a process: the third field after its name in /proc/<pid>/stat.
 process_group_of() { sed 's/.*) //' "/proc/$1/stat" | cut -d' ' -f3; }
 case "$1" in
   info) exit "${STAND_IN_INFO_STATUS:-0}" ;;
+  container) [[ -e "$made_container" ]] ;;
   image) grep -Fxqs -- "$3" "$STAND_IN_CASE_DIR/images" ;;
   build)
     printf 'the last line of the build\n'
@@ -89,19 +92,24 @@ case "$1" in
     done ;;
   run)
     printf '%s\n' "$@" >"$STAND_IN_CASE_DIR/run-arguments"
-    mounted_checkout=''
+    mounted_checkout='' mounted_records=''
     for argument in "$@"; do
       [[ "$argument" == *:/checkout* ]] && mounted_checkout="${argument%%:*}"
+      [[ "$argument" == *:/records ]] && mounted_records="${argument%%:*}"
     done
     printf 'an edit made meanwhile\n' >>"$STAND_IN_CASE_DIR/checkout/$STAND_IN_EXAMPLE_PATH"
     (cd "$mounted_checkout" && find . -type f -printf '%P\n' | sort) >"$STAND_IN_CASE_DIR/mounted-files"
     cp -- "$mounted_checkout/$STAND_IN_EXAMPLE_PATH" "$STAND_IN_CASE_DIR/mounted-example"
     if [[ -n "${STAND_IN_MAKING_SECONDS:-}" ]]; then
-      # A daemon finishes the container it is making, whatever becomes of the client that asked.
-      trap '' TERM
+      # A TERM ends the client that asked at once; the daemon still finishes the container it is making.
+      (
+        trap '' TERM
+        sleep "$STAND_IN_MAKING_SECONDS"
+        printf 'the container is made\n' >>"$STAND_IN_CASE_DIR/docker-calls"
+        : >"$made_container"
+      ) &
       printf '%s' "$$" >"$STAND_IN_CASE_DIR/held-pid"
-      sleep "$STAND_IN_MAKING_SECONDS"
-      printf 'the container is made\n' >>"$STAND_IN_CASE_DIR/docker-calls"
+      wait
       exit 0
     fi
     if [[ -n "${STAND_IN_HELD_SECONDS:-}" ]]; then
@@ -111,8 +119,17 @@ case "$1" in
       printf '%s' "$$" >"$STAND_IN_CASE_DIR/held-pid"
       read -r -t "$STAND_IN_HELD_SECONDS" -u "$held_fd" _
     fi
-    exit "${STAND_IN_RUN_STATUS:-0}" ;;
+    run_status="${STAND_IN_RUN_STATUS:-0}"
+    case "$run_status" in
+      0) verdict='passed' ;;
+      1) verdict='found a fault' ;;
+      *) verdict='' ;;
+    esac
+    verdict="${STAND_IN_RUN_VERDICT-$verdict}"
+    [[ -z "$verdict" ]] || printf 'cockpit: %s (stand-in)\n' "$verdict" >"$mounted_records/verdicts.txt"
+    exit "$run_status" ;;
   stop | rm)
+    [[ "$1" == stop ]] || rm -f -- "$made_container"
     if [[ -n "${STAND_IN_SIGNALS_DURING_STOP:-}" ]]; then
       if [[ "$1" == stop ]]; then
         for signal in $STAND_IN_SIGNALS_DURING_STOP; do kill -"$signal" "$PPID"; done
@@ -394,7 +411,7 @@ image_run() {
   run_runner "$REUSE_CASE" "$@"
   if build_call="$(grep '^build' "$REUSE_CASE/docker-calls")"; then
     built_image="$(sed -E 's/.* --tag ([^ ]+) .*/\1/' <<<"$build_call")"
-    [[ "$build_call" != *' --no-cache '* ]] || rebuild_options=' without the cache'
+    [[ "$build_call" != *' --no-cache --pull '* ]] || rebuild_options=' without the cache, its base pulled'
   fi
   printf 'exit=%s built=%s%s; ' "$(<"$REUSE_CASE/status")" "$built_image" "$rebuild_options"
 }
@@ -403,9 +420,10 @@ printf 'LABEL changed=yes\n' >>"$REUSE_CASE/checkout/$RECIPE_RELATIVE_PATH"
 CHANGED_IMAGE="$(image_of "$REUSE_CASE/checkout")"
 [[ "$CHANGED_IMAGE" != "$FIRST_IMAGE" ]] || fatal "the changed recipe has the same image name as the first one"
 image_runs+="$(image_run; image_run)"
-expected_image_runs="exit=0 built=$FIRST_IMAGE; exit=0 built=none; exit=0 built=$FIRST_IMAGE without the cache; "
+expected_image_runs="exit=0 built=$FIRST_IMAGE; exit=0 built=none; "
+expected_image_runs+="exit=0 built=$FIRST_IMAGE without the cache, its base pulled; "
 expected_image_runs+="exit=0 built=$CHANGED_IMAGE; exit=0 built=none; "
-check "the image there is used again, --rebuild builds it without the cache, and a changed recipe is another image" \
+check "the image there is used again, --rebuild builds it from a new base with no cache, a changed recipe is another" \
   "$image_runs" "$expected_image_runs"
 
 # The five runs above named no folder for their records.
@@ -441,8 +459,21 @@ for container_status in 0 1 2 125 137; do
     *) expected_status_summary+="$container_status:2ended with status $container_status: not judged " ;;
   esac
 done
-check "the container's 0, 1 and 2 are the runner's own; any other status is 2, and it says which" \
+check "the container's 0, 1 and 2 are the runner's own, with its verdict; any other status is 2, and it says which" \
   "$status_summary" "$expected_status_summary"
+
+# borne_out <status> <verdict>: the runner's own status, for a container that ends with that status and leaves that
+# verdict on the cockpit's check, or none.
+borne_out() {
+  new_case "container-status-$1-verdict-${2// /-}"
+  STAND_IN_RUN_STATUS="$1" STAND_IN_RUN_VERDICT="$2" run_runner "$CASE_DIR" --records "$CASE_DIR/records"
+  printf '%s with "%s": exit=%s %s; ' "$1" "$2" "$(<"$CASE_DIR/status")" "$(grep -o 'which no .*' "$CASE_DIR/output")"
+}
+NOT_BORNE_OUT='exit=2 which no verdict bears out: not judged; '
+expected_not_borne_out="0 with \"\": ${NOT_BORNE_OUT}0 with \"found a fault\": $NOT_BORNE_OUT"
+expected_not_borne_out+="1 with \"\": ${NOT_BORNE_OUT}1 with \"passed\": $NOT_BORNE_OUT"
+check "a 0 or a 1 that the verdicts in the records do not bear out is 2: docker's own client also ends with 1" \
+  "$(borne_out 0 ''; borne_out 0 'found a fault'; borne_out 1 ''; borne_out 1 passed)" "$expected_not_borne_out"
 
 new_case build-fails
 BUILD_FAILS_CASE="$CASE_DIR"
@@ -528,7 +559,8 @@ check "a signal as the clean-up starts skips none of it, after another signal an
   "$term_after_hup$term_at_end left=[$(leftovers "$TERM_AT_END_CASE")]" \
   "HUP: exit=129 promptly, what was under way ended; $WHOLE_CLEAN_UP left=[]; $(
     )at its end: exit=143 $WHOLE_CLEAN_UP left=[]"
-# docker, left to itself, would make the container a second after it was started: over when the last call is read.
+# docker, left to itself, would make the container a second after it was started: over when the last call is read. Here
+# the TERM can come before it was asked to, and the runner then looks for a container that never comes.
 new_case runner-term-before-pid-kept
 BEFORE_PID_CASE="$CASE_DIR"
 MAKING_SECONDS=1
@@ -553,10 +585,11 @@ new_case runner-term-while-making
 MAKING_TERM_CASE="$CASE_DIR"
 set_runner_command "$MAKING_TERM_CASE" --records "$MAKING_TERM_CASE/records"
 making_term_end="$(STAND_IN_MAKING_SECONDS=1 end_with_signal TERM "$MAKING_TERM_CASE" "$RUNNER_BIN/docker")"
-check "a TERM while docker still makes the container leaves none: its last removal comes once docker is done" \
-  "$making_term_end; calls=$(sed '1,/^run /d' "$MAKING_TERM_CASE/docker-calls" | cut -d' ' -f1-4 |
-    sed -E 's/^(stop|rm) .*/\1/' | tr '\n' '|')" \
-  "exit=143 promptly, what was under way ended; calls=stop|the container is made|rm|"
+check "a TERM while the container is still being made leaves none: it is looked for until it is there, then removed" \
+  "$making_term_end; calls=$(sed '1,/^run /d' "$MAKING_TERM_CASE/docker-calls" |
+    sed -E 's/^(stop|rm) .*/\1/; s/^container inspect .*/look/' | uniq | tr '\n' '|') left=$(
+    [[ -e "$MAKING_TERM_CASE/made-container" ]] && printf 'a container')" \
+  "exit=143 promptly, what was under way ended; calls=stop|look|the container is made|look|rm| left="
 
 printf '\nin the container (scripts/%s), against a stand-in harness\n' "$IN_CONTAINER_NAME"
 # A socket, which only a program that listens can make: the stand-in harness puts a copy of it, and a pipe, in the state
@@ -582,10 +615,13 @@ PASS_CALLS="$START_CALL|eval: unanswered|eval: 3|eval: 1|check cockpit --no-budg
 pass_summary="exit=$(<"$PASS_CASE/status") lifetime=$(<"$PASS_CASE/run-lifetime")"
 pass_summary+=" calls=$(joined_lines "$PASS_CASE/check-calls")"
 pass_summary+=" verdicts=$(verdict_lines "$PASS_CASE/records/verdicts.txt")"
+pass_summary+=" shown=$(grep -c '^ok cards$' "$PASS_CASE/output")"
 pass_summary+=" printed last=$(verdict_lines <(tail -1 "$PASS_CASE/output"))"
-check "the check passes: asked once the extension's state reads 1, its run then stopped; exit 0, one verdict" \
+expected_pass_summary="exit=0 lifetime=$EXPECTED_RUN_LIFETIME_SECONDS calls=$PASS_CALLS verdicts=$PASS_VERDICTS"
+expected_pass_summary+=" shown=1 printed last=$PASS_VERDICTS"
+check "the check passes: asked once the extension's state reads 1, its lines shown, its run stopped; exit 0" \
   "$pass_summary" \
-  "exit=0 lifetime=$EXPECTED_RUN_LIFETIME_SECONDS calls=$PASS_CALLS verdicts=$PASS_VERDICTS printed last=$PASS_VERDICTS"
+  "$expected_pass_summary"
 
 # kept_run_files <case folder>: each file the records keep of the nested runs, with its type, the run's random letters
 # left out.
@@ -638,6 +674,7 @@ start_verdict_case no-closing-line 0 "$NO_CLOSING_LINE" cockpit
 start_verdict_case nothing-judged 0 "$NOTHING_JUDGED_COUNTS" cockpit
 start_verdict_case status-0-with-a-bad 0 "$ONE_BAD_COUNTS" cockpit
 start_verdict_case status-0-with-an-unjudged 0 "$ONE_UNJUDGED_COUNTS" cockpit
+start_verdict_case status-1-with-all-ok 1 "$ALL_OK_COUNTS" cockpit
 start_verdict_case status-3-with-all-ok 3 "$ALL_OK_COUNTS" cockpit
 wait
 COCKPIT_NOT_JUDGED='exit=2 cockpit: could not judge,; '
@@ -653,23 +690,26 @@ check "a bad step is exit 1, one that could not be judged 2 whatever passes besi
   "$expected_verdicts"
 expected_verdicts="no-closing-line: ${COCKPIT_NOT_JUDGED}nothing-judged: $COCKPIT_NOT_JUDGED"
 expected_verdicts+="status-0-with-a-bad: ${COCKPIT_AT_FAULT}status-0-with-an-unjudged: $COCKPIT_NOT_JUDGED"
-expected_verdicts+="status-3-with-all-ok: $COCKPIT_NOT_JUDGED"
+expected_verdicts+="status-1-with-all-ok: ${COCKPIT_AT_FAULT}status-3-with-all-ok: $COCKPIT_NOT_JUDGED"
 check "never a pass: no closing line, one of 0 ok, and a status that its closing line does not bear out" \
   "$(verdict_of no-closing-line; verdict_of nothing-judged; verdict_of status-0-with-a-bad
-    verdict_of status-0-with-an-unjudged; verdict_of status-3-with-all-ok)" \
+    verdict_of status-0-with-an-unjudged; verdict_of status-1-with-all-ok; verdict_of status-3-with-all-ok)" \
   "$expected_verdicts"
 
-# never_active <state it reads each time>: the status, the check's lines, and the calls, the same ones in a row as one.
+# never_active <state it reads each time>: the status, the check's lines, and the calls, the same ones in a row as one
+# with their number.
 never_active() {
   new_case "never-active-$1"
   STAND_IN_EXTENSION_STATES="$1" run_in_container "$CASE_DIR" cockpit
   printf 'exit=%s %scalls=%s; ' "$(<"$CASE_DIR/status")" "$(joined_lines "$CASE_DIR/records/cockpit/check.txt")" \
-    "$(uniq "$CASE_DIR/check-calls" | tr '\n' '|')"
+    "$(uniq -c "$CASE_DIR/check-calls" | sed -E 's/^ +1 //; s/^ +([0-9]+) /\1 times /' | tr '\n' '|')"
 }
 NEVER_ACTIVE='exit=2 the extension did not become active: its state is'
+expected_never_active="$NEVER_ACTIVE 3|calls=$START_CALL|60 times eval: 3|stop|; "
+expected_never_active+="$NEVER_ACTIVE unread|calls=$START_CALL|60 times eval: unanswered|stop|; "
 check "an extension that never becomes active is exit 2 with its last state: no check asked, and the run stopped" \
   "$(never_active 3; never_active unanswered)" \
-  "$NEVER_ACTIVE 3|calls=$START_CALL|eval: 3|stop|; $NEVER_ACTIVE unread|calls=$START_CALL|eval: unanswered|stop|; "
+  "$expected_never_active"
 
 new_case start-fails
 START_FAILS_CASE="$CASE_DIR"
@@ -705,7 +745,7 @@ check "the limits: 900 s for the check and 1200 s for its container, each with a
   "$(limits_of "$NO_IMAGE_CASE")$(limits_of "$PASS_CASE")" "--kill-after=30 1200 docker|$CHECK_LIMIT"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=22
+EXPECTED_ROWS=23
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

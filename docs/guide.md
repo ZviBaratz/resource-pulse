@@ -1962,7 +1962,8 @@ scripts/resource-pulse-functional-checks.sh --rebuild    # after the desktop's G
 
 It runs one check, `cockpit`, which is `check cockpit --no-budgets`: every step above but the count budgets. It prints
 the check's lines and ends with its verdict: exit 0 when it passed, 1 when it found a fault, 2 when it could not run or
-could not judge a step, which is never a pass. The records, screenshots and logs among them, go to a new folder under `~/.cache/resource-pulse-functional-checks/`, or to `--records <folder>`.
+could not judge a step, which is never a pass. The records, screenshots and logs among them, go to a new folder under
+`~/.cache/resource-pulse-functional-checks/`, or to `--records <folder>`.
 
 **What runs** is the checkout as it is when the command starts: every file in `examples/`, `gnome-shell/` and
 `scripts/`, committed or not. The image holds Ubuntu's GNOME Shell, settings, fonts and icons, with a file manager and
@@ -2895,7 +2896,7 @@ and CI's steps, to every table.
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (13 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
-- `scripts/test-resource-pulse-functional-checks.sh` (22 checks): the functional checks' runner against a stand-in
+- `scripts/test-resource-pulse-functional-checks.sh` (23 checks): the functional checks' runner against a stand-in
   docker, and the script it runs in the container against a stand-in harness: what the container is given, how a check
   is judged, what is kept, and that a signal leaves no container
   ([Functional checks in a container](#functional-checks-in-a-container)).

@@ -75,7 +75,8 @@
 #                started with --checks fixture, and its service running; perf also needs
 #                --gc-log; window, a click and check also need the cockpit in fixture mode,
 #                where a session row's click can reach no herdr; check also needs --gc-log
-#                --replay, for the perf pass that ends it
+#                --replay, for the perf pass that ends it, and asks for them without that
+#                pass too, so that one kind of run serves both
 #   windows      window's Gtk 4 window (tests/nested/probe-window.js) refuses to open outside
 #                a nested run's own environment; it gets the run's environment, its Wayland
 #                display, the Wayland backend and its private bus, and nothing of the
@@ -95,7 +96,7 @@
 #
 # It needs gnome-shell, and a GPU render node for what is measured or animated.
 # CI runs check cockpit --no-budgets in a container, drawn by the CPU
-# (scripts/resource-pulse-functional-checks.sh). Its hermetic rows
+# (scripts/resource-pulse-functional-checks.sh). This script's hermetic rows
 # (usage, the bus configs, the environment, the refusals, check cockpit against
 # a stand-in shell) are in scripts/test-resource-pulse-nested*.sh, and the in-shell
 # files' own rows (run against a fake shell under plain gjs) in
@@ -8389,11 +8390,12 @@ check_cockpit_subcommand() {
             "a session row's click could reach herdr"
     is_recorded_process_running "$run_dir" cockpit \
         || die "refusing: the run's cockpit service is not running (see $run_dir/log/cockpit.log)"
-    # Its last step is a perf pass, which needs both: refused here, before the check clicks anything.
+    # Its last step is a perf pass, which needs both: refused here, before the check clicks anything, and with that step
+    # left out too, so that one kind of run serves both.
     is_requested_in_run "$run_dir" "$GC_LOG_RUN_VALUE_NAME" \
-        || die "refusing: the run in $run_dir was not started with $GC_LOG_OPTION, which the count budgets' perf needs"
+        || die "refusing: the run in $run_dir was not started with $GC_LOG_OPTION, which check cockpit needs"
     is_requested_in_run "$run_dir" "$REPLAY_RUN_VALUE_NAME" \
-        || die "refusing: the run in $run_dir was not started with $REPLAY_OPTION, which the count budgets' perf needs"
+        || die "refusing: the run in $run_dir was not started with $REPLAY_OPTION, which check cockpit needs"
     require_tools busctl jq gjs setsid mktemp mv awk tail
     CHECK_RUN_DIR="$run_dir"
     read_check_composition_options \

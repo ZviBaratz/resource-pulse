@@ -18,7 +18,7 @@ RUN apt-get update \
       libgl1-mesa-dri libegl-mesa0 libegl1 libgles2 mesa-utils \
       fonts-ubuntu adwaita-icon-theme yaru-theme-gnome-shell yaru-theme-icon ubuntu-settings ubuntu-wallpapers \
       nautilus resources \
-      systemd jq ripgrep gawk procps util-linux git ca-certificates tzdata \
+      systemd jq gawk util-linux tzdata \
  && rm -rf /var/lib/apt/lists/*
 
 # The two apps the cockpit looks for, as it looks for them: without one of them the checks would judge another desktop.
