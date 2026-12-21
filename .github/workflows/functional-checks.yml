@@ -1,0 +1,58 @@
+name: Functional checks
+
+# The cockpit's functional checks in a real GNOME Shell, drawn by the CPU in a container: the same command, the same
+# image recipe and the same limits as on a desktop (scripts/resource-pulse-functional-checks.sh).
+#
+# A workflow of its own, and not a job of ci.yml, for its paths filter: it runs only on a pull request that touches
+# what the checks read. So it can never be a required check as it is: a required check whose workflow a filter skips
+# stays pending, and would hold every other pull request.
+
+on:
+  workflow_dispatch:  # Allow manual triggering
+  pull_request:
+    branches: [main]
+    # What the runner copies into the container, less the scripts and tests no check there runs.
+    paths:
+      - '.github/workflows/functional-checks.yml'
+      - 'examples/**'
+      - 'gnome-shell/extensions/**'
+      - 'gnome-shell/tests/fixtures/**'
+      - 'gnome-shell/tests/nested/**'
+      - 'gnome-shell/tests/nested-container/**'
+      - 'scripts/resource-pulse-functional-checks*.sh'
+      - 'scripts/resource-pulse-nested.sh'
+      - 'scripts/resource-pulse-nested-wait-lib.sh'
+
+permissions:
+  contents: read
+
+# A push to the pull request ends the run of the commit before it, whose answer nobody needs any more.
+concurrency:
+  group: functional-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  functional-checks:
+    name: Cockpit in a real GNOME Shell
+    runs-on: ubuntu-latest
+    # The image takes some minutes to build, and the runner ends its container after 20.
+    timeout-minutes: 45
+    env:
+      RECORDS_PATH: ${{ github.workspace }}/functional-check-records
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run the functional checks in the container
+        run: ./scripts/resource-pulse-functional-checks.sh --records "$RECORDS_PATH"
+
+      # Kept for a pass too: the screenshots are what a person reads, and the last pass is what a fault is compared with.
+      # Every figure in them is the replay's, never a machine's.
+      - name: Keep the checks' lines, screenshots and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: functional-check-records
+          path: functional-check-records
+          if-no-files-found: error
+          retention-days: 14

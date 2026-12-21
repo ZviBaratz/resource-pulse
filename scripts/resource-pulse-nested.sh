@@ -74,8 +74,9 @@
 #                started with --replay, and its replay service running; checks needs the run
 #                started with --checks fixture, and its service running; perf also needs
 #                --gc-log; window, a click and check also need the cockpit in fixture mode,
-#                where a session row's click can reach no herdr; check also needs --gc-log
-#                --replay, for the perf pass that ends it
+#                where a session row's click can reach no herdr; check also needs
+#                --replay, whose own rankings its apps-rows step judges, and --gc-log, for
+#                the perf pass that ends it (without that pass too: one kind of run for both)
 #   windows      window's Gtk 4 window (tests/nested/probe-window.js) refuses to open outside
 #                a nested run's own environment; it gets the run's environment, its Wayland
 #                display, the Wayland backend and its private bus, and nothing of the
@@ -93,7 +94,9 @@
 # Everything it creates is under the run directory. Any isolation step that
 # fails stops the run: exit 2, and nothing left running.
 #
-# Not run in CI: it needs gnome-shell and a GPU render node. Its hermetic rows
+# It needs gnome-shell, and a GPU render node for what is measured or animated.
+# CI runs check cockpit --no-budgets in a container, drawn by the CPU
+# (scripts/resource-pulse-functional-checks.sh). This script's hermetic rows
 # (usage, the bus configs, the environment, the refusals, check cockpit against
 # a stand-in shell) are in scripts/test-resource-pulse-nested*.sh, and the in-shell
 # files' own rows (run against a fake shell under plain gjs) in
@@ -297,7 +300,7 @@
 #       seat: tests/nested/pointer.js) to a point in stage pixels, click the primary
 #       button there when asked (only in a run whose cockpit serves the fixture), and
 #       wait until the shell moved it: a pointer that never arrives is exit 2
-#   scripts/resource-pulse-nested.sh check cockpit
+#   scripts/resource-pulse-nested.sh check cockpit [--no-budgets]
 #       judge the cockpit of a live run started with --gc-log --replay whose cockpit
 #       serves the run's fixture and whose session has no window yet (refused
 #       otherwise, before it acts), one line per step (ok, bad, or could not judge:
@@ -344,7 +347,10 @@
 #       lit at once);
 #       shots/cockpit-<pass>.png, once window effects are over and the pointer rests
 #       4 px in from the stage's left edge at half its height, off the cockpit at any size; the log;
-#       and the count budgets through perf (about nine minutes more). It may run
+#       and the count budgets through perf (about nine minutes more), which
+#       --no-budgets leaves out: the one step that measures, so that the others can
+#       be judged where a count means nothing (a shell the CPU draws). A step left
+#       out has a line of its own and is in no count. The check may run
 #       again in the same run: each pass is numbered in state/run.values, judges the
 #       log from where the last pass's log step read to (the first pass from the
 #       run's start), keeps its own screenshot, and cannot judge the two clicks whose
@@ -915,6 +921,8 @@ readonly POINTER_REST_INSET_X_PX=4
 # screenshot waits this long, so that no window effect is in the picture.
 readonly SCREENSHOT_WINDOW_EFFECT_WAIT_SECONDS=2
 readonly CHECK_COCKPIT_WORD='cockpit'
+# check cockpit's one option: its steps without the last, which measures.
+readonly CHECK_NO_BUDGETS_OPTION='--no-budgets'
 # The verdicts the in-shell answers carry.
 readonly CHECK_OK_VERDICT='ok'
 readonly CHECK_BAD_VERDICT='bad'
@@ -1356,6 +1364,8 @@ PERF_IS_CARD_ALONE=false
 PERF_CARD_ALONE_FALLBACK_RECORDS=()
 # Whether perf measures the pointer states too (perf --pointer).
 PERF_IS_POINTER_RUN=false
+# Whether check cockpit leaves its count budgets out (CHECK_NO_BUDGETS_OPTION).
+CHECK_LEAVES_BUDGETS_OUT=false
 # The run's checks fixture, in a run with a cockpit started with --checks fixture; empty otherwise. A state found not
 # set up while it names no gate is the extension drawing no checks tile, which the refusal says
 # (print_perf_no_gate_note).
@@ -1497,7 +1507,7 @@ usage: scripts/resource-pulse-nested.sh start [--gc-log] [--replay] [--monitor-s
        scripts/resource-pulse-nested.sh perf [--pointer]
        scripts/resource-pulse-nested.sh window <title>
        scripts/resource-pulse-nested.sh pointer <x> <y> [click]
-       scripts/resource-pulse-nested.sh check cockpit
+       scripts/resource-pulse-nested.sh check cockpit [--no-budgets]
        scripts/resource-pulse-nested.sh stop
 USAGE
 }
@@ -8275,6 +8285,10 @@ end_check_perf() {
 #######################################
 check_cockpit_count_budgets_step() {
     local perf_output_path="$CHECK_RUN_DIR/$CHECK_PERF_OUTPUT_RELATIVE_PATH" perf_output perf_status verdict_lines
+    if [[ "$CHECK_LEAVES_BUDGETS_OUT" == true ]]; then
+        printf 'left out count-budgets: asked with %s\n' "$CHECK_NO_BUDGETS_OPTION"
+        return 0
+    fi
     # perf reads the cockpit in every enabled state: with the layout not put back it would judge a layer that is not
     # drawn.
     if [[ -n "$CHECK_LAYER_NOT_BACK_NOTE" ]]; then
@@ -8376,11 +8390,12 @@ check_cockpit_subcommand() {
             "a session row's click could reach herdr"
     is_recorded_process_running "$run_dir" cockpit \
         || die "refusing: the run's cockpit service is not running (see $run_dir/log/cockpit.log)"
-    # Its last step is a perf pass, which needs both: refused here, before the check clicks anything.
+    # apps-rows judges the replay's own rankings, and the last step is a perf pass, which needs both: refused here,
+    # before the check clicks anything. With that step left out --gc-log is asked for too: one kind of run serves both.
     is_requested_in_run "$run_dir" "$GC_LOG_RUN_VALUE_NAME" \
-        || die "refusing: the run in $run_dir was not started with $GC_LOG_OPTION, which the count budgets' perf needs"
+        || die "refusing: the run in $run_dir was not started with $GC_LOG_OPTION, which check cockpit needs"
     is_requested_in_run "$run_dir" "$REPLAY_RUN_VALUE_NAME" \
-        || die "refusing: the run in $run_dir was not started with $REPLAY_OPTION, which the count budgets' perf needs"
+        || die "refusing: the run in $run_dir was not started with $REPLAY_OPTION, which check cockpit needs"
     require_tools busctl jq gjs setsid mktemp mv awk tail
     CHECK_RUN_DIR="$run_dir"
     read_check_composition_options \
@@ -8512,8 +8527,10 @@ main() {
             shift
             pointer_subcommand "$@" ;;
         check)
-            if (( $# != 2 )) || [[ "$2" != "$CHECK_COCKPIT_WORD" ]]; then
-                usage_error "check takes one word: $CHECK_COCKPIT_WORD"
+            if (( $# == 3 )) && [[ "$2" == "$CHECK_COCKPIT_WORD" && "$3" == "$CHECK_NO_BUDGETS_OPTION" ]]; then
+                CHECK_LEAVES_BUDGETS_OUT=true
+            elif (( $# != 2 )) || [[ "$2" != "$CHECK_COCKPIT_WORD" ]]; then
+                usage_error "check takes one word: $CHECK_COCKPIT_WORD, and after it only $CHECK_NO_BUDGETS_OPTION"
             fi
             check_cockpit_subcommand ;;
         stop)
