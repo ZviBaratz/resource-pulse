@@ -74,9 +74,9 @@
 #                started with --replay, and its replay service running; checks needs the run
 #                started with --checks fixture, and its service running; perf also needs
 #                --gc-log; window, a click and check also need the cockpit in fixture mode,
-#                where a session row's click can reach no herdr; check also needs --gc-log
-#                --replay, for the perf pass that ends it, and asks for them without that
-#                pass too, so that one kind of run serves both
+#                where a session row's click can reach no herdr; check also needs
+#                --replay, whose own rankings its apps-rows step judges, and --gc-log, for
+#                the perf pass that ends it (without that pass too: one kind of run for both)
 #   windows      window's Gtk 4 window (tests/nested/probe-window.js) refuses to open outside
 #                a nested run's own environment; it gets the run's environment, its Wayland
 #                display, the Wayland backend and its private bus, and nothing of the
@@ -8390,8 +8390,8 @@ check_cockpit_subcommand() {
             "a session row's click could reach herdr"
     is_recorded_process_running "$run_dir" cockpit \
         || die "refusing: the run's cockpit service is not running (see $run_dir/log/cockpit.log)"
-    # Its last step is a perf pass, which needs both: refused here, before the check clicks anything, and with that step
-    # left out too, so that one kind of run serves both.
+    # apps-rows judges the replay's own rankings, and the last step is a perf pass, which needs both: refused here,
+    # before the check clicks anything. With that step left out --gc-log is asked for too: one kind of run serves both.
     is_requested_in_run "$run_dir" "$GC_LOG_RUN_VALUE_NAME" \
         || die "refusing: the run in $run_dir was not started with $GC_LOG_OPTION, which check cockpit needs"
     is_requested_in_run "$run_dir" "$REPLAY_RUN_VALUE_NAME" \

@@ -101,13 +101,19 @@ case "$1" in
     (cd "$mounted_checkout" && find . -type f -printf '%P\n' | sort) >"$STAND_IN_CASE_DIR/mounted-files"
     cp -- "$mounted_checkout/$STAND_IN_EXAMPLE_PATH" "$STAND_IN_CASE_DIR/mounted-example"
     if [[ -n "${STAND_IN_MAKING_SECONDS:-}" ]]; then
-      # A TERM ends the client that asked at once; the daemon still finishes the container it is making.
-      (
-        trap '' TERM
-        sleep "$STAND_IN_MAKING_SECONDS"
-        printf 'the container is made\n' >>"$STAND_IN_CASE_DIR/docker-calls"
-        : >"$made_container"
-      ) &
+      # A TERM ends the client that asked, half a second later; the daemon still finishes the container it is making.
+      trap 'sleep 0.5; printf "the client is gone\n" >>"$STAND_IN_CASE_DIR/docker-calls"; exit 143' TERM
+      if [[ "$STAND_IN_MAKING_SECONDS" == never ]]; then
+        mkfifo "$STAND_IN_CASE_DIR/never-made"
+        read -r -t "$STAND_IN_HELD_SECONDS" _ <>"$STAND_IN_CASE_DIR/never-made" &
+      else
+        (
+          trap '' TERM
+          sleep "$STAND_IN_MAKING_SECONDS"
+          printf 'the container is made\n' >>"$STAND_IN_CASE_DIR/docker-calls"
+          : >"$made_container"
+        ) &
+      fi
       printf '%s' "$$" >"$STAND_IN_CASE_DIR/held-pid"
       wait
       exit 0
@@ -496,6 +502,12 @@ refusal() {
   printf '%s: exit=%s started=[%s] %s; ' "$case_name" "$(<"$CASE_DIR/status")" "$(building_calls "$CASE_DIR")" \
     "$(tail -1 "$CASE_DIR/output" | sed "s#$CASE_DIR/##")"
 }
+new_case refused-no-home
+SCRIPT_COMMAND=(env -u HOME -u XDG_CACHE_HOME "${LIVE_SETTINGS_BARRIER[@]}" PATH="$RUNNER_BIN:$PATH"
+  STAND_IN_CASE_DIR="$CASE_DIR" "$CASE_DIR/checkout/scripts/$RUNNER_NAME")
+run_script_to_its_end "$CASE_DIR"
+no_home_refusal="no-home: exit=$(<"$CASE_DIR/status") started=[$(building_calls "$CASE_DIR")] $(
+  tail -1 "$CASE_DIR/output")"
 refusals="$(refusal records-in-use --records @records@; refusal unknown-word cockpit panel
   refusal records-of-nothing --records; STAND_IN_INFO_STATUS=1 refusal no-daemon)"
 REFUSED='exit=2 started=[] functional checks:'
@@ -503,8 +515,9 @@ expected_refusals="records-in-use: $REFUSED the records folder records is not em
 expected_refusals+="unknown-word: $REFUSED no such check or option: panel; "
 expected_refusals+="records-of-nothing: $REFUSED --records takes a folder; "
 expected_refusals+="no-daemon: $REFUSED the docker daemon does not answer this user; "
-check "exit 2 with nothing started: a records folder in use, an unknown word, --records with no folder, no daemon" \
-  "$refusals" "$expected_refusals"
+expected_refusals+="no-home: $REFUSED HOME or XDG_CACHE_HOME has to name a folder"
+check "exit 2, nothing started: a records folder in use or not named, an unknown word, no daemon, no home folder" \
+  "$refusals$no_home_refusal" "$expected_refusals"
 
 # calls_after_run <case folder>: the docker calls after `run`, a "|" after each, the container's name as <container>
 # where it is the one `run` was given.
@@ -581,15 +594,35 @@ check "a TERM while the image is built ends the build too, promptly, runs no con
   "$building_term_end; $(building_calls "$BUILDING_TERM_CASE")left=[$(leftovers "$BUILDING_TERM_CASE")]" \
   "exit=143 promptly, what was under way ended; build left=[]"
 
+# calls_while_making <case folder>: the docker calls after `run`, the same ones in a row as one with their number.
+calls_while_making() {
+  sed '1,/^run /d' "$1/docker-calls" | sed -E 's/^(stop|rm) .*/\1/; s/^container inspect .*/look/' | uniq -c |
+    sed -E 's/^ +1 //; s/^ +([0-9]+) look/\1 looks/' | tr '\n' '|'
+}
 new_case runner-term-while-making
 MAKING_TERM_CASE="$CASE_DIR"
 set_runner_command "$MAKING_TERM_CASE" --records "$MAKING_TERM_CASE/records"
-making_term_end="$(STAND_IN_MAKING_SECONDS=1 end_with_signal TERM "$MAKING_TERM_CASE" "$RUNNER_BIN/docker")"
+making_term_end="$(STAND_IN_MAKING_SECONDS=2 end_with_signal TERM "$MAKING_TERM_CASE" "$RUNNER_BIN/docker")"
 check "a TERM while the container is still being made leaves none: it is looked for until it is there, then removed" \
-  "$making_term_end; calls=$(sed '1,/^run /d' "$MAKING_TERM_CASE/docker-calls" |
-    sed -E 's/^(stop|rm) .*/\1/; s/^container inspect .*/look/' | uniq | tr '\n' '|') left=$(
+  "$making_term_end; calls=$(calls_while_making "$MAKING_TERM_CASE" | sed -E 's/[0-9]+ looks/look/') left=$(
     [[ -e "$MAKING_TERM_CASE/made-container" ]] && printf 'a container')" \
-  "exit=143 promptly, what was under way ended; calls=stop|look|the container is made|look|rm| left="
+  "exit=143 promptly, what was under way ended; $(
+    )calls=stop|rm|the client is gone|look|the container is made|look|rm| left="
+
+
+# The runner's waits take no time here, and nothing else in the row depends on one.
+NO_WAIT_BIN="$WIRING_TMP/no-wait-bin"
+install_stub "$NO_WAIT_BIN" sleep '#!/usr/bin/env bash
+exit 0'
+new_case runner-term-never-made
+NEVER_MADE_CASE="$CASE_DIR"
+PATH="$NO_WAIT_BIN:$PATH" set_runner_command "$NEVER_MADE_CASE" --records "$NEVER_MADE_CASE/records"
+never_made_end="$(STAND_IN_MAKING_SECONDS=never STAND_IN_HELD_SECONDS="$HELD_STAND_IN_SECONDS" \
+  end_with_signal TERM "$NEVER_MADE_CASE" "$RUNNER_BIN/docker")"
+sed -i '/^the client is gone$/d' "$NEVER_MADE_CASE/docker-calls"
+check "a container that is never made after all is looked for 20 times, no more: the runner still ends" \
+  "$never_made_end; calls=$(calls_while_making "$NEVER_MADE_CASE") left=[$(leftovers "$NEVER_MADE_CASE")]" \
+  "exit=143 promptly, what was under way ended; calls=stop|rm|20 looks|rm| left=[]"
 
 printf '\nin the container (scripts/%s), against a stand-in harness\n' "$IN_CONTAINER_NAME"
 # A socket, which only a program that listens can make: the stand-in harness puts a copy of it, and a pipe, in the state
@@ -745,7 +778,7 @@ check "the limits: 900 s for the check and 1200 s for its container, each with a
   "$(limits_of "$NO_IMAGE_CASE")$(limits_of "$PASS_CASE")" "--kill-after=30 1200 docker|$CHECK_LIMIT"
 
 # This table's own total. The guide states it.
-EXPECTED_ROWS=23
+EXPECTED_ROWS=24
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if (( PASS + FAIL != EXPECTED_ROWS )); then

@@ -20,7 +20,8 @@
 # The container reaches nothing of the caller's desktop: no GPU, no network, no bus and no runtime folder is passed in,
 # every capability is dropped, and it sees two folders, the copy of the checkout (read-only) and the records. It is held
 # to 3 CPUs (fewer where the machine has fewer), 4 GiB of memory with no swap and 2048 tasks, and is the first to go
-# when memory runs out. It is removed however the script ends, short of a KILL of the script itself.
+# when memory runs out. It is removed however the script ends, short of a KILL of the script itself; one docker is still
+# making when a signal comes is looked for during 10 s, then left to docker.
 #
 # Usage: scripts/resource-pulse-functional-checks.sh [--records <folder>] [--rebuild] [cockpit]
 #   --records   where the records go: an empty folder, or one to make (default: a new one under
@@ -207,9 +208,10 @@ wait_for_late_container() {
 
 #######################################
 # However the script ends: the container gone, first with the time to keep the records of a check under way, and the
-# copy of the checkout removed. The docker command under way is ended too and waited for. One ended before there was a
-# container to stop may leave the daemon making it, so the container is then waited for, and removed once it is there.
-# A signal meanwhile changes nothing: a closed terminal can send two.
+# copy of the checkout removed. The docker command under way is ended too and waited for: once the container is removed,
+# since one stopped between its making and its start is started by that command all the same. A command ended before
+# there was a container to stop may leave the daemon making it, so the container is then waited for, and removed once it
+# is there. A signal meanwhile changes nothing: a closed terminal can send two.
 #######################################
 # shellcheck disable=SC2317,SC2329  # Called by the traps.
 clean_up() {
@@ -219,9 +221,12 @@ clean_up() {
     [[ -n "$DOCKER_CLIENT_PID" ]] || DOCKER_CLIENT_PID="$(jobs -p)"
     [[ -n "$DOCKER_CLIENT_PID" ]] && kill -TERM "$DOCKER_CLIENT_PID" 2>/dev/null
     docker_apart stop -t "$CONTAINER_STOP_SECONDS" "$CONTAINER_NAME" && is_container_found=true
-    [[ -n "$DOCKER_CLIENT_PID" ]] && wait "$DOCKER_CLIENT_PID" 2>/dev/null
-    [[ "$IS_CONTAINER_UNDER_WAY" == true && "$is_container_found" == false ]] && wait_for_late_container
     docker_apart rm --force "$CONTAINER_NAME"
+    [[ -n "$DOCKER_CLIENT_PID" ]] && wait "$DOCKER_CLIENT_PID" 2>/dev/null
+    if [[ "$IS_CONTAINER_UNDER_WAY" == true && "$is_container_found" == false ]]; then
+        wait_for_late_container
+        docker_apart rm --force "$CONTAINER_NAME"
+    fi
     [[ -n "$CHECKOUT_COPY_PATH" ]] && rm -rf -- "$CHECKOUT_COPY_PATH"
 }
 

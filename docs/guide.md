@@ -1974,7 +1974,8 @@ the one `--rebuild` replaced has lost its name, and goes with `docker image prun
 
 **What it takes.** A container with no GPU, no network, no capability and nothing of the desktop's session: it sees a
 copy of the checkout and the records folder. It is held to 3 CPUs, 4 GiB of memory and 2048 tasks, and is removed
-however the command ends, short of a KILL.
+however the command ends, short of a KILL. One that docker is still making when the command is interrupted is looked
+for during 10 s: should docker take longer, `docker ps --all` shows it.
 
 **What it cannot show:** animations, frame counts, the GPU's work, and any CPU or memory figure. Those need a nested
 shell on a desktop with a GPU, and `perf`.
@@ -2896,7 +2897,7 @@ and CI's steps, to every table.
   against stand-ins that answer for the nested shell.
 - `scripts/test-resource-pulse-nested-signals.sh` (13 checks): what ends `check cockpit` and the stand-ins, and when:
   its TERMs, the exit trap and their own lifetimes.
-- `scripts/test-resource-pulse-functional-checks.sh` (23 checks): the functional checks' runner against a stand-in
+- `scripts/test-resource-pulse-functional-checks.sh` (24 checks): the functional checks' runner against a stand-in
   docker, and the script it runs in the container against a stand-in harness: what the container is given, how a check
   is judged, what is kept, and that a signal leaves no container
   ([Functional checks in a container](#functional-checks-in-a-container)).
